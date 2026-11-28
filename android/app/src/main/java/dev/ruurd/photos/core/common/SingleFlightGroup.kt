@@ -64,8 +64,27 @@ class SingleFlightGroup<K : Any, V>(
             currentCoroutineContext().ensureActive()
             null
         } finally {
-            if (entry.waiters.decrementAndGet() <= 0) {
-                inFlight.remove(key, entry)
+            var shouldCancel = false
+            var decremented = false
+            // Decrement and remove atomically under the bin lock so a concurrent caller cannot join
+            // `entry` right before a departing waiter cancels its job.
+            inFlight.computeIfPresent(key) { _, current ->
+                if (current === entry) {
+                    decremented = true
+                    if (current.waiters.decrementAndGet() <= 0) {
+                        shouldCancel = true
+                        null
+                    } else {
+                        current
+                    }
+                } else {
+                    current
+                }
+            }
+            if (!decremented && entry.waiters.decrementAndGet() <= 0) {
+                shouldCancel = true
+            }
+            if (shouldCancel) {
                 entry.job.cancel()
             }
         }

@@ -257,7 +257,7 @@ private fun ViewerOverflowMenuButton(
             }
             if (isRotateVisible) {
                 DropdownMenuItem(
-                    text = { Text("Rotate clockwise") },
+                    text = { Text("Rotate") },
                     enabled = isRotateEnabled,
                     leadingIcon = {
                         Icon(

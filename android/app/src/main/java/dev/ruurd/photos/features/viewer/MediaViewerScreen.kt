@@ -277,6 +277,8 @@ fun MediaViewerScreen(
         val backButtonAlpha = transition.backButtonAlpha(chromeVisibilityAlpha)
         if (chromeAlpha > 0.01f || backButtonAlpha > 0.01f) {
             val isMutating = activeItem != null && activeItem.id in uiState.mutatingIds
+            val hasPendingRotation = activeItem != null &&
+                (uiState.pendingRotationById[activeItem.id] ?: 0) != 0
             val isRotateVisible = activeItem != null &&
                 MediaMutationPolicy.isRotateVisible(activeItem, activeDetails, activeLocalInfo, isOnline)
             val isReprocessVisible = activeItem != null &&
@@ -310,7 +312,8 @@ fun MediaViewerScreen(
                 isRotateVisible = isRotateVisible,
                 isRotateEnabled = isRotateVisible && !isMutating,
                 isReprocessVisible = isReprocessVisible,
-                isReprocessEnabled = activeItem != null && isReprocessVisible && !isMutating &&
+                isReprocessEnabled = activeItem != null && isReprocessVisible &&
+                    !isMutating && !hasPendingRotation &&
                     MediaMutationPolicy.canReprocess(activeItem, activeDetails, isOnline),
                 isLocalOverwriteFailed = activeItem != null &&
                     activeItem.id in uiState.localOverwriteFailedIds,

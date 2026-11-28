@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -118,6 +119,11 @@ internal class ViewerRotationCoordinator(
         val item = state.items.firstOrNull { it.id == mediaId } ?: return
         val useCase = rotateMediaUseCase ?: return
         if (mediaId in state.mutatingIds) return
+        if ((state.pendingRotationById[mediaId] ?: 0) != 0) {
+            // Committing the pending rotation already downloads and overwrites the device copy.
+            flushPendingRotation()
+            return
+        }
         if (!isOnlineProvider()) {
             messages.tryEmit("Connect to the internet to update the device copy")
             return
@@ -173,6 +179,7 @@ internal class ViewerRotationCoordinator(
         val cloudId = item.cloudId ?: return
         val repository = mediaMutationRepository ?: return
         if (item.id in state.mutatingIds) return
+        if ((state.pendingRotationById[item.id] ?: 0) != 0) return
         if (!MediaMutationPolicy.canReprocess(item, state.detailsFor(item), isOnlineProvider())) {
             messages.tryEmit("Can't reprocess this item")
             return
@@ -206,8 +213,11 @@ internal class ViewerRotationCoordinator(
         val state = uiState.value
         val item = state.items.firstOrNull { it.id == mediaId } ?: return
         val degrees = state.pendingRotationById[mediaId] ?: return
-        if (mediaId in state.mutatingIds) return
         if (degrees == 0) {
+            clearPendingRotation(mediaId)
+            return
+        }
+        if (mediaId in state.mutatingIds) {
             clearPendingRotation(mediaId)
             return
         }
@@ -232,9 +242,17 @@ internal class ViewerRotationCoordinator(
                     details = details,
                     targetOrientation = targetOrientation,
                     newRatio = newRatio,
-                    onIdRedirect = { oldId, newId ->
+                    onIdRedirect = { oldId, newId, newCloudId, warmedFile ->
                         redirectedIds[oldId] = newId
                         redirectMutation(oldId, newId)
+                        prePopulateRedirectedState(
+                            newMediaId = newId,
+                            newCloudId = newCloudId,
+                            warmedFile = warmedFile,
+                            details = details,
+                            localInfo = localInfo,
+                            targetOrientation = targetOrientation,
+                        )
                     },
                 )
                     .onSuccess { outcome ->
@@ -255,6 +273,54 @@ internal class ViewerRotationCoordinator(
             } finally {
                 finishMutation(mediaId, redirectedIds[mediaId])
             }
+        }
+    }
+
+    private fun prePopulateRedirectedState(
+        newMediaId: String,
+        newCloudId: String,
+        warmedFile: File?,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        targetOrientation: Int,
+    ) {
+        val warmedSize = warmedFile?.length()?.takeIf { it > 0L }
+        uiState.update { current ->
+            val nextFullRes = if (warmedFile != null) {
+                (current.fullResFiles + (newMediaId to warmedFile)).toPersistentMap()
+            } else {
+                current.fullResFiles
+            }
+            val nextDetails = if (details != null) {
+                (
+                    current.detailsById + (
+                        newMediaId to details.copy(
+                            cloudId = newCloudId,
+                            orientation = targetOrientation,
+                            sizeBytes = warmedSize ?: details.sizeBytes,
+                        )
+                        )
+                    ).toPersistentMap()
+            } else {
+                current.detailsById
+            }
+            val nextLocalInfo = if (localInfo != null) {
+                (
+                    current.localInfoById + (
+                        newMediaId to localInfo.copy(
+                            orientation = targetOrientation,
+                            sizeBytes = warmedSize ?: localInfo.sizeBytes,
+                        )
+                        )
+                    ).toPersistentMap()
+            } else {
+                current.localInfoById
+            }
+            current.copy(
+                fullResFiles = nextFullRes,
+                detailsById = nextDetails,
+                localInfoById = nextLocalInfo,
+            )
         }
     }
 

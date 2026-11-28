@@ -37,7 +37,12 @@ class RotateMediaUseCase(
         details: MediaDetails?,
         targetOrientation: Int,
         newRatio: Float,
-        onIdRedirect: (oldMediaId: String, newMediaId: String) -> Unit = { _, _ -> },
+        onIdRedirect: (
+            oldMediaId: String,
+            newMediaId: String,
+            newCloudId: String,
+            warmedFullResFile: File?,
+        ) -> Unit = { _, _, _, _ -> },
     ): Result<Outcome> = try {
         val outcome = when (item.syncStatus) {
             SyncStatus.CLOUD_ONLY -> commitCloudOnly(
@@ -97,7 +102,12 @@ class RotateMediaUseCase(
         details: MediaDetails?,
         targetOrientation: Int,
         newRatio: Float,
-        onIdRedirect: (oldMediaId: String, newMediaId: String) -> Unit,
+        onIdRedirect: (
+            oldMediaId: String,
+            newMediaId: String,
+            newCloudId: String,
+            warmedFullResFile: File?,
+        ) -> Unit,
     ): Outcome {
         val oldCloudId = requireNotNull(item.cloudId) { "Cloud-only item without a cloudId" }
         val newCloudId = mediaMutationRepository
@@ -115,9 +125,10 @@ class RotateMediaUseCase(
         val warmedFile = warmUpOriginal(newCloudId, details?.fileName)
         val warmedSize = warmedFile?.length()?.takeIf { it > 0L }
 
-        // Notify right before the Room swap so a viewer reopened during warmUpOriginal still finds
-        // the old id in TimelineProjectionStore instead of treating newMediaId as deleted.
-        onIdRedirect(item.id, newMediaId)
+        // Notify right before the Room swap so the viewer pre-populates the warmed original and
+        // redirect before TimelineProjectionStore emits the new id, and so a reopened viewer
+        // still finds the old id instead of treating newMediaId as deleted.
+        onIdRedirect(item.id, newMediaId, newCloudId, warmedFile)
 
         mediaRepository.withTransaction {
             val row = mediaRepository.getById(item.id) ?: return@withTransaction

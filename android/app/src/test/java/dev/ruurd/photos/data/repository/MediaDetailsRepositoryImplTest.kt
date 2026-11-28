@@ -75,6 +75,28 @@ class MediaDetailsRepositoryImplTest {
     }
 
     @Test
+    fun `cancelling one waiter keeps shared fetch alive for remaining waiter`() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Response<MediaItemWithAlbumsDto>>()
+        val api = FakeDetailsApiService().apply { this.gate = gate }
+        val repo = MediaDetailsRepositoryImpl(api, backgroundScope, dispatchers)
+
+        val cancelledCaller = async { repo.get("c1") }
+        val activeCaller = async { repo.get("c1") }
+        runCurrent()
+
+        assertEquals(1, api.calls)
+        cancelledCaller.cancel()
+        runCurrent()
+
+        gate.complete(
+            Response.success(MediaItemWithAlbumsDto(mediaItem = FullMediaItemDto(id = "c1", filename = "one.jpg"))),
+        )
+
+        assertEquals("one.jpg", activeCaller.await()?.fileName)
+        assertEquals(1, api.calls)
+    }
+
+    @Test
     fun `evict and clear cancel in-flight fetches without cancelling active callers`() = runTest(testDispatcher) {
         val gate = CompletableDeferred<Response<MediaItemWithAlbumsDto>>()
         val api = FakeDetailsApiService().apply { this.gate = gate }

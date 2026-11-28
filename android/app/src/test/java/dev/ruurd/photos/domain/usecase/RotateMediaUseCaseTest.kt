@@ -57,7 +57,9 @@ class RotateMediaUseCaseTest {
             details = MediaDetails(cloudId = "old", fileName = "one.jpg"),
             targetOrientation = 6,
             newRatio = 0.5f,
-            onIdRedirect = { oldId, newId -> events += "redirect:$oldId->$newId" },
+            onIdRedirect = { oldId, newId, newCloudId, warmed ->
+                events += "redirect:$oldId->$newId:$newCloudId:${warmed == warmedFile}"
+            },
         ).getOrThrow()
 
         assertEquals(6, mutations.lastOrientation)
@@ -66,7 +68,7 @@ class RotateMediaUseCaseTest {
         assertEquals("new", outcome.newCloudId)
         assertEquals(warmedFile, outcome.warmedFullResFile)
         assertEquals(256L, outcome.updatedSizeBytes)
-        assertEquals(listOf("redirect:cloud_old->cloud_new"), events)
+        assertEquals(listOf("redirect:cloud_old->cloud_new:new:true"), events)
         assertNull(repository.getById("cloud_old"))
 
         val row = repository.getById("cloud_new")!!
