@@ -382,6 +382,7 @@ fun MediaViewerScreen(
                             val itemLocalInfo = uiState.localInfoById[item.id]
                             val pendingRotationDegrees = uiState.pendingRotationById[item.id] ?: 0
                             val itemRevision = uiState.imageRevisionById[item.id] ?: 0
+                            val isLocalOverwriteFailed = item.id in uiState.localOverwriteFailedIds
 
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Box(
@@ -480,6 +481,7 @@ fun MediaViewerScreen(
                                                 },
                                                 imageRevision = itemRevision,
                                                 fullResFile = uiState.fullResFiles[item.id],
+                                                forceCloudSource = isLocalOverwriteFailed,
                                                 isInfoPanelRequested = isCurrentPage &&
                                                     transition.isInfoPanelRequested,
                                                 onFullResRequested = { viewModel.requestFullRes(item) },
@@ -563,6 +565,8 @@ fun MediaViewerScreen(
                     rect = transition.openingRect(openSourceRect, openingItem),
                     alpha = 1f,
                     cornerRadii = transition.openingCornerRadii(),
+                    fullResFile = uiState.fullResFiles[openingItem.id],
+                    forceCloudSource = openingItem.id in uiState.localOverwriteFailedIds,
                     onImageReady = transition::onHeroImageReady,
                 )
             }
@@ -577,6 +581,7 @@ fun MediaViewerScreen(
                 alpha = transition.closingAlpha(closing),
                 cornerRadii = transition.closingCornerRadii(closing),
                 fullResFile = uiState.fullResFiles[closing.item.id],
+                forceCloudSource = closing.item.id in uiState.localOverwriteFailedIds,
             )
         }
 
@@ -652,8 +657,14 @@ fun MediaViewerScreen(
                 isCopyEnabled = hasLocalOrExistingServer,
                 isRotateEnabled = canRotate,
                 isReprocessEnabled = canReprocess,
+                isLocalOverwriteFailed = activeItem != null &&
+                    activeItem.id in uiState.localOverwriteFailedIds,
+                isRetryingLocalOverwrite = isMutating,
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,
+                onRetryLocalOverwrite = {
+                    activeItem?.let { viewModel.retryLocalOverwrite(it.id) }
+                },
                 videoChromeState = videoChromeState,
                 onBack = {
                     if (transition.isInfoPanelActive) {

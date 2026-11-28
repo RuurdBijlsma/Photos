@@ -152,6 +152,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 bootstrapState.reset()
                 mediaWriteConsent.onResult(false)
                 mediaImageRevisions.clear()
+                mediaRefreshCoordinator.clearSessionState()
                 withContext(dispatchers.io) {
                     mediaRepository.clearAll()
                     imageLoader.memoryCache?.clear()
@@ -315,6 +316,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaMutationRepository = mediaMutationRepository,
             localFileOverwriteHelper = localFileOverwriteHelper,
             fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
         )
     }
 
@@ -474,6 +476,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 rotateMediaUseCase = rotateMediaUseCase,
                 mediaWriteConsent = mediaWriteConsent,
                 imageCacheEvictor = imageCacheEvictor,
+                mediaImageRevisions = mediaImageRevisions,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
             )
@@ -488,5 +491,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
 internal fun photosApiConverterFactories(): List<Converter.Factory> = listOf(
     ScalarsConverterFactory.create(),
     ProtoConverterFactory.create(),
-    Json { ignoreUnknownKeys = true }.asConverterFactory("application/json".toMediaType()),
+    Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+        explicitNulls = true
+    }.asConverterFactory("application/json".toMediaType()),
 )

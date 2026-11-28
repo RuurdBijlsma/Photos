@@ -13,6 +13,7 @@ import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageCacheEvictor
+import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.network.VideoPreferences
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
@@ -69,7 +70,7 @@ data class MediaViewerUiState(
     val detailsById: ImmutableMap<String, MediaDetails> = persistentMapOf(),
     /** `MediaStore`/EXIF (or Room, for cloud-only items) fallbacks keyed by media id. */
     val localInfoById: ImmutableMap<String, LocalMediaInfo> = persistentMapOf(),
-    /** Downloaded originals for cloud-only photos, keyed by media id, so the pager can upgrade. */
+    /** Downloaded originals for cloud-only photos (or stale-local fallbacks), keyed by media id. */
     val fullResFiles: ImmutableMap<String, File> = persistentMapOf(),
     val loadingDetailsIds: ImmutableSet<String> = persistentSetOf(),
     val failedDetailsIds: ImmutableSet<String> = persistentSetOf(),
@@ -82,8 +83,10 @@ data class MediaViewerUiState(
     val videoErrorById: ImmutableMap<String, VideoUnavailableReason> = persistentMapOf(),
     /** Clockwise degrees from Rotate taps that are not committed yet, keyed by media id. */
     val pendingRotationById: ImmutableMap<String, Int> = persistentMapOf(),
-    /** Media ids with a rotate or reprocess request in flight. */
+    /** Media ids with a rotate, overwrite retry, or reprocess request in flight. */
     val mutatingIds: ImmutableSet<String> = persistentSetOf(),
+    /** `SYNCED` items whose server mutation succeeded while the local overwrite failed. */
+    val localOverwriteFailedIds: ImmutableSet<String> = persistentSetOf(),
     /** Bumped after in-place mutations (`SYNCED`/`LOCAL_ONLY`) so Telephoto/Coil reload the file. */
     val imageRevisionById: ImmutableMap<String, Int> = persistentMapOf(),
 ) {
@@ -110,15 +113,33 @@ class MediaViewerViewModel(
     private val rotateMediaUseCase: RotateMediaUseCase? = null,
     private val mediaWriteConsent: MediaWriteConsent? = null,
     private val imageCacheEvictor: MediaImageCacheEvictor? = null,
+    private val mediaImageRevisions: MediaImageRevisions? = null,
     private val isOnlineProvider: () -> Boolean = { true },
     /** Application-scoped coroutine scope, so a commit survives the viewer being dismissed. */
     private val appScope: CoroutineScope? = null,
 ) : ViewModel() {
 
+    private val localMutatingIds = MutableStateFlow<Set<String>>(emptySet())
+    private val localStaleOverwriteIds = MutableStateFlow<Set<String>>(emptySet())
+    private val localImageRevisions = MutableStateFlow<ImmutableMap<String, Int>>(persistentMapOf())
+
+    private val mutatingIdsSource: StateFlow<Set<String>> =
+        mediaRefreshCoordinator?.mutatingMediaIds ?: localMutatingIds
+    private val staleOverwriteSource: StateFlow<Set<String>> =
+        mediaRefreshCoordinator?.staleLocalOverwriteIds ?: localStaleOverwriteIds
+    private val imageRevisionsSource: StateFlow<ImmutableMap<String, Int>> =
+        mediaImageRevisions?.revisions ?: localImageRevisions
+
+    private val effectiveInitialMediaId =
+        mediaRefreshCoordinator?.resolveRedirect(initialMediaId) ?: initialMediaId
+
     private val _uiState = MutableStateFlow(
         MediaViewerUiState(
-            activeMediaId = initialMediaId,
+            activeMediaId = effectiveInitialMediaId,
             videoPreferences = videoPreferencesStore.preferences.value,
+            mutatingIds = mutatingIdsSource.value.toPersistentSet(),
+            localOverwriteFailedIds = staleOverwriteSource.value.toPersistentSet(),
+            imageRevisionById = imageRevisionsSource.value,
         ),
     )
     val uiState: StateFlow<MediaViewerUiState> = _uiState.asStateFlow()
@@ -145,10 +166,28 @@ class MediaViewerViewModel(
             }
         }
 
+        viewModelScope.launch {
+            mutatingIdsSource.collect { ids ->
+                _uiState.update { it.copy(mutatingIds = ids.toPersistentSet()) }
+            }
+        }
+
+        viewModelScope.launch {
+            staleOverwriteSource.collect { ids ->
+                _uiState.update { it.copy(localOverwriteFailedIds = ids.toPersistentSet()) }
+            }
+        }
+
+        viewModelScope.launch {
+            imageRevisionsSource.collect { revisions ->
+                _uiState.update { it.copy(imageRevisionById = revisions) }
+            }
+        }
+
         // Frame 1 in 0ms: check if projection store is already loaded
         val currentStore = timelineProjectionStore.state.value
         if (currentStore is TimelineProjectionState.Loaded) {
-            val idx = currentStore.items.indexOfFirst { it.id == initialMediaId }
+            val idx = currentStore.items.indexOfFirst { it.id == effectiveInitialMediaId }
             val initialItem = currentStore.items.getOrNull(idx)
             val initialDetails = initialItem
                 ?.cloudId
@@ -156,30 +195,39 @@ class MediaViewerViewModel(
             hasResolvedInitialChrome = true
             _uiState.value = MediaViewerUiState(
                 items = currentStore.items,
-                activeMediaId = initialMediaId,
+                activeMediaId = effectiveInitialMediaId,
                 initialIndex = idx.coerceAtLeast(0),
                 isChromeVisible = initialItem?.isVideo != true,
                 isActiveItemMissing = currentStore.items.isEmpty() || idx < 0,
                 isProjectionLoading = false,
                 detailsById = if (initialDetails != null) {
-                    persistentMapOf(initialMediaId to initialDetails)
+                    persistentMapOf(effectiveInitialMediaId to initialDetails)
                 } else {
                     persistentMapOf()
                 },
                 videoPreferences = videoPreferencesStore.preferences.value,
+                mutatingIds = mutatingIdsSource.value.toPersistentSet(),
+                localOverwriteFailedIds = staleOverwriteSource.value.toPersistentSet(),
+                imageRevisionById = imageRevisionsSource.value,
             )
             if (initialItem != null) {
                 loadActiveItemInfo(initialItem)
+                if (initialItem.id in staleOverwriteSource.value) {
+                    requestFullRes(initialItem)
+                }
             }
         } else {
             _uiState.value = MediaViewerUiState(
-                activeMediaId = initialMediaId,
+                activeMediaId = effectiveInitialMediaId,
                 isProjectionLoading = true,
                 videoPreferences = videoPreferencesStore.preferences.value,
+                mutatingIds = mutatingIdsSource.value.toPersistentSet(),
+                localOverwriteFailedIds = staleOverwriteSource.value.toPersistentSet(),
+                imageRevisionById = imageRevisionsSource.value,
             )
             // Fallback while store is Loading: fetch single item from repository
             viewModelScope.launch(dispatchers.io) {
-                val entity = mediaRepository.getById(initialMediaId)
+                val entity = mediaRepository.getById(effectiveInitialMediaId)
                 if (entity != null) {
                     val fallbackProjection = entity.toTimelineProjection()
                     _uiState.update { current ->
@@ -204,6 +252,9 @@ class MediaViewerViewModel(
                         }
                     }
                     loadActiveItemInfo(fallbackProjection)
+                    if (fallbackProjection.id in staleOverwriteSource.value) {
+                        requestFullRes(fallbackProjection)
+                    }
                 }
             }
         }
@@ -224,7 +275,7 @@ class MediaViewerViewModel(
 
                         val activeIdx = state.items.indexOfFirst { it.id == current.activeMediaId }
                         val redirectedNewId = if (activeIdx < 0) {
-                            redirectedIds[current.activeMediaId]
+                            resolveRedirectChain(current.activeMediaId)
                         } else {
                             null
                         }
@@ -244,11 +295,6 @@ class MediaViewerViewModel(
                         }
                         if (resolvedIdx >= 0) {
                             val resolvedId = state.items[resolvedIdx].id
-                            val migratedMutating = if (redirectedNewId != null && current.activeMediaId in current.mutatingIds) {
-                                (current.mutatingIds - current.activeMediaId + resolvedId).toPersistentSet()
-                            } else {
-                                current.mutatingIds
-                            }
                             current.copy(
                                 items = state.items,
                                 activeMediaId = resolvedId,
@@ -256,7 +302,6 @@ class MediaViewerViewModel(
                                 isChromeVisible = resolvedChrome,
                                 isActiveItemMissing = false,
                                 isProjectionLoading = false,
-                                mutatingIds = migratedMutating,
                             )
                         } else {
                             // Active item was deleted from Room while open: clamp to nearest index
@@ -278,6 +323,23 @@ class MediaViewerViewModel(
         if (mediaRefreshCoordinator != null) {
             viewModelScope.launch {
                 mediaRefreshCoordinator.changedCloudIds.collect(::invalidateCloudIds)
+            }
+            viewModelScope.launch {
+                mediaRefreshCoordinator.redirectedMediaIds.collect { (oldId, newId) ->
+                    redirectedIds[oldId] = newId
+                    _uiState.update { current ->
+                        if (current.activeMediaId != oldId) {
+                            current
+                        } else {
+                            val newIdx = current.items.indexOfFirst { it.id == newId }
+                            if (newIdx >= 0) {
+                                current.copy(activeMediaId = newId, initialIndex = newIdx)
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -326,8 +388,9 @@ class MediaViewerViewModel(
     }
 
     /**
-     * Called ~130 ms after the pager settles: requests full-res for cloud-only photos, warms
-     * neighbor `/item` + local fallbacks in parallel, and trims out-of-window caches.
+     * Called ~130 ms after the pager settles: requests full-res for cloud-only photos (or stale
+     * synced photos whose local overwrite failed), warms neighbor `/item` + local fallbacks in
+     * parallel, and trims out-of-window caches.
      */
     fun onSettledPage(mediaId: String) {
         settleJob?.cancel()
@@ -337,13 +400,15 @@ class MediaViewerViewModel(
             if (currentItemInfoJob?.isActive != true) {
                 loadActiveItemInfo(item)
             }
-            requestCloudFullRes(item)
+            if (item.localContentUri == null || item.id in _uiState.value.localOverwriteFailedIds) {
+                requestFullRes(item)
+            }
             prefetchNeighbors(mediaId)
             trimWindowCaches(mediaId)
         }
     }
 
-    /** Retries `/item` and full-res download when connectivity returns while viewing a cloud item. */
+    /** Retries `/item`, full-res download, video, or permitted stale local overwrite on reconnect. */
     fun retryActiveItemIfNeeded() {
         val state = _uiState.value
         val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return
@@ -356,15 +421,15 @@ class MediaViewerViewModel(
         if (!hasFreshDetails && currentItemInfoJob?.isActive != true) {
             loadActiveItemInfo(item)
         }
-        requestCloudFullRes(item)
-    }
-
-    /**
-     * Background prefetch: cloud-only photos only. Synced items play from their local URI; if that
-     * fails, [ZoomablePhotoPage] calls [requestFullRes] directly.
-     */
-    private fun requestCloudFullRes(item: TimelineMediaProjection) {
-        if (item.localContentUri == null) requestFullRes(item)
+        if (item.localContentUri == null || item.id in state.localOverwriteFailedIds) {
+            requestFullRes(item)
+        }
+        if (item.id in state.localOverwriteFailedIds) {
+            val uri = item.localContentUri?.toUri()
+            if (uri != null && mediaWriteConsent?.hasPermission(uri) == true) {
+                retryLocalOverwrite(item.id)
+            }
+        }
     }
 
     /** Loads a cloud-only (or fallback) original, e.g. after settle or when pinching in early. */
@@ -499,7 +564,7 @@ class MediaViewerViewModel(
         }
     }
 
-    // --- Rotate & reprocess ---------------------------------------------------------------
+    // --- Rotate, overwrite retry & reprocess ----------------------------------------------
 
     /** Adds a quarter turn to the active photo and (re)starts the commit debounce. */
     fun rotateActiveItem() {
@@ -532,6 +597,61 @@ class MediaViewerViewModel(
         }
     }
 
+    /** Retries overwriting the phone's copy after a `SYNCED` rotation succeeded on the server. */
+    fun retryLocalOverwrite(mediaId: String) {
+        val state = _uiState.value
+        val item = state.items.firstOrNull { it.id == mediaId } ?: return
+        val useCase = rotateMediaUseCase ?: return
+        if (mediaId in state.mutatingIds) return
+        if (!isOnlineProvider()) {
+            _messages.tryEmit("Connect to the internet to update the device copy")
+            return
+        }
+        if (item.localContentUri == null || item.cloudId == null) return
+
+        val details = state.detailsFor(item)
+        val localInfo = state.localInfoById[mediaId]
+
+        startMutation(mediaId)
+        requestWriteConsent(item)
+        commitScope().launch {
+            try {
+                if (!awaitWriteConsent(mediaId)) {
+                    _messages.tryEmit("Permission required to update device copy")
+                    return@launch
+                }
+                useCase.retryLocalOverwrite(item, details)
+                    .onSuccess { newSizeBytes ->
+                        clearLocalOverwriteStale(mediaId)
+                        imageCacheEvictor?.evict(item)
+                        if (mediaImageRevisions == null) {
+                            localImageRevisions.update { current ->
+                                (current + (mediaId to ((current[mediaId] ?: 0) + 1)))
+                                    .toPersistentMap()
+                            }
+                        }
+                        _uiState.update { current ->
+                            val nextLocalInfo = localInfo?.copy(sizeBytes = newSizeBytes)
+                            current.copy(
+                                fullResFiles = (current.fullResFiles - mediaId).toPersistentMap(),
+                                localInfoById = if (nextLocalInfo != null) {
+                                    (current.localInfoById + (mediaId to nextLocalInfo)).toPersistentMap()
+                                } else {
+                                    current.localInfoById
+                                },
+                            )
+                        }
+                        _messages.tryEmit("Device copy updated")
+                    }
+                    .onFailure {
+                        _messages.tryEmit("Couldn't update device copy")
+                    }
+            } finally {
+                finishMutation(mediaId)
+            }
+        }
+    }
+
     /** Asks the server to re-run ingest for the active item and refreshes its metadata. */
     fun reprocessActiveItem() {
         val state = _uiState.value
@@ -544,18 +664,17 @@ class MediaViewerViewModel(
             return
         }
 
-        _uiState.update { current ->
-            current.copy(mutatingIds = (current.mutatingIds + item.id).toPersistentSet())
-        }
+        startMutation(item.id)
         commitScope().launch {
-            repository.reprocess(cloudId)
-                .onSuccess {
-                    mediaRefreshCoordinator?.invalidateCloudItems(listOf(cloudId))
-                    mediaRefreshCoordinator?.syncNow()
-                }
-                .onFailure { _messages.tryEmit("Couldn't reprocess this item") }
-            _uiState.update { current ->
-                current.copy(mutatingIds = (current.mutatingIds - item.id).toPersistentSet())
+            try {
+                repository.reprocess(cloudId)
+                    .onSuccess {
+                        mediaRefreshCoordinator?.invalidateCloudItems(listOf(cloudId))
+                        mediaRefreshCoordinator?.syncNow()
+                    }
+                    .onFailure { _messages.tryEmit("Couldn't reprocess this item") }
+            } finally {
+                finishMutation(item.id)
             }
         }
     }
@@ -587,37 +706,42 @@ class MediaViewerViewModel(
         val targetOrientation = MediaMutationPolicy.rotatedOrientationByDegrees(baseOrientation, degrees)
         val newRatio = MediaMutationPolicy.rotatedRatio(item.ratio, degrees)
 
-        _uiState.update { current ->
-            current.copy(mutatingIds = (current.mutatingIds + mediaId).toPersistentSet())
-        }
+        startMutation(mediaId)
         commitScope().launch {
-            if (!awaitWriteConsent(mediaId)) {
-                clearPendingRotation(mediaId)
-                _messages.tryEmit("Rotation cancelled")
-                return@launch
-            }
-            useCase.commit(
-                item = item,
-                details = details,
-                targetOrientation = targetOrientation,
-                newRatio = newRatio,
-                onIdRedirect = { oldId, newId -> redirectedIds[oldId] = newId },
-            )
-                .onSuccess { outcome ->
-                    onRotationCommitted(
-                        mediaId = mediaId,
-                        item = item,
-                        details = details,
-                        localInfo = localInfo,
-                        targetOrientation = targetOrientation,
-                        newRatio = newRatio,
-                        outcome = outcome,
-                    )
-                }
-                .onFailure {
+            try {
+                if (!awaitWriteConsent(mediaId)) {
                     clearPendingRotation(mediaId)
-                    _messages.tryEmit("Couldn't rotate this photo")
+                    _messages.tryEmit("Rotation cancelled")
+                    return@launch
                 }
+                useCase.commit(
+                    item = item,
+                    details = details,
+                    targetOrientation = targetOrientation,
+                    newRatio = newRatio,
+                    onIdRedirect = { oldId, newId ->
+                        redirectedIds[oldId] = newId
+                        redirectMutation(oldId, newId)
+                    },
+                )
+                    .onSuccess { outcome ->
+                        onRotationCommitted(
+                            mediaId = mediaId,
+                            item = item,
+                            details = details,
+                            localInfo = localInfo,
+                            targetOrientation = targetOrientation,
+                            newRatio = newRatio,
+                            outcome = outcome,
+                        )
+                    }
+                    .onFailure {
+                        clearPendingRotation(mediaId)
+                        _messages.tryEmit("Couldn't rotate this photo")
+                    }
+            } finally {
+                finishMutation(mediaId, redirectedIds[mediaId])
+            }
         }
     }
 
@@ -632,7 +756,16 @@ class MediaViewerViewModel(
     ) {
         val newMediaId = outcome.newMediaId
         val newCloudId = outcome.newCloudId
-        if (newMediaId != mediaId) redirectedIds[mediaId] = newMediaId
+        if (newMediaId != mediaId) {
+            redirectedIds[mediaId] = newMediaId
+            redirectMutation(mediaId, newMediaId)
+        }
+
+        if (outcome.localOverwriteSucceeded) {
+            clearLocalOverwriteStale(mediaId)
+        } else {
+            markLocalOverwriteStale(mediaId)
+        }
 
         // Evict Coil & MemoryCacheKeyRegistry before clearing the optimistic preview turn or
         // bumping imageRevisionById so re-composed tiles/pages never read the pre-rotation decode.
@@ -642,19 +775,23 @@ class MediaViewerViewModel(
                 item.copy(id = newMediaId, cloudId = newCloudId, hasThumbnails = false),
             )
         }
+        if (mediaImageRevisions == null) {
+            localImageRevisions.update { current ->
+                val nextRevision = (current[mediaId] ?: 0) + 1
+                (current - mediaId + (newMediaId to nextRevision)).toPersistentMap()
+            }
+        }
 
         val fallbackUpdatedSize = outcome.updatedSizeBytes ?: outcome.warmedFullResFile?.length()?.takeIf { it > 0L }
 
         _uiState.update { current ->
-            val nextRevision = (current.imageRevisionById[mediaId] ?: 0) + 1
-            val nextRevisions = (
-                current.imageRevisionById - mediaId + (newMediaId to nextRevision)
-                ).toPersistentMap()
-
-            // Drop the old/evicted fullRes entry and bind the freshly warmed rotated original if present.
+            // Drop the old/evicted fullRes entry and bind the freshly warmed rotated original when
+            // the viewer should read from cloud/full_res_cache (cloud-only or failed local overwrite).
             val cleanedFullRes = current.fullResFiles - mediaId
-            val nextFullRes = if (outcome.warmedFullResFile != null && item.localContentUri == null) {
-                (cleanedFullRes + (newMediaId to outcome.warmedFullResFile)).toPersistentMap()
+            val shouldBindWarmed = outcome.warmedFullResFile != null &&
+                (item.localContentUri == null || !outcome.localOverwriteSucceeded)
+            val nextFullRes = if (shouldBindWarmed) {
+                (cleanedFullRes + (newMediaId to outcome.warmedFullResFile!!)).toPersistentMap()
             } else {
                 cleanedFullRes.toPersistentMap()
             }
@@ -709,8 +846,6 @@ class MediaViewerViewModel(
                 items = nextItems,
                 activeMediaId = if (current.activeMediaId == mediaId) newMediaId else current.activeMediaId,
                 pendingRotationById = (current.pendingRotationById - mediaId - newMediaId).toPersistentMap(),
-                mutatingIds = (current.mutatingIds - mediaId - newMediaId).toPersistentSet(),
-                imageRevisionById = nextRevisions,
                 fullResFiles = nextFullRes,
                 detailsById = nextDetails,
                 localInfoById = nextLocalInfo,
@@ -753,9 +888,60 @@ class MediaViewerViewModel(
         _uiState.update { current ->
             current.copy(
                 pendingRotationById = (current.pendingRotationById - mediaId).toPersistentMap(),
-                mutatingIds = (current.mutatingIds - mediaId).toPersistentSet(),
             )
         }
+    }
+
+    private fun startMutation(mediaId: String) {
+        if (mediaRefreshCoordinator != null) {
+            mediaRefreshCoordinator.startMutation(mediaId)
+        } else {
+            localMutatingIds.update { it + mediaId }
+        }
+    }
+
+    private fun redirectMutation(oldMediaId: String, newMediaId: String) {
+        if (mediaRefreshCoordinator != null) {
+            mediaRefreshCoordinator.redirectMutation(oldMediaId, newMediaId)
+        } else {
+            localMutatingIds.update { it + newMediaId }
+        }
+    }
+
+    private fun finishMutation(vararg mediaIds: String?) {
+        if (mediaRefreshCoordinator != null) {
+            mediaRefreshCoordinator.finishMutation(*mediaIds)
+        } else {
+            val toRemove = mediaIds.filterNotNull().filter { it.isNotBlank() }.toSet()
+            if (toRemove.isNotEmpty()) {
+                localMutatingIds.update { it - toRemove }
+            }
+        }
+    }
+
+    private fun markLocalOverwriteStale(mediaId: String) {
+        if (mediaRefreshCoordinator != null) {
+            mediaRefreshCoordinator.markLocalOverwriteStale(mediaId)
+        } else {
+            localStaleOverwriteIds.update { it + mediaId }
+        }
+    }
+
+    private fun clearLocalOverwriteStale(mediaId: String) {
+        if (mediaRefreshCoordinator != null) {
+            mediaRefreshCoordinator.clearLocalOverwriteStale(mediaId)
+        } else {
+            localStaleOverwriteIds.update { it - mediaId }
+        }
+    }
+
+    private fun resolveRedirectChain(mediaId: String): String? {
+        mediaRefreshCoordinator?.resolveRedirect(mediaId)?.let { return it }
+        var current = redirectedIds[mediaId] ?: return null
+        repeat(16) {
+            current = redirectedIds[current] ?: return current
+        }
+        return current
     }
 
     private fun requestWriteConsent(item: TimelineMediaProjection) {
@@ -763,6 +949,10 @@ class MediaViewerViewModel(
         val consent = mediaWriteConsent ?: return
         val uri = item.localContentUri?.toUri() ?: return
         if (item.id in grantedConsentIds || writeConsentJobs.containsKey(item.id)) return
+        if (consent.hasPermission(uri)) {
+            grantedConsentIds.add(item.id)
+            return
+        }
         writeConsentJobs[item.id] = commitScope().async { consent.request(uri) }
     }
 

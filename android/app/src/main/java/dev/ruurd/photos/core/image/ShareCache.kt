@@ -9,6 +9,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
 
+interface ShareFileStore {
+    suspend fun evict(id: String)
+}
+
 /**
  * `cacheDir/share_cache/{id}/{filename}` — files handed to other apps through [FileProvider], so
  * shares and clipboard copies always carry the real filename and extension, even for cloud-only
@@ -17,7 +21,7 @@ import java.io.OutputStream
 class ShareCache(
     context: Context,
     private val dispatchers: AppDispatchers,
-) {
+) : ShareFileStore {
     private val appContext = context.applicationContext
     private val directory: File = appContext.cacheDir.resolve(CACHE_DIR)
     private val authority: String = "${appContext.packageName}.fileprovider"
@@ -80,9 +84,10 @@ class ShareCache(
         }
     }
 
-    suspend fun evict(id: String) = withContext(dispatchers.io) {
-        directory.resolve(id).deleteRecursively()
-        Unit
+    override suspend fun evict(id: String) {
+        withContext(dispatchers.io) {
+            directory.resolve(id).deleteRecursively()
+        }
     }
 
     /** Drops files older than a day so shared originals do not accumulate in the cache. */

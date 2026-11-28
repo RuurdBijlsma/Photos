@@ -6,19 +6,34 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Keeps the viewer's caches honest after a timeline sync: `/item` metadata edited on the web client
- * is dropped so the Info sheet refetches, and originals of deleted items leave the disk cache.
- * Upserts do not evict `full_res_cache`, since most of them are caption or album changes that leave
- * the photo bytes untouched.
+ * Keeps the viewer's caches and mutation guards honest across syncs and viewer reopenings:
+ * `/item` metadata edited on the web client is dropped so the Info sheet refetches, originals of
+ * deleted items leave the disk cache, and in-flight mutations / failed local overwrites stay tracked
+ * at application scope.
  */
 interface MediaRefreshCoordinator {
     val changedCloudIds: Flow<Set<String>>
         get() = emptyFlow()
+
+    val mutatingMediaIds: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
+
+    val redirectedMediaIds: Flow<Pair<String, String>>
+        get() = emptyFlow()
+
+    /** `SYNCED` rows whose server `PUT` succeeded while the phone's local overwrite failed. */
+    val staleLocalOverwriteIds: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
 
     fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>)
 
@@ -26,6 +41,20 @@ interface MediaRefreshCoordinator {
     fun invalidateCloudItems(cloudIds: Collection<String>) {
         onCloudItemsChanged(upserted = cloudIds, deleted = emptyList())
     }
+
+    fun startMutation(mediaId: String) {}
+
+    fun redirectMutation(oldMediaId: String, newMediaId: String) {}
+
+    fun finishMutation(vararg mediaIds: String?) {}
+
+    fun resolveRedirect(mediaId: String): String? = null
+
+    fun markLocalOverwriteStale(mediaId: String) {}
+
+    fun clearLocalOverwriteStale(mediaId: String) {}
+
+    fun clearSessionState() {}
 
     /** Runs a timeline delta sync now, e.g. after a reprocess started server-side work. */
     fun syncNow() {}
@@ -44,6 +73,21 @@ class DefaultMediaRefreshCoordinator(
     )
     override val changedCloudIds: Flow<Set<String>> = _changedCloudIds.asSharedFlow()
 
+    private val _mutatingMediaIds = MutableStateFlow<Set<String>>(emptySet())
+    override val mutatingMediaIds: StateFlow<Set<String>> = _mutatingMediaIds.asStateFlow()
+
+    private val _redirectedMediaIds = MutableSharedFlow<Pair<String, String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val redirectedMediaIds: Flow<Pair<String, String>> = _redirectedMediaIds.asSharedFlow()
+
+    private val _staleLocalOverwriteIds = MutableStateFlow<Set<String>>(emptySet())
+    override val staleLocalOverwriteIds: StateFlow<Set<String>> =
+        _staleLocalOverwriteIds.asStateFlow()
+
+    private val redirects = ConcurrentHashMap<String, String>()
+
     override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
         val changed = (upserted + deleted).toSet()
         if (changed.isEmpty()) return
@@ -51,10 +95,57 @@ class DefaultMediaRefreshCoordinator(
         deleted.forEach { cloudId ->
             scope.launch { fullResFileCache.evict(cloudId) }
         }
+        if (deleted.isNotEmpty()) {
+            val deletedMediaIds = deleted.mapTo(HashSet(deleted.size)) { "cloud_$it" }
+            _staleLocalOverwriteIds.update { it - deletedMediaIds }
+        }
         _changedCloudIds.tryEmit(changed)
+    }
+
+    override fun startMutation(mediaId: String) {
+        _mutatingMediaIds.update { it + mediaId }
+    }
+
+    override fun redirectMutation(oldMediaId: String, newMediaId: String) {
+        if (oldMediaId == newMediaId) return
+        redirects[oldMediaId] = newMediaId
+        _mutatingMediaIds.update { it + newMediaId }
+        _redirectedMediaIds.tryEmit(oldMediaId to newMediaId)
+    }
+
+    override fun finishMutation(vararg mediaIds: String?) {
+        val toRemove = mediaIds.filterNotNull().filter { it.isNotBlank() }.toSet()
+        if (toRemove.isEmpty()) return
+        _mutatingMediaIds.update { it - toRemove }
+    }
+
+    override fun resolveRedirect(mediaId: String): String? {
+        var current = redirects[mediaId] ?: return null
+        repeat(MAX_REDIRECT_HOPS) {
+            current = redirects[current] ?: return current
+        }
+        return current
+    }
+
+    override fun markLocalOverwriteStale(mediaId: String) {
+        _staleLocalOverwriteIds.update { it + mediaId }
+    }
+
+    override fun clearLocalOverwriteStale(mediaId: String) {
+        _staleLocalOverwriteIds.update { it - mediaId }
+    }
+
+    override fun clearSessionState() {
+        redirects.clear()
+        _mutatingMediaIds.value = emptySet()
+        _staleLocalOverwriteIds.value = emptySet()
     }
 
     override fun syncNow() {
         scope.launch { syncRunner() }
+    }
+
+    private companion object {
+        const val MAX_REDIRECT_HOPS = 16
     }
 }

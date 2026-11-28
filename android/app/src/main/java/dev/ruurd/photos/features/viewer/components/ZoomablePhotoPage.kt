@@ -51,6 +51,8 @@ fun ZoomablePhotoPage(
     imageRevision: Int = 0,
     /** Downloaded `/download` original for a cloud-only photo; `null` while it is not ready. */
     fullResFile: File? = null,
+    /** Ignores `localContentUri` when a server mutation couldn't overwrite the phone's copy. */
+    forceCloudSource: Boolean = false,
     /** A programmatic info-panel open waiting on this page, so it can reset zoom first. */
     isInfoPanelRequested: Boolean = false,
     onFullResRequested: () -> Unit = {},
@@ -68,14 +70,18 @@ fun ZoomablePhotoPage(
 
     val localUri = remember(item.localContentUri) { item.localContentUri?.let(Uri::parse) }
     var localFullResFailed by remember(item.id, localUri, imageRevision) { mutableStateOf(false) }
-    val effectiveLocalUri = localUri?.takeUnless { localFullResFailed }
+    val effectiveLocalUri = localUri?.takeUnless { localFullResFailed || forceCloudSource }
+    val previewItem = remember(item, forceCloudSource) {
+        if (forceCloudSource) item.copy(localContentUri = null) else item
+    }
 
-    // Local photos upgrade after settling; cloud-only (or unreadable synced) photos upgrade once /download has landed.
+    // Local photos upgrade after settling; cloud-only (or stale/unreadable synced) photos upgrade
+    // once /download has landed.
     val canUpgrade = !item.isVideo && (effectiveLocalUri != null || fullResFile != null)
-    var isUpgradedToFullRes by remember(item.id, imageRevision) { mutableStateOf(false) }
-    var upgradedInPreview by remember(item.id, imageRevision) { mutableStateOf(false) }
+    var isUpgradedToFullRes by remember(item.id, imageRevision, forceCloudSource) { mutableStateOf(false) }
+    var upgradedInPreview by remember(item.id, imageRevision, forceCloudSource) { mutableStateOf(false) }
 
-    var isPreviewDisplayed by remember(item.id, imageRevision) { mutableStateOf(false) }
+    var isPreviewDisplayed by remember(item.id, imageRevision, forceCloudSource) { mutableStateOf(false) }
 
     var previewHasGainmap by remember(item.id, imageRevision, memoryCacheKeyRegistry, imageLoader) {
         val cachedHasGainmap = memoryCacheKeyRegistry.get(item.id)
@@ -89,10 +95,10 @@ fun ZoomablePhotoPage(
     val previewZoomFraction = previewZoomableState.zoomFraction ?: 0f
     val isPreviewZoomed = previewZoomFraction > 0.01f
 
-    // If a synced item's local URI failed (e.g. partial access revocation or deleted file), fall back
-    // to the preview/cloud pipeline and trigger a /download upgrade instead of blanking out on zoom.
-    LaunchedEffect(localFullResFailed, item.cloudId, fullResFile) {
-        if (localFullResFailed) {
+    // If a synced item's local URI failed or is stale after a failed overwrite, fall back to the
+    // cloud pipeline and trigger a /download upgrade instead of showing unrotated bytes.
+    LaunchedEffect(localFullResFailed, forceCloudSource, item.cloudId, fullResFile) {
+        if (localFullResFailed || forceCloudSource) {
             upgradedInPreview = false
             isUpgradedToFullRes = false
             if (item.cloudId != null && fullResFile == null) {
@@ -168,6 +174,7 @@ fun ZoomablePhotoPage(
     LaunchedEffect(
         item.id,
         imageRevision,
+        forceCloudSource,
         item.isVideo,
         canUpgrade,
         effectiveLocalUri,
@@ -210,12 +217,12 @@ fun ZoomablePhotoPage(
         memoryCacheKeyRegistry.peekPainter(imageLoader, context, item.id)
     }
 
-    // Snapshot fullResFile at mount time so post-rotation cloud_new uses its warmed local file
-    // immediately for the preview layer instead of hitting /thumbnail, while normal swipes don't
-    // restart previewRequest when fullResFile arrives asynchronously.
-    val initialFullResFile = remember(item.id, imageRevision) { fullResFile }
+    // Snapshot fullResFile at mount time so post-rotation uses its warmed local file immediately
+    // for the preview layer instead of hitting /thumbnail, while normal swipes don't restart
+    // previewRequest when fullResFile arrives asynchronously.
+    val initialFullResFile = remember(item.id, imageRevision, forceCloudSource) { fullResFile }
     val previewRequest = rememberPhotoPreviewRequest(
-        item = item,
+        item = previewItem,
         baseUrl = baseUrl,
         initialFullResFile = initialFullResFile,
         memoryCacheKeyRegistry = memoryCacheKeyRegistry,
@@ -225,21 +232,21 @@ fun ZoomablePhotoPage(
 
     val fullResData = fullResFile?.let(Uri::fromFile) ?: effectiveLocalUri
     val fullResRequest = rememberPhotoFullResRequest(
-        item = item,
+        item = previewItem,
         data = fullResData,
         fullResFile = fullResFile,
-        localUri = localUri,
+        localUri = effectiveLocalUri,
         memoryCacheKeyRegistry = memoryCacheKeyRegistry,
     ) {
         localFullResFailed = true
     }
 
     val inPlaceUpgradeRequest = rememberPhotoInPlaceUpgradeRequest(
-        item = item,
+        item = previewItem,
         upgradedInPreview = upgradedInPreview,
         data = fullResData,
         fullResFile = fullResFile,
-        localUri = localUri,
+        localUri = effectiveLocalUri,
         previewRequest = previewRequest,
         memoryCacheKeyRegistry = memoryCacheKeyRegistry,
     ) {

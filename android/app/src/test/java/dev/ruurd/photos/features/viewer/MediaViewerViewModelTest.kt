@@ -2,11 +2,14 @@ package dev.ruurd.photos.features.viewer
 
 import android.content.Intent
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.common.DefaultMediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaFileSharer
+import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.image.FullResFileStore
+import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
@@ -20,6 +23,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -57,6 +61,12 @@ class MediaViewerViewModelTest {
     private val detailsRepository = FakeMediaDetailsRepository(
         mapOf(
             "c1" to MediaDetails(cloudId = "c1", fileName = "one.jpg", mimeType = "image/jpeg"),
+            "c1b" to MediaDetails(
+                cloudId = "c1b",
+                fileName = "one.jpg",
+                mimeType = "image/jpeg",
+                orientation = 6,
+            ),
             "c2" to MediaDetails(cloudId = "c2", fileName = "two.jpg", mimeType = "image/jpeg"),
             "c3" to MediaDetails(cloudId = "c3", fileName = "three.jpg", mimeType = "image/jpeg"),
         ),
@@ -636,6 +646,129 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `reopening viewer while rotate is in flight blocks duplicate PUT and follows redirect`() = testScope.runTest {
+        val repo = rotationRepository()
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val fullResStore = FakeFullResFileStore()
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        val gate = CompletableDeferred<String?>()
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1b", gate = gate)
+
+        val firstVm = createRotationViewModel(
+            repo = repo,
+            store = store,
+            mutations = mutations,
+            fullResStore = fullResStore,
+            coordinator = coordinator,
+        )
+        runCurrent()
+
+        firstVm.rotateActiveItem()
+        firstVm.flushPendingRotation()
+        firstVm.viewModelScope.cancel()
+        runCurrent()
+
+        // Viewer reopens while PUT is still in flight on appScope.
+        val reopenedVm = createRotationViewModel(
+            repo = repo,
+            store = store,
+            mutations = mutations,
+            fullResStore = fullResStore,
+            coordinator = coordinator,
+        )
+        runCurrent()
+
+        assertTrue("cloud_c1" in reopenedVm.uiState.value.mutatingIds)
+        reopenedVm.rotateActiveItem()
+        assertEquals(1, mutations.updateCalls)
+
+        gate.complete("c1b")
+        runCurrent()
+
+        assertEquals("cloud_c1b", reopenedVm.uiState.value.activeMediaId)
+        assertTrue(reopenedVm.uiState.value.mutatingIds.isEmpty())
+
+        reopenedVm.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `failed synced local overwrite marks item stale and retry heals it`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                cloudId = "c1",
+                localContentUri = "content://media/external/images/media/1",
+                ratio = 2f,
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val rotatedCloudFile = tempFolder.newFile("c1b.jpg").apply { writeBytes(ByteArray(300)) }
+        val fullResStore = FakeFullResFileStore(mapOf("c1b" to rotatedCloudFile))
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        val overwrite = FakeRotationOverwriteHelper(overwriteResult = null)
+        val revisions = MediaImageRevisions()
+        val mutations = FakeRotationMutationRepository("c1b")
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            rotateMediaUseCase = RotateMediaUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = mutations,
+                localFileOverwriteHelper = overwrite,
+                fullResFileCache = fullResStore,
+            ),
+            mediaImageRevisions = revisions,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.rotateActiveItem()
+        viewModel.flushPendingRotation()
+        runCurrent()
+
+        assertTrue("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
+        assertEquals(rotatedCloudFile, viewModel.uiState.value.fullResFiles["local_1"])
+
+        // Retry after connection stabilizes
+        overwrite.overwriteResult = 300L
+        viewModel.retryLocalOverwrite("local_1")
+        runCurrent()
+
+        assertFalse("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
+        assertNull(viewModel.uiState.value.fullResFiles["local_1"])
+        assertEquals(300L, repo.getById("local_1")?.sizeBytes)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `a failed rotate drops the optimistic turn`() = testScope.runTest {
         val repo = rotationRepository()
         val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
@@ -736,6 +869,7 @@ class MediaViewerViewModelTest {
         store: TimelineProjectionStore,
         mutations: FakeRotationMutationRepository,
         fullResStore: FullResFileStore = FakeFullResFileStore(),
+        coordinator: MediaRefreshCoordinator? = null,
     ): MediaViewerViewModel = MediaViewerViewModel(
         initialMediaId = "cloud_c1",
         timelineProjectionStore = store,
@@ -745,6 +879,7 @@ class MediaViewerViewModelTest {
         localMediaInfoReader = FakeLocalMediaInfoSource(),
         mediaFileSharer = FakeMediaFileSharer(),
         dispatchers = dispatchers,
+        mediaRefreshCoordinator = coordinator,
         mediaMutationRepository = mutations,
         rotateMediaUseCase = RotateMediaUseCase(
             mediaRepository = repo,
@@ -817,7 +952,10 @@ private class FakeMediaFileSharer : MediaFileSharer {
     ): Boolean = false
 }
 
-private class FakeRotationMutationRepository(private val newCloudId: String?) : MediaMutationRepository {
+private class FakeRotationMutationRepository(
+    private val newCloudId: String? = null,
+    private val gate: CompletableDeferred<String?>? = null,
+) : MediaMutationRepository {
     var updateCalls = 0
 
     override suspend fun updateItem(
@@ -825,13 +963,16 @@ private class FakeRotationMutationRepository(private val newCloudId: String?) : 
         request: UpdateMediaItemRequestDto,
     ): Result<String> {
         updateCalls++
-        return newCloudId?.let { Result.success(it) } ?: Result.failure(IOException("offline"))
+        val resolved = if (gate != null) gate.await() else newCloudId
+        return resolved?.let { Result.success(it) } ?: Result.failure(IOException("offline"))
     }
 
     override suspend fun reprocess(cloudId: String): Result<Unit> = Result.success(Unit)
 }
 
-private class FakeRotationOverwriteHelper : LocalFileOverwriteHelper {
+private class FakeRotationOverwriteHelper(
+    var overwriteResult: Long? = 100L,
+) : LocalFileOverwriteHelper {
     val writtenOrientations = mutableListOf<Int>()
 
     override suspend fun writeOrientation(contentUri: String, orientation: Int): Long {
@@ -843,5 +984,5 @@ private class FakeRotationOverwriteHelper : LocalFileOverwriteHelper {
         cloudId: String,
         contentUri: String,
         fileName: String?,
-    ): Long = 100L
+    ): Long? = overwriteResult
 }

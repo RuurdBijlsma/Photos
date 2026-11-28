@@ -4,6 +4,7 @@ import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.core.image.FullResFileStore
+import dev.ruurd.photos.core.image.ShareFileStore
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.domain.model.MediaDetails
@@ -41,12 +42,14 @@ class RotateMediaUseCaseTest {
         val mutations = FakeMediaMutationRepository(newCloudId = "new")
         val warmedFile = tempFolder.newFile("rotated.jpg").apply { writeBytes(ByteArray(256)) }
         val fullRes = FakeFullResFileStore(filesByCloudId = mapOf("new" to warmedFile))
+        val shareCache = FakeShareFileStore()
         val events = mutableListOf<String>()
         val useCase = RotateMediaUseCase(
             mediaRepository = repository,
             mediaMutationRepository = mutations,
             localFileOverwriteHelper = FakeLocalFileOverwriteHelper(),
             fullResFileCache = fullRes,
+            shareCache = shareCache,
         )
 
         val outcome = useCase.commit(
@@ -72,6 +75,7 @@ class RotateMediaUseCaseTest {
         assertEquals(256L, row.sizeBytes)
         assertFalse(row.hasThumbnails)
         assertEquals(listOf("old"), fullRes.evictedCloudIds)
+        assertEquals(listOf("old", "cloud_old"), shareCache.evictedIds)
         assertEquals(listOf("new"), fullRes.requestedCloudIds)
     }
 
@@ -116,6 +120,7 @@ class RotateMediaUseCaseTest {
                 localContentUri = "content://media/1",
                 ratio = 1f,
                 sizeBytes = 100L,
+                blake3Hash = "oldhash",
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
@@ -124,11 +129,13 @@ class RotateMediaUseCaseTest {
             MediaEntity(id = "cloud_new", cloudId = "new", syncStatus = SyncStatus.CLOUD_ONLY),
         )
         val overwrite = FakeLocalFileOverwriteHelper(overwriteSize = 1500L)
+        val shareCache = FakeShareFileStore()
         val useCase = RotateMediaUseCase(
             mediaRepository = repository,
             mediaMutationRepository = FakeMediaMutationRepository(newCloudId = "new"),
             localFileOverwriteHelper = overwrite,
             fullResFileCache = FakeFullResFileStore(),
+            shareCache = shareCache,
         )
 
         val outcome = useCase.commit(
@@ -148,13 +155,51 @@ class RotateMediaUseCaseTest {
         assertEquals(0.5f, row.ratio)
         // Must use the overwritten file's actual size rather than stale pre-rotation details.sizeBytes.
         assertEquals(1500L, row.sizeBytes)
+        assertNull(row.blake3Hash)
         assertFalse(row.hasThumbnails)
         assertFalse(row.autoBackupSuppressed)
         assertEquals("content://media/1", overwrite.overwrittenUri)
+        assertEquals(listOf("old", "local_1"), shareCache.evictedIds)
     }
 
     @Test
-    fun `local-only rotate writes the EXIF orientation and the new size`() = runTest {
+    fun `retryLocalOverwrite updates sizeBytes, clears hash, and evicts share cache`() = runTest {
+        val repository = FakeMediaRepository()
+        repository.upsert(
+            MediaEntity(
+                id = "local_1",
+                cloudId = "new",
+                localContentUri = "content://media/1",
+                ratio = 0.5f,
+                sizeBytes = 100L,
+                blake3Hash = "stalehash",
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        val overwrite = FakeLocalFileOverwriteHelper(overwriteSize = 2048L)
+        val shareCache = FakeShareFileStore()
+        val useCase = RotateMediaUseCase(
+            mediaRepository = repository,
+            mediaMutationRepository = FakeMediaMutationRepository(),
+            localFileOverwriteHelper = overwrite,
+            fullResFileCache = FakeFullResFileStore(),
+            shareCache = shareCache,
+        )
+
+        val updatedSize = useCase.retryLocalOverwrite(
+            item = repository.getById("local_1")!!.toTimelineProjection(),
+            details = MediaDetails(cloudId = "new", fileName = "one.jpg"),
+        ).getOrThrow()
+
+        assertEquals(2048L, updatedSize)
+        val row = repository.getById("local_1")!!
+        assertEquals(2048L, row.sizeBytes)
+        assertNull(row.blake3Hash)
+        assertEquals(listOf("new", "local_1"), shareCache.evictedIds)
+    }
+
+    @Test
+    fun `local-only rotate writes the EXIF orientation, new size, and evicts share cache`() = runTest {
         val repository = FakeMediaRepository()
         repository.upsert(
             MediaEntity(
@@ -162,15 +207,18 @@ class RotateMediaUseCaseTest {
                 localContentUri = "content://media/1",
                 ratio = 1f,
                 sizeBytes = 100L,
+                blake3Hash = "oldhash",
                 syncStatus = SyncStatus.LOCAL_ONLY,
             ),
         )
         val overwrite = FakeLocalFileOverwriteHelper(orientationSize = 1234L)
+        val shareCache = FakeShareFileStore()
         val useCase = RotateMediaUseCase(
             mediaRepository = repository,
             mediaMutationRepository = FakeMediaMutationRepository(),
             localFileOverwriteHelper = overwrite,
             fullResFileCache = FakeFullResFileStore(),
+            shareCache = shareCache,
         )
 
         val outcome = useCase.commit(
@@ -185,6 +233,8 @@ class RotateMediaUseCaseTest {
         val row = repository.getById("local_1")!!
         assertEquals(2f, row.ratio)
         assertEquals(1234L, row.sizeBytes)
+        assertNull(row.blake3Hash)
+        assertEquals(listOf("local_1"), shareCache.evictedIds)
     }
 
     @Test
@@ -266,4 +316,12 @@ private class FakeFullResFileStore(
     }
 
     override suspend fun clear() = Unit
+}
+
+private class FakeShareFileStore : ShareFileStore {
+    val evictedIds = mutableListOf<String>()
+
+    override suspend fun evict(id: String) {
+        evictedIds += id
+    }
 }

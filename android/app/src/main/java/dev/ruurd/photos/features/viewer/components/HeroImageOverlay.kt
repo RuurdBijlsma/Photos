@@ -45,6 +45,7 @@ fun HeroImageOverlay(
     modifier: Modifier = Modifier,
     cornerRadii: TileCornerRadii = TileCornerRadii.Zero,
     fullResFile: File? = null,
+    forceCloudSource: Boolean = false,
     onImageReady: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -61,8 +62,9 @@ fun HeroImageOverlay(
         }
     }
 
-    val previewRequest = remember(item, baseUrl, fullResFile) {
-        if (item.localContentUri == null && fullResFile != null && fullResFile.exists()) {
+    val effectiveLocalUri = if (forceCloudSource) null else item.localContentUri
+    val previewRequest = remember(item, baseUrl, fullResFile, effectiveLocalUri) {
+        if (effectiveLocalUri == null && fullResFile != null && fullResFile.exists()) {
             val heightPx = MediaImageRequests.previewHeightPx(item.isVideo)
             ImageRequest.Builder(context)
                 .data(Uri.fromFile(fullResFile))
@@ -77,7 +79,7 @@ fun HeroImageOverlay(
         } else {
             MediaImageRequests.previewRequest(
                 context = context,
-                localContentUri = item.localContentUri,
+                localContentUri = effectiveLocalUri,
                 cloudId = item.cloudId,
                 isVideo = item.isVideo,
                 hasThumbnails = item.hasThumbnails,

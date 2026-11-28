@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
@@ -68,6 +69,7 @@ import dev.ruurd.photos.domain.model.MediaInfoFormat
 import dev.ruurd.photos.domain.model.VideoPlaybackPolicy
 import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoQualityOption
+import dev.ruurd.photos.ui.theme.LocalSemanticColors
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import kotlinx.collections.immutable.ImmutableList
 
@@ -115,8 +117,11 @@ fun ViewerChromeOverlay(
     isCopying: Boolean = false,
     isRotateEnabled: Boolean = false,
     isReprocessEnabled: Boolean = false,
+    isLocalOverwriteFailed: Boolean = false,
+    isRetryingLocalOverwrite: Boolean = false,
     onRotate: () -> Unit = {},
     onReprocess: () -> Unit = {},
+    onRetryLocalOverwrite: () -> Unit = {},
     videoChromeState: ViewerVideoChromeState? = null,
 ) {
     // Ignoring visibility keeps the top bar anchored when statusBars() animates back in on tap.
@@ -384,6 +389,12 @@ fun ViewerChromeOverlay(
                         onSelectQuality = videoChromeState.onSelectQuality,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
+                } else if (isLocalOverwriteFailed) {
+                    LocalOverwriteRetryPill(
+                        isRetrying = isRetryingLocalOverwrite,
+                        onRetry = onRetryLocalOverwrite,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 Surface(
@@ -412,6 +423,62 @@ fun ViewerChromeOverlay(
                         ViewerPillAction(imageVector = Icons.Default.Add, label = "Add to", enabled = false)
                         ViewerPillAction(imageVector = Icons.Outlined.Delete, label = "Bin", enabled = false)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalOverwriteRetryPill(
+    isRetrying: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val warningTint = LocalSemanticColors.current.offline
+    Surface(
+        shape = CircleShape,
+        color = ViewerPillColor,
+        border = ViewerPillBorder,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = warningTint,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Device copy not updated",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable(enabled = !isRetrying, onClick = onRetry)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isRetrying) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                    )
+                } else {
+                    Text(
+                        text = "Retry",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
                 }
             }
         }

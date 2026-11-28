@@ -1,7 +1,10 @@
 package dev.ruurd.photos.core.permissions
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Process
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import kotlinx.coroutines.CompletableDeferred
@@ -21,8 +24,17 @@ class MediaWriteConsent(private val context: Context) {
 
     private var pending: CompletableDeferred<Boolean>? = null
 
+    fun hasPermission(uri: Uri): Boolean = context.checkUriPermission(
+        uri,
+        Process.myPid(),
+        Process.myUid(),
+        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+    ) == PackageManager.PERMISSION_GRANTED
+
     /** Shows the system confirmation for [uri]. A newer request supersedes an older one as denied. */
     suspend fun request(uri: Uri): Boolean {
+        if (hasPermission(uri)) return true
+
         val request = try {
             IntentSenderRequest.Builder(
                 MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender,
