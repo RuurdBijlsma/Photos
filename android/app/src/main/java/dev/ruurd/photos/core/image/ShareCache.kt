@@ -45,8 +45,9 @@ class ShareCache(
     }
 
     /**
-     * Writes [write] to a `*.part` sibling and renames it in place, so a receiver never sees a
-     * truncated file. Blocking IO: call from an IO dispatcher.
+     * Writes [write] to a unique `*.part` sibling and renames it in place, so a receiver never sees
+     * a truncated file and concurrent stages for the same item do not clobber each other. Blocking
+     * IO: call from an IO dispatcher.
      */
     fun stageInto(
         id: String,
@@ -58,28 +59,29 @@ class ShareCache(
         val folder = directory.resolve(id).apply { mkdirs() }
         val sanitizedName = MediaFileNames.sanitize(fileName, isVideo, mimeType)
         val destination = File(folder, sanitizedName)
-        val temp = File(folder, "$sanitizedName$TEMP_SUFFIX")
+        var temp: File? = null
         return try {
-            temp.outputStream().use(write)
-            if (temp.length() <= 0L) {
-                temp.delete()
+            val partFile = File.createTempFile("tmp_${sanitizedName.take(32)}_", TEMP_SUFFIX, folder)
+                .also { temp = it }
+            partFile.outputStream().use(write)
+            if (partFile.length() <= 0L) {
+                partFile.delete()
                 null
+            } else if (partFile.renameTo(destination) ||
+                (destination.delete() && partFile.renameTo(destination))
+            ) {
+                // Clean up older fallback-named files in the same item directory.
+                folder.listFiles()
+                    ?.filter { it.isFile && it.name != sanitizedName && !it.name.endsWith(TEMP_SUFFIX) }
+                    ?.forEach { it.delete() }
+                destination.setLastModified(System.currentTimeMillis())
+                destination
             } else {
-                destination.delete()
-                if (temp.renameTo(destination)) {
-                    // Clean up older fallback-named files in the same item directory.
-                    folder.listFiles()
-                        ?.filter { it.isFile && it.name != sanitizedName && !it.name.endsWith(TEMP_SUFFIX) }
-                        ?.forEach { it.delete() }
-                    destination.setLastModified(System.currentTimeMillis())
-                    destination
-                } else {
-                    temp.delete()
-                    null
-                }
+                partFile.delete()
+                null
             }
         } catch (_: Exception) {
-            temp.delete()
+            temp?.delete()
             null
         }
     }

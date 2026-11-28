@@ -105,7 +105,6 @@ class RotateMediaUseCase(
             .getOrThrow()
         val newMediaId = "cloud_$newCloudId"
 
-        onIdRedirect(item.id, newMediaId)
         fullResFileCache.evict(oldCloudId)
         shareCache?.evict(oldCloudId)
         shareCache?.evict(item.id)
@@ -115,6 +114,10 @@ class RotateMediaUseCase(
         // still commit the Room ID swap even if warm-up fails.
         val warmedFile = warmUpOriginal(newCloudId, details?.fileName)
         val warmedSize = warmedFile?.length()?.takeIf { it > 0L }
+
+        // Notify right before the Room swap so a viewer reopened during warmUpOriginal still finds
+        // the old id in TimelineProjectionStore instead of treating newMediaId as deleted.
+        onIdRedirect(item.id, newMediaId)
 
         mediaRepository.withTransaction {
             val row = mediaRepository.getById(item.id) ?: return@withTransaction

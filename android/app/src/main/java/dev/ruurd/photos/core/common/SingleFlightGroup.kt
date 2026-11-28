@@ -34,6 +34,7 @@ class SingleFlightGroup<K : Any, V>(
     ): V? {
         val expectedGeneration = generationCounter.get()
         val isCurrent = { generationCounter.get() == expectedGeneration }
+        var createdEntry: Entry<V>? = null
         val entry = inFlight.compute(key) { id, existing ->
             val active = existing?.takeIf {
                 it.generation == expectedGeneration && !it.job.isCancelled && !it.job.isCompleted
@@ -43,11 +44,17 @@ class SingleFlightGroup<K : Any, V>(
                     producer(id, isCurrent)
                 },
             ).also { created ->
-                created.job.invokeOnCompletion { inFlight.remove(id, created) }
+                createdEntry = created
             }
             active.waiters.incrementAndGet()
             active
         }!!
+
+        // Attach outside compute(): if `scope` is already cancelled, invokeOnCompletion runs
+        // synchronously and removing from the same ConcurrentHashMap bin inside compute() throws.
+        createdEntry?.let { created ->
+            created.job.invokeOnCompletion { inFlight.remove(key, created) }
+        }
 
         return try {
             entry.job.await()

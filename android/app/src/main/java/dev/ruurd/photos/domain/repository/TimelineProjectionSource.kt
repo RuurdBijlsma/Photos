@@ -18,4 +18,6 @@ sealed interface TimelineProjectionState {
  */
 interface TimelineProjectionSource {
     val state: StateFlow<TimelineProjectionState>
+
+    fun ensureStarted() {}
 }

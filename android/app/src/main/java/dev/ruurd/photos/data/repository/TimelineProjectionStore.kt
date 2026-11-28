@@ -30,6 +30,8 @@ class TimelineProjectionStore(
         start()
     }
 
+    override fun ensureStarted() = start()
+
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch(dispatchers.io) {
@@ -39,10 +41,15 @@ class TimelineProjectionStore(
         }
     }
 
-    fun clear() {
+    /** Stops collection and resets to [TimelineProjectionState.Loading] without restarting. */
+    fun reset() {
         job?.cancel()
         job = null
         _state.value = TimelineProjectionState.Loading
+    }
+
+    fun clear() {
+        reset()
         start()
     }
 

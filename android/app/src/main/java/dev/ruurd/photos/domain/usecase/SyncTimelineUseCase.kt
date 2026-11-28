@@ -70,6 +70,7 @@ class SyncTimelineUseCase(
                 ) {
                     sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
                 } else {
+                    var deletedCloudIds: List<String> = emptyList()
                     mediaRepository.withTransaction {
                         // 1. Process deletions (full snapshot diff or delta deleted_ids)
                         val cloudIdsToRemove = if (syncResponse.isFullSnapshot) {
@@ -83,6 +84,7 @@ class SyncTimelineUseCase(
                         } else {
                             syncResponse.deletedIdsList
                         }
+                        deletedCloudIds = cloudIdsToRemove
 
                         if (cloudIdsToRemove.isNotEmpty()) {
                             mediaRepository.deleteCloudOnlyByCloudIds(cloudIdsToRemove)
@@ -144,14 +146,14 @@ class SyncTimelineUseCase(
                             mediaRepository.upsertAll(itemsToUpsert)
                         }
 
-                        mediaRefreshCoordinator.onCloudItemsChanged(
-                            upserted = syncResponse.upsertedList.map { it.id },
-                            deleted = cloudIdsToRemove,
-                        )
-
                         // 3. Persist server sync timestamp
                         sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
                     }
+
+                    mediaRefreshCoordinator.onCloudItemsChanged(
+                        upserted = syncResponse.upsertedList.map { it.id },
+                        deleted = deletedCloudIds,
+                    )
                 }
 
                 _syncState.value = SyncState.IDLE

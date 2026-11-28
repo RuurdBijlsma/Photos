@@ -699,7 +699,62 @@ class MediaViewerViewModelTest {
     }
 
     @Test
-    fun `failed synced local overwrite marks item stale and retry heals it`() = testScope.runTest {
+    fun `reopening viewer while cloud-only rotation warm-up is downloading stays open and redirects`() = testScope.runTest {
+        val repo = rotationRepository()
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val warmUpGate = CompletableDeferred<File?>()
+        val newFile = tempFolder.newFile("c1b_warm.jpg").apply { writeBytes(ByteArray(250)) }
+        val fullResStore = FakeFullResFileStore(getGateByCloudId = mapOf("c1b" to warmUpGate))
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1b")
+
+        val firstVm = createRotationViewModel(
+            repo = repo,
+            store = store,
+            mutations = mutations,
+            fullResStore = fullResStore,
+            coordinator = coordinator,
+        )
+        runCurrent()
+
+        firstVm.rotateActiveItem()
+        firstVm.flushPendingRotation()
+        firstVm.viewModelScope.cancel()
+        runCurrent()
+
+        // PUT returned "c1b" and warmUpOriginal("c1b") is still downloading while Room has "cloud_c1".
+        val reopenedVm = createRotationViewModel(
+            repo = repo,
+            store = store,
+            mutations = mutations,
+            fullResStore = fullResStore,
+            coordinator = coordinator,
+        )
+        runCurrent()
+
+        assertFalse(reopenedVm.uiState.value.isActiveItemMissing)
+        assertEquals("cloud_c1", reopenedVm.uiState.value.activeMediaId)
+        assertTrue("cloud_c1" in reopenedVm.uiState.value.mutatingIds)
+
+        warmUpGate.complete(newFile)
+        runCurrent()
+
+        assertFalse(reopenedVm.uiState.value.isActiveItemMissing)
+        assertEquals("cloud_c1b", reopenedVm.uiState.value.activeMediaId)
+        assertTrue(reopenedVm.uiState.value.mutatingIds.isEmpty())
+
+        reopenedVm.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `failed synced local overwrite marks item stale, prefers cloud on share-copy, and retry heals it`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsert(
             MediaEntity(
@@ -725,6 +780,7 @@ class MediaViewerViewModelTest {
         val overwrite = FakeRotationOverwriteHelper(overwriteResult = null)
         val revisions = MediaImageRevisions()
         val mutations = FakeRotationMutationRepository("c1b")
+        val sharer = FakeMediaFileSharer()
 
         val viewModel = MediaViewerViewModel(
             initialMediaId = "local_1",
@@ -733,7 +789,7 @@ class MediaViewerViewModelTest {
             mediaDetailsRepository = detailsRepository,
             fullResFileCache = fullResStore,
             localMediaInfoReader = FakeLocalMediaInfoSource(),
-            mediaFileSharer = FakeMediaFileSharer(),
+            mediaFileSharer = sharer,
             dispatchers = dispatchers,
             mediaRefreshCoordinator = coordinator,
             mediaMutationRepository = mutations,
@@ -755,6 +811,11 @@ class MediaViewerViewModelTest {
         assertTrue("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
         assertEquals(rotatedCloudFile, viewModel.uiState.value.fullResFiles["local_1"])
 
+        viewModel.shareIntent()
+        viewModel.copyToClipboard()
+        assertEquals(true, sharer.lastSharePreferCloud)
+        assertEquals(true, sharer.lastCopyPreferCloud)
+
         // Retry after connection stabilizes
         overwrite.overwriteResult = 300L
         viewModel.retryLocalOverwrite("local_1")
@@ -763,6 +824,11 @@ class MediaViewerViewModelTest {
         assertFalse("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
         assertNull(viewModel.uiState.value.fullResFiles["local_1"])
         assertEquals(300L, repo.getById("local_1")?.sizeBytes)
+
+        viewModel.shareIntent()
+        viewModel.copyToClipboard()
+        assertEquals(false, sharer.lastSharePreferCloud)
+        assertEquals(false, sharer.lastCopyPreferCloud)
 
         viewModel.viewModelScope.cancel()
         store.stop()
@@ -912,6 +978,7 @@ private class FakeMediaDetailsRepository(
 
 private class FakeFullResFileStore(
     private val filesByCloudId: Map<String, File> = emptyMap(),
+    private val getGateByCloudId: Map<String, CompletableDeferred<File?>> = emptyMap(),
 ) : FullResFileStore {
     val requestedCloudIds = mutableListOf<String>()
 
@@ -919,6 +986,7 @@ private class FakeFullResFileStore(
 
     override suspend fun get(cloudId: String, fileName: String?): File? {
         requestedCloudIds += cloudId
+        getGateByCloudId[cloudId]?.let { return it.await() }
         return filesByCloudId[cloudId]
     }
 
@@ -939,17 +1007,28 @@ private class FakeLocalMediaInfoSource(
 }
 
 private class FakeMediaFileSharer : MediaFileSharer {
+    var lastSharePreferCloud: Boolean? = null
+    var lastCopyPreferCloud: Boolean? = null
+
     override suspend fun shareIntent(
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
-    ): Intent? = null
+        preferCloud: Boolean,
+    ): Intent? {
+        lastSharePreferCloud = preferCloud
+        return null
+    }
 
     override suspend fun copyToClipboard(
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
-    ): Boolean = false
+        preferCloud: Boolean,
+    ): Boolean {
+        lastCopyPreferCloud = preferCloud
+        return false
+    }
 }
 
 private class FakeRotationMutationRepository(

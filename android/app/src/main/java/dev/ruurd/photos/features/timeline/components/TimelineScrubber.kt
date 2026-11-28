@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,7 +64,7 @@ import kotlin.math.roundToInt
 /**
  * Right-edge timeline scrubber. Jumps synchronously with `requestScrollToItem` while dragging,
  * tracks the thumb by row offset instead of row index so unequal row heights do not make it jitter,
- * and excludes the system back gesture so vertical drags never leave the app.
+ * and keeps a <= 200dp system-gesture exclusion window centered on the thumb.
  */
 @Composable
 fun TimelineScrubber(
@@ -202,7 +204,6 @@ fun TimelineScrubber(
             .fillMaxHeight()
             .width(ScrubberWidth + ScrubberOverhang)
             .offset(x = ScrubberOverhang)
-            .systemGestureExclusion()
             .onSizeChanged { sizePx = it }
             .pointerInput(listState, density) {
                 try {
@@ -252,6 +253,27 @@ fun TimelineScrubber(
                 }
             },
     ) {
+        val thumbSizePx = with(density) { ThumbDiameter.roundToPx() }
+        val exclusionHeightPx = with(density) { ScrubberExclusionHeight.roundToPx() }
+
+        // Keep the exclusion region under Android's 200dp per-edge cap and move it with the thumb
+        // during placement so predictive back never intercepts drags on the scrubber handle.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(ScrubberExclusionHeight)
+                .offset {
+                    val fraction = if (isDragging) dragFraction else scrollFraction.value
+                    val thumbCenterPx =
+                        (sizePx.height - thumbSizePx) * fraction + thumbSizePx / 2f
+                    val topPx = (thumbCenterPx - exclusionHeightPx / 2f)
+                        .roundToInt()
+                        .coerceIn(0, (sizePx.height - exclusionHeightPx).coerceAtLeast(0))
+                    IntOffset(0, topPx)
+                }
+                .systemGestureExclusion(),
+        )
+
         val activeYear = if (isDragging) {
             layout.yearAt(layout.findRowIndexAtOffsetDp(dragFraction * currentMaxScrollDp))
         } else {
@@ -275,7 +297,6 @@ fun TimelineScrubber(
             }
         }
 
-        val thumbSizePx = with(density) { ThumbDiameter.roundToPx() }
         val thumbLeftPx = sizePx.width -
             with(density) { ScrubberOverhang.roundToPx() + ThumbVisibleWidth.roundToPx() }
         Surface(
@@ -377,6 +398,7 @@ private data class ScrollObservation(
 
 private val ScrubberWidth = 36.dp
 private val ScrubberOverhang = 20.dp
+private val ScrubberExclusionHeight = 180.dp
 private val ThumbDiameter = 52.dp
 private val ThumbIconSize = 28.dp
 private val ThumbVisibleWidth = ThumbDiameter * 0.67f

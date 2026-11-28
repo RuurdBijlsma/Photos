@@ -279,7 +279,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             fullResFileCache.clear()
             shareCache.clear()
         }
-        timelineProjectionStore.clear()
+        timelineProjectionStore.reset()
     }
 
     override fun warmUp() {

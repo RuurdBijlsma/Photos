@@ -26,6 +26,7 @@ interface MediaFileSharer {
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo? = null,
+        preferCloud: Boolean = false,
     ): Intent?
 
     /** Copies a photo's URI, staging local and cloud photos alike so paste targets can always read it. */
@@ -33,12 +34,14 @@ interface MediaFileSharer {
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo? = null,
+        preferCloud: Boolean = false,
     ): Boolean
 }
 
 /**
  * Share and Copy both hand the receiving app a real file. Local items pass their readable
- * `content://` URI straight through; cloud originals are staged into [ShareCache] behind
+ * `content://` URI straight through; cloud originals (or `SYNCED` items whose local copy failed to
+ * update after a server edit) are staged into [ShareCache] behind
  * [androidx.core.content.FileProvider] so they keep their filename and extension and stay readable
  * for targets without `READ_MEDIA_IMAGES`.
  */
@@ -57,10 +60,11 @@ class DefaultMediaFileSharer(
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
+        preferCloud: Boolean,
     ): Intent? = withContext(dispatchers.io) {
         shareCache.prune()
 
-        val localUri = item.localContentUri?.let(Uri::parse)
+        val localUri = if (preferCloud) null else item.localContentUri?.let(Uri::parse)
         if (localUri != null && isReadable(localUri)) {
             val mimeType = details?.mimeType
                 ?: localInfo?.mimeType
@@ -83,11 +87,12 @@ class DefaultMediaFileSharer(
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
+        preferCloud: Boolean,
     ): Boolean = withContext(dispatchers.io) {
         if (item.isVideo) return@withContext false
         shareCache.prune()
 
-        val localUri = item.localContentUri?.let(Uri::parse)
+        val localUri = if (preferCloud) null else item.localContentUri?.let(Uri::parse)
         val resolvedMime = details?.mimeType
             ?: localInfo?.mimeType
             ?: localUri?.let(resolver::getType)

@@ -76,6 +76,7 @@ class ViewerVideoController(
     private var activeSourceKey: String? = null
     private var activeSource: ResolvedVideoSource? = null
     private var activeHasThumbnails: Boolean = true
+    private var desiredPlayWhenReady: Boolean = false
 
     private val listener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
@@ -103,6 +104,7 @@ class ViewerVideoController(
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            desiredPlayWhenReady = playWhenReady
             isBuffering = player.playbackState == Player.STATE_BUFFERING && playWhenReady
         }
 
@@ -237,10 +239,11 @@ class ViewerVideoController(
             val isEndedState = player.playbackState == Player.STATE_ENDED
             val resumePosMs = if (isEndedState) 0L else player.currentPosition.coerceAtLeast(0L)
             val resumePlayWhenReady = when {
-                player.playbackState == Player.STATE_IDLE -> autoPlay
                 isEndedState -> false
+                player.playbackState == Player.STATE_IDLE -> desiredPlayWhenReady
                 else -> player.playWhenReady
             }
+            desiredPlayWhenReady = resumePlayWhenReady
             isQualitySwitch = hasRenderedFirstFrame
             activeSourceKey = sourceKey
             activeSource = source
@@ -254,6 +257,7 @@ class ViewerVideoController(
                 positionMsState = 0L
             }
         } else {
+            desiredPlayWhenReady = autoPlay
             isQualitySwitch = false
             hasRenderedFirstFrame = false
             activeMediaId = mediaId
@@ -278,6 +282,7 @@ class ViewerVideoController(
         if (activeMediaId == null && activeSourceKey == null && player.mediaItemCount == 0) {
             return
         }
+        desiredPlayWhenReady = false
         activeMediaId = null
         activeSourceKey = null
         activeSource = null
@@ -306,6 +311,7 @@ class ViewerVideoController(
     }
 
     fun pause() {
+        desiredPlayWhenReady = false
         if (player.playWhenReady || player.isPlaying) {
             player.pause()
         }
@@ -315,16 +321,19 @@ class ViewerVideoController(
         if (activeMediaId == null) return
         when {
             player.playbackState == Player.STATE_ENDED -> {
+                desiredPlayWhenReady = true
                 positionMsState = 0L
                 player.seekTo(0L)
                 player.play()
             }
 
             player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) -> {
+                desiredPlayWhenReady = false
                 player.pause()
             }
 
             else -> {
+                desiredPlayWhenReady = true
                 if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
                     player.prepare()
                 }

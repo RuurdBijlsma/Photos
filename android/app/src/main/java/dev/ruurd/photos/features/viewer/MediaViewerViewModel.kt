@@ -62,6 +62,7 @@ class MediaViewerViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val rawInitialMediaId = initialMediaId
     private val effectiveInitialMediaId =
         mediaRefreshCoordinator?.resolveRedirect(initialMediaId) ?: initialMediaId
 
@@ -109,6 +110,8 @@ class MediaViewerViewModel(
     private var hasResolvedInitialChrome = false
 
     init {
+        timelineProjectionStore.ensureStarted()
+
         _uiState.update {
             it.copy(
                 mutatingIds = rotationCoordinator.mutatingIdsSource.value.toPersistentSet(),
@@ -168,20 +171,31 @@ class MediaViewerViewModel(
         val currentStore = timelineProjectionStore.state.value
         val staleIds = rotationCoordinator.staleOverwriteSource.value
         if (currentStore is TimelineProjectionState.Loaded) {
-            val idx = currentStore.items.indexOfFirst { it.id == effectiveInitialMediaId }
+            val effectiveIdx = currentStore.items.indexOfFirst { it.id == effectiveInitialMediaId }
+            val fallbackIdx = if (effectiveIdx < 0 && effectiveInitialMediaId != rawInitialMediaId) {
+                currentStore.items.indexOfFirst { it.id == rawInitialMediaId }
+            } else {
+                -1
+            }
+            val idx = if (effectiveIdx >= 0) effectiveIdx else fallbackIdx
+            val resolvedActiveId = if (effectiveIdx < 0 && fallbackIdx >= 0) {
+                rawInitialMediaId
+            } else {
+                effectiveInitialMediaId
+            }
             val initialItem = currentStore.items.getOrNull(idx)
             val initialDetails = initialItem?.cloudId?.let(mediaDetailsRepository::peek)
             hasResolvedInitialChrome = true
             _uiState.update {
                 it.copy(
                     items = currentStore.items,
-                    activeMediaId = effectiveInitialMediaId,
+                    activeMediaId = resolvedActiveId,
                     initialIndex = idx.coerceAtLeast(0),
                     isChromeVisible = initialItem?.isVideo != true,
                     isActiveItemMissing = currentStore.items.isEmpty() || idx < 0,
                     isProjectionLoading = false,
                     detailsById = if (initialDetails != null) {
-                        persistentMapOf(effectiveInitialMediaId to initialDetails)
+                        persistentMapOf(resolvedActiveId to initialDetails)
                     } else {
                         persistentMapOf()
                     },
@@ -196,7 +210,9 @@ class MediaViewerViewModel(
         } else {
             _uiState.update { it.copy(isProjectionLoading = true) }
             viewModelScope.launch(dispatchers.io) {
-                val entity = mediaRepository.getById(effectiveInitialMediaId) ?: return@launch
+                val entity = mediaRepository.getById(effectiveInitialMediaId)
+                    ?: mediaRepository.getById(rawInitialMediaId)
+                    ?: return@launch
                 val fallbackProjection = entity.toTimelineProjection()
                 _uiState.update { current ->
                     val nextChrome = if (!hasUserToggledChrome && !hasResolvedInitialChrome) {
@@ -210,6 +226,7 @@ class MediaViewerViewModel(
                     ) {
                         current.copy(
                             items = persistentListOf(fallbackProjection),
+                            activeMediaId = fallbackProjection.id,
                             initialIndex = 0,
                             isChromeVisible = nextChrome,
                             isActiveItemMissing = false,
@@ -356,9 +373,15 @@ class MediaViewerViewModel(
         val state = _uiState.value
         if (state.isSharing) return null
         val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return null
+        val preferCloud = item.id in state.localOverwriteFailedIds
         _uiState.update { it.copy(isSharing = true) }
         return try {
-            mediaFileSharer.shareIntent(item, state.activeDetails, state.activeLocalInfo)
+            mediaFileSharer.shareIntent(
+                item = item,
+                details = state.activeDetails,
+                localInfo = state.activeLocalInfo,
+                preferCloud = preferCloud,
+            )
         } finally {
             _uiState.update { it.copy(isSharing = false) }
         }
@@ -368,9 +391,15 @@ class MediaViewerViewModel(
         val state = _uiState.value
         if (state.isCopying) return false
         val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return false
+        val preferCloud = item.id in state.localOverwriteFailedIds
         _uiState.update { it.copy(isCopying = true) }
         return try {
-            mediaFileSharer.copyToClipboard(item, state.activeDetails, state.activeLocalInfo)
+            mediaFileSharer.copyToClipboard(
+                item = item,
+                details = state.activeDetails,
+                localInfo = state.activeLocalInfo,
+                preferCloud = preferCloud,
+            )
         } finally {
             _uiState.update { it.copy(isCopying = false) }
         }

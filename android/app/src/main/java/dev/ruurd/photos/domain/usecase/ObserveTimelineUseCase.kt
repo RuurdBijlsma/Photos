@@ -27,6 +27,7 @@ class ObserveTimelineUseCase(
     private val timelineProjectionStore: TimelineProjectionSource? = null,
 ) {
     operator fun invoke(): Flow<List<TimelineMediaProjection>> = channelFlow {
+        timelineProjectionStore?.ensureStarted()
         send(mediaRepository.getTimelineStage1().first())
         val stage2Flow: Flow<List<TimelineMediaProjection>> = if (timelineProjectionStore != null) {
             timelineProjectionStore.state
