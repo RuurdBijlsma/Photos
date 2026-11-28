@@ -26,7 +26,7 @@ class NetworkMonitor(context: Context) {
 
     private val defaultCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _isOnline.value = true
+            _isOnline.value = hasValidatedInternet(connectivityManager.getNetworkCapabilities(network))
         }
 
         override fun onLost(network: Network) {
@@ -37,10 +37,7 @@ class NetworkMonitor(context: Context) {
             network: Network,
             networkCapabilities: NetworkCapabilities,
         ) {
-            val hasInternet =
-                networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            _isOnline.value = hasInternet
+            _isOnline.value = hasValidatedInternet(networkCapabilities)
         }
     }
 
@@ -94,9 +91,12 @@ class NetworkMonitor(context: Context) {
 
     private fun checkCurrentConnectivity(): Boolean {
         val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return hasValidatedInternet(connectivityManager.getNetworkCapabilities(activeNetwork))
     }
+
+    private fun hasValidatedInternet(capabilities: NetworkCapabilities?): Boolean = capabilities != null &&
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
     fun isUnmeteredWithoutDataSaver(): Boolean {
         val isMetered = connectivityManager.isActiveNetworkMetered

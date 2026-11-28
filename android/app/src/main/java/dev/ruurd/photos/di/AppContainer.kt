@@ -2,7 +2,6 @@ package dev.ruurd.photos.di
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -16,29 +15,19 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
-import dev.ruurd.photos.core.image.FullResFileCache
 import dev.ruurd.photos.core.image.FullResFileStore
-import dev.ruurd.photos.core.image.MediaImageCacheEvictor
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
-import dev.ruurd.photos.core.image.PhotosImageLoader
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.network.VideoPreferencesSource
-import dev.ruurd.photos.core.network.VideoPreferencesStore
 import dev.ruurd.photos.core.network.api.PhotosApiService
-import dev.ruurd.photos.core.network.auth.AuthAuthenticator
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
-import dev.ruurd.photos.core.network.interceptor.DynamicBaseUrlInterceptor
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
-import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
-import dev.ruurd.photos.data.datasource.local.LocalMediaInfoReader
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
-import dev.ruurd.photos.data.datasource.local.MediaStoreDataSource
-import dev.ruurd.photos.data.datasource.local.MediaStoreFileOverwriteHelper
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
@@ -66,17 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import okhttp3.Dispatcher
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
-import retrofit2.Converter
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import retrofit2.converter.protobuf.ProtoConverterFactory
-import retrofit2.converter.scalars.ScalarsConverterFactory
-import java.util.concurrent.TimeUnit
 
 interface AppContainer {
     val dispatchers: AppDispatchers
@@ -131,110 +110,49 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         DefaultAppDispatchers()
     }
 
-    override val database: AppDatabase by lazy {
-        AppDatabase.create(context)
-    }
-
-    override val mediaDao: MediaDao by lazy {
-        database.mediaDao()
-    }
-
-    override val deviceFolderDao: DeviceFolderDao by lazy {
-        database.deviceFolderDao()
-    }
-
-    override val sessionManager: SessionManager by lazy {
-        SessionManager(
+    private val network: NetworkModule by lazy {
+        NetworkModule(
             context = context,
-            cookieJar = cookieJar,
-            scope = applicationScope,
-            onClearSessionData = {
-                bootstrapState.reset()
-                mediaWriteConsent.onResult(false)
-                mediaImageRevisions.clear()
-                mediaRefreshCoordinator.clearSessionState()
-                withContext(dispatchers.io) {
-                    mediaRepository.clearAll()
-                    imageLoader.memoryCache?.clear()
-                    imageLoader.diskCache?.clear()
-                    timelineProjectionStore.clear()
-                    memoryCacheKeyRegistry.clear()
-                    mediaDetailsRepository.clear()
-                    fullResFileCache.clear()
-                    shareCache.clear()
-                }
-            },
-        )
-    }
-
-    override val cookieJar: PersistentCookieJar by lazy {
-        PersistentCookieJar(context)
-    }
-
-    private val directClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .build()
-    }
-
-    override val okHttpClient: OkHttpClient by lazy {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 16
-        }
-
-        val dynamicBaseUrlInterceptor = DynamicBaseUrlInterceptor(sessionManager)
-        val authenticator = AuthAuthenticator(cookieJar, sessionManager, applicationScope)
-
-        OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .cookieJar(cookieJar)
-            .authenticator(authenticator)
-            .addInterceptor(dynamicBaseUrlInterceptor)
-            .apply {
-                // This client also serves Coil, so request logging in a release build would add two
-                // log lines per thumbnail.
-                if (isDebuggable()) {
-                    addInterceptor(
-                        HttpLoggingInterceptor().apply {
-                            level = HttpLoggingInterceptor.Level.BASIC
-                        },
-                    )
-                }
-            }
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
-    }
-
-    override val photosApiService: PhotosApiService by lazy {
-        val builder = Retrofit.Builder()
-            .baseUrl("http://localhost:5272/") // DynamicBaseUrlInterceptor rewrites this
-            .client(okHttpClient)
-        photosApiConverterFactories().forEach { builder.addConverterFactory(it) }
-        builder.build().create(PhotosApiService::class.java)
-    }
-
-    override val networkMonitor: NetworkMonitor by lazy {
-        NetworkMonitor(context)
-    }
-
-    override val lanServerScanner: LanServerScanner by lazy {
-        LanServerScanner(
-            networkMonitor = networkMonitor,
-            directClient = directClient,
+            applicationScope = applicationScope,
             dispatchers = dispatchers,
+            onClearSessionData = ::clearSessionData,
         )
     }
+
+    private val storage: StorageModule by lazy {
+        StorageModule(
+            context = context,
+            network = network,
+            dispatchers = dispatchers,
+            applicationScope = applicationScope,
+        )
+    }
+
+    override val database: AppDatabase get() = storage.database
+    override val mediaDao: MediaDao get() = storage.mediaDao
+    override val deviceFolderDao: DeviceFolderDao get() = storage.deviceFolderDao
+    override val sessionManager: SessionManager get() = network.sessionManager
+    override val cookieJar: PersistentCookieJar get() = network.cookieJar
+    override val okHttpClient: OkHttpClient get() = network.okHttpClient
+    override val photosApiService: PhotosApiService get() = network.photosApiService
+    override val networkMonitor: NetworkMonitor get() = network.networkMonitor
+    override val lanServerScanner: LanServerScanner get() = network.lanServerScanner
+    override val localMediaStore: LocalMediaStore get() = storage.localMediaStore
+    override val imageLoader: ImageLoader get() = storage.imageLoader
+    override val memoryCacheKeyRegistry: MemoryCacheKeyRegistry get() = storage.memoryCacheKeyRegistry
+    override val mediaImageRevisions: MediaImageRevisions get() = storage.mediaImageRevisions
+    override val mediaWriteConsent: MediaWriteConsent get() = storage.mediaWriteConsent
+    override val fullResFileCache: FullResFileStore get() = storage.fullResFileCache
+    override val shareCache: ShareCache get() = storage.shareCache
+    override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
+    override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
 
     override val authRepository: AuthRepository by lazy {
         AuthRepositoryImpl(
             apiService = photosApiService,
             sessionManager = sessionManager,
             cookieJar = cookieJar,
-            directClient = directClient,
+            directClient = network.directClient,
             lanServerScanner = lazy { lanServerScanner },
             dispatchers = dispatchers,
             applicationScope = applicationScope,
@@ -253,34 +171,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         DeviceFolderRepositoryImpl(deviceFolderDao = deviceFolderDao)
     }
 
-    override val localMediaStore: LocalMediaStore by lazy {
-        MediaStoreDataSource(context)
-    }
-
     override val mediaDetailsRepository: MediaDetailsRepository by lazy {
         MediaDetailsRepositoryImpl(
             apiService = photosApiService,
             scope = applicationScope,
             dispatchers = dispatchers,
         )
-    }
-
-    override val fullResFileCache: FullResFileCache by lazy {
-        FullResFileCache(
-            context = context,
-            okHttpClient = okHttpClient,
-            sessionManager = sessionManager,
-            scope = applicationScope,
-            dispatchers = dispatchers,
-        )
-    }
-
-    override val shareCache: ShareCache by lazy {
-        ShareCache(context = context, dispatchers = dispatchers)
-    }
-
-    override val localMediaInfoReader: LocalMediaInfoReader by lazy {
-        LocalMediaInfoReader(context = context, dispatchers = dispatchers)
     }
 
     override val mediaFileSharer: MediaFileSharer by lazy {
@@ -294,47 +190,17 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    override val videoPreferencesStore: VideoPreferencesSource by lazy {
-        VideoPreferencesStore(context = context, scope = applicationScope)
-    }
-
     private val mediaMutationRepository: MediaMutationRepository by lazy {
         MediaMutationRepositoryImpl(apiService = photosApiService)
-    }
-
-    private val localFileOverwriteHelper: LocalFileOverwriteHelper by lazy {
-        MediaStoreFileOverwriteHelper(
-            context = context,
-            fullResFileCache = fullResFileCache,
-            dispatchers = dispatchers,
-        )
     }
 
     private val rotateMediaUseCase: RotateMediaUseCase by lazy {
         RotateMediaUseCase(
             mediaRepository = mediaRepository,
             mediaMutationRepository = mediaMutationRepository,
-            localFileOverwriteHelper = localFileOverwriteHelper,
+            localFileOverwriteHelper = storage.localFileOverwriteHelper,
             fullResFileCache = fullResFileCache,
             shareCache = shareCache,
-        )
-    }
-
-    override val mediaWriteConsent: MediaWriteConsent by lazy {
-        MediaWriteConsent(context)
-    }
-
-    override val mediaImageRevisions: MediaImageRevisions by lazy {
-        MediaImageRevisions()
-    }
-
-    private val imageCacheEvictor: MediaImageCacheEvictor by lazy {
-        MediaImageCacheEvictor(
-            imageLoader = imageLoader,
-            baseUrlProvider = sessionManager::getServerUrl,
-            dispatchers = dispatchers,
-            memoryCacheKeyRegistry = memoryCacheKeyRegistry,
-            imageRevisions = mediaImageRevisions,
         )
     }
 
@@ -382,12 +248,6 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    private fun isDebuggable(): Boolean = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-
-    override val memoryCacheKeyRegistry: MemoryCacheKeyRegistry by lazy {
-        MemoryCacheKeyRegistry()
-    }
-
     override val timelineProjectionStore: TimelineProjectionStore by lazy {
         TimelineProjectionStore(
             mediaRepository = mediaRepository,
@@ -404,8 +264,22 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    override val imageLoader: ImageLoader by lazy {
-        PhotosImageLoader.create(context, okHttpClient)
+    private suspend fun clearSessionData() {
+        bootstrapState.reset()
+        mediaWriteConsent.onResult(false)
+        mediaImageRevisions.clear()
+        mediaRefreshCoordinator.clearSessionState()
+        timelineProjectionStore.stop()
+        withContext(dispatchers.io) {
+            mediaRepository.clearAll()
+            imageLoader.memoryCache?.clear()
+            imageLoader.diskCache?.clear()
+            memoryCacheKeyRegistry.clear()
+            mediaDetailsRepository.clear()
+            fullResFileCache.clear()
+            shareCache.clear()
+        }
+        timelineProjectionStore.clear()
     }
 
     override fun warmUp() {
@@ -475,7 +349,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaMutationRepository = mediaMutationRepository,
                 rotateMediaUseCase = rotateMediaUseCase,
                 mediaWriteConsent = mediaWriteConsent,
-                imageCacheEvictor = imageCacheEvictor,
+                imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
@@ -483,17 +357,3 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 }
-
-/**
- * kotlinx-serialization claims every type and throws for the protobuf responses, so it must stay
- * last; [retrofit2.Retrofit] only asks the factories in order.
- */
-internal fun photosApiConverterFactories(): List<Converter.Factory> = listOf(
-    ScalarsConverterFactory.create(),
-    ProtoConverterFactory.create(),
-    Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = false
-        explicitNulls = true
-    }.asConverterFactory("application/json".toMediaType()),
-)

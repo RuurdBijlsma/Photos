@@ -17,12 +17,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -36,17 +34,16 @@ import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
 import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
+import dev.ruurd.photos.features.viewer.components.ViewerPagerBindingEffects
 import dev.ruurd.photos.features.viewer.components.ViewerPreSyncScrollEffect
 import dev.ruurd.photos.features.viewer.components.ViewerPrefetchEffect
 import dev.ruurd.photos.features.viewer.components.ViewerSystemBarsEffect
+import dev.ruurd.photos.features.viewer.components.ViewerTransitionEffects
 import dev.ruurd.photos.features.viewer.components.rememberMediaViewerTransitionState
 import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -76,11 +73,7 @@ fun MediaViewerScreen(
     val actionScope = rememberCoroutineScope()
     val systemBars = rememberViewerSystemBars()
     val hdrCoordinator = remember(systemBars) { ViewerHdrCoordinator(systemBars) }
-
     val currentItems by rememberUpdatedState(items)
-    val currentActiveId by rememberUpdatedState(uiState.activeMediaId)
-    val currentOnHiddenChanged by rememberUpdatedState(onHiddenTimelineMediaChanged)
-    val currentOnActiveMediaChanged by rememberUpdatedState(onActiveMediaChanged)
 
     val pagerState = key(uiState.isProjectionLoading) {
         val targetInitialIndex = if (uiState.isProjectionLoading) {
@@ -157,78 +150,29 @@ fun MediaViewerScreen(
         }
     }
 
-    var wasOnline by remember { mutableStateOf(isOnline) }
-    LaunchedEffect(isOnline) {
-        if (isOnline && !wasOnline) {
-            viewModel.retryActiveItemIfNeeded()
-        }
-        wasOnline = isOnline
-    }
+    ViewerTransitionEffects(
+        transition = transition,
+        items = items,
+        activeMediaId = uiState.activeMediaId,
+        isZoomed = isZoomed,
+        isActiveItemMissing = uiState.isActiveItemMissing,
+        videoController = videoController,
+        onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
+        onActiveMediaChanged = onActiveMediaChanged,
+    )
 
-    LaunchedEffect(uiState.activeMediaId) {
-        currentOnActiveMediaChanged(uiState.activeMediaId)
-    }
-    LaunchedEffect(transition.hasValidOpenSource) { transition.playOpening() }
-    LaunchedEffect(transition.isOpeningHero, transition.openingHeroImageReady, items) {
-        if (transition.isOpeningHero && transition.openingHeroImageReady && items.isNotEmpty()) {
-            currentOnHiddenChanged(uiState.activeMediaId)
-        }
-    }
-    LaunchedEffect(transition.closingState) {
-        if (transition.closingState != null) videoController.stopAndClear()
-        transition.playClosing()
-    }
-    LaunchedEffect(isZoomed, transition.isOpeningHero) { transition.retryPendingInfoRequest() }
-    LaunchedEffect(isZoomed) {
-        if (isZoomed && transition.isInfoPanelActive) transition.requestCloseInfoPanel()
-    }
-    LaunchedEffect(uiState.isActiveItemMissing) {
-        if (uiState.isActiveItemMissing && !transition.isClosing) {
-            transition.resetInfoPanelImmediate()
-            transition.startClosing(Offset.Zero, 1f, 1f)
-        }
-    }
-
-    // Anchor HorizontalPager by mediaId across live Room updates
-    LaunchedEffect(pagerState) {
-        snapshotFlow {
-            if (pagerState.isScrollInProgress) null else currentItems to currentActiveId
-        }
-            .filterNotNull()
-            .collect { (latestItems, activeId) ->
-                if (latestItems.isEmpty()) return@collect
-                val targetIndex = latestItems.indexOfFirst { it.id == activeId }
-                if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
-                    pagerState.scrollToPage(targetIndex)
-                }
-            }
-    }
-
-    // Synchronize page changes with ViewModel activeMediaId and stop video playback synchronously
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            activePageZoomFraction = 0f
-            val latestItems = currentItems
-            if (page in latestItems.indices) {
-                val nextId = latestItems[page].id
-                if (videoController.activeMediaId != null && videoController.activeMediaId != nextId) {
-                    videoController.stopAndClear()
-                }
-                viewModel.onPageChanged(nextId)
-            }
-        }
-    }
-
-    // Reset per-item sheet scroll overflow once a horizontal swipe finishes settling on a new page
-    LaunchedEffect(pagerState) {
-        snapshotFlow {
-            if (pagerState.isScrollInProgress || currentItems.isEmpty()) null else pagerState.settledPage
-        }
-            .filterNotNull()
-            .collect { page ->
-                currentItems.getOrNull(page)?.let { transition.onHorizontalPageSettled(it.id) }
-            }
-    }
+    ViewerPagerBindingEffects(
+        pagerState = pagerState,
+        items = items,
+        activeMediaId = uiState.activeMediaId,
+        isOnline = isOnline,
+        videoController = videoController,
+        transition = transition,
+        onPageChanged = viewModel::onPageChanged,
+        onSettledPage = viewModel::onSettledPage,
+        onPageZoomReset = { activePageZoomFraction = 0f },
+        onReconnectRetry = viewModel::retryActiveItemIfNeeded,
+    )
 
     ViewerPreSyncScrollEffect(
         pagerState = pagerState,
@@ -237,23 +181,6 @@ fun MediaViewerScreen(
         onPreSyncScroll = onPreSyncScroll,
     )
     ViewerPrefetchEffect(pagerState = pagerState, items = items, baseUrl = baseUrl)
-
-    LaunchedEffect(pagerState) {
-        snapshotFlow {
-            if (currentItems.isEmpty()) {
-                null
-            } else {
-                currentItems.getOrNull(pagerState.settledPage)?.let {
-                    pagerState.settledPage to it.id
-                }
-            }
-        }
-            .filterNotNull()
-            .collectLatest { (_, mediaId) ->
-                delay(SETTLED_DETAILS_DELAY_MS)
-                viewModel.onSettledPage(mediaId)
-            }
-    }
 
     BackHandler {
         if (transition.isInfoPanelActive) {
@@ -426,4 +353,3 @@ fun MediaViewerScreen(
 
 private const val CHROME_FADE_MS = 180
 private const val INFO_PANEL_FADE_MS = 90
-private const val SETTLED_DETAILS_DELAY_MS = 130L

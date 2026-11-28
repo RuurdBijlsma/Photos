@@ -1,41 +1,26 @@
 package dev.ruurd.photos.features.viewer.components
 
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.BitmapImage
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
-import kotlinx.coroutines.delay
-import me.saket.telephoto.zoomable.DoubleClickToZoomListener
-import me.saket.telephoto.zoomable.ZoomSpec
-import me.saket.telephoto.zoomable.ZoomableContentLocation
-import me.saket.telephoto.zoomable.ZoomableImageState
-import me.saket.telephoto.zoomable.ZoomableState
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
-import me.saket.telephoto.zoomable.rememberZoomableImageState
-import me.saket.telephoto.zoomable.rememberZoomableState
-import me.saket.telephoto.zoomable.zoomable
 import java.io.File
 
 @Composable
@@ -64,25 +49,24 @@ fun ZoomablePhotoPage(
     val context = LocalContext.current
     val imageLoader = SingletonImageLoader.get(context)
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
-    val zoomSpec = remember { ZoomSpec(maxZoomFactor = MAX_ZOOM_FACTOR) }
-    val previewZoomableState = rememberZoomableState(zoomSpec = zoomSpec)
-    val previewImageState = rememberZoomableImageState(previewZoomableState)
 
-    val localUri = remember(item.localContentUri) { item.localContentUri?.let(Uri::parse) }
-    var localFullResFailed by remember(item.id, localUri, imageRevision) { mutableStateOf(false) }
-    val effectiveLocalUri = localUri?.takeUnless { localFullResFailed || forceCloudSource }
-    val previewItem = remember(item, forceCloudSource) {
-        if (forceCloudSource) item.copy(localContentUri = null) else item
+    val upgradeState = rememberPhotoZoomUpgradeState(
+        item = item,
+        imageRevision = imageRevision,
+        fullResFile = fullResFile,
+        forceCloudSource = forceCloudSource,
+        isActivePage = isActivePage,
+        isSettledPage = isSettledPage,
+        isOffscreen = isOffscreen,
+        isOpeningTransition = isOpeningTransition,
+        isInfoPanelRequested = isInfoPanelRequested,
+        onFullResRequested = onFullResRequested,
+        onZoomFractionChanged = onZoomFractionChanged,
+    )
+
+    var isPreviewDisplayed by remember(item.id, imageRevision, forceCloudSource) {
+        mutableStateOf(false)
     }
-
-    // Local photos upgrade after settling; cloud-only (or stale/unreadable synced) photos upgrade
-    // once /download has landed.
-    val canUpgrade = !item.isVideo && (effectiveLocalUri != null || fullResFile != null)
-    var isUpgradedToFullRes by remember(item.id, imageRevision, forceCloudSource) { mutableStateOf(false) }
-    var upgradedInPreview by remember(item.id, imageRevision, forceCloudSource) { mutableStateOf(false) }
-
-    var isPreviewDisplayed by remember(item.id, imageRevision, forceCloudSource) { mutableStateOf(false) }
-
     var previewHasGainmap by remember(item.id, imageRevision, memoryCacheKeyRegistry, imageLoader) {
         val cachedHasGainmap = memoryCacheKeyRegistry.get(item.id)
             ?.let { key -> imageLoader.memoryCache?.get(key)?.image as? BitmapImage }
@@ -92,126 +76,9 @@ fun ZoomablePhotoPage(
         mutableStateOf(cachedHasGainmap)
     }
 
-    val previewZoomFraction = previewZoomableState.zoomFraction ?: 0f
-    val isPreviewZoomed = previewZoomFraction > 0.01f
-
-    // If a synced item's local URI failed or is stale after a failed overwrite, fall back to the
-    // cloud pipeline and trigger a /download upgrade instead of showing unrotated bytes.
-    LaunchedEffect(localFullResFailed, forceCloudSource, item.cloudId, fullResFile) {
-        if (localFullResFailed || forceCloudSource) {
-            upgradedInPreview = false
-            isUpgradedToFullRes = false
-            if (item.cloudId != null && fullResFile == null) {
-                onFullResRequested()
-            }
-        }
+    val previewItem = remember(item, forceCloudSource) {
+        if (forceCloudSource) item.copy(localContentUri = null) else item
     }
-
-    // Use a separate ZoomableState for full-res at 1x so Telephoto never transitions one
-    // ZoomableState from PainterDelegate to SubSamplingDelegate (avoiding a 2-frame shift and
-    // low-res flash). If the user zooms early before full-res finishes, upgrade previewImageState
-    // in-place so their zoom/pan isn't snapped back to 1x.
-    val showDualOverlay = canUpgrade && isUpgradedToFullRes && !upgradedInPreview
-    val fullResZoomableState = if (showDualOverlay) {
-        rememberZoomableState(zoomSpec = zoomSpec)
-    } else {
-        null
-    }
-    val fullResImageState = fullResZoomableState?.let { rememberZoomableImageState(it) }
-
-    // Latch once full quality is reached so zooming in later (which briefly swaps higher-detail
-    // tiles) never tears down fullResImageState or swaps back to previewImageState mid-pinch.
-    var hasDisplayedFullResInFullQuality by remember(item.id, imageRevision, showDualOverlay) {
-        mutableStateOf(false)
-    }
-    val isFullResFullQuality = fullResImageState?.isImageDisplayedInFullQuality == true
-    LaunchedEffect(item.id, imageRevision, showDualOverlay, isFullResFullQuality) {
-        if (showDualOverlay && isFullResFullQuality) {
-            hasDisplayedFullResInFullQuality = true
-        }
-    }
-
-    val fullResReady = showDualOverlay &&
-        hasDisplayedFullResInFullQuality &&
-        !isPreviewZoomed
-
-    val activeZoomableState = if (fullResReady && fullResZoomableState != null) {
-        fullResZoomableState
-    } else {
-        previewZoomableState
-    }
-
-    // Reset zoom and revert offscreen pages back to lightweight previews once fully off screen.
-    LaunchedEffect(isOffscreen) {
-        if (isOffscreen) {
-            previewZoomableState.resetZoom()
-            fullResZoomableState?.resetZoom()
-            upgradedInPreview = false
-            onZoomFractionChanged(0f)
-        }
-    }
-
-    // Programmatic info open (e.g. "About" while zoomed in) resets zoom so the panel can slide up.
-    LaunchedEffect(isActivePage, isInfoPanelRequested) {
-        if (isActivePage && isInfoPanelRequested) {
-            previewZoomableState.resetZoom()
-            fullResZoomableState?.resetZoom()
-        }
-    }
-
-    LaunchedEffect(activeZoomableState, isActivePage) {
-        if (isActivePage) {
-            snapshotFlow { activeZoomableState.zoomFraction ?: 0f }.collect { fraction ->
-                onZoomFractionChanged(fraction)
-            }
-        }
-    }
-
-    // Two-tier loading: keep N ± 1 offscreen neighbors, opening transitions, and incoming pages
-    // on lightweight previews, upgrading to full-res after settling or immediately on zoom. Once
-    // upgraded, keep the full-res layer mounted until the page leaves the viewport so swiping
-    // away never drops HDR/gainmap mid-transition.
-    LaunchedEffect(
-        item.id,
-        imageRevision,
-        forceCloudSource,
-        item.isVideo,
-        canUpgrade,
-        effectiveLocalUri,
-        fullResFile,
-        isSettledPage,
-        isPreviewZoomed,
-        isActivePage,
-        isOffscreen,
-        isOpeningTransition,
-    ) {
-        if (isOffscreen) {
-            isUpgradedToFullRes = false
-            return@LaunchedEffect
-        }
-        if (isOpeningTransition) {
-            return@LaunchedEffect
-        }
-        if (isActivePage && !item.isVideo && isPreviewZoomed) {
-            if (effectiveLocalUri == null && fullResFile == null) {
-                onFullResRequested()
-            }
-            if (canUpgrade) {
-                isUpgradedToFullRes = true
-                upgradedInPreview = true
-            }
-        } else if (isActivePage && canUpgrade && isSettledPage) {
-            if (effectiveLocalUri == null) {
-                isUpgradedToFullRes = true
-            } else {
-                delay(FULL_RES_SETTLE_DELAY_MS)
-                isUpgradedToFullRes = true
-            }
-        } else if (!canUpgrade) {
-            isUpgradedToFullRes = false
-        }
-    }
-
     // Synchronous O(1) memory-cache painter so frame 1 is never blank while Coil resolves.
     val syncFallbackPainter = remember(item.id, imageRevision, memoryCacheKeyRegistry, imageLoader, context) {
         memoryCacheKeyRegistry.peekPainter(imageLoader, context, item.id)
@@ -230,35 +97,26 @@ fun ZoomablePhotoPage(
         previewHasGainmap = hasGainmap
     }
 
-    val fullResData = fullResFile?.let(Uri::fromFile) ?: effectiveLocalUri
     val fullResRequest = rememberPhotoFullResRequest(
         item = previewItem,
-        data = fullResData,
+        data = upgradeState.fullResData,
         fullResFile = fullResFile,
-        localUri = effectiveLocalUri,
+        localUri = upgradeState.effectiveLocalUri,
         memoryCacheKeyRegistry = memoryCacheKeyRegistry,
-    ) {
-        localFullResFailed = true
-    }
+        onLocalFullResFailed = upgradeState.onLocalFullResFailed,
+    )
 
     val inPlaceUpgradeRequest = rememberPhotoInPlaceUpgradeRequest(
         item = previewItem,
-        upgradedInPreview = upgradedInPreview,
-        data = fullResData,
+        upgradedInPreview = upgradeState.upgradedInPreview,
+        data = upgradeState.fullResData,
         fullResFile = fullResFile,
-        localUri = effectiveLocalUri,
+        localUri = upgradeState.effectiveLocalUri,
         previewRequest = previewRequest,
         memoryCacheKeyRegistry = memoryCacheKeyRegistry,
-    ) {
-        localFullResFailed = true
-    }
+        onLocalFullResFailed = upgradeState.onLocalFullResFailed,
+    )
 
-    // Cloud-only 1440p.avif previews stay on AsyncImage + Modifier.zoomable so Telephoto does not
-    // open a Coil DiskCache snapshot for an un-subsamplable AVIF (saket/telephoto#181).
-    val useSimpleZoomablePreview = effectiveLocalUri == null && !upgradedInPreview
-
-    val hasSubSamplingLayer = (showDualOverlay && fullResImageState?.isImageDisplayed == true) ||
-        (upgradedInPreview && fullResData != null)
     val currentOnHdrStateChanged by rememberUpdatedState(onHdrStateChanged)
     val currentOnSyncWindowColorMode by rememberUpdatedState(onSyncWindowColorMode)
     val currentOnPageDisposed by rememberUpdatedState(onPageDisposed)
@@ -267,7 +125,7 @@ fun ZoomablePhotoPage(
     // outgoing page disposing its SubSamplingImage cannot leave window.colorMode in SDR when
     // the incoming visible page already carries an HDR gainmap preview.
     SideEffect {
-        currentOnHdrStateChanged(previewHasGainmap, hasSubSamplingLayer)
+        currentOnHdrStateChanged(previewHasGainmap, upgradeState.hasSubSamplingLayer)
         currentOnSyncWindowColorMode()
     }
 
@@ -282,8 +140,8 @@ fun ZoomablePhotoPage(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        val previewReady = isPreviewDisplayed || previewImageState.isImageDisplayed
-        if (syncFallbackPainter != null && !previewReady && !fullResReady) {
+        val previewReady = isPreviewDisplayed || upgradeState.previewImageState.isImageDisplayed
+        if (syncFallbackPainter != null && !previewReady && !upgradeState.fullResReady) {
             Image(
                 painter = syncFallbackPainter,
                 contentDescription = null,
@@ -292,7 +150,8 @@ fun ZoomablePhotoPage(
             )
         }
 
-        if (showDualOverlay && fullResImageState != null) {
+        val fullResImageState = upgradeState.fullResImageState
+        if (upgradeState.showDualOverlay && fullResImageState != null) {
             ZoomableAsyncImage(
                 model = fullResRequest,
                 contentDescription = null,
@@ -302,93 +161,20 @@ fun ZoomablePhotoPage(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = if (fullResReady) 1f else 0f },
+                    .graphicsLayer { alpha = if (upgradeState.fullResReady) 1f else 0f },
             )
         }
 
-        if (!fullResReady) {
+        if (!upgradeState.fullResReady) {
             PreviewZoomableLayer(
-                useSimplePreview = useSimpleZoomablePreview,
+                useSimplePreview = upgradeState.useSimpleZoomablePreview,
                 previewRequest = previewRequest,
                 inPlaceUpgradeRequest = inPlaceUpgradeRequest,
-                previewZoomableState = previewZoomableState,
-                previewImageState = previewImageState,
+                previewZoomableState = upgradeState.previewZoomableState,
+                previewImageState = upgradeState.previewImageState,
                 onTap = onTap,
                 onSimplePreviewReady = { isPreviewDisplayed = true },
             )
-        }
-    }
-}
-
-@Composable
-private fun PreviewZoomableLayer(
-    useSimplePreview: Boolean,
-    previewRequest: ImageRequest?,
-    inPlaceUpgradeRequest: ImageRequest?,
-    previewZoomableState: ZoomableState,
-    previewImageState: ZoomableImageState,
-    onTap: () -> Unit,
-    onSimplePreviewReady: () -> Unit,
-) {
-    if (useSimplePreview) {
-        AsyncImage(
-            model = previewRequest,
-            contentDescription = null,
-            // Modifier.zoomable scales from ContentScale.Inside up to previewZoomableState.contentScale
-            // (ContentScale.Fit); using Fit here would upscale portrait previews twice.
-            contentScale = ContentScale.Inside,
-            alignment = Alignment.Center,
-            onLoading = { state ->
-                val intrinsicSize = state.painter?.intrinsicSize
-                if (intrinsicSize != null && intrinsicSize.isSpecified) {
-                    previewZoomableState.setContentLocation(
-                        ZoomableContentLocation.scaledInsideAndCenterAligned(intrinsicSize),
-                    )
-                }
-            },
-            onSuccess = { state ->
-                val intrinsicSize = state.painter.intrinsicSize
-                if (intrinsicSize.isSpecified) {
-                    previewZoomableState.setContentLocation(
-                        ZoomableContentLocation.scaledInsideAndCenterAligned(intrinsicSize),
-                    )
-                }
-                onSimplePreviewReady()
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .zoomable(
-                    state = previewZoomableState,
-                    onClick = { onTap() },
-                    onDoubleClick = DoubleTapZoomListener,
-                ),
-        )
-    } else {
-        ZoomableAsyncImage(
-            model = inPlaceUpgradeRequest,
-            contentDescription = null,
-            state = previewImageState,
-            onClick = { onTap() },
-            onDoubleClick = DoubleTapZoomListener,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
-}
-
-private const val FULL_RES_SETTLE_DELAY_MS = 180L
-private const val MAX_ZOOM_FACTOR = 8f
-private const val DOUBLE_TAP_MAX_ZOOM_FACTOR = 2.5f
-private const val DOUBLE_TAP_RESET_ZOOM_THRESHOLD = 0.001f
-
-private val DoubleTapCycleListener = DoubleClickToZoomListener.cycle(DOUBLE_TAP_MAX_ZOOM_FACTOR)
-
-private val DoubleTapZoomListener = DoubleClickToZoomListener { state, centroid ->
-    if ((state.zoomFraction ?: 0f) > DOUBLE_TAP_RESET_ZOOM_THRESHOLD) {
-        state.resetZoom()
-    } else {
-        with(DoubleTapCycleListener) {
-            onDoubleClick(state, centroid)
         }
     }
 }

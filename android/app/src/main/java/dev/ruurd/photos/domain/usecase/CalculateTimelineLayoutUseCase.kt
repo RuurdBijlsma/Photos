@@ -7,6 +7,7 @@ import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.TimelineListItem
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import dev.ruurd.photos.domain.model.TimelineYearMark
+import dev.ruurd.photos.domain.model.VideoPlaybackPolicy
 import dev.ruurd.photos.domain.model.wallClockEpochMillis
 import dev.ruurd.photos.domain.model.wallClockLocalDateTime
 import kotlinx.collections.immutable.toPersistentList
@@ -199,7 +200,11 @@ class CalculateTimelineLayoutUseCase(
         localContentUri = localContentUri,
         cloudId = cloudId,
         isVideo = isVideo,
-        durationLabel = if (isVideo) durationMs?.let(::formatDuration) else null,
+        durationLabel = if (isVideo) {
+            durationMs?.let { VideoPlaybackPolicy.formatVideoTime(it.toLong()) }
+        } else {
+            null
+        },
         hasThumbnails = hasThumbnails,
         widthDp = widthDp,
         syncStatus = syncStatus,
@@ -219,13 +224,6 @@ class CalculateTimelineLayoutUseCase(
             localDate.year == currentYear -> localDate.format(CURRENT_YEAR_DATE_FORMATTER)
             else -> localDate.format(OTHER_YEAR_DATE_FORMATTER)
         }
-    }
-
-    private fun formatDuration(durationMs: Int): String {
-        val totalSeconds = durationMs / 1000
-        val minutes = totalSeconds / 60
-        val seconds = totalSeconds % 60
-        return if (seconds < 10) "$minutes:0$seconds" else "$minutes:$seconds"
     }
 
     private fun monthTitle(yearMonth: Int): String = monthOf(yearMonth)?.getDisplayName(TextStyle.FULL, Locale.getDefault()).orEmpty()

@@ -64,8 +64,6 @@ internal class ViewerRotationCoordinator(
     private val writeConsentJobs = ConcurrentHashMap<String, Deferred<Boolean>>()
     private val grantedConsentIds = ConcurrentHashMap.newKeySet<String>()
 
-    fun resolveInitialMediaId(initialMediaId: String): String = mediaRefreshCoordinator?.resolveRedirect(initialMediaId) ?: initialMediaId
-
     fun recordRedirect(oldId: String, newId: String) {
         redirectedIds[oldId] = newId
     }
@@ -399,6 +397,7 @@ internal class ViewerRotationCoordinator(
     }
 
     private fun clearPendingRotation(mediaId: String) {
+        writeConsentJobs.remove(mediaId)?.cancel()
         uiState.update { current ->
             current.copy(
                 pendingRotationById = (current.pendingRotationById - mediaId).toPersistentMap(),

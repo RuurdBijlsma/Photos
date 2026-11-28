@@ -46,8 +46,8 @@ class MediaViewerViewModel(
     localMediaInfoReader: LocalMediaInfoSource,
     private val mediaFileSharer: MediaFileSharer,
     private val dispatchers: AppDispatchers,
-    private val videoPreferencesStore: VideoPreferencesSource = InMemoryVideoPreferencesSource(),
-    private val isUnmeteredWithoutDataSaverProvider: () -> Boolean = { true },
+    videoPreferencesStore: VideoPreferencesSource = InMemoryVideoPreferencesSource(),
+    isUnmeteredWithoutDataSaverProvider: () -> Boolean = { true },
     mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
     mediaMutationRepository: MediaMutationRepository? = null,
     rotateMediaUseCase: RotateMediaUseCase? = null,
@@ -83,6 +83,13 @@ class MediaViewerViewModel(
         dispatchers = dispatchers,
     )
 
+    private val videoStateCoordinator = ViewerVideoStateCoordinator(
+        scope = viewModelScope,
+        uiState = _uiState,
+        videoPreferencesStore = videoPreferencesStore,
+        isUnmeteredWithoutDataSaverProvider = isUnmeteredWithoutDataSaverProvider,
+    )
+
     private val rotationCoordinator = ViewerRotationCoordinator(
         viewModelScope = viewModelScope,
         commitScope = appScope ?: viewModelScope,
@@ -110,27 +117,8 @@ class MediaViewerViewModel(
             )
         }
 
-        viewModelScope.launch {
-            videoPreferencesStore.preferences.collect { prefs ->
-                _uiState.update { it.copy(videoPreferences = prefs) }
-            }
-        }
-        viewModelScope.launch {
-            rotationCoordinator.mutatingIdsSource.collect { ids ->
-                _uiState.update { it.copy(mutatingIds = ids.toPersistentSet()) }
-            }
-        }
-        viewModelScope.launch {
-            rotationCoordinator.staleOverwriteSource.collect { ids ->
-                _uiState.update { it.copy(localOverwriteFailedIds = ids.toPersistentSet()) }
-            }
-        }
-        viewModelScope.launch {
-            rotationCoordinator.imageRevisionsSource.collect { revisions ->
-                _uiState.update { it.copy(imageRevisionById = revisions) }
-            }
-        }
-
+        videoStateCoordinator.observePreferences()
+        observeCoordinatorFlows()
         seedInitialProjection()
         observeProjectionUpdates()
 
@@ -154,6 +142,24 @@ class MediaViewerViewModel(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private fun observeCoordinatorFlows() {
+        viewModelScope.launch {
+            rotationCoordinator.mutatingIdsSource.collect { ids ->
+                _uiState.update { it.copy(mutatingIds = ids.toPersistentSet()) }
+            }
+        }
+        viewModelScope.launch {
+            rotationCoordinator.staleOverwriteSource.collect { ids ->
+                _uiState.update { it.copy(localOverwriteFailedIds = ids.toPersistentSet()) }
+            }
+        }
+        viewModelScope.launch {
+            rotationCoordinator.imageRevisionsSource.collect { revisions ->
+                _uiState.update { it.copy(imageRevisionById = revisions) }
             }
         }
     }
@@ -328,7 +334,7 @@ class MediaViewerViewModel(
         val state = _uiState.value
         val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return
         if (item.isVideo && item.id in state.videoErrorById) {
-            retryVideoPlayback(item.id)
+            videoStateCoordinator.retryPlayback(item.id)
         }
         val cloudId = item.cloudId ?: return
         val hasFreshDetails = state.detailsById[item.id]?.cloudId == cloudId &&
@@ -375,75 +381,23 @@ class MediaViewerViewModel(
         _uiState.update { it.copy(isChromeVisible = !it.isChromeVisible) }
     }
 
-    fun isUnmeteredWithoutDataSaver(): Boolean = isUnmeteredWithoutDataSaverProvider()
+    fun isUnmeteredWithoutDataSaver(): Boolean = videoStateCoordinator.isUnmeteredWithoutDataSaver()
 
-    fun toggleVideoMute() {
-        val next = !_uiState.value.videoPreferences.isMuted
-        viewModelScope.launch { videoPreferencesStore.setMuted(next) }
-    }
+    fun toggleVideoMute() = videoStateCoordinator.toggleMute()
 
-    fun toggleVideoLoop() {
-        val next = !_uiState.value.videoPreferences.isLoopEnabled
-        viewModelScope.launch { videoPreferencesStore.setLoopEnabled(next) }
-    }
+    fun toggleVideoLoop() = videoStateCoordinator.toggleLoop()
 
-    fun setVideoPlaybackSpeed(speed: Float) {
-        viewModelScope.launch { videoPreferencesStore.setPlaybackSpeed(speed) }
-    }
+    fun setVideoPlaybackSpeed(speed: Float) = videoStateCoordinator.setPlaybackSpeed(speed)
 
-    fun selectVideoQuality(mediaId: String, quality: VideoQuality) {
-        _uiState.update { current ->
-            current.copy(
-                transientVideoQualityById = (current.transientVideoQualityById - mediaId)
-                    .toPersistentMap(),
-                videoErrorById = (current.videoErrorById - mediaId).toPersistentMap(),
-            )
-        }
-        viewModelScope.launch { videoPreferencesStore.setPreferredQuality(quality) }
-    }
+    fun selectVideoQuality(mediaId: String, quality: VideoQuality) = videoStateCoordinator.selectQuality(mediaId, quality)
 
-    fun onLocalVideoFailed(mediaId: String) {
-        _uiState.update { current ->
-            val item = current.items.firstOrNull { it.id == mediaId }
-            if (item?.cloudId != null) {
-                current.copy(
-                    localVideoFallbackIds = (current.localVideoFallbackIds + mediaId).toPersistentSet(),
-                    videoErrorById = (current.videoErrorById - mediaId).toPersistentMap(),
-                )
-            } else {
-                current.copy(
-                    videoErrorById = (current.videoErrorById + (mediaId to VideoUnavailableReason.PLAYBACK_FAILED))
-                        .toPersistentMap(),
-                )
-            }
-        }
-    }
+    fun onLocalVideoFailed(mediaId: String) = videoStateCoordinator.onLocalVideoFailed(mediaId)
 
-    fun onCloudVideoFallbackTo480p(mediaId: String) {
-        _uiState.update { current ->
-            current.copy(
-                transientVideoQualityById = (current.transientVideoQualityById + (mediaId to VideoQuality.P480))
-                    .toPersistentMap(),
-                videoUnavailableOriginalIds = (current.videoUnavailableOriginalIds + mediaId)
-                    .toPersistentSet(),
-                videoErrorById = (current.videoErrorById - mediaId).toPersistentMap(),
-            )
-        }
-    }
+    fun onCloudVideoFallbackTo480p(mediaId: String) = videoStateCoordinator.onCloudFallbackTo480p(mediaId)
 
-    fun onCloudVideoError(mediaId: String, reason: VideoUnavailableReason) {
-        _uiState.update { current ->
-            current.copy(
-                videoErrorById = (current.videoErrorById + (mediaId to reason)).toPersistentMap(),
-            )
-        }
-    }
+    fun onCloudVideoError(mediaId: String, reason: VideoUnavailableReason) = videoStateCoordinator.onCloudError(mediaId, reason)
 
-    fun retryVideoPlayback(mediaId: String) {
-        _uiState.update { current ->
-            current.copy(videoErrorById = (current.videoErrorById - mediaId).toPersistentMap())
-        }
-    }
+    fun retryVideoPlayback(mediaId: String) = videoStateCoordinator.retryPlayback(mediaId)
 
     fun rotateActiveItem() = rotationCoordinator.rotateActiveItem()
 
