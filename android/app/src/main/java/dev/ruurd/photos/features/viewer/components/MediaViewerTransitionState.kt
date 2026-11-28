@@ -82,6 +82,7 @@ internal class MediaViewerTransitionState(
     internal var onPreSyncScroll: (String) -> Unit = onPreSyncScroll
     internal var onDismissFinished: () -> Unit = onDismissFinished
     internal var onVerticalDragStart: () -> Unit = {}
+    internal var onClosingStart: () -> Unit = {}
 
     val viewerSize: IntSize get() = geometry.viewerSize
 
@@ -269,6 +270,7 @@ internal class MediaViewerTransitionState(
         val activeItem = currentActiveItem
 
         if (activeItem == null || viewerSize.width <= 0 || viewerSize.height <= 0) {
+            onClosingStart()
             systemBars.restoreForTimeline()
             onHiddenTimelineMediaChanged(null)
             onDismissFinished()
@@ -326,6 +328,7 @@ internal class MediaViewerTransitionState(
                 startBackdropAlpha = startAlpha,
             ),
         )
+        onClosingStart()
     }
 }
 
@@ -343,6 +346,7 @@ internal fun rememberMediaViewerTransitionState(
     onPreSyncScroll: (String) -> Unit,
     onDismissFinished: () -> Unit,
     onVerticalDragStart: () -> Unit = {},
+    onClosingStart: () -> Unit = {},
     systemBars: ViewerSystemBars = rememberViewerSystemBars(),
 ): MediaViewerTransitionState {
     val scope = rememberCoroutineScope()
@@ -393,6 +397,7 @@ internal fun rememberMediaViewerTransitionState(
         state.onPreSyncScroll = onPreSyncScroll
         state.onDismissFinished = onDismissFinished
         state.onVerticalDragStart = onVerticalDragStart
+        state.onClosingStart = onClosingStart
         state.setStatusBarHeight(statusBarHeightPx)
     }
 

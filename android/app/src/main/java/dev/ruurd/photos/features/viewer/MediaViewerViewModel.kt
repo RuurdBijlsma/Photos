@@ -589,7 +589,7 @@ class MediaViewerViewModel(
         scheduleRotationCommit(item.id)
     }
 
-    /** Commits every pending rotation now; called on page change and when the viewer closes. */
+    /** Commits every pending rotation now; called on page change, close start, and disposal. */
     fun flushPendingRotation() {
         for (mediaId in pendingRotationJobs.keys.toList()) {
             pendingRotationJobs.remove(mediaId)?.cancel()
@@ -597,7 +597,12 @@ class MediaViewerViewModel(
         }
     }
 
-    /** Retries overwriting the phone's copy after a `SYNCED` rotation succeeded on the server. */
+    override fun onCleared() {
+        flushPendingRotation()
+        super.onCleared()
+    }
+
+    /** Retries overwriting the phone's copy after a `SYNCED` mutation succeeded on the server. */
     fun retryLocalOverwrite(mediaId: String) {
         val state = _uiState.value
         val item = state.items.firstOrNull { it.id == mediaId } ?: return
@@ -853,7 +858,7 @@ class MediaViewerViewModel(
         }
 
         if (!outcome.localOverwriteSucceeded) {
-            _messages.tryEmit("Rotated on the server, but this phone's copy wasn't updated")
+            _messages.tryEmit("Updated on the server, but this phone's copy wasn't updated")
         }
 
         val oldCloudId = item.cloudId

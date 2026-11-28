@@ -121,15 +121,18 @@ fun MediaViewerScreen(
         }
     }
 
-    // A pending rotation must reach the server even if the viewer goes away first.
+    // Backup flush if the viewer exits composition without going through startClosing().
     DisposableEffect(viewModel) {
         onDispose { viewModel.flushPendingRotation() }
     }
 
     val isMutating = activeItem != null && activeItem.id in uiState.mutatingIds
-    val canRotate = activeItem != null && !isMutating &&
-        MediaMutationPolicy.canRotate(activeItem, activeDetails, activeLocalInfo, isOnline)
-    val canReprocess = activeItem != null && !isMutating &&
+    val isRotateVisible = activeItem != null &&
+        MediaMutationPolicy.isRotateVisible(activeItem, activeDetails, activeLocalInfo, isOnline)
+    val canRotate = isRotateVisible && !isMutating
+    val isReprocessVisible = activeItem != null &&
+        MediaMutationPolicy.isReprocessVisible(activeItem, activeDetails)
+    val canReprocess = activeItem != null && isReprocessVisible && !isMutating &&
         MediaMutationPolicy.canReprocess(activeItem, activeDetails, isOnline)
 
     var activePageZoomFraction by remember { mutableFloatStateOf(0f) }
@@ -157,6 +160,7 @@ fun MediaViewerScreen(
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
         onVerticalDragStart = videoController::pause,
+        onClosingStart = viewModel::flushPendingRotation,
         systemBars = systemBars,
     )
 
@@ -655,7 +659,9 @@ fun MediaViewerScreen(
                 currentLocalInfo = activeLocalInfo,
                 isShareEnabled = hasLocalOrExistingServer,
                 isCopyEnabled = hasLocalOrExistingServer,
+                isRotateVisible = isRotateVisible,
                 isRotateEnabled = canRotate,
+                isReprocessVisible = isReprocessVisible,
                 isReprocessEnabled = canReprocess,
                 isLocalOverwriteFailed = activeItem != null &&
                     activeItem.id in uiState.localOverwriteFailedIds,

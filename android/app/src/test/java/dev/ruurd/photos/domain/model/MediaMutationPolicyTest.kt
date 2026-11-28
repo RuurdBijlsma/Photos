@@ -98,9 +98,19 @@ class MediaMutationPolicyTest {
     @Test
     fun `rotate is offered only for still, decodable, non-panorama photos that are not missing`() {
         assertTrue(MediaMutationPolicy.canRotate(item(), photo, localInfo = null, isOnline = true))
+        assertTrue(MediaMutationPolicy.isRotateVisible(item(), photo, localInfo = null, isOnline = true))
         assertFalse(
             "offline",
             MediaMutationPolicy.canRotate(item(), photo, localInfo = null, isOnline = false),
+        )
+        assertFalse(
+            "offline synced is hidden",
+            MediaMutationPolicy.isRotateVisible(
+                item(localContentUri = "content://media/1", syncStatus = SyncStatus.SYNCED),
+                photo,
+                localInfo = null,
+                isOnline = false,
+            ),
         )
         assertFalse(
             "video",
@@ -113,7 +123,7 @@ class MediaMutationPolicyTest {
         )
         assertFalse(
             "missing",
-            MediaMutationPolicy.canRotate(
+            MediaMutationPolicy.isRotateVisible(
                 item(),
                 photo.copy(missingSince = "2026-01-01"),
                 localInfo = null,
@@ -122,7 +132,7 @@ class MediaMutationPolicyTest {
         )
         assertFalse(
             "panorama",
-            MediaMutationPolicy.canRotate(
+            MediaMutationPolicy.isRotateVisible(
                 item(),
                 photo.copy(usePanoramaViewer = true),
                 localInfo = null,
@@ -131,7 +141,7 @@ class MediaMutationPolicyTest {
         )
         assertFalse(
             "tiff",
-            MediaMutationPolicy.canRotate(item(), photo.copy(mimeType = "image/tiff"), localInfo = null, true),
+            MediaMutationPolicy.isRotateVisible(item(), photo.copy(mimeType = "image/tiff"), localInfo = null, true),
         )
         assertFalse(
             "no mime",
@@ -153,23 +163,29 @@ class MediaMutationPolicyTest {
         )
         val info = LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg", orientation = 6)
         assertTrue(MediaMutationPolicy.canRotate(local, details = null, localInfo = info, isOnline = false))
+        assertTrue(MediaMutationPolicy.isRotateVisible(local, details = null, localInfo = info, isOnline = false))
         assertEquals(90, MediaMutationPolicy.rotationDegrees(info.orientation))
     }
 
     @Test
-    fun `reprocess needs a cloud item that still exists on the server`() {
+    fun `reprocess is visible when non-missing cloud item exists and enabled only when online`() {
+        assertTrue(MediaMutationPolicy.isReprocessVisible(item(), photo))
         assertTrue(MediaMutationPolicy.canReprocess(item(), photo, isOnline = true))
+        assertTrue(MediaMutationPolicy.isReprocessVisible(item(), photo))
         assertFalse("offline", MediaMutationPolicy.canReprocess(item(), photo, isOnline = false))
         assertFalse(
             "local only",
-            MediaMutationPolicy.canReprocess(
+            MediaMutationPolicy.isReprocessVisible(
                 item(cloudId = null, localContentUri = "content://1", syncStatus = SyncStatus.LOCAL_ONLY),
                 details = null,
-                isOnline = true,
             ),
         )
         assertFalse(
             "missing on disk",
+            MediaMutationPolicy.isReprocessVisible(item(), photo.copy(missingSince = "2026-01-01")),
+        )
+        assertFalse(
+            "missing on disk cannot reprocess",
             MediaMutationPolicy.canReprocess(item(), photo.copy(missingSince = "2026-01-01"), true),
         )
     }

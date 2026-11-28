@@ -116,6 +116,8 @@ fun ViewerChromeOverlay(
     isSharing: Boolean = false,
     isCopying: Boolean = false,
     isRotateEnabled: Boolean = false,
+    isRotateVisible: Boolean = isRotateEnabled,
+    isReprocessVisible: Boolean = currentItem?.cloudId != null,
     isReprocessEnabled: Boolean = false,
     isLocalOverwriteFailed: Boolean = false,
     isRetryingLocalOverwrite: Boolean = false,
@@ -312,6 +314,8 @@ fun ViewerChromeOverlay(
                                     onCopy()
                                 },
                             )
+                        }
+                        if (isRotateVisible) {
                             DropdownMenuItem(
                                 text = { Text("Rotate clockwise") },
                                 enabled = isRotateEnabled,
@@ -327,7 +331,7 @@ fun ViewerChromeOverlay(
                                 },
                             )
                         }
-                        if (currentItem?.cloudId != null) {
+                        if (isReprocessVisible) {
                             DropdownMenuItem(
                                 text = { Text("Reprocess") },
                                 enabled = isReprocessEnabled,

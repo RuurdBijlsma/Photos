@@ -75,6 +75,13 @@ object MediaMutationPolicy {
         return min(1f, min(containerWidth / fittedHeight, containerHeight / fittedWidth))
     }
 
+    fun isRotateVisible(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+    ): Boolean = canRotate(item, details, localInfo, isOnline)
+
     /**
      * Cloud and synced items wait for `/item` so the current `orientation` is known; local-only
      * photos fall back to the EXIF orientation read with the info sheet and never need the network.
@@ -94,14 +101,16 @@ object MediaMutationPolicy {
         return true
     }
 
+    fun isReprocessVisible(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+    ): Boolean = item.cloudId != null && details?.isMissing != true
+
     fun canReprocess(
         item: TimelineMediaProjection,
         details: MediaDetails?,
         isOnline: Boolean,
-    ): Boolean {
-        if (item.cloudId == null || !isOnline) return false
-        return details?.isMissing != true
-    }
+    ): Boolean = isReprocessVisible(item, details) && isOnline
 
     /** EXIF orientation (1–8) the optimistic rotation starts from. */
     fun baseOrientation(details: MediaDetails?, localInfo: LocalMediaInfo?): Int = details?.orientation ?: localInfo?.orientation ?: 1
