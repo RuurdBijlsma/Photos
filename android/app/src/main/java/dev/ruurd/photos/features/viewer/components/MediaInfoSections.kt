@@ -1,8 +1,6 @@
 package dev.ruurd.photos.features.viewer.components
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -21,16 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,9 +59,10 @@ internal fun MediaInfoSectionTitle(text: String) {
 internal fun MediaAlbumPreviewRow(
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .padding(vertical = 4.dp),
@@ -110,9 +106,13 @@ internal fun MediaLocationSection(
     longitude: Double?,
     placeLabel: String?,
     coordinates: String?,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier,
+    ) {
         MediaInfoSectionTitle("Location")
         Surface(
             shape = RoundedCornerShape(20.dp),
@@ -180,9 +180,15 @@ internal fun MediaLocationSection(
 }
 
 @Composable
-internal fun MediaDetailsSection(model: MediaInfoUiModel) {
+internal fun MediaDetailsSection(
+    model: MediaInfoUiModel,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier,
+    ) {
         MediaInfoSectionTitle("Details")
 
         if (model.syncStatus != null) {
@@ -211,14 +217,15 @@ internal fun MediaDetailsSection(model: MediaInfoUiModel) {
 
                     DetailGroupCard.EXIF_METRICS -> ExifMetricsCard(
                         shape = shape,
-                        primaryExifMetrics = model.primaryExifMetrics,
-                        secondaryExifMetrics = model.secondaryExifMetrics,
+                        model = model,
                     )
 
                     DetailGroupCard.FILE_SPECS -> FileSpecsCard(
                         shape = shape,
                         fileName = model.fileName,
-                        specChips = model.specChips,
+                        specSummary = model.specChips
+                            .takeIf { it.isNotEmpty() }
+                            ?.joinToString(" · "),
                         onCopyFilename = { name -> copyFilenameToClipboard(context, name) },
                     )
                 }
@@ -236,160 +243,6 @@ internal fun MediaDetailsSection(model: MediaInfoUiModel) {
                 title = model.weather ?: model.windSummary.orEmpty(),
                 subtitle = if (model.weather != null) model.windSummary else null,
             )
-        }
-    }
-}
-
-@Composable
-private fun CameraHeaderCard(
-    shape: RoundedCornerShape,
-    cameraName: String?,
-    lensName: String?,
-) {
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.CameraAlt,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                cameraName?.let { name ->
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                lensName?.let { lens ->
-                    Text(
-                        text = lens,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExifMetricsCard(
-    shape: RoundedCornerShape,
-    primaryExifMetrics: List<Pair<String, String>>,
-    secondaryExifMetrics: List<Pair<String, String>>,
-) {
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (primaryExifMetrics.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    primaryExifMetrics.forEach { (label, value) ->
-                        ExifMetric(
-                            label = label,
-                            value = value,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-            if (primaryExifMetrics.isNotEmpty() && secondaryExifMetrics.isNotEmpty()) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                )
-            }
-            if (secondaryExifMetrics.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    secondaryExifMetrics.forEach { (label, value) ->
-                        ExifMetric(
-                            label = label,
-                            value = value,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FileSpecsCard(
-    shape: RoundedCornerShape,
-    fileName: String?,
-    specChips: List<String>,
-    onCopyFilename: (String) -> Unit,
-) {
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .then(
-                if (fileName != null) {
-                    Modifier.clickable { onCopyFilename(fileName) }
-                } else {
-                    Modifier
-                },
-            ),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Image,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(22.dp),
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                fileName?.let { name ->
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (specChips.isNotEmpty()) {
-                    Text(
-                        text = specChips.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
         }
     }
 }
@@ -481,47 +334,6 @@ private fun InfoSummaryRowCard(
             }
         }
     }
-}
-
-@Composable
-private fun ExifMetric(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-private fun groupedCardShape(index: Int, count: Int): RoundedCornerShape {
-    val top = if (index == 0) 20.dp else 6.dp
-    val bottom = if (index == count - 1) 20.dp else 6.dp
-    return RoundedCornerShape(
-        topStart = top,
-        topEnd = top,
-        bottomStart = bottom,
-        bottomEnd = bottom,
-    )
-}
-
-private fun copyFilenameToClipboard(context: Context, fileName: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText("Filename", fileName))
 }
 
 /** `geo:` first; devices without a maps app get the OpenStreetMap web page. */
