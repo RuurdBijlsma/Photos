@@ -3,6 +3,7 @@ package dev.ruurd.photos.features.viewer
 import androidx.core.net.toUri
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.image.MediaImageCacheEvictor
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.data.repository.MutationException
 import dev.ruurd.photos.domain.model.MediaDetails
@@ -37,9 +38,11 @@ internal class ViewerDateTimeCoordinator(
     private val mediaRefreshCoordinator: MediaRefreshCoordinator?,
     private val editMediaDateTimeUseCase: EditMediaDateTimeUseCase?,
     private val mediaWriteConsent: MediaWriteConsent?,
+    private val imageCacheEvictor: MediaImageCacheEvictor?,
     private val isOnlineProvider: () -> Boolean,
     private val onLocalMutationChanged: (mediaId: String, active: Boolean) -> Unit = { _, _ -> },
     private val onLocalStaleOverwriteChanged: (mediaId: String, stale: Boolean) -> Unit = { _, _ -> },
+    private val onLocalImageRevisionBump: (mediaId: String) -> Unit = {},
     private val onFullResRefreshNeeded: (TimelineMediaProjection) -> Unit = {},
 ) {
     private val grantedConsentIds = ConcurrentHashMap.newKeySet<String>()
@@ -137,56 +140,71 @@ internal class ViewerDateTimeCoordinator(
         }
 
         val details = state.detailsFor(item)
+        val wasStale = item.id in state.localOverwriteFailedIds
         uiState.update {
             it.copy(dateTimeEditState = editState.copy(isSaving = true, errorMessage = null))
         }
         startMutation(item.id)
 
-        viewModelScope.launch {
+        // Hold the mutation lock and run cache eviction on commitScope so closing the viewer
+        // mid-flight never releases mutatingIds early or leaves stale grid thumbnails behind.
+        val commitDeferred = commitScope.async {
             try {
-                val result = commitScope.async {
-                    useCase.commit(
-                        item = item,
-                        details = details,
-                        initialDateTime = editState.initialDateTime,
-                        editedDateTime = editedDateTime,
-                        initialOffsetSeconds = editState.initialOffsetSeconds,
-                        editedOffsetSeconds = editedOffsetSeconds,
-                        verifyWriteConsent = { uri -> requestAndAwaitWriteConsent(item.id, uri) },
-                    )
-                }.await()
-
-                result
-                    .onSuccess { outcome ->
-                        onSaveSucceeded(
-                            item = item,
-                            details = details,
-                            editedDateTime = editedDateTime,
-                            editedOffsetSeconds = editedOffsetSeconds,
-                            dateTimeChanged = dateTimeChanged,
-                            timezoneChanged = timezoneChanged,
-                            outcome = outcome,
-                        )
-                    }
-                    .onFailure { error ->
-                        val errorText = formatDateTimeEditError(error, item.isVideo)
-                        uiState.update { current ->
-                            val activeEdit = current.dateTimeEditState
-                            if (activeEdit?.mediaId == item.id) {
-                                current.copy(
-                                    dateTimeEditState = activeEdit.copy(
-                                        isSaving = false,
-                                        errorMessage = errorText,
-                                    ),
-                                )
-                            } else {
-                                current
-                            }
+                useCase.commit(
+                    item = item,
+                    details = details,
+                    initialDateTime = editState.initialDateTime,
+                    editedDateTime = editedDateTime,
+                    initialOffsetSeconds = editState.initialOffsetSeconds,
+                    editedOffsetSeconds = editedOffsetSeconds,
+                    verifyWriteConsent = { uri -> requestAndAwaitWriteConsent(item.id, uri) },
+                ).also { result ->
+                    val outcome = result.getOrNull()
+                    if (wasStale && outcome != null && outcome.localOverwriteSucceeded) {
+                        try {
+                            imageCacheEvictor?.evict(item)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Best-effort cache eviction after the commit already succeeded.
                         }
                     }
+                }
             } finally {
                 finishMutation(item.id)
             }
+        }
+
+        viewModelScope.launch {
+            commitDeferred.await()
+                .onSuccess { outcome ->
+                    onSaveSucceeded(
+                        item = item,
+                        details = details,
+                        editedDateTime = editedDateTime,
+                        editedOffsetSeconds = editedOffsetSeconds,
+                        dateTimeChanged = dateTimeChanged,
+                        timezoneChanged = timezoneChanged,
+                        wasStale = wasStale,
+                        outcome = outcome,
+                    )
+                }
+                .onFailure { error ->
+                    val errorText = formatDateTimeEditError(error, item.isVideo)
+                    uiState.update { current ->
+                        val activeEdit = current.dateTimeEditState
+                        if (activeEdit?.mediaId == item.id) {
+                            current.copy(
+                                dateTimeEditState = activeEdit.copy(
+                                    isSaving = false,
+                                    errorMessage = errorText,
+                                ),
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
         }
     }
 
@@ -197,6 +215,7 @@ internal class ViewerDateTimeCoordinator(
         editedOffsetSeconds: Int?,
         dateTimeChanged: Boolean,
         timezoneChanged: Boolean,
+        wasStale: Boolean,
         outcome: EditMediaDateTimeUseCase.Outcome,
     ) {
         if (!outcome.localOverwriteSucceeded) {
@@ -204,6 +223,9 @@ internal class ViewerDateTimeCoordinator(
             messages.tryEmit("Updated on the server, but this phone's copy wasn't updated")
         } else if (item.cloudId != null && !item.isVideo) {
             clearLocalOverwriteStale(item.id)
+            if (wasStale) {
+                onLocalImageRevisionBump(item.id)
+            }
         }
 
         val cloudId = item.cloudId

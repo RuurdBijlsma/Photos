@@ -145,12 +145,7 @@ internal class ViewerRotationCoordinator(
                     .onSuccess { newSizeBytes ->
                         clearLocalOverwriteStale(mediaId)
                         imageCacheEvictor?.evict(item)
-                        if (mediaImageRevisions == null) {
-                            localImageRevisions.update { current ->
-                                (current + (mediaId to ((current[mediaId] ?: 0) + 1)))
-                                    .toPersistentMap()
-                            }
-                        }
+                        bumpLocalImageRevision(mediaId)
                         uiState.update { current ->
                             val nextLocalInfo = localInfo?.copy(sizeBytes = newSizeBytes)
                             current.copy(
@@ -477,6 +472,14 @@ internal class ViewerRotationCoordinator(
 
     internal fun updateLocalStaleOverwriteId(mediaId: String, stale: Boolean) {
         localStaleOverwriteIds.update { if (stale) it + mediaId else it - mediaId }
+    }
+
+    internal fun bumpLocalImageRevision(mediaId: String) {
+        if (mediaImageRevisions == null) {
+            localImageRevisions.update { current ->
+                (current + (mediaId to ((current[mediaId] ?: 0) + 1))).toPersistentMap()
+            }
+        }
     }
 
     private fun startMutation(mediaId: String) {

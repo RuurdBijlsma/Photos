@@ -118,9 +118,11 @@ class MediaViewerViewModel(
         mediaRefreshCoordinator = mediaRefreshCoordinator,
         editMediaDateTimeUseCase = editMediaDateTimeUseCase,
         mediaWriteConsent = mediaWriteConsent,
+        imageCacheEvictor = imageCacheEvictor,
         isOnlineProvider = isOnlineProvider,
         onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
         onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
+        onLocalImageRevisionBump = rotationCoordinator::bumpLocalImageRevision,
         onFullResRefreshNeeded = metadataLoader::requestFullRes,
     )
 

@@ -49,6 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,13 +87,17 @@ fun DateTimeEditDialog(
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
 
-    var selectedDate by remember(state.mediaId, state.initialDateTime) {
+    var selectedDate by rememberSaveable(
+        state.mediaId,
+        state.initialDateTime,
+        stateSaver = LocalDateSaver,
+    ) {
         mutableStateOf(state.initialDateTime.toLocalDate())
     }
-    var selectedHour by remember(state.mediaId, state.initialDateTime) {
+    var selectedHour by rememberSaveable(state.mediaId, state.initialDateTime) {
         mutableIntStateOf(state.initialDateTime.hour)
     }
-    var selectedMinute by remember(state.mediaId, state.initialDateTime) {
+    var selectedMinute by rememberSaveable(state.mediaId, state.initialDateTime) {
         mutableIntStateOf(state.initialDateTime.minute)
     }
     val preservedSecond = state.initialDateTime.second
@@ -99,12 +105,12 @@ fun DateTimeEditDialog(
     val initialOffsetText = remember(state.mediaId, state.initialOffsetSeconds) {
         state.initialOffsetSeconds?.let(MediaMutationPolicy::formatUtcOffset).orEmpty()
     }
-    var offsetInput by remember(state.mediaId, state.initialOffsetSeconds) {
+    var offsetInput by rememberSaveable(state.mediaId, state.initialOffsetSeconds) {
         mutableStateOf(initialOffsetText)
     }
 
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
+    var showDatePicker by rememberSaveable { mutableStateOf(false) }
+    var showTimePicker by rememberSaveable { mutableStateOf(false) }
     val timezoneFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(state.mediaId, state.focusTimezone) {
@@ -467,7 +473,7 @@ private fun ViewerTimePickerDialog(
         initialMinute = initialMinute,
         is24Hour = is24Hour,
     )
-    var useKeyboardInput by remember { mutableStateOf(false) }
+    var useKeyboardInput by rememberSaveable { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -522,6 +528,11 @@ private fun ViewerTimePickerDialog(
         },
     )
 }
+
+private val LocalDateSaver: Saver<LocalDate, String> = Saver(
+    save = { it.toString() },
+    restore = { LocalDate.parse(it) },
+)
 
 private const val SECONDS_PER_HOUR = 3600
 private const val MIN_UTC_OFFSET_SECONDS = -12 * SECONDS_PER_HOUR

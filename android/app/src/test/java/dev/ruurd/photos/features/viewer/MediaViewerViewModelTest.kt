@@ -1235,6 +1235,135 @@ class MediaViewerViewModelTest {
         store.stop()
     }
 
+    @Test
+    fun `cancelling viewer mid-save keeps mutation lock until background commit completes`() = testScope.runTest {
+        val repo = rotationRepository()
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val fullResStore = FakeFullResFileStore()
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        val gate = CompletableDeferred<String?>()
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1", gate = gate)
+        val editUseCase = EditMediaDateTimeUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+            fullResFileCache = fullResStore,
+            mediaDetailsRepository = detailsRepository,
+            mediaRefreshCoordinator = coordinator,
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            editMediaDateTimeUseCase = editUseCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openDateTimeEditor()
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2026, 11, 20, 14, 20, 37),
+            editedOffsetSeconds = 3600,
+        )
+        runCurrent()
+
+        assertTrue("cloud_c1" in coordinator.mutatingMediaIds.value)
+
+        // Closing the viewer mid-flight cancels viewModelScope, not commitScope.
+        viewModel.viewModelScope.cancel()
+        runCurrent()
+
+        assertTrue("cloud_c1" in coordinator.mutatingMediaIds.value)
+
+        gate.complete("c1")
+        runCurrent()
+
+        assertFalse("cloud_c1" in coordinator.mutatingMediaIds.value)
+
+        store.stop()
+    }
+
+    @Test
+    fun `saveDateTimeEdit bumps image revision when healing a previously stale local overwrite`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                cloudId = "c1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val fullResStore = FakeFullResFileStore()
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        coordinator.markLocalOverwriteStale("local_1")
+
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val editUseCase = EditMediaDateTimeUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(overwriteResult = 512L),
+            fullResFileCache = fullResStore,
+            mediaDetailsRepository = detailsRepository,
+            mediaRefreshCoordinator = coordinator,
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            editMediaDateTimeUseCase = editUseCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        assertTrue("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
+
+        viewModel.openDateTimeEditor()
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2026, 11, 20, 14, 20, 37),
+            editedOffsetSeconds = 3600,
+        )
+        runCurrent()
+
+        assertFalse("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
+        assertEquals(1, viewModel.uiState.value.imageRevisionById["local_1"])
+        assertEquals(512L, repo.getById("local_1")?.sizeBytes)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
     private suspend fun rotationRepository(): FakeMediaRepository {
         val repo = FakeMediaRepository()
         repo.upsertAll(
