@@ -220,8 +220,8 @@ ingests.
     * **Fix:**
         1. Store `is_visible_in_timeline: Boolean` (0/1) directly on `media_item`: `1` for all `CLOUD_ONLY` items and
            the **canonical** `SYNCED` row per `cloudId` (`0` for secondary local duplicates of the same `cloudId`);
-           copied from `device_folder.show_in_timeline` for `LOCAL_ONLY` items and updated in a single SQL `UPDATE` when
-           a folder toggle changes.
+           copied from `device_folder.show_in_timeline` for `LOCAL_ONLY` items and updated in a single SQL `UPDATE` (
+           restricted to `sync_status = 'LOCAL_ONLY'`) when a folder toggle changes.
         2. Create a composite index on `media_item`:
            `(is_visible_in_timeline, year_month DESC, sort_timestamp DESC, id DESC)` so SQLite reads in exact timeline
            order with zero temp B-tree sort step (note: SQLite does not support PostgreSQL's `INCLUDE (...)` syntax;
@@ -277,17 +277,20 @@ ingests.
     * **Web vs. Mobile parity:** Only backed-up/uploaded items ever reach the server, so non-backed-up screenshots and
       downloads never clutter the web timeline.
     * **Device Folders ("On this device") & Deduplication:** All discovered folders remain browsable in a Device Folders
-      view / Backup Settings (`GROUP BY bucket_id`), where users can toggle **Back up** (which automatically enables
-      `showInTimeline` and flips `is_visible_in_timeline = 1` for `LOCAL_ONLY` items in that bucket) or **Show in
-      timeline** per folder. Crucially, **deduplication still runs across all scanned folders**, so if a user manually
-      uploads a single screenshot via Share or Device Folders, it links cleanly as `SYNCED` instead of duplicating.
+      view / Backup Settings (`GROUP BY bucket_id`, excluding `bucket_id IS NULL` cloud-only rows), where users can
+      toggle **Back up** (which automatically enables `showInTimeline` and flips `is_visible_in_timeline = 1` for
+      `LOCAL_ONLY` items in that bucket) or **Show in timeline** per folder (`LOCAL_ONLY` items only). Folder detail
+      queries (`getTimelineByBucket(bucketId)`) must not filter on `is_visible_in_timeline = 1`, so hidden folders and
+      duplicate copies remain visible inside their folder view. Crucially, **deduplication still runs across all
+      scanned folders**, so if a user manually uploads a single screenshot via Share or Device Folders, it links cleanly
+      as `SYNCED` instead of duplicating.
 5. **Delta Syncing (`since` parameter):**
     * **Initial / Full Snapshot (`is_full_snapshot = true`):** Query `GET /api/timeline/sync` without `since`
       (or receive `is_full_snapshot = true` if `since` predates tombstone retention). Backend streams all non-deleted
       items (`deleted = false`, no tombstones). Room inserts them in chunked batches (to stay below SQLite's
       bind-parameter limit) inside a single `@Transaction` and stores `latestSyncTimestamp`. To clean up any missed
       server deletions when `is_full_snapshot == true`, diff `SELECT DISTINCT cloud_id FROM media_item WHERE cloud_id IS
-      NOT NULL` (excluding any `cloud_id` just linked via `check-hashes` in this pass) against `syncedCloudIds` in
+      NOT NULL` (excluding any `cloud_id` linked via `check-hashes` in this pass) against `syncedCloudIds` in
       Kotlin—avoiding `NOT IN (:50kIds)` bind limits—and pass `staleCloudIds` (chunked in batches of ~500) through the
       same cloud-deletion transition used for `deleted_ids`.
     * **Subsequent Launches:** Query `GET /api/timeline/sync?since={latestSyncTimestamp - 60_000}`. Backend
@@ -344,10 +347,11 @@ To prevent cold-start battery drain and disk thrashing, **the mobile app never h
       rare cases where `size_bytes` + `ratio` matched a `CLOUD_ONLY` item whose timestamp differed by >24h due to a web
       date edit or missing `DATE_TAKEN`), the BLAKE3 hash (lowercase hex) is calculated **only when staged for backup**
       (or lazily for those rare size-collision candidates), matching `media_item.hash` on the backend.
-    * Before streaming bytes, a pre-upload check (`POST /api/upload/check-hashes`) queries the backend with the BLAKE3
-      hash and receives all non-deleted matching `cloud_id`s (`cloud_ids`). If non-empty, the upload is skipped, and Room
-      prefers merging into an unlinked `CLOUD_ONLY` row matching one of the returned `cloud_ids` or otherwise links the
-      local row to the first `cloud_id` as `SYNCED` (respecting the canonical visibility rule below).
+    * Before streaming bytes, a pre-upload check (`POST /api/upload/check-hashes`, chunked in batches of ~500 hashes)
+      queries the backend with the BLAKE3 hash and receives all non-deleted matching `cloud_id`s (`cloud_ids`). If
+      non-empty, the upload is skipped, and Room prefers merging into an unlinked `CLOUD_ONLY` row matching one of the
+      returned `cloud_ids` or otherwise links the local row to the first `cloud_id` as `SYNCED` (respecting the
+      canonical visibility rule below).
 
 ##### TIPS
 
@@ -377,19 +381,25 @@ Handle all state transitions inside Room `@Transaction`s:
 
 1. **Local item gets backed up → Cloud sync arrives (`SyncTimelineUseCase`):**
    `LOCAL_ONLY` (`local_1234`) is uploaded via TUS (with its `blake3Hash` already computed) and marked
-   `UPLOADED_PENDING_SYNC` in `upload_queue`. Before applying `TimelineSyncResponse`, if any `UPLOADED_PENDING_SYNC`
-   rows exist, `SyncTimelineUseCase` queries `POST /api/upload/check-hashes` with their BLAKE3 hashes (outside the
-   Room transaction) and reconciles any returned `cloud_id`s inside the `@Transaction` using rule #2—ensuring files
-   without EXIF dates (e.g. screenshots/WhatsApp where `MediaStore.DATE_MODIFIED` differs from server `sort_timestamp`
-   by `> 24h`) link cleanly instead of spawning duplicate `CLOUD_ONLY` rows. Mark `UPLOADED_PENDING_SYNC` rows as
-   `FAILED` after a max-age/retry threshold if server `IngestMetadata` permanently failed. For any remaining unlinked
-   `LOCAL_ONLY` rows, `SyncTimelineUseCase` still runs Pass 1 deduplication when a new `cloudId` arrives.
+   `UPLOADED_PENDING_SYNC` in `upload_queue`. If any `UPLOADED_PENDING_SYNC` rows exist when `SyncTimelineUseCase`
+   runs, it queries `POST /api/upload/check-hashes` with their BLAKE3 hashes (outside the Room transaction, **before**
+   calling `GET /api/timeline/sync` and even if the timeline delta itself has `upsertedCount == 0 && deletedIdsCount ==
+   0`) and reconciles any returned `cloud_id`s inside the `@Transaction` using rule #2—ensuring files without EXIF
+   dates (e.g. screenshots/WhatsApp where `MediaStore.DATE_MODIFIED` differs from server `sort_timestamp` by `> 24h`)
+   link cleanly instead of spawning duplicate `CLOUD_ONLY` rows. Exclude any `cloud_id`s newly linked by rule #2 from
+   full-snapshot `staleCloudIds`, explicitly delete `reconciledMediaIds` (plus any orphaned `upload_queue` rows whose
+   `media_id` is gone from `media_item`) from `upload_queue`, and clear any remaining queue entries whose `media_item`
+   is now `SYNCED` via Pass 1. Mark `UPLOADED_PENDING_SYNC` rows as `FAILED` only once **both** a minimum age (e.g.
+   `>= 60 min`, or `24h` max age) **and** `>= 5` successful sync passes have elapsed without matching—so rapid
+   back-to-back syncs never fail active server `IngestMetadata` jobs. For any remaining unlinked `LOCAL_ONLY` rows,
+   `SyncTimelineUseCase` still runs Pass 1 deduplication when a new `cloudId` arrives.
 2. **Pass 2 `check-hashes` returns matching `cloud_ids` (`[c1, c2, ...]`):**
     * **First, check for an unlinked `CLOUD_ONLY` row:** Query
       `SELECT * FROM media_item WHERE cloud_id IN (:cloudIds) AND sync_status = 'CLOUD_ONLY' LIMIT 1`. If found, merge
       the `LOCAL_ONLY` row into that `CLOUD_ONLY` row (copy `localContentUri`, `bucketId`, `bucketName`, `relativePath`,
-      `blake3Hash` onto it, flip `syncStatus = SYNCED`, clear `autoBackupSuppressed = false`, and `DELETE` the old
-      `LOCAL_ONLY` row) so an unlinked cloud copy is never left stranded in the timeline.
+      `blake3Hash` onto it, flip `syncStatus = SYNCED`, clear `autoBackupSuppressed = false`, `DELETE` the old
+      `LOCAL_ONLY` row, and call `mediaRefreshCoordinator.redirectMutation(localRow.id, mergedRow.id)` so an open
+      `MediaViewerScreen` stays anchored instead of treating `localRow.id` as deleted).
     * **Otherwise (all matching `cloudIds` are already `SYNCED`, or not yet synced into Room):** Pick
       `cloudId = cloudIds.first()`
       and check `SELECT EXISTS(SELECT 1 FROM media_item WHERE cloud_id = :cloudId AND is_visible_in_timeline = 1)`:

@@ -3,50 +3,52 @@
 ```text
 app/src/main/java/dev/ruurd/photos/
 ├── core/
-│   ├── common/             # AppDispatchers, MediaRefreshCoordinator, LocalFileOverwriteHelper, Extensions
-│   ├── database/           # Room Database, TypeConverters
-│   │   ├── dao/            # MediaDao, DeviceFolderDao, AlbumDao, UploadQueueDao
-│   │   └── entity/         # MediaEntity, DeviceFolderEntity, SyncStatus, TimelineMediaProjection, AlbumEntity, UploadQueueEntity
-│   ├── network/            # OkHttp, Retrofit (Protobuf Lite + kotlinx.serialization), CookieJar, SessionManager, NetworkMonitor
+│   ├── common/             # AppDispatchers, Blake3Hasher, MediaRefreshCoordinator, MediaFileSharer, SingleFlightGroup
+│   ├── database/           # Room Database (AppDatabase + MIGRATION_2_3), TypeConverters
+│   │   ├── dao/            # MediaDao, DeviceFolderDao, UploadQueueDao, AlbumDao
+│   │   └── entity/         # MediaEntity, DeviceFolderEntity, UploadQueueEntity, UploadStatus, SyncStatus, TimelineMediaProjection, AlbumEntity
+│   ├── network/            # OkHttp, Retrofit (Protobuf Lite + kotlinx.serialization), CookieJar, SessionManager, NetworkMonitor, BackupPreferencesStore
 │   │   ├── api/            # PhotosApiService
 │   │   ├── auth/           # AuthAuthenticator
 │   │   ├── cookie/         # PersistentCookieJar implementation
 │   │   ├── discovery/      # LanServerScanner
-│   │   ├── dto/            # JSON DTOs (AuthDtos, MediaItemDtos incl. PatchField)
+│   │   ├── dto/            # JSON DTOs (AuthDtos, MediaItemDtos incl. PatchField, UploadDtos)
 │   │   ├── interceptor/    # DynamicBaseUrlInterceptor
-│   │   └── tus/            # Resumable TUS upload client
+│   │   └── tus/            # TusUploadClient (resumable TUS 1.0.0 client)
 │   ├── image/              # Coil ImageLoader, LibavifDecoder, MediaStoreThumbnailFetcher, MemoryCacheKeyRegistry, FullResFileCache, ShareCache
-│   ├── permissions/        # MediaPermissions (full vs. partial access + ACCESS_MEDIA_LOCATION)
-│   ├── navigation/         # NavHost routes (MainScreen root + pushed detail/settings routes), ViewerOverlay & ViewerSource contract
-│   └── ui/                 # Shared UI components (Theme lives in ui/theme/)
+│   ├── permissions/        # MediaPermissions (full vs. partial access + ACCESS_MEDIA_LOCATION), MediaWriteConsent
+│   ├── navigation/         # NavHost routes (MainScreen root + pushed detail/settings routes), ViewerSource contract
+│   └── state/              # BootstrapState
 │
 ├── data/                   # Repositories & Data Sources
 │   ├── repository/
 │   │   ├── MediaRepositoryImpl.kt
 │   │   ├── TimelineProjectionStore.kt
 │   │   ├── MediaDetailsRepositoryImpl.kt
+│   │   ├── MediaMutationRepositoryImpl.kt
 │   │   ├── DeviceFolderRepositoryImpl.kt
 │   │   ├── AlbumRepositoryImpl.kt
-│   │   ├── BackupRepositoryImpl.kt
 │   │   └── AuthRepositoryImpl.kt
 │   └── datasource/
-│       └── local/          # MediaStoreDataSource, LocalMediaMapper, LocalExifReader
+│       └── local/          # MediaStoreDataSource, LocalMediaMapper, LocalMediaInfoReader, LocalFileOverwriteHelper
 │
 ├── domain/                 # Pure Kotlin business logic & UseCases
-│   ├── model/              # MediaAccess, DeviceFolderRules, PassOneDeduplication, ScanGuards, TimelineLayout, MediaDetails
+│   ├── model/              # MediaAccess, DeviceFolderRules, PassOneDeduplication, ScanGuards, TimelineLayout, MediaDetails, MediaMutationPolicy
 │   ├── repository/         # Repository Interfaces (AuthRepository, MediaRepository, DeviceFolderRepository, LocalMediaStore, ScanStateStore)
 │   └── usecase/
 │       ├── CalculateTimelineLayoutUseCase.kt
 │       ├── ObserveTimelineUseCase.kt
 │       ├── SyncTimelineUseCase.kt
 │       ├── ScanLocalMediaUseCase.kt
+│       ├── LocalMediaReconciler.kt
+│       ├── PassTwoReconciler.kt
 │       ├── RotateMediaUseCase.kt
 │       ├── EditMediaDateTimeUseCase.kt
 │       └── EnqueueBackupUseCase.kt
 │
 ├── work/                   # WorkManager background workers
 │   ├── UploadWorker.kt     # TUS auto-upload execution (Constrained WorkManager / Foreground or UIDT for manual)
-│   └── LocalScanWorker.kt  # Periodic/Event-driven MediaStore reconciliation
+│   └── LocalScanWorker.kt  # Periodic/TriggerContentUri MediaStore reconciliation
 │
 ├── ui/
 │   └── theme/              # Color.kt, Shape.kt, Theme.kt, Type.kt (M3 Dynamic Color + LocalSemanticColors)
@@ -55,9 +57,9 @@ app/src/main/java/dev/ruurd/photos/
     ├── auth/               # Login screen, Server URL & LAN discovery
     ├── main/               # MainScreen shell, FloatingBottomNav, PhotosTopBar, AvatarMenuSheet, PullToRefreshState
     ├── timeline/           # Justified row gallery view
-    │   └── components/     # TimelineScrubber
-    ├── viewer/             # Media viewer (HorizontalPager, Telephoto, Media3, Info Sheet)
-    │   └── components/     # ZoomablePhotoPage, VideoPlayerPage, MediaInfoBottomSheet, DateTimeEditDialog, PlaybackSpeedDialog
-    ├── albums/             # Albums listing, Device Folders ("On this device"), & album detail views
-    └── backup/             # Backup settings & status
+    │   └── components/     # TimelineRows, TimelineTile, TimelineScrubber
+    ├── viewer/             # Media viewer (HorizontalPager, Telephoto, Media3, Info Panel)
+    │   └── components/     # ZoomablePhotoPage, VideoPlayerPage, MediaInfoPanel, DateTimeEditDialog, PlaybackSpeedDialog
+    ├── albums/             # Albums listing, DeviceFoldersScreen ("On this device"), & album detail views
+    └── backup/             # BackupSettingsScreen & upload queue status
 ```
