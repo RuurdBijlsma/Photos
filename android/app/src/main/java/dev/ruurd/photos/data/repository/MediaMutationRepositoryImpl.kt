@@ -4,6 +4,8 @@ import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.IOException
 
 class MediaMutationRepositoryImpl(
@@ -19,7 +21,9 @@ class MediaMutationRepositoryImpl(
         if (response.isSuccessful && body != null && body.mediaItemId.isNotBlank()) {
             Result.success(body.mediaItemId)
         } else {
-            Result.failure(MutationException("HTTP ${response.code()}"))
+            val errorBody = response.errorBody()?.string()
+            val parsedMessage = parseErrorMessage(errorBody) ?: "HTTP ${response.code()}"
+            Result.failure(MutationException(parsedMessage, httpCode = response.code()))
         }
     } catch (e: CancellationException) {
         throw e
@@ -34,7 +38,9 @@ class MediaMutationRepositoryImpl(
         if (response.isSuccessful) {
             Result.success(Unit)
         } else {
-            Result.failure(MutationException("HTTP ${response.code()}"))
+            val errorBody = response.errorBody()?.string()
+            val parsedMessage = parseErrorMessage(errorBody) ?: "HTTP ${response.code()}"
+            Result.failure(MutationException(parsedMessage, httpCode = response.code()))
         }
     } catch (e: CancellationException) {
         throw e
@@ -43,6 +49,25 @@ class MediaMutationRepositoryImpl(
     } catch (e: Exception) {
         Result.failure(e)
     }
+
+    private companion object {
+        val errorJson = Json { ignoreUnknownKeys = true }
+
+        fun parseErrorMessage(raw: String?): String? {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return runCatching {
+                errorJson.decodeFromString<ErrorPayload>(trimmed).error?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+        }
+    }
 }
 
-class MutationException(message: String) : Exception(message)
+@Serializable
+private data class ErrorPayload(
+    val error: String? = null,
+)
+
+class MutationException(
+    message: String,
+    val httpCode: Int? = null,
+) : Exception(message)

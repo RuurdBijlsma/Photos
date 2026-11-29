@@ -1,17 +1,33 @@
 package dev.ruurd.photos.domain.model
 
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.network.dto.PatchField
+import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * EXIF-orientation math, rotate/reprocess eligibility, and the optimistic preview scale used while a
- * rotation commit is still debouncing. Uses the same 8-entry orientation lookup table as web.
+ * EXIF-orientation math, rotate/reprocess/datetime eligibility, and the optimistic preview scale
+ * used while a rotation commit is still debouncing. Uses the same 8-entry orientation lookup table
+ * as web.
  */
 object MediaMutationPolicy {
 
     /** MIME types the phone can decode, write and re-read locally (TIFF/TGA stay server-only). */
-    private val ROTATABLE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+    private val LOCAL_EXIF_WRITABLE_MIME_TYPES =
+        setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+
+    private val TAKEN_AT_LOCAL_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+
+    private val EXIF_DATE_TIME_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.US)
+
+    private val UTC_OFFSET_REGEX = Regex("^([+-])(\\d{2}):(\\d{2})$")
 
     /** Rotation each EXIF orientation needs to display upright, indexed by `orientation - 1`. */
     private val EXIF_ROTATION_DEGREES = intArrayOf(0, 0, 180, 180, 90, 90, 270, 270)
@@ -95,7 +111,7 @@ object MediaMutationPolicy {
         if (item.isVideo) return false
         if (details?.isMissing == true || details?.usePanoramaViewer == true) return false
         val mimeType = (details?.mimeType ?: localInfo?.mimeType)?.lowercase(Locale.US)
-        if (mimeType !in ROTATABLE_MIME_TYPES) return false
+        if (mimeType !in LOCAL_EXIF_WRITABLE_MIME_TYPES) return false
         // Synced and cloud items need the server's current orientation before the first tap.
         if (item.cloudId != null && (details == null || !isOnline)) return false
         return true
@@ -111,6 +127,87 @@ object MediaMutationPolicy {
         details: MediaDetails?,
         isOnline: Boolean,
     ): Boolean = isReprocessVisible(item, details) && isOnline
+
+    /**
+     * Server-backed items (photos and videos) require connectivity and non-missing `/item` details;
+     * `LOCAL_ONLY` items support offline editing only on JPEG/PNG/WebP stills (videos and
+     * HEIC/AVIF/GIF wait until backed up).
+     */
+    fun canEditDateTime(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+    ): Boolean {
+        if (item.cloudId != null) {
+            return isOnline && details != null && !details.isMissing
+        }
+        if (item.isVideo || item.localContentUri == null) return false
+        val mimeType = localInfo?.mimeType?.lowercase(Locale.US)
+        return mimeType in LOCAL_EXIF_WRITABLE_MIME_TYPES
+    }
+
+    /**
+     * Custom timezone offsets stay restricted to server-backed items because incremental local
+     * MediaStore scans derive offsets from `ZoneId.systemDefault()`.
+     */
+    fun canEditTimezone(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+    ): Boolean = item.cloudId != null && canEditDateTime(item, details, localInfo, isOnline)
+
+    fun formatTakenAtLocal(dateTime: LocalDateTime): String =
+        dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
+
+    fun formatExifDateTime(dateTime: LocalDateTime): String =
+        dateTime.format(EXIF_DATE_TIME_FORMATTER)
+
+    fun formatUtcOffset(offsetSeconds: Int): String {
+        val sign = if (offsetSeconds < 0) "-" else "+"
+        val totalMinutes = abs(offsetSeconds) / 60
+        return String.format(Locale.US, "%s%02d:%02d", sign, totalMinutes / 60, totalMinutes % 60)
+    }
+
+    /** Normalizes `ZoneOffset.UTC` (`"Z"`) to `"+00:00"` for EXIF offset tags. */
+    fun formatExifOffset(offset: ZoneOffset): String = formatUtcOffset(offset.totalSeconds)
+
+    fun parseUtcOffsetSeconds(input: String): Int? {
+        val match = UTC_OFFSET_REGEX.matchEntire(input.trim()) ?: return null
+        val sign = if (match.groupValues[1] == "-") -1 else 1
+        val hours = match.groupValues[2].toIntOrNull() ?: return null
+        val minutes = match.groupValues[3].toIntOrNull() ?: return null
+        if (hours > 23 || minutes > 59) return null
+        return sign * (hours * 3600 + minutes * 60)
+    }
+
+    /**
+     * Builds the partial `PUT` payload for server-backed items, returning `null` when neither the
+     * wall-clock date/time nor the timezone offset changed so no-op saves skip the network call.
+     */
+    fun buildDateTimeUpdateRequest(
+        initialDateTime: LocalDateTime,
+        editedDateTime: LocalDateTime,
+        initialOffsetSeconds: Int?,
+        editedOffsetSeconds: Int?,
+        canEditTimezone: Boolean,
+    ): UpdateMediaItemRequestDto? {
+        val dateTimeChanged = editedDateTime != initialDateTime
+        val timezoneChanged = canEditTimezone &&
+            editedOffsetSeconds != null &&
+            editedOffsetSeconds != initialOffsetSeconds
+        if (!dateTimeChanged && !timezoneChanged) return null
+
+        return UpdateMediaItemRequestDto(
+            takenAtLocal = if (dateTimeChanged) formatTakenAtLocal(editedDateTime) else null,
+            timezoneOffsetSeconds = if (timezoneChanged) {
+                PatchField.Value(editedOffsetSeconds)
+            } else {
+                PatchField.Ignore
+            },
+        )
+    }
 
     /** EXIF orientation (1–8) the optimistic rotation starts from. */
     fun baseOrientation(details: MediaDetails?, localInfo: LocalMediaInfo?): Int = details?.orientation ?: localInfo?.orientation ?: 1

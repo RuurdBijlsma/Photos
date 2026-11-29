@@ -1,6 +1,7 @@
 package dev.ruurd.photos.features.viewer
 
 import androidx.compose.runtime.Immutable
+import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.network.VideoPreferences
 import dev.ruurd.photos.core.network.VideoPreferencesSource
@@ -18,6 +19,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.time.LocalDateTime
+
+@Immutable
+data class DateTimeEditState(
+    val mediaId: String,
+    val cloudId: String?,
+    val syncStatus: SyncStatus,
+    val isVideo: Boolean,
+    val initialDateTime: LocalDateTime,
+    val initialOffsetSeconds: Int?,
+    val timezoneName: String?,
+    val canEditTimezone: Boolean,
+    val focusTimezone: Boolean = false,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
 
 @Immutable
 data class MediaViewerUiState(
@@ -44,12 +61,14 @@ data class MediaViewerUiState(
     val videoErrorById: ImmutableMap<String, VideoUnavailableReason> = persistentMapOf(),
     /** Clockwise degrees from Rotate taps that are not committed yet, keyed by media id. */
     val pendingRotationById: ImmutableMap<String, Int> = persistentMapOf(),
-    /** Media ids with a rotate, overwrite retry, or reprocess request in flight. */
+    /** Media ids with a rotate, overwrite retry, datetime edit, or reprocess request in flight. */
     val mutatingIds: ImmutableSet<String> = persistentSetOf(),
     /** `SYNCED` items whose server mutation succeeded while the local overwrite failed. */
     val localOverwriteFailedIds: ImmutableSet<String> = persistentSetOf(),
     /** Bumped after in-place mutations (`SYNCED`/`LOCAL_ONLY`) so Telephoto/Coil reload the file. */
     val imageRevisionById: ImmutableMap<String, Int> = persistentMapOf(),
+    /** Active date/time & timezone edit dialog state, if open. */
+    val dateTimeEditState: DateTimeEditState? = null,
 ) {
     val activeDetails: MediaDetails?
         get() = detailsById[activeMediaId]

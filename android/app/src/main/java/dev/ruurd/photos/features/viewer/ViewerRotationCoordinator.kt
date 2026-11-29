@@ -471,6 +471,14 @@ internal class ViewerRotationCoordinator(
         }
     }
 
+    internal fun updateLocalMutatingId(mediaId: String, active: Boolean) {
+        localMutatingIds.update { if (active) it + mediaId else it - mediaId }
+    }
+
+    internal fun updateLocalStaleOverwriteId(mediaId: String, stale: Boolean) {
+        localStaleOverwriteIds.update { if (stale) it + mediaId else it - mediaId }
+    }
+
     private fun startMutation(mediaId: String) {
         if (mediaRefreshCoordinator != null) {
             mediaRefreshCoordinator.startMutation(mediaId)

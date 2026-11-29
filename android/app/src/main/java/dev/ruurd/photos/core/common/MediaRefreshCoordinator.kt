@@ -58,6 +58,11 @@ interface MediaRefreshCoordinator {
 
     /** Runs a timeline delta sync now, e.g. after a reprocess started server-side work. */
     fun syncNow() {}
+
+    /** Runs a timeline delta sync and suspends until Room reflects the updated snapshot. */
+    suspend fun syncNowAndAwait() {
+        syncNow()
+    }
 }
 
 class DefaultMediaRefreshCoordinator(
@@ -143,6 +148,10 @@ class DefaultMediaRefreshCoordinator(
 
     override fun syncNow() {
         scope.launch { syncRunner() }
+    }
+
+    override suspend fun syncNowAndAwait() {
+        syncRunner()
     }
 
     private companion object {

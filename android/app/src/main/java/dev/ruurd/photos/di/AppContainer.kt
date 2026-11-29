@@ -42,6 +42,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
@@ -201,6 +202,18 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             localFileOverwriteHelper = storage.localFileOverwriteHelper,
             fullResFileCache = fullResFileCache,
             shareCache = shareCache,
+        )
+    }
+
+    private val editMediaDateTimeUseCase: EditMediaDateTimeUseCase by lazy {
+        EditMediaDateTimeUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            localFileOverwriteHelper = storage.localFileOverwriteHelper,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            mediaDetailsRepository = mediaDetailsRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
         )
     }
 

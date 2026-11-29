@@ -25,6 +25,16 @@ interface LocalFileOverwriteHelper {
     suspend fun writeOrientation(contentUri: String, orientation: Int): Long?
 
     /**
+     * Writes capture date/time and UTC offset EXIF tags into a local JPEG/PNG/WebP photo; returns
+     * the new size in bytes, or `null` on failure.
+     */
+    suspend fun writeDateTime(
+        contentUri: String,
+        exifDateTime: String,
+        exifOffset: String,
+    ): Long? = null
+
+    /**
      * Replaces the local file with the (already updated) server original; returns the new file size
      * in bytes, or `null` on failure.
      */
@@ -39,13 +49,33 @@ class MediaStoreFileOverwriteHelper(
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
 
-    override suspend fun writeOrientation(contentUri: String, orientation: Int): Long? = withContext(dispatchers.io) {
+    override suspend fun writeOrientation(contentUri: String, orientation: Int): Long? = editLocalExif(contentUri) {
+        setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+    }
+
+    override suspend fun writeDateTime(
+        contentUri: String,
+        exifDateTime: String,
+        exifOffset: String,
+    ): Long? = editLocalExif(contentUri) {
+        setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, exifDateTime)
+        setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, exifDateTime)
+        setAttribute(ExifInterface.TAG_DATETIME, exifDateTime)
+        setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, exifOffset)
+        setAttribute(ExifInterface.TAG_OFFSET_TIME, exifOffset)
+        setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, exifOffset)
+    }
+
+    private suspend fun editLocalExif(
+        contentUri: String,
+        applyTags: ExifInterface.() -> Unit,
+    ): Long? = withContext(dispatchers.io) {
         val uri = contentUri.toUri()
         val fdSize = try {
             resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                 // The descriptor must stay open until saveAttributes() flushes.
                 ExifInterface(pfd.fileDescriptor).apply {
-                    setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+                    applyTags()
                     saveAttributes()
                 }
                 pfd.statSize.takeIf { it > 0L }
@@ -56,9 +86,9 @@ class MediaStoreFileOverwriteHelper(
             return@withContext null
         }
 
-        // MediaProvider only refreshes ORIENTATION/SIZE after the scanner sees the file change;
-        // treat DATA lookup as best-effort so a missing DATA column does not report failure after
-        // the file was already written.
+        // MediaProvider only refreshes ORIENTATION/DATE_TAKEN/SIZE after the scanner sees the file
+        // change; treat DATA lookup as best-effort so a missing DATA column does not report failure
+        // after the file was already written.
         queryDataPath(uri)?.let { awaitMediaScan(it) }
         querySize(uri) ?: fdSize
     }

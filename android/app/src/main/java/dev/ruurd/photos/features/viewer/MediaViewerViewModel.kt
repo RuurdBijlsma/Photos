@@ -21,6 +21,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
+import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDateTime
 
 class MediaViewerViewModel(
     initialMediaId: String,
@@ -51,6 +53,7 @@ class MediaViewerViewModel(
     mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
     mediaMutationRepository: MediaMutationRepository? = null,
     rotateMediaUseCase: RotateMediaUseCase? = null,
+    editMediaDateTimeUseCase: EditMediaDateTimeUseCase? = null,
     mediaWriteConsent: MediaWriteConsent? = null,
     imageCacheEvictor: MediaImageCacheEvictor? = null,
     mediaImageRevisions: MediaImageRevisions? = null,
@@ -104,6 +107,21 @@ class MediaViewerViewModel(
         imageCacheEvictor = imageCacheEvictor,
         mediaImageRevisions = mediaImageRevisions,
         isOnlineProvider = isOnlineProvider,
+    )
+
+    private val dateTimeCoordinator = ViewerDateTimeCoordinator(
+        viewModelScope = viewModelScope,
+        commitScope = appScope ?: viewModelScope,
+        uiState = _uiState,
+        messages = _messages,
+        mediaDetailsRepository = mediaDetailsRepository,
+        mediaRefreshCoordinator = mediaRefreshCoordinator,
+        editMediaDateTimeUseCase = editMediaDateTimeUseCase,
+        mediaWriteConsent = mediaWriteConsent,
+        isOnlineProvider = isOnlineProvider,
+        onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
+        onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
+        onFullResRefreshNeeded = metadataLoader::requestFullRes,
     )
 
     private var hasUserToggledChrome = false
