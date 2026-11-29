@@ -158,11 +158,9 @@ object MediaMutationPolicy {
         isOnline: Boolean,
     ): Boolean = item.cloudId != null && canEditDateTime(item, details, localInfo, isOnline)
 
-    fun formatTakenAtLocal(dateTime: LocalDateTime): String =
-        dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
+    fun formatTakenAtLocal(dateTime: LocalDateTime): String = dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
 
-    fun formatExifDateTime(dateTime: LocalDateTime): String =
-        dateTime.format(EXIF_DATE_TIME_FORMATTER)
+    fun formatExifDateTime(dateTime: LocalDateTime): String = dateTime.format(EXIF_DATE_TIME_FORMATTER)
 
     fun formatUtcOffset(offsetSeconds: Int): String {
         val sign = if (offsetSeconds < 0) "-" else "+"

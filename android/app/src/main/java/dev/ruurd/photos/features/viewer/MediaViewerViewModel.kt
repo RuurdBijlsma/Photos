@@ -457,16 +457,14 @@ class MediaViewerViewModel(
 
     fun reprocessActiveItem() = rotationCoordinator.reprocessActiveItem()
 
-    fun openDateTimeEditor(mediaId: String? = null, focusTimezone: Boolean = false) =
-        dateTimeCoordinator.openEditor(mediaId = mediaId, focusTimezone = focusTimezone)
+    fun openDateTimeEditor(mediaId: String? = null, focusTimezone: Boolean = false) = dateTimeCoordinator.openEditor(mediaId = mediaId, focusTimezone = focusTimezone)
 
     fun dismissDateTimeEditor() = dateTimeCoordinator.dismissEditor()
 
-    fun saveDateTimeEdit(editedDateTime: LocalDateTime, editedOffsetSeconds: Int?) =
-        dateTimeCoordinator.saveEdit(
-            editedDateTime = editedDateTime,
-            editedOffsetSeconds = editedOffsetSeconds,
-        )
+    fun saveDateTimeEdit(editedDateTime: LocalDateTime, editedOffsetSeconds: Int?) = dateTimeCoordinator.saveEdit(
+        editedDateTime = editedDateTime,
+        editedOffsetSeconds = editedOffsetSeconds,
+    )
 
     override fun onCleared() {
         rotationCoordinator.flushPendingRotation()

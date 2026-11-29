@@ -372,8 +372,7 @@ internal class ViewerDateTimeCoordinator(
         }
     }
 
-    private fun MediaViewerUiState.detailsFor(item: TimelineMediaProjection): MediaDetails? =
-        detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
+    private fun MediaViewerUiState.detailsFor(item: TimelineMediaProjection): MediaDetails? = detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
 
     private companion object {
         const val GENERIC_SERVER_INTERNAL_ERROR = "An unexpected internal error occurred."
