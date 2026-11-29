@@ -1,15 +1,22 @@
 package dev.ruurd.photos.features.viewer.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,6 +48,9 @@ fun MediaInfoPanel(
     isOnline: Boolean = true,
     isDetailsLoading: Boolean = false,
     hasDetailsFailed: Boolean = false,
+    canEditDateTime: Boolean = false,
+    canEditTimezone: Boolean = false,
+    onEditDateTime: (focusTimezone: Boolean) -> Unit = {},
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed) {
         mediaInfoUiModel(
@@ -81,29 +91,81 @@ fun MediaInfoPanel(
             }
 
             // Capture Date & Time + Timezone
-            if (model.captureDateTime != null || model.timezone != null) {
+            if (model.captureDateTime != null || model.timezone != null || canEditDateTime) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    model.captureDateTime?.let { dateTimeLabel ->
-                        Text(
-                            text = dateTimeLabel,
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp,
-                                lineHeight = 20.sp,
-                                letterSpacing = 0.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                    val dateTimeLabel = model.captureDateTime
+                        ?: if (canEditDateTime) "Set date & time" else null
+                    dateTimeLabel?.let { label ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    if (canEditDateTime) {
+                                        Modifier.clickable { onEditDateTime(false) }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(vertical = if (canEditDateTime) 4.dp else 0.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    lineHeight = 20.sp,
+                                    letterSpacing = 0.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (canEditDateTime) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit date & time",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                     model.timezone?.let { tz ->
-                        Text(
-                            text = tz,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    when {
+                                        canEditTimezone -> Modifier.clickable { onEditDateTime(true) }
+                                        canEditDateTime -> Modifier.clickable { onEditDateTime(false) }
+                                        else -> Modifier
+                                    },
+                                )
+                                .padding(vertical = if (canEditDateTime || canEditTimezone) 2.dp else 0.dp),
+                        ) {
+                            Text(
+                                text = tz,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (canEditTimezone) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit timezone",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

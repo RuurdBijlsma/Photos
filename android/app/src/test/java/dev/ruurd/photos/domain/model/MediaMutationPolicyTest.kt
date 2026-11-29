@@ -2,10 +2,14 @@ package dev.ruurd.photos.domain.model
 
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.network.dto.PatchField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 
 class MediaMutationPolicyTest {
 
@@ -188,5 +192,137 @@ class MediaMutationPolicyTest {
             "missing on disk cannot reprocess",
             MediaMutationPolicy.canReprocess(item(), photo.copy(missingSince = "2026-01-01"), true),
         )
+    }
+
+    @Test
+    fun `date-time and timezone editability respect connectivity, missing status, and local limits`() {
+        assertTrue(MediaMutationPolicy.canEditDateTime(item(), photo, localInfo = null, isOnline = true))
+        assertTrue(MediaMutationPolicy.canEditTimezone(item(), photo, localInfo = null, isOnline = true))
+
+        // Cloud/synced videos are editable online.
+        assertTrue(
+            MediaMutationPolicy.canEditDateTime(
+                item(isVideo = true),
+                photo.copy(isVideo = true, mimeType = "video/mp4"),
+                localInfo = null,
+                isOnline = true,
+            ),
+        )
+        assertTrue(
+            MediaMutationPolicy.canEditTimezone(
+                item(localContentUri = "content://media/1", isVideo = true, syncStatus = SyncStatus.SYNCED),
+                photo.copy(isVideo = true, mimeType = "video/mp4"),
+                localInfo = null,
+                isOnline = true,
+            ),
+        )
+
+        // Cloud items require network, non-null details, and missingSince == null.
+        assertFalse(MediaMutationPolicy.canEditDateTime(item(), photo, localInfo = null, isOnline = false))
+        assertFalse(MediaMutationPolicy.canEditDateTime(item(), details = null, localInfo = null, isOnline = true))
+        assertFalse(
+            MediaMutationPolicy.canEditDateTime(
+                item(),
+                photo.copy(missingSince = "2026-01-01"),
+                localInfo = null,
+                isOnline = true,
+            ),
+        )
+
+        // Local-only JPEG/PNG/WebP stills can edit date/time offline, but not timezone.
+        val localPhoto = item(
+            id = "local_1",
+            cloudId = null,
+            localContentUri = "content://media/external/images/media/1",
+            syncStatus = SyncStatus.LOCAL_ONLY,
+        )
+        for (mime in listOf("image/jpeg", "image/png", "image/webp")) {
+            val info = LocalMediaInfo(mimeType = mime)
+            assertTrue(mime, MediaMutationPolicy.canEditDateTime(localPhoto, null, info, isOnline = false))
+            assertFalse(mime, MediaMutationPolicy.canEditTimezone(localPhoto, null, info, isOnline = false))
+        }
+
+        // Local-only HEIC/AVIF/GIF and videos wait until backed up.
+        for (mime in listOf("image/heic", "image/avif", "image/gif")) {
+            assertFalse(
+                mime,
+                MediaMutationPolicy.canEditDateTime(localPhoto, null, LocalMediaInfo(mimeType = mime), true),
+            )
+        }
+        val localVideo = localPhoto.copy(isVideo = true)
+        assertFalse(
+            MediaMutationPolicy.canEditDateTime(
+                localVideo,
+                null,
+                LocalMediaInfo(mimeType = "video/mp4"),
+                isOnline = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `date-time and utc offset formatters match server and EXIF expectations`() {
+        val dt = LocalDateTime.of(2026, 11, 29, 14, 5, 0)
+        // Must preserve :00 seconds, unlike LocalDateTime.toString().
+        assertEquals("2026-11-29T14:05:00", MediaMutationPolicy.formatTakenAtLocal(dt))
+        assertEquals("2026:11:29 14:05:00", MediaMutationPolicy.formatExifDateTime(dt))
+
+        assertEquals("+00:00", MediaMutationPolicy.formatExifOffset(ZoneOffset.UTC))
+        assertEquals("+02:00", MediaMutationPolicy.formatUtcOffset(7200))
+        assertEquals("-05:30", MediaMutationPolicy.formatUtcOffset(-19_800))
+
+        assertEquals(7200, MediaMutationPolicy.parseUtcOffsetSeconds("+02:00"))
+        assertEquals(-19_800, MediaMutationPolicy.parseUtcOffsetSeconds(" -05:30 "))
+        assertEquals(0, MediaMutationPolicy.parseUtcOffsetSeconds("+00:00"))
+        assertNull(MediaMutationPolicy.parseUtcOffsetSeconds("02:00"))
+        assertNull(MediaMutationPolicy.parseUtcOffsetSeconds("+24:00"))
+        assertNull(MediaMutationPolicy.parseUtcOffsetSeconds("+01:60"))
+        assertNull(MediaMutationPolicy.parseUtcOffsetSeconds("invalid"))
+    }
+
+    @Test
+    fun `buildDateTimeUpdateRequest tracks date-time and offset dirtiness independently`() {
+        val initial = LocalDateTime.of(2026, 11, 29, 14, 5, 9)
+        val edited = LocalDateTime.of(2026, 11, 30, 14, 5, 9)
+
+        assertNull(
+            MediaMutationPolicy.buildDateTimeUpdateRequest(
+                initialDateTime = initial,
+                editedDateTime = initial,
+                initialOffsetSeconds = 3600,
+                editedOffsetSeconds = 3600,
+                canEditTimezone = true,
+            ),
+        )
+
+        val dateOnly = MediaMutationPolicy.buildDateTimeUpdateRequest(
+            initialDateTime = initial,
+            editedDateTime = edited,
+            initialOffsetSeconds = 3600,
+            editedOffsetSeconds = 3600,
+            canEditTimezone = true,
+        )!!
+        assertEquals("2026-11-30T14:05:09", dateOnly.takenAtLocal)
+        assertEquals(PatchField.Ignore, dateOnly.timezoneOffsetSeconds)
+
+        val tzOnly = MediaMutationPolicy.buildDateTimeUpdateRequest(
+            initialDateTime = initial,
+            editedDateTime = initial,
+            initialOffsetSeconds = 3600,
+            editedOffsetSeconds = 7200,
+            canEditTimezone = true,
+        )!!
+        assertNull(tzOnly.takenAtLocal)
+        assertEquals(PatchField.Value(7200), tzOnly.timezoneOffsetSeconds)
+
+        val ignoredTz = MediaMutationPolicy.buildDateTimeUpdateRequest(
+            initialDateTime = initial,
+            editedDateTime = edited,
+            initialOffsetSeconds = 3600,
+            editedOffsetSeconds = 7200,
+            canEditTimezone = false,
+        )!!
+        assertEquals("2026-11-30T14:05:09", ignoredTz.takenAtLocal)
+        assertEquals(PatchField.Ignore, ignoredTz.timezoneOffsetSeconds)
     }
 }

@@ -3,6 +3,8 @@ package dev.ruurd.photos.features.viewer
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
+import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
@@ -183,10 +186,10 @@ fun MediaViewerScreen(
     ViewerPrefetchEffect(pagerState = pagerState, items = items, baseUrl = baseUrl)
 
     BackHandler {
-        if (transition.isInfoPanelActive) {
-            transition.requestCloseInfoPanel()
-        } else if (!transition.isClosing) {
-            transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
+        when {
+            uiState.dateTimeEditState != null -> viewModel.dismissDateTimeEditor()
+            transition.isInfoPanelActive -> transition.requestCloseInfoPanel()
+            !transition.isClosing -> transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
         }
     }
 
@@ -241,6 +244,7 @@ fun MediaViewerScreen(
                 onZoomFractionChanged = { page, fraction ->
                     if (page == pagerState.currentPage) activePageZoomFraction = fraction
                 },
+                onEditDateTime = viewModel::openDateTimeEditor,
             )
         }
 
@@ -349,6 +353,14 @@ fun MediaViewerScreen(
                         }
                     }
                 },
+            )
+        }
+
+        uiState.dateTimeEditState?.let { editState ->
+            DateTimeEditDialog(
+                state = editState,
+                onDismiss = viewModel::dismissDateTimeEditor,
+                onSave = viewModel::saveDateTimeEdit,
             )
         }
     }

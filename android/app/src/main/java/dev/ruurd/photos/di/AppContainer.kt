@@ -361,6 +361,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaRefreshCoordinator = mediaRefreshCoordinator,
                 mediaMutationRepository = mediaMutationRepository,
                 rotateMediaUseCase = rotateMediaUseCase,
+                editMediaDateTimeUseCase = editMediaDateTimeUseCase,
                 mediaWriteConsent = mediaWriteConsent,
                 imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,

@@ -40,6 +40,7 @@ internal fun MediaViewerPager(
     onRequestFullRes: (TimelineMediaProjection) -> Unit,
     onZoomFractionChanged: (page: Int, fraction: Float) -> Unit,
     modifier: Modifier = Modifier,
+    onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit = { _, _ -> },
 ) {
     val items = uiState.items
     val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
@@ -96,6 +97,7 @@ internal fun MediaViewerPager(
                         onRetryVideo = onRetryVideo,
                         onRequestFullRes = onRequestFullRes,
                         onZoomFractionChanged = onZoomFractionChanged,
+                        onEditDateTime = onEditDateTime,
                     )
                 }
             }
@@ -122,12 +124,18 @@ private fun MediaViewerPageContent(
     onRetryVideo: (String) -> Unit,
     onRequestFullRes: (TimelineMediaProjection) -> Unit,
     onZoomFractionChanged: (page: Int, fraction: Float) -> Unit,
+    onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
     val itemLocalInfo = uiState.localInfoById[item.id]
     val pendingRotationDegrees = uiState.pendingRotationById[item.id] ?: 0
     val itemRevision = uiState.imageRevisionById[item.id] ?: 0
     val isLocalOverwriteFailed = item.id in uiState.localOverwriteFailedIds
+    val isMutating = item.id in uiState.mutatingIds || pendingRotationDegrees != 0
+    val canEditDateTime = !isMutating &&
+        MediaMutationPolicy.canEditDateTime(item, itemDetails, itemLocalInfo, isOnline)
+    val canEditTimezone = !isMutating &&
+        MediaMutationPolicy.canEditTimezone(item, itemDetails, itemLocalInfo, isOnline)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -203,6 +211,9 @@ private fun MediaViewerPageContent(
                 isOnline = isOnline,
                 isDetailsLoading = item.id in uiState.loadingDetailsIds,
                 hasDetailsFailed = item.id in uiState.failedDetailsIds,
+                canEditDateTime = canEditDateTime,
+                canEditTimezone = canEditTimezone,
+                onEditDateTime = { focusTimezone -> onEditDateTime(item.id, focusTimezone) },
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
             )
@@ -285,6 +296,9 @@ private fun InlineMediaInfoPanelLayout(
     isOnline: Boolean,
     isDetailsLoading: Boolean,
     hasDetailsFailed: Boolean,
+    canEditDateTime: Boolean,
+    canEditTimezone: Boolean,
+    onEditDateTime: (focusTimezone: Boolean) -> Unit,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
 ) {
@@ -297,6 +311,9 @@ private fun InlineMediaInfoPanelLayout(
                 isOnline = isOnline,
                 isDetailsLoading = isDetailsLoading,
                 hasDetailsFailed = hasDetailsFailed,
+                canEditDateTime = canEditDateTime,
+                canEditTimezone = canEditTimezone,
+                onEditDateTime = onEditDateTime,
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },

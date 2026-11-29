@@ -13,6 +13,7 @@ import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
+import dev.ruurd.photos.data.repository.MutationException
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
@@ -20,6 +21,7 @@ import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
+import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
@@ -38,6 +40,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -46,6 +49,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MediaViewerViewModelTest {
@@ -60,7 +65,14 @@ class MediaViewerViewModelTest {
 
     private val detailsRepository = FakeMediaDetailsRepository(
         mapOf(
-            "c1" to MediaDetails(cloudId = "c1", fileName = "one.jpg", mimeType = "image/jpeg"),
+            "c1" to MediaDetails(
+                cloudId = "c1",
+                fileName = "one.jpg",
+                mimeType = "image/jpeg",
+                takenAtLocal = "2026-11-29T14:20:37",
+                timezoneOffsetSeconds = 3600,
+                timezoneName = "Europe/Amsterdam",
+            ),
             "c1b" to MediaDetails(
                 cloudId = "c1b",
                 fileName = "one.jpg",
@@ -913,6 +925,316 @@ class MediaViewerViewModelTest {
         store.stop()
     }
 
+    @Test
+    fun `openDateTimeEditor preserves seconds and disables timezone editing for local-only items`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsertAll(
+            listOf(
+                MediaEntity(
+                    id = "cloud_c1",
+                    cloudId = "c1",
+                    sortTimestamp = 3000L,
+                    yearMonth = 202611,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                MediaEntity(
+                    id = "local_only",
+                    cloudId = null,
+                    localContentUri = "content://media/external/images/media/9",
+                    sortTimestamp = LocalDateTime.of(2026, 11, 10, 9, 8, 42)
+                        .toInstant(ZoneOffset.UTC)
+                        .toEpochMilli(),
+                    timezoneOffsetMinutes = 0,
+                    yearMonth = 202611,
+                    syncStatus = SyncStatus.LOCAL_ONLY,
+                ),
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        viewModel.openDateTimeEditor(focusTimezone = true)
+        val cloudEdit = viewModel.uiState.value.dateTimeEditState
+        assertNotNull(cloudEdit)
+        assertEquals(LocalDateTime.of(2026, 11, 29, 14, 20, 37), cloudEdit!!.initialDateTime)
+        assertEquals(3600, cloudEdit.initialOffsetSeconds)
+        assertTrue(cloudEdit.canEditTimezone)
+        assertTrue(cloudEdit.focusTimezone)
+
+        viewModel.onPageChanged("local_only")
+        runCurrent()
+        assertNull(viewModel.uiState.value.dateTimeEditState)
+
+        viewModel.openDateTimeEditor(focusTimezone = true)
+        val localEdit = viewModel.uiState.value.dateTimeEditState
+        assertNotNull(localEdit)
+        assertEquals(42, localEdit!!.initialDateTime.second)
+        assertFalse(localEdit.canEditTimezone)
+        assertFalse(localEdit.focusTimezone)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveDateTimeEdit keeps activeMediaId anchored when list reorders across months`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsertAll(
+            listOf(
+                MediaEntity(
+                    id = "cloud_c2",
+                    cloudId = "c2",
+                    sortTimestamp = 3_000_000L,
+                    yearMonth = 202611,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                MediaEntity(
+                    id = "cloud_c1",
+                    cloudId = "c1",
+                    sortTimestamp = 2_000_000L,
+                    yearMonth = 202611,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                MediaEntity(
+                    id = "cloud_c3",
+                    cloudId = "c3",
+                    sortTimestamp = 1_000_000L,
+                    yearMonth = 202610,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val fullResStore = FakeFullResFileStore()
+        val updatedDetailsRepo = FakeMutableMediaDetailsRepository(
+            mutableMapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    fileName = "one.jpg",
+                    mimeType = "image/jpeg",
+                    takenAtLocal = "2026-11-29T14:20:37",
+                    timezoneOffsetSeconds = 3600,
+                ),
+            ),
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        lateinit var coordinator: DefaultMediaRefreshCoordinator
+        coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = updatedDetailsRepo,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+            syncRunner = {
+                // Simulate server delta sync updating Room to an earlier month, reordering c1 last.
+                updatedDetailsRepo.store["c1"] = MediaDetails(
+                    cloudId = "c1",
+                    fileName = "one.jpg",
+                    mimeType = "image/jpeg",
+                    takenAtLocal = "2025-07-01T14:20:37",
+                    timezoneOffsetSeconds = 3600,
+                )
+                repo.upsert(
+                    repo.getById("cloud_c1")!!.copy(
+                        sortTimestamp = 500_000L,
+                        yearMonth = 202507,
+                    ),
+                )
+            },
+        )
+        val editUseCase = EditMediaDateTimeUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+            fullResFileCache = fullResStore,
+            mediaDetailsRepository = updatedDetailsRepo,
+            mediaRefreshCoordinator = coordinator,
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = updatedDetailsRepo,
+            fullResFileCache = fullResStore,
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            editMediaDateTimeUseCase = editUseCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+        assertEquals(1, viewModel.uiState.value.initialIndex)
+
+        viewModel.openDateTimeEditor()
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2025, 7, 1, 14, 20, 37),
+            editedOffsetSeconds = 3600,
+        )
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.dateTimeEditState)
+        assertEquals("cloud_c1", viewModel.uiState.value.activeMediaId)
+        assertEquals(2, viewModel.uiState.value.initialIndex)
+        assertFalse(viewModel.uiState.value.isActiveItemMissing)
+        assertEquals(
+            "2025-07-01T14:20:37",
+            viewModel.uiState.value.detailsById["cloud_c1"]?.takenAtLocal,
+        )
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveDateTimeEdit surfaces server error on unsupported video container without closing dialog`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_v1",
+                cloudId = "v1",
+                isVideo = true,
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "v1" to MediaDetails(
+                    cloudId = "v1",
+                    isVideo = true,
+                    fileName = "clip.mkv",
+                    mimeType = "video/x-matroska",
+                    takenAtLocal = "2026-11-29T12:00:00",
+                ),
+            ),
+        )
+        val mutations = FakeRotationMutationRepository(
+            failure = MutationException("An unexpected internal error occurred.", httpCode = 500),
+        )
+        val editUseCase = EditMediaDateTimeUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+            fullResFileCache = FakeFullResFileStore(),
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_v1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaMutationRepository = mutations,
+            editMediaDateTimeUseCase = editUseCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openDateTimeEditor()
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2026, 11, 28, 12, 0, 0),
+            editedOffsetSeconds = 0,
+        )
+        runCurrent()
+
+        val editState = viewModel.uiState.value.dateTimeEditState
+        assertNotNull(editState)
+        assertFalse(editState!!.isSaving)
+        assertTrue(editState.errorMessage!!.contains(".mkv"))
+        assertTrue(viewModel.uiState.value.mutatingIds.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveDateTimeEdit marks synced photo stale when post-PUT local overwrite fails`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                cloudId = "c1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val rotatedFile = tempFolder.newFile("c1_dt.jpg").apply { writeBytes(ByteArray(120)) }
+        val fullResStore = FakeFullResFileStore(mapOf("c1" to rotatedFile))
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val editUseCase = EditMediaDateTimeUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(overwriteResult = null),
+            fullResFileCache = fullResStore,
+            mediaDetailsRepository = detailsRepository,
+            mediaRefreshCoordinator = coordinator,
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            editMediaDateTimeUseCase = editUseCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openDateTimeEditor()
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2026, 11, 20, 14, 20, 37),
+            editedOffsetSeconds = 3600,
+        )
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.dateTimeEditState)
+        assertTrue("local_1" in viewModel.uiState.value.localOverwriteFailedIds)
+        assertEquals(rotatedFile, viewModel.uiState.value.fullResFiles["local_1"])
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
     private suspend fun rotationRepository(): FakeMediaRepository {
         val repo = FakeMediaRepository()
         repo.upsertAll(
@@ -976,6 +1298,22 @@ private class FakeMediaDetailsRepository(
     override fun clear() = Unit
 }
 
+private class FakeMutableMediaDetailsRepository(
+    val store: MutableMap<String, MediaDetails>,
+) : MediaDetailsRepository {
+    override fun peek(cloudId: String): MediaDetails? = store[cloudId]
+
+    override suspend fun get(cloudId: String): MediaDetails? = store[cloudId]
+
+    override fun evict(cloudIds: Collection<String>) {
+        // Keep backing store mutable for the test syncRunner, simulating a fresh server fetch.
+    }
+
+    override fun clear() {
+        store.clear()
+    }
+}
+
 private class FakeFullResFileStore(
     private val filesByCloudId: Map<String, File> = emptyMap(),
     private val getGateByCloudId: Map<String, CompletableDeferred<File?>> = emptyMap(),
@@ -1034,6 +1372,7 @@ private class FakeMediaFileSharer : MediaFileSharer {
 private class FakeRotationMutationRepository(
     private val newCloudId: String? = null,
     private val gate: CompletableDeferred<String?>? = null,
+    private val failure: Throwable? = null,
 ) : MediaMutationRepository {
     var updateCalls = 0
 
@@ -1042,6 +1381,7 @@ private class FakeRotationMutationRepository(
         request: UpdateMediaItemRequestDto,
     ): Result<String> {
         updateCalls++
+        if (failure != null) return Result.failure(failure)
         val resolved = if (gate != null) gate.await() else newCloudId
         return resolved?.let { Result.success(it) } ?: Result.failure(IOException("offline"))
     }
@@ -1058,6 +1398,12 @@ private class FakeRotationOverwriteHelper(
         writtenOrientations += orientation
         return 100L
     }
+
+    override suspend fun writeDateTime(
+        contentUri: String,
+        exifDateTime: String,
+        exifOffset: String,
+    ): Long = 100L
 
     override suspend fun overwriteFromCloud(
         cloudId: String,

@@ -323,6 +323,7 @@ class MediaViewerViewModel(
 
     fun onPageChanged(mediaId: String) {
         rotationCoordinator.flushPendingRotation()
+        dateTimeCoordinator.dismissEditorIfNotSaving()
         var newActiveItem: TimelineMediaProjection? = null
         var changed = false
 
@@ -453,6 +454,17 @@ class MediaViewerViewModel(
     fun retryLocalOverwrite(mediaId: String) = rotationCoordinator.retryLocalOverwrite(mediaId)
 
     fun reprocessActiveItem() = rotationCoordinator.reprocessActiveItem()
+
+    fun openDateTimeEditor(mediaId: String? = null, focusTimezone: Boolean = false) =
+        dateTimeCoordinator.openEditor(mediaId = mediaId, focusTimezone = focusTimezone)
+
+    fun dismissDateTimeEditor() = dateTimeCoordinator.dismissEditor()
+
+    fun saveDateTimeEdit(editedDateTime: LocalDateTime, editedOffsetSeconds: Int?) =
+        dateTimeCoordinator.saveEdit(
+            editedDateTime = editedDateTime,
+            editedOffsetSeconds = editedOffsetSeconds,
+        )
 
     override fun onCleared() {
         rotationCoordinator.flushPendingRotation()

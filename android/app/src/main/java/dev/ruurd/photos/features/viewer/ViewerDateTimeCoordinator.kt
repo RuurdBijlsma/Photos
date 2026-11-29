@@ -11,6 +11,7 @@ import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.WriteConsentDeniedException
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -225,11 +226,31 @@ internal class ViewerDateTimeCoordinator(
                 current.fullResFiles
             }
 
+            val nextItems = if (outcome.updatedSortTimestamp != null ||
+                outcome.updatedTimezoneOffsetMinutes != null ||
+                outcome.updatedYearMonth != null
+            ) {
+                current.items.map { entry ->
+                    if (entry.id == item.id) {
+                        entry.copy(
+                            sortTimestamp = outcome.updatedSortTimestamp ?: entry.sortTimestamp,
+                            timezoneOffsetMinutes = outcome.updatedTimezoneOffsetMinutes
+                                ?: entry.timezoneOffsetMinutes,
+                            yearMonth = outcome.updatedYearMonth ?: entry.yearMonth,
+                        )
+                    } else {
+                        entry
+                    }
+                }.toImmutableList()
+            } else {
+                current.items
+            }
+
             val nextDetails = when {
-                freshDetails != null && current.items.any { it.id == item.id } ->
+                freshDetails != null && nextItems.any { it.id == item.id } ->
                     (current.detailsById + (item.id to freshDetails)).toPersistentMap()
 
-                details != null && current.items.any { it.id == item.id } -> {
+                details != null && nextItems.any { it.id == item.id } -> {
                     val patched = details.copy(
                         takenAtLocal = if (dateTimeChanged) {
                             MediaMutationPolicy.formatTakenAtLocal(editedDateTime)
@@ -261,7 +282,12 @@ internal class ViewerDateTimeCoordinator(
             }
 
             current.copy(
-                dateTimeEditState = if (current.dateTimeEditState?.mediaId == item.id) null else current.dateTimeEditState,
+                items = nextItems,
+                dateTimeEditState = if (current.dateTimeEditState?.mediaId == item.id) {
+                    null
+                } else {
+                    current.dateTimeEditState
+                },
                 fullResFiles = nextFullRes,
                 detailsById = nextDetails,
                 localInfoById = nextLocalInfo,
@@ -296,7 +322,7 @@ internal class ViewerDateTimeCoordinator(
         if (mediaRefreshCoordinator != null) {
             mediaRefreshCoordinator.startMutation(mediaId)
         } else {
-            onLocalMutatingIdsChanged(uiState.value.mutatingIds + mediaId)
+            onLocalMutationChanged(mediaId, true)
         }
     }
 
@@ -304,7 +330,7 @@ internal class ViewerDateTimeCoordinator(
         if (mediaRefreshCoordinator != null) {
             mediaRefreshCoordinator.finishMutation(mediaId)
         } else {
-            onLocalMutatingIdsChanged(uiState.value.mutatingIds - mediaId)
+            onLocalMutationChanged(mediaId, false)
         }
     }
 
@@ -312,7 +338,7 @@ internal class ViewerDateTimeCoordinator(
         if (mediaRefreshCoordinator != null) {
             mediaRefreshCoordinator.markLocalOverwriteStale(mediaId)
         } else {
-            onLocalStaleOverwriteChanged(uiState.value.localOverwriteFailedIds + mediaId)
+            onLocalStaleOverwriteChanged(mediaId, true)
         }
     }
 
@@ -320,7 +346,7 @@ internal class ViewerDateTimeCoordinator(
         if (mediaRefreshCoordinator != null) {
             mediaRefreshCoordinator.clearLocalOverwriteStale(mediaId)
         } else {
-            onLocalStaleOverwriteChanged(uiState.value.localOverwriteFailedIds - mediaId)
+            onLocalStaleOverwriteChanged(mediaId, false)
         }
     }
 
@@ -334,17 +360,20 @@ internal class ViewerDateTimeCoordinator(
             is WriteConsentDeniedException ->
                 "Permission required to update device copy"
 
-            is MutationException -> when {
-                error.httpCode == 500 &&
-                    isVideo &&
-                    error.message.equals(GENERIC_SERVER_INTERNAL_ERROR, ignoreCase = true) ->
-                    "Server couldn't update this video's date (some containers like .mkv, .avi, or .webm don't support embedded date tags)"
+            is MutationException -> {
+                val detail = error.message?.takeIf { it.isNotBlank() }
+                when {
+                    error.httpCode == 500 &&
+                        isVideo &&
+                        detail.equals(GENERIC_SERVER_INTERNAL_ERROR, ignoreCase = true) ->
+                        "Server couldn't update this video's date (some containers like .mkv, .avi, or .webm don't support embedded date tags)"
 
-                !error.message.isNullOrBlank() &&
-                    !error.message.equals(GENERIC_SERVER_INTERNAL_ERROR, ignoreCase = true) ->
-                    error.message!!
+                    detail != null &&
+                        !detail.equals(GENERIC_SERVER_INTERNAL_ERROR, ignoreCase = true) ->
+                        detail
 
-                else -> "Server couldn't update date & time"
+                    else -> "Server couldn't update date & time"
+                }
             }
 
             is IOException ->
