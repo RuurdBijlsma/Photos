@@ -24,9 +24,11 @@ app/src/main/java/dev/ruurd/photos/
 │   ├── repository/
 │   │   ├── MediaRepositoryImpl.kt
 │   │   ├── TimelineProjectionStore.kt
+│   │   ├── DeviceFolderProjectionSource.kt
 │   │   ├── MediaDetailsRepositoryImpl.kt
 │   │   ├── MediaMutationRepositoryImpl.kt
 │   │   ├── DeviceFolderRepositoryImpl.kt
+│   │   ├── UploadQueueRepositoryImpl.kt
 │   │   ├── AlbumRepositoryImpl.kt
 │   │   └── AuthRepositoryImpl.kt
 │   └── datasource/
@@ -34,7 +36,7 @@ app/src/main/java/dev/ruurd/photos/
 │
 ├── domain/                 # Pure Kotlin business logic & UseCases
 │   ├── model/              # MediaAccess, DeviceFolderRules, PassOneDeduplication, ScanGuards, TimelineLayout, MediaDetails, MediaMutationPolicy
-│   ├── repository/         # Repository Interfaces (AuthRepository, MediaRepository, DeviceFolderRepository, LocalMediaStore, ScanStateStore)
+│   ├── repository/         # Repository & Store Interfaces (AuthRepository, MediaRepository, DeviceFolderRepository, UploadQueueStore, BackupPreferencesSource, LocalMediaStore, ScanStateStore)
 │   └── usecase/
 │       ├── CalculateTimelineLayoutUseCase.kt
 │       ├── ObserveTimelineUseCase.kt

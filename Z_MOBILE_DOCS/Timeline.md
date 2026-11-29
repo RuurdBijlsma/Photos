@@ -1,3 +1,4 @@
+
 ### Part 1: The Justified Horizontal Row Grid
 
 The gallery layout is a **Justified Horizontal Row Layout** (linear partition), identical in principle to Google Photos
@@ -276,14 +277,15 @@ ingests.
           outside `DCIM/`). These stay out of the main timeline and are never uploaded unless the user opts in.
     * **Web vs. Mobile parity:** Only backed-up/uploaded items ever reach the server, so non-backed-up screenshots and
       downloads never clutter the web timeline.
-    * **Device Folders ("On this device") & Deduplication:** All discovered folders remain browsable in a Device Folders
-      view / Backup Settings (`GROUP BY bucket_id`, excluding `bucket_id IS NULL` cloud-only rows), where users can
-      toggle **Back up** (which automatically enables `showInTimeline` and flips `is_visible_in_timeline = 1` for
-      `LOCAL_ONLY` items in that bucket) or **Show in timeline** per folder (`LOCAL_ONLY` items only). Folder detail
-      queries (`getTimelineByBucket(bucketId)`) must not filter on `is_visible_in_timeline = 1`, so hidden folders and
-      duplicate copies remain visible inside their folder view. Crucially, **deduplication still runs across all
-      scanned folders**, so if a user manually uploads a single screenshot via Share or Device Folders, it links cleanly
-      as `SYNCED` instead of duplicating.
+    * **Device Folders ("On this device") & Deduplication:** Drive the Device Folders overview from `device_folder` (
+      joined with `media_item` where `bucket_id = device_folder.bucket_id`, so `CLOUD_ONLY` rows with
+      `bucket_id IS NULL` never create a phantom folder), where users can toggle **Back up** (enabling `showInTimeline`
+      and `is_visible_in_timeline = 1` for `LOCAL_ONLY` items in that bucket; disabling clears non-manual `QUEUED`
+      rows for that bucket in `upload_queue`) or **Show in timeline** per folder (`LOCAL_ONLY` items only). Folder
+      detail queries (`getTimelineByBucket(bucketId)`) must not filter on `is_visible_in_timeline = 1`, so hidden
+      folders and duplicate copies remain visible inside their folder view. Crucially, **deduplication still runs
+      across all scanned folders**, so if a user manually uploads a single screenshot via Share or Device Folders, it
+      links cleanly as `SYNCED` instead of duplicating.
 5. **Delta Syncing (`since` parameter):**
     * **Initial / Full Snapshot (`is_full_snapshot = true`):** Query `GET /api/timeline/sync` without `since`
       (or receive `is_full_snapshot = true` if `since` predates tombstone retention). Backend streams all non-deleted
@@ -387,25 +389,27 @@ Handle all state transitions inside Room `@Transaction`s:
    `POST /api/upload/check-hashes` with their BLAKE3 hashes (outside the Room transaction, even if the timeline delta
    itself had `upsertedCount == 0 && deletedIdsCount == 0`)—ensuring `check-hashes` sees `deleted = false` post-delta
    and catching files without EXIF dates (e.g. screenshots/WhatsApp where `MediaStore.DATE_MODIFIED` differs from server
-   `sort_timestamp` by `> 24h`) cleanly instead of spawning duplicate `CLOUD_ONLY` rows. Inside the single Room
-   `@Transaction`, apply in order:
+   `sort_timestamp` by `> 24h`) cleanly instead of spawning duplicate `CLOUD_ONLY` rows. If `check-hashes` itself fails
+   with a transient error, still commit `syncResponse` without incrementing `syncPassesSinceUpload`. Inside the single
+   Room `@Transaction`, apply in order:
    (1) deletions (`deleted_ids` or full-snapshot `staleCloudIds`, excluding any `cloudId`s returned by `check-hashes` in
    this pass),
    (2) `syncResponse.upserted` (Pass 1 deduplication + `CLOUD_ONLY`/`SYNCED` upserts),
-   (3) `PassTwoReconciler` (rule #2 below, which finds any `CLOUD_ONLY` row created in step 2 and skips rows already
-   linked by Pass 1), and
-   (4) `upload_queue` cleanup & aging: explicitly delete `reconciledMediaIds`, orphaned queue rows whose `media_id` is
-   gone from `media_item`, and queue rows whose `media_item` is now `SYNCED` via Pass 1. Mark remaining unmatched
-   `UPLOADED_PENDING_SYNC` rows as `FAILED` only once **both** a minimum age (e.g. `>= 60 min`, or `24h` max age)
-   **and** `>= 5` successful sync passes have elapsed without matching—so rapid back-to-back syncs never fail active
-   server `IngestMetadata` jobs.
+   (3) `PassTwoReconciler` (rule #2 below, reading fresh post-step-2 rows so it finds any `CLOUD_ONLY` row created in
+   step 2 and skips rows already linked by Pass 1), and
+   (4) `upload_queue` cleanup & aging: explicitly delete `reconciledMediaIds`, prune queue rows whose `media_item` is
+   missing or no longer `LOCAL_ONLY` (e.g., `SYNCED` via Pass 1 or reverted to `CLOUD_ONLY`), and mark remaining
+   unmatched `UPLOADED_PENDING_SYNC` rows as `FAILED` only once **both** a minimum age (e.g. `>= 60 min`, or `24h` max
+   age) **and** `>= 5` successful sync passes (with successful `check-hashes`) have elapsed without matching—so rapid
+   back-to-back syncs never fail active server `IngestMetadata` jobs.
 2. **Pass 2 `check-hashes` returns matching `cloud_ids` (`[c1, c2, ...]`):**
     * **First, check for an unlinked `CLOUD_ONLY` row:** Query
       `SELECT * FROM media_item WHERE cloud_id IN (:cloudIds) AND sync_status = 'CLOUD_ONLY' LIMIT 1`. If found, merge
       the `LOCAL_ONLY` row into that `CLOUD_ONLY` row (copy `localContentUri`, `bucketId`, `bucketName`, `relativePath`,
       `blake3Hash` onto it, flip `syncStatus = SYNCED`, clear `autoBackupSuppressed = false`, `DELETE` the old
-      `LOCAL_ONLY` row, and call `mediaRefreshCoordinator.onItemIdRedirected(localRow.id, mergedRow.id)` so an open
-      `MediaViewerScreen` stays anchored without leaving `mergedRow.id` locked in `mutatingMediaIds`).
+      `LOCAL_ONLY` row, and call `mediaRefreshCoordinator.onItemIdRedirected(localRow.id, mergedRow.id)` right before
+      commit—with rollback cleanup if the transaction throws—so an open `MediaViewerScreen` stays anchored without
+      racing `TimelineProjectionStore` or leaving `mergedRow.id` locked in `mutatingMediaIds`).
     * **Otherwise (all matching `cloudIds` are already `SYNCED`, or not yet synced into Room):** Pick
       `cloudId = cloudIds.first()`
       and check `SELECT EXISTS(SELECT 1 FROM media_item WHERE cloud_id = :cloudId AND is_visible_in_timeline = 1)`:
