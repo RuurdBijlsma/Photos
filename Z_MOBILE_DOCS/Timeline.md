@@ -89,9 +89,9 @@ data class TimelineGridItemUiModel(
 )
 ```
 
-*Keep active upload progress and transient `SYNCING` / `UPLOADED_PENDING_SYNC` states (from `UploadQueueEntity`) in a
-separate Flow/map observed only by visible cells—never mutate `media_item` per upload tick or start, so upload activity
-never re-triggers `CalculateTimelineLayoutUseCase` across 50k items.*
+*Keep active upload progress and transient `QUEUED` / `HASHING` / `UPLOADING` / `UPLOADED_PENDING_SYNC` / `FAILED`
+states (from `UploadQueueEntity`) in a separate Flow/map observed only by visible cells—never mutate `media_item` per
+upload tick or start, so upload activity never re-triggers `CalculateTimelineLayoutUseCase` across 50k items.*
 
 **Row Partitioning Algorithm:**
 
@@ -319,7 +319,8 @@ To prevent cold-start battery drain and disk thrashing, **the mobile app never h
       **Swap `WIDTH` and `HEIGHT` when `ORIENTATION` is `90` or `270`** (backend `media_item` dimensions are already
       orientation-adjusted; `MediaStore` often reports raw sensor dimensions), and guard against `width <= 0` or
       `height <= 0` (falling back to `1f` so malformed metadata never produces `NaN`/`Infinity` aspect ratios).
-    * Index `size_bytes` in Room (`@Index(value = ["size_bytes"])`) and query `CLOUD_ONLY` candidates by exact byte size:
+    * Index `size_bytes` in Room (`@Index(value = ["size_bytes"])`) and query `CLOUD_ONLY` candidates by exact byte
+      size:
       ```sql
       SELECT * FROM media_item
       WHERE size_bytes = :localFileSize
@@ -381,25 +382,30 @@ Handle all state transitions inside Room `@Transaction`s:
 
 1. **Local item gets backed up → Cloud sync arrives (`SyncTimelineUseCase`):**
    `LOCAL_ONLY` (`local_1234`) is uploaded via TUS (with its `blake3Hash` already computed) and marked
-   `UPLOADED_PENDING_SYNC` in `upload_queue`. If any `UPLOADED_PENDING_SYNC` rows exist when `SyncTimelineUseCase`
-   runs, it queries `POST /api/upload/check-hashes` with their BLAKE3 hashes (outside the Room transaction, **before**
-   calling `GET /api/timeline/sync` and even if the timeline delta itself has `upsertedCount == 0 && deletedIdsCount ==
-   0`) and reconciles any returned `cloud_id`s inside the `@Transaction` using rule #2—ensuring files without EXIF
-   dates (e.g. screenshots/WhatsApp where `MediaStore.DATE_MODIFIED` differs from server `sort_timestamp` by `> 24h`)
-   link cleanly instead of spawning duplicate `CLOUD_ONLY` rows. Exclude any `cloud_id`s newly linked by rule #2 from
-   full-snapshot `staleCloudIds`, explicitly delete `reconciledMediaIds` (plus any orphaned `upload_queue` rows whose
-   `media_id` is gone from `media_item`) from `upload_queue`, and clear any remaining queue entries whose `media_item`
-   is now `SYNCED` via Pass 1. Mark `UPLOADED_PENDING_SYNC` rows as `FAILED` only once **both** a minimum age (e.g.
-   `>= 60 min`, or `24h` max age) **and** `>= 5` successful sync passes have elapsed without matching—so rapid
-   back-to-back syncs never fail active server `IngestMetadata` jobs. For any remaining unlinked `LOCAL_ONLY` rows,
-   `SyncTimelineUseCase` still runs Pass 1 deduplication when a new `cloudId` arrives.
+   `UPLOADED_PENDING_SYNC` in `upload_queue`. When `SyncTimelineUseCase` runs, it first fetches
+   `GET /api/timeline/sync?since=...`; if any `UPLOADED_PENDING_SYNC` rows exist in `upload_queue`, it then queries
+   `POST /api/upload/check-hashes` with their BLAKE3 hashes (outside the Room transaction, even if the timeline delta
+   itself had `upsertedCount == 0 && deletedIdsCount == 0`)—ensuring `check-hashes` sees `deleted = false` post-delta
+   and catching files without EXIF dates (e.g. screenshots/WhatsApp where `MediaStore.DATE_MODIFIED` differs from server
+   `sort_timestamp` by `> 24h`) cleanly instead of spawning duplicate `CLOUD_ONLY` rows. Inside the single Room
+   `@Transaction`, apply in order:
+   (1) deletions (`deleted_ids` or full-snapshot `staleCloudIds`, excluding any `cloudId`s returned by `check-hashes` in
+   this pass),
+   (2) `syncResponse.upserted` (Pass 1 deduplication + `CLOUD_ONLY`/`SYNCED` upserts),
+   (3) `PassTwoReconciler` (rule #2 below, which finds any `CLOUD_ONLY` row created in step 2 and skips rows already
+   linked by Pass 1), and
+   (4) `upload_queue` cleanup & aging: explicitly delete `reconciledMediaIds`, orphaned queue rows whose `media_id` is
+   gone from `media_item`, and queue rows whose `media_item` is now `SYNCED` via Pass 1. Mark remaining unmatched
+   `UPLOADED_PENDING_SYNC` rows as `FAILED` only once **both** a minimum age (e.g. `>= 60 min`, or `24h` max age)
+   **and** `>= 5` successful sync passes have elapsed without matching—so rapid back-to-back syncs never fail active
+   server `IngestMetadata` jobs.
 2. **Pass 2 `check-hashes` returns matching `cloud_ids` (`[c1, c2, ...]`):**
     * **First, check for an unlinked `CLOUD_ONLY` row:** Query
       `SELECT * FROM media_item WHERE cloud_id IN (:cloudIds) AND sync_status = 'CLOUD_ONLY' LIMIT 1`. If found, merge
       the `LOCAL_ONLY` row into that `CLOUD_ONLY` row (copy `localContentUri`, `bucketId`, `bucketName`, `relativePath`,
       `blake3Hash` onto it, flip `syncStatus = SYNCED`, clear `autoBackupSuppressed = false`, `DELETE` the old
-      `LOCAL_ONLY` row, and call `mediaRefreshCoordinator.redirectMutation(localRow.id, mergedRow.id)` so an open
-      `MediaViewerScreen` stays anchored instead of treating `localRow.id` as deleted).
+      `LOCAL_ONLY` row, and call `mediaRefreshCoordinator.onItemIdRedirected(localRow.id, mergedRow.id)` so an open
+      `MediaViewerScreen` stays anchored without leaving `mergedRow.id` locked in `mutatingMediaIds`).
     * **Otherwise (all matching `cloudIds` are already `SYNCED`, or not yet synced into Room):** Pick
       `cloudId = cloudIds.first()`
       and check `SELECT EXISTS(SELECT 1 FROM media_item WHERE cloud_id = :cloudId AND is_visible_in_timeline = 1)`:
@@ -407,7 +413,8 @@ Handle all state transitions inside Room `@Transaction`s:
           hidden from main timeline, still visible in its `DeviceFolder` and eligible for `"Free up space"`).
         * If `false`, link `cloudId`, set `syncStatus = SYNCED`, and set `is_visible_in_timeline = 1`.
 3. **Server updates a cloud item (`SyncTimelineUseCase`):**
-   Update `has_thumbnails`, `sort_timestamp`, `timezone_offset_minutes`, `year_month`, `ratio`, `is_video`, `duration_ms`,
+   Update `has_thumbnails`, `sort_timestamp`, `timezone_offset_minutes`, `year_month`, `ratio`, `is_video`,
+   `duration_ms`,
    and `size_bytes` across all rows matching `cloud_id = :cloudId` (updates the canonical row and any linked secondary
    copies).
 4. **Cloud item deleted (`deleted_ids` or full-snapshot `staleCloudIds` contains `a1B2c3D4e5`, or user selects "Delete
@@ -526,14 +533,17 @@ class TimelineLayoutIndex(
   (with `networkCachePolicy(CachePolicy.DISABLED)`) and resume full loading once scrubbing pauses (~80ms) or lifts.
   This prevents transient rows from flooding OkHttp, `MediaStore`, and `LibavifDecoder` with dozens of cancelled
   requests per second.
-* **Viewer-to-Timeline Scroll Sync (on idle settle, avoiding dismiss frame hitches):** Do **not** scroll `TimelineScreen`'s
+* **Viewer-to-Timeline Scroll Sync (on idle settle, avoiding dismiss frame hitches):** Do **not** scroll
+  `TimelineScreen`'s
   `LazyColumn` on every swipe while rapidly flicking through `MediaViewerScreen` (which would force offscreen grid
-  composition and thumbnail fetches behind the viewer), and do **not** trigger `listState.scrollToItem(index)` on frame 1
+  composition and thumbnail fetches behind the viewer), and do **not** trigger `listState.scrollToItem(index)` on frame
+  1
   of a swipe-down dismiss (which forces synchronous `LazyColumn` layout and `MediaStore` IPC right under the user's
   drag finger). Instead, check `layoutIndex.findRowIndexForMedia(activeMediaId)` ~250ms after `settledPage` pauses and,
   if offscreen, silently `listState.scrollToItem(index)` while the viewer is idle—so `LazyLayoutCacheWindow` and
   shared-element bounds are already prepared before dismiss starts. If the user swipes and immediately dismisses
-  mid-fling before the settle sync ran, fall back to a scale-to-center + fade dismiss and jump `listState.scrollToItem(index)`
+  mid-fling before the settle sync ran, fall back to a scale-to-center + fade dismiss and jump
+  `listState.scrollToItem(index)`
   as dismiss settles.
 * **Edge-to-edge & gesture navigation safety (API 37):** Apply `Modifier.systemGestureExclusion()` on the right-edge
   scrubber handle so vertical scrubbing doesn't trigger Android's predictive back gesture, and pass

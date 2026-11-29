@@ -520,15 +520,19 @@ Tapping on the video should just hide/show controls. not play/pause.
         * Index on `(status, isManual, createdAtMs)`.
     * Keep `upload_queue` separate from `media_item` so per-chunk progress writes never trigger
       `ObserveTimelineUseCase` / `CalculateTimelineLayoutUseCase`.
-    * Add `UploadQueueDao` (`observeAll()`, `observeActiveMediaIds()`, `getNextQueued()`, `getByStatus(...)`,
-      `upsert(...)`, `upsertAll(...)`, `updateProgress(...)`, `deleteByMediaIds(...)`, `pruneOrphaned()`,
-      `clearAll()`).
-    * Bump `AppDatabase.VERSION` to `3` and add an explicit `MIGRATION_2_3` (`CREATE TABLE IF NOT EXISTS upload_queue ...`
-        + index) rather than relying on `fallbackToDestructiveMigration(dropAllTables = true)`, which would wipe
-          `media_item` and `device_folder` while `SessionManager.latestSyncTimestamp` stayed non-zero. Copy the exact
-          table/index DDL from KSP-generated `AppDatabase_Impl` (or enable `exportSchema = true`) so column types,
-          nullability, defaults, and index names match Room's schema validator identically. (`ScanWatermark` already includes
-          `AppDatabase.VERSION`, so upgrading triggers one clean local rescan.)
+    * Add `UploadQueueDao` (`observeAll()`, `observeActiveTransferMediaIds()`, `observeQueuedOrActiveMediaIds()`,
+      `getNextQueued()`, `getByStatus(...)`, `upsert(...)`, `upsertAll(...)`, `updateProgress(...)`,
+      `deleteByMediaIds(...)`, `pruneOrphaned()`, `clearAll()`).
+    * Bump `AppDatabase.VERSION` to `3` and add an explicit `MIGRATION_2_3` (
+      `CREATE TABLE IF NOT EXISTS upload_queue ...`
+        + index) alongside `.addMigrations(MIGRATION_2_3)` rather than relying on
+          `fallbackToDestructiveMigration(dropAllTables = true)`, which would wipe `media_item` and `device_folder`
+          while
+          `SessionManager.latestSyncTimestamp` stayed non-zero. Copy the exact table/index DDL from KSP-generated
+          `AppDatabase_Impl` (omitting `DEFAULT` clauses in SQL unless `@ColumnInfo(defaultValue = ...)` is set on the
+          entity, or enabling `exportSchema = true`) so column types, nullability, defaults, and index names match
+          Room's schema validator identically. (`ScanWatermark` already includes `AppDatabase.VERSION`, so upgrading
+          triggers one clean local rescan.)
 * **Backup Preferences (`core/network/BackupPreferencesStore.kt`):**
     * DataStore (`backup_prefs`) storing
       `BackupPreferences(isAutoBackupEnabled = true, wifiOnly = true, whileChargingOnly = false, allowRoaming = false)`.
@@ -550,22 +554,33 @@ Tapping on the video should just hide/show controls. not play/pause.
           non-camera folders and duplicate local copies have `is_visible_in_timeline = 0`).
     * Update `LocalMediaReconciler`: when a rescanned `LOCAL_ONLY` row's `sizeBytes` or `sortTimestamp` changed, reset
       `blake3Hash = null` so stale hashes aren't reused.
-* **Active-Upload Mutation Guards:**
+* **Bidirectional Upload & Edit Guards:**
+    * Add `MediaRefreshCoordinator.onItemIdRedirected(oldMediaId, newMediaId)` (separate from mutation-locking
+      `redirectMutation` so Pass 2 `LOCAL_ONLY` → `CLOUD_ONLY` merges keep an open viewer anchored without permanently
+      locking `newMediaId` in `mutatingMediaIds`).
+    * Track viewer rotation debounce in `MediaRefreshCoordinator` (`setPendingRotation(mediaId, pending)`, cleared on
+      commit/cancel/`clearSessionState`) and expose `hasPendingOrActiveMutation(mediaId)` (covering both
+      `mutatingMediaIds` and pending rotation debounces) so `UploadWorker` skips items being edited in the viewer.
     * Block Rotate and Date/Time editing in `MediaMutationPolicy`, `MediaViewerViewModel` (`ViewerRotationCoordinator`,
-      `ViewerDateTimeCoordinator`), and `MediaInfoPanel` when `item.id` is active in `upload_queue` (`QUEUED`,
-      `HASHING`, `UPLOADING`, `UPLOADED_PENDING_SYNC`) so `size_bytes` and `blake3_hash` cannot change mid-transfer.
-    * Expose `MediaRefreshCoordinator.hasPendingOrActiveMutation(mediaId)` (covering `mutatingMediaIds` and any active
-      viewer rotation debounce) so `UploadWorker` can skip items being edited in the reverse direction.
+      `ViewerDateTimeCoordinator`), and `MediaInfoPanel` while `item.id` is actively transferring or awaiting sync
+      (`HASHING`, `UPLOADING`, `UPLOADED_PENDING_SYNC` — allowing edits while `QUEUED` offline/on cellular or `FAILED`
+      since no bytes or TUS upload session have been created yet, and having `UploadWorker` revalidate
+      `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash && entry.totalBytes == media.sizeBytes` before
+      resuming).
 * **Verification (3A):**
     * JVM unit tests: `Blake3HasherTest` (official test vectors: empty, short, multi-chunk), `MediaMutationPolicyTest` (
-      blocked when upload active), `LocalMediaReconcilerTest` (hash cleared on modified size/timestamp).
+      blocked during `HASHING`/`UPLOADING`/`UPLOADED_PENDING_SYNC`, allowed when `QUEUED`/`FAILED`),
+      `LocalMediaReconcilerTest` (hash cleared on modified size/timestamp), `MediaRefreshCoordinatorTest` (
+      `onItemIdRedirected` does not leak `mutatingMediaIds`, `hasPendingOrActiveMutation` reflects pending rotation
+      debounce).
 
 ---
 
 ## Phase 3B: TUS 1.0.0 Client, Pass 2 Hash Check & Sync Reconciliation
 
 **Goal:** Implement the network upload protocol, pre-upload hash deduplication, and `UPLOADED_PENDING_SYNC`
-reconciliation in `SyncTimelineUseCase`—all testable with `MockWebServer` / fakes without needing UI or `WorkManager`.
+reconciliation in `SyncTimelineUseCase`—all testable with `OkHttpClient` interceptors / fakes without needing UI or
+`WorkManager`.
 
 * **API DTOs & Endpoints (`core/network/api/PhotosApiService.kt`, `dto/UploadDtos.kt`):**
     * `POST /api/upload/check-hashes`: `CheckHashesRequestDto(hashes: List<String>)` and
@@ -580,58 +595,69 @@ reconciliation in `SyncTimelineUseCase`—all testable with `MockWebServer` / fa
     * Derive a dedicated `uploadOkHttpClient = okHttpClient.newBuilder()` (sharing `CookieJar`, `AuthAuthenticator`, and
       `DynamicBaseUrlInterceptor`) with `readTimeout = 600s` and `writeTimeout = 120s` so `fileloft`'s final-chunk
       `_part_*` assembly doesn't time out (matching `web/nginx.conf`'s `600s` proxy timeout).
-    * Resolve `filename` and `filetype` from `ContentResolver` (`DISPLAY_NAME`, `MIME_TYPE`, with
-      `MediaFileNames.fallbackName` fallback) and open bytes trying `MediaStore.setRequireOriginal(uri)` when
-      `ACCESS_MEDIA_LOCATION` is granted with plain URI fallback. Set `Upload-Length` from the opened stream's exact
-      byte length (`ParcelFileDescriptor.statSize` or hashed byte count) and update `upload_queue.totalBytes` if it
-      differs from `MediaStore.SIZE`. Note `handle_web_upload.rs` requires `filename` in `Upload-Metadata` and **must
-      not** receive `isTakeout: "true"`.
+    * Resolve `filename` (ensuring a valid extension via `MediaFileNames.fallbackName` if `DISPLAY_NAME` is missing) and
+      `filetype` from `ContentResolver` (`DISPLAY_NAME`, `MIME_TYPE`), and open bytes trying
+      `MediaStore.setRequireOriginal(uri)` when `ACCESS_MEDIA_LOCATION` is granted with plain URI fallback. Set
+      `Upload-Length` from the opened stream's exact byte length (`ParcelFileDescriptor.statSize` or hashed byte count)
+      and update `upload_queue.totalBytes` if it differs from `MediaStore.SIZE`. Format `Upload-Metadata` with
+      `Base64.NO_WRAP`, omit `filetype` when null/blank, and **never** set `isTakeout`.
     * Protocol flow:
-        1. If `tusUploadUrl != null`, send `HEAD <tusUploadUrl>` (`Tus-Resumable: 1.0.0`) to read `Upload-Offset`. On
-           `404` or `410` (expired after server's 72h TTL), clear `tusUploadUrl` and fall through to `POST`.
+        1. If `tusUploadUrl != null`, send `HEAD <tusUploadUrl>` (`Tus-Resumable: 1.0.0`) to read `Upload-Offset`. If
+           `offset == totalBytes`, treat the upload as **already complete** (handling cases where `fileloft` finished or
+           marked `.info` complete while a client `PATCH` timed out); if `offset > totalBytes` or `404`/`410` (expired
+           after server's 72h TTL), clear `tusUploadUrl` and fall through to `POST`.
         2. If `tusUploadUrl == null`, fetch a fresh upload ticket via `GET /api/upload/jwt` (or cache ≤ 150s against the
-           server's 5-min expiry) and send `POST /api/files` with `Tus-Resumable: 1.0.0`, `Upload-Length`, and base64
-           `Upload-Metadata` (`filename`, `filetype`, `jwt`). Because `pre_create_handler` returns
+           server's 5-min expiry) and send `POST /api/files` with `Tus-Resumable: 1.0.0`, `Upload-Length`, and
+           `Upload-Metadata` (`filename`, optional `filetype`, `jwt`). Because `pre_create_handler` returns
            `TusError::InvalidMetadata` (`400`/`422`, not `401`/`403`) when the upload JWT expires, invalidate the cached
-           ticket and retry `POST` once on `400`, `401`, `403`, or `422`. Resolve `Location` preserving any reverse-proxy
-           base path on `sessionManager.getServerUrl()` (prefixing relative `/api/files/...` paths onto
-           `serverUrl.trimEnd('/')`, or onto `http://localhost:5272` before `DynamicBaseUrlInterceptor`) and persist
-           `tusUploadUrl` immediately via callback.
+           ticket and retry `POST` once on `400`, `401`, `403`, or `422`. Resolve `Location` preserving any
+           reverse-proxy
+           base path on `sessionManager.getServerUrl()` (when `location` starts with `/`, prefix
+           `serverUrl.trimEnd('/')` directly rather than `HttpUrl.resolve("/...")`, which strips base path segments
+           before `DynamicBaseUrlInterceptor` runs) and persist `tusUploadUrl` immediately via callback.
         3. Stream **5 MB** (`5 * 1024 * 1024` bytes) `PATCH <tusUploadUrl>` chunks (
            `Content-Type: application/offset+octet-stream`, `Upload-Offset`, `Tus-Resumable: 1.0.0`) using
            `openFileDescriptor(uri, "r")` + `FileChannel.position(offset)` (with `openInputStream` skip-loop fallback if
-           unseekable). Check `currentCoroutineContext().ensureActive()` between chunks, persist `bytesUploaded` after
-           each acknowledged chunk, and re-sync offset via `HEAD` on `409 Conflict`.
+           unseekable) and a small streaming copy buffer rather than allocating 5 MB arrays per chunk. Check
+           `currentCoroutineContext().ensureActive()` between chunks, persist `bytesUploaded` after each acknowledged
+           chunk, and re-sync offset via `HEAD` on `409 Conflict`.
 * **Pass 2 Deduplication & Sync Reconciliation (`domain/usecase/PassTwoReconciler.kt` & `SyncTimelineUseCase.kt`):**
     * Implement `PassTwoReconciler`: given `(localRow, cloudIds: List<String>, hash: String)` inside a single Room
       `@Transaction`:
         1. Query `media_item` for an unlinked `CLOUD_ONLY` row matching `cloudIds`; if found, merge `localRow` into it (
            `syncStatus = SYNCED`, `isVisibleInTimeline = 1`, `autoBackupSuppressed = false`, `blake3Hash = hash`),
            delete the old `LOCAL_ONLY` row, and call
-           `mediaRefreshCoordinator.redirectMutation(localRow.id, mergedRow.id)` so an open `MediaViewerScreen` follows
-           the merge instead of treating `localRow.id` as deleted.
+           `mediaRefreshCoordinator.onItemIdRedirected(localRow.id, mergedRow.id)` so an open `MediaViewerScreen`
+           follows the merge without locking `mutatingMediaIds`.
         2. Otherwise pick `cloudId = cloudIds.first()`, check whether a visible row for `cloudId` already exists (
            `is_visible_in_timeline = 1`), and update `localRow` (`cloudId`, `syncStatus = SYNCED`,
            `isVisibleInTimeline = !hasVisible`, `autoBackupSuppressed = false`, `blake3Hash = hash`).
     * Update `SyncTimelineUseCase`:
-        * When `UPLOADED_PENDING_SYNC` rows exist in `upload_queue`, query `POST /api/upload/check-hashes` (chunked,
-          outside the Room transaction) **before** `getTimelineSync`, even if the subsequent `TimelineSyncResponse`
-          delta has `upsertedCount == 0 && deletedIdsCount == 0` (do not skip reconciliation on empty deltas).
-        * Inside the Room `@Transaction`, apply `PassTwoReconciler` for matched hashes, exclude any `cloudId`s linked
-          by `PassTwoReconciler` from full-snapshot `staleCloudIds` (so newly ingested uploads are never treated as
-          server deletions if `check-hashes` saw them after `getTimelineSync`), delete `reconciledMediaIds` explicitly
-          from `upload_queue` (plus any queue rows whose `media_id` no longer exists in `media_item`), and clear any
-          remaining queue entries whose `media_item` is now `SYNCED` via Pass 1.
-        * For `UPLOADED_PENDING_SYNC` rows still unmatched after a **successful** sync, increment
-          `syncPassesSinceUpload`; transition to `FAILED` only once **both** a minimum age (e.g., `>= 60 min`, or `24h`
-          max age) **and** `>= 5` successful sync passes have elapsed (never counting failed/offline syncs) so rapid
-          back-to-back syncs don't falsely fail active server ingests.
+        * Fetch `GET /api/timeline/sync?since=...` first, and if any `UPLOADED_PENDING_SYNC` rows exist in
+          `upload_queue`, query `POST /api/upload/check-hashes` (chunked, outside the Room transaction) **after**
+          `getTimelineSync`—even if `TimelineSyncResponse` returned `upsertedCount == 0 && deletedIdsCount == 0` (do not
+          take the empty-delta fast no-op path when `pendingSyncRows` is non-empty). Calling `check-hashes` after
+          `getTimelineSync` guarantees it sees `deleted = false` post-delta and gives a just-finished `IngestMetadata`
+          job the best chance to match immediately.
+        * Inside the Room `@Transaction`, apply in order:
+          (1) deletions (`deleted_ids`, or `staleCloudIds` excluding `reconciledCloudIds` on `is_full_snapshot == true`
+          so
+          newly ingested uploads are never treated as server deletions),
+          (2) `syncResponse.upsertedList` (Pass 1 + upsert `CLOUD_ONLY`/`SYNCED`),
+          (3) `PassTwoReconciler` for matched hashes (which now finds any `CLOUD_ONLY` row created in step 2 and
+          skips rows already linked by Pass 1), and
+          (4) `upload_queue` cleanup & aging: delete `reconciledMediaIds`, delete queue rows whose `media_item` is now
+          `SYNCED` or missing, and for remaining unmatched `UPLOADED_PENDING_SYNC` rows increment
+          `syncPassesSinceUpload` (transitioning to `FAILED` only once **both** a minimum age of `>= 60 min` / `24h` max
+          age **and** `>= 5` successful sync passes have elapsed, never counting failed/offline syncs).
 * **Verification (3B):**
-    * JVM unit tests: `TusUploadClientTest` (JWT quote stripping, `POST` + base-path-safe `Location` persistence,
-      `HEAD` resume, `404`/`410` recreate, `400`/`401` ticket refresh, `409` offset resync, multi-chunk 5 MB `PATCH`),
-      `PassTwoReconcilerTest` (merge into `CLOUD_ONLY` + redirect emission vs. secondary duplicate
-      `is_visible_in_timeline = 0`), and `SyncTimelineUseCaseTest` (`UPLOADED_PENDING_SYNC` pre-sync check even on empty
-      deltas, full-snapshot exclusion of newly reconciled `cloudId`s, orphan cleanup, and age+pass `FAILED` transition).
+    * JVM unit tests (using `OkHttpClient` interceptors like `FullResFileCacheTest` / `PhotosApiConvertersTest`):
+      `TusUploadClientTest` (JWT quote stripping, `POST` + base-path-safe `Location` persistence, `HEAD` resume,
+      `HEAD` `offset == totalBytes` completion & `offset > totalBytes` reset, `404`/`410` recreate, `400`/`401`/`422`
+      ticket refresh, `409` offset resync, multi-chunk 5 MB `PATCH`), `PassTwoReconcilerTest` (merge into `CLOUD_ONLY` +
+      `onItemIdRedirected` vs. secondary duplicate `is_visible_in_timeline = 0`), and `SyncTimelineUseCaseTest` (
+      `UPLOADED_PENDING_SYNC` check-hashes after empty deltas, full-snapshot exclusion of newly reconciled `cloudId`s,
+      orphan/Pass-1 cleanup, and age+pass `FAILED` transition).
 
 ---
 
@@ -643,10 +669,10 @@ sign-out cleanup.
 * **WorkManager Setup & Manifest (`PhotosApplication.kt`, `AndroidManifest.xml`, `di/AppContainer.kt`):**
     * Add `androidx.work:work-runtime-ktx` to `gradle/libs.versions.toml` and `app/build.gradle.kts`.
     * Remove `androidx.work.WorkManagerInitializer` from `InitializationProvider` in `AndroidManifest.xml` (
-      `tools:node="remove"`), and implement `Configuration.Provider` lazily on `PhotosApplication` with a custom
-      `WorkerFactory` (ensuring `DefaultAppContainer.warmUp()` never touches `WorkManager`) so cold-start `bindApplication`
-      remains unaffected. Verify the merged `benchmark` manifest keeps `WorkManagerInitializer` out.
-    * Declare `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` permissions plus
+      `tools:node="remove"`), and implement `Configuration.Provider` as a lazy getter on `PhotosApplication` with a
+      custom `WorkerFactory` (ensuring `DefaultAppContainer.warmUp()` never touches `WorkManager`) so cold-start
+      `bindApplication` remains unaffected. Verify the merged `benchmark` manifest keeps `WorkManagerInitializer` out.
+    * Declare `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, and `POST_NOTIFICATIONS` permissions plus
       `androidx.work.impl.foreground.SystemForegroundService` (`android:foregroundServiceType="dataSync"`,
       `tools:node="merge"`) in `AndroidManifest.xml`, and create the upload notification channel before calling
       `setForeground(ForegroundInfo(..., ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC))`.
@@ -667,9 +693,12 @@ sign-out cleanup.
           auto-backups run as regular constrained `WorkManager` jobs so Android 15–17's 6h/24h `dataSync` FGS budget
           isn't consumed.
         * Skip auto items if `BackupPreferencesStore` was disabled or constraints no longer match.
-        * **Reverse edit guard:** Skip (and remember to return `Result.retry()`) any item currently in
-          `mediaRefreshCoordinator.mutatingMediaIds.value` or pending viewer rotation so `UploadWorker` never
-          hashes/uploads bytes while `LocalFileOverwriteHelper` or `ExifInterface` is rewriting the file.
+        * **Reverse edit & stale-hash guard:** Skip (and remember to return `Result.retry()`) any item where
+          `mediaRefreshCoordinator.hasPendingOrActiveMutation(mediaId)` is true so `UploadWorker` never hashes/uploads
+          bytes while `LocalFileOverwriteHelper` or `ExifInterface` is rewriting the file or debouncing rotation. Before
+          resuming an existing `blake3Hash` / `tusUploadUrl`, verify
+          `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash && entry.totalBytes == media.sizeBytes`; if
+          stale (e.g. modified offline while `QUEUED`), reset `tusUploadUrl = null`, `bytesUploaded = 0`, and re-hash.
         * Step 1 (`HASHING`): compute `blake3Hash` + exact `streamLength` via `Blake3Hasher`, persist on `media_item`
           and `upload_queue`.
         * Step 2 (`check-hashes`): call `POST /api/upload/check-hashes`; if non-empty, run `PassTwoReconciler` and
@@ -688,12 +717,12 @@ sign-out cleanup.
       still authenticated with permissions.
     * Call `EnqueueBackupUseCase.enqueueAutoBackup()` after foreground scans in `LibrarySyncCoordinator`.
     * Update `DefaultAppContainer.clearSessionData()` (invoked by `SessionManager.setUnauthenticated()`) to cancel all
-      `WorkManager` jobs (awaiting `cancelAllWork().result` via a `ListenableFuture` helper + `pruneWork()`) and clear
-      `upload_queue` alongside `media_item`.
+      `WorkManager` jobs (awaiting `cancelAllWork().result` via a lightweight `suspendCancellableCoroutine`
+      `ListenableFuture.await()` helper + `pruneWork()`) and clear `upload_queue` alongside `media_item`.
 * **Verification (3C):**
     * Unit tests: `EnqueueBackupUseCaseTest` (constraint mapping, `autoBackupSuppressed` respected vs. cleared on
       manual, `FAILED` not auto-requeued), upload-runner state machine tests (hashing → check-hashes skip vs. TUS
-      upload → `UPLOADED_PENDING_SYNC` → mutating-item skip → retry/fail handling).
+      upload → `UPLOADED_PENDING_SYNC` → `hasPendingOrActiveMutation` skip → stale-hash reset → retry/fail handling).
 
 ---
 
@@ -710,9 +739,11 @@ badges.
           count, backed-up status, and **Back up** / **Show in timeline** toggles.
         * Folder detail (`bucketId != null`): justified horizontal row grid (`CalculateTimelineLayoutUseCase` over
           `getTimelineByBucket(bucketId)`, reusing `TimelineRow` & `TimelineTile`), top-bar **Back up** & **Show in
-          timeline** switches, accepting `hiddenMediaId` and reporting a `LazyListState` scroll-sync callback so tapping
-          a tile opens `MediaViewerScreen` with `ViewerSource.DeviceFolder(bucketId)` and hero/dismiss transitions work
-          just like the main timeline.
+          timeline** switches, using `WindowInsets.statusBarsIgnoringVisibility` for top bar padding (matching
+          `MainScreen.kt` so hero dismiss lands on the exact tile Y coordinate when system bars are hidden), accepting
+          `hiddenMediaId`, and reporting a `LazyListState` scroll-sync callback so tapping a tile opens
+          `MediaViewerScreen` with `ViewerSource.DeviceFolder(bucketId)` and hero/dismiss transitions work just like
+          the main timeline.
 * **Backup Settings & Avatar Menu (`features/backup/`, `features/main/components/AvatarMenuSheet.kt`):**
     * Switch `AvatarMenuSheet` to `rememberModalBottomSheetState(skipPartiallyExpanded = true)` and add **Device
       folders** (`DeviceFoldersRoute()`) and **Backup settings** (`BackupSettingsRoute`) entries (plus a compact backup
@@ -724,17 +755,20 @@ badges.
           and the discovered device folder checklist with **Back up** toggles.
 * **`ViewerSource` & Manual "Back up" Action (`AuthenticatedSession.kt`, `MediaViewerViewModel.kt`, `ViewerTopBar.kt`):
   **
-    * Extend `ViewerLaunchRequest` + `ViewerLaunchRequestSaver` in `AuthenticatedSession` to carry `ViewerSource` (
-      `Timeline` vs `DeviceFolder(bucketId)`) into `mediaViewerViewModelFactory(initialMediaId, source)`, routing
-      `hiddenTimelineMediaId` and `onPreSyncScroll` to the matching `MainRoute` or `DeviceFoldersRoute` `LazyListState`.
-    * Update `MediaViewerViewModel` to observe `timelineProjectionStore` when `source == ViewerSource.Timeline` and
-      `mediaRepository.getTimelineByBucket(bucketId)` when `source is ViewerSource.DeviceFolder`.
+    * Extend `ViewerLaunchRequest` + `ViewerLaunchRequestSaver` in `AuthenticatedSession` to persist and restore both
+      `mediaId` and `ViewerSource` (`Timeline` vs `DeviceFolder(bucketId)`) across process death, pass `ViewerSource`
+      into `mediaViewerViewModelFactory(initialMediaId, source)`, and route `hiddenTimelineMediaId` / `onPreSyncScroll`
+      only to the matching `MainRoute` or `DeviceFoldersRoute` `LazyListState`.
+    * Wrap `mediaRepository.getTimelineByBucket(bucketId)` in a `DeviceFolderProjectionSource` implementing
+      `TimelineProjectionSource` so `MediaViewerViewModel` handles `ViewerSource.Timeline` and
+      `ViewerSource.DeviceFolder(bucketId)` identically through `seedInitialProjection` and `observeProjectionUpdates`.
     * Expose a **"Back up"** action in `MediaViewerScreen` (overflow menu or pill badge when
-      `item.syncStatus == SyncStatus.LOCAL_ONLY` and not already active in `upload_queue`) calling
+      `item.syncStatus == SyncStatus.LOCAL_ONLY` and not actively transferring in `upload_queue`) calling
       `EnqueueBackupUseCase.enqueueManual(listOf(item.id))`.
 * **Live Upload Badges on `TimelineTile` (`TimelineViewModel.kt`, `TimelineTile.kt`):**
     * Observe `UploadQueueDao.observeAll()` as a separate `StateFlow<ImmutableMap<String, UploadTileState>>` in
-      `TimelineViewModel` (isolated from `TimelineLayoutIndex` so upload progress never triggers a layout pass).
+      `TimelineViewModel` (isolated from `TimelineLayoutIndex` so upload progress never triggers a layout pass, passing
+      per-item `UploadTileState?` cleanly into `TimelineTile`).
     * Render `TimelineTile` bottom-right status indicators:
         * `QUEUED` / `HASHING`: subtle indeterminate progress ring.
         * `UPLOADING`: determinate circular progress ring (`bytesUploaded / totalBytes`).
@@ -743,7 +777,8 @@ badges.
         * `LOCAL_ONLY` (not in `upload_queue`): existing `CloudOff` icon.
 * **Verification (3D):**
     * Run `./gradlew qualityCheck` (Spotless, Android Lint + `compose-lint-checks`, JVM unit tests,
-      debug/release/benchmark builds).
+      debug/release/benchmark builds), and verify `WorkManagerInitializer` is absent from the merged `benchmark`
+      manifest.
     * Manual device verification: verify `targetSdk = 37` `setForeground(..., FOREGROUND_SERVICE_DATA_SYNC)` on manual
       backup, background constrained `WorkManager` upload + resume across airplane mode toggle, Pass 2 `check-hashes`
       dedup on a previously uploaded screenshot, and non-timeline folder viewing (`Screenshots`) via

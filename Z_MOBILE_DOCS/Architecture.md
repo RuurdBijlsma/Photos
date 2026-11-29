@@ -30,7 +30,7 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
 │  Local: Room DB, MediaStore DataSource, full_res_cache       │
 │  Remote: OkHttp + Persistent CookieJar, Protobuf + JSON API  │
 │  Background: WorkManager (UploadWorker, LocalScanWorker)     │
-└──────────────────────────────────────────────────────────────┘
+└──────────────────────────────┘
 ```
 
 #### Key Architecture Principles for this App:
@@ -54,8 +54,9 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
       precomputed `yearMonth`, `timezoneOffsetMinutes`, `isVisibleInTimeline`, `autoBackupSuppressed`, and local folder
       metadata (`bucketId`, `bucketName`, `relativePath`), alongside `DeviceFolderEntity` for per-folder timeline
       visibility and backup rules. Preserve user data across schema upgrades with explicit Room `Migration`s (e.g.,
-      `MIGRATION_2_3` for `upload_queue`, verified against KSP-generated table/index DDL) rather than destructive
-      fallbacks.
+      `MIGRATION_2_3` for `upload_queue`, copied directly from KSP-generated `AppDatabase_Impl` DDL—omitting SQL
+      `DEFAULT` clauses unless `@ColumnInfo(defaultValue = ...)` is present on the entity) rather than relying solely on
+      destructive fallbacks.
     * **Surrogate `id` vs. `cloudId`:** Room's primary key (`"local_<mediaStoreId>"` or `"cloud_<cloudId>"`) is strictly
       for local/navigation identity. Every server photo endpoint (`/api/photos/{cloudId}/item`, `/download`, `/video`,
       `/thumbnail`, `/reprocess`, `PUT /api/photos/{cloudId}/item`) must always receive `cloudId`, never Room's
@@ -67,19 +68,23 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
       share a single hot `StateFlow` (modeled as `Loading` vs. `Loaded(ImmutableList<TimelineMediaProjection>)`, never
       initialized to an empty list so `MediaViewerViewModel` never mistakes an uninitialized store for a deleted
       library) backed by `mediaRepository.getTimelineStage2()` across `TimelineViewModel` and `MediaViewerViewModel`
-      (instead of having `MediaViewerViewModel` re-open and re-read 50k rows from SQLite on every photo tap). Keep
-      `ObserveTimelineUseCase` accepting `MediaRepository` (or a thin shared-flow source) so
-      `ObserveTimelineUseCaseTest` stays intact. Opening the viewer gets the ordered list in `0 ms`, while explicit
-      viewer mutations (`RotateMediaUseCase`, `EditMediaDateTimeUseCase`) can still apply immediately in lockstep
-      without waiting on `ObserveTimelineUseCase`'s 150ms debounce.
+      (instead of having `MediaViewerViewModel` re-open and re-read 50k rows from SQLite on every photo tap). Wrap
+      non-main viewer sources (e.g., `mediaRepository.getTimelineByBucket(bucketId)`) in the same
+      `TimelineProjectionSource` contract so `MediaViewerViewModel` handles `ViewerSource.Timeline` and
+      `ViewerSource.DeviceFolder` uniformly. Keep `ObserveTimelineUseCase` accepting `MediaRepository` (or a thin
+      shared-flow source) so `ObserveTimelineUseCaseTest` stays intact. Opening the viewer gets the ordered list in
+      `0 ms`, while explicit viewer mutations (`RotateMediaUseCase`, `EditMediaDateTimeUseCase`) can still apply
+      immediately in lockstep without waiting on `ObserveTimelineUseCase`'s 150ms debounce.
     * A lightweight **`MediaRefreshCoordinator`** in `AppContainer` handles side-effect refreshes after async or
       server-side mutations (like `POST /api/photos/{cloudId}/reprocess` or `PUT /api/photos/{cloudId}/item`):
       invalidating the in-memory `/item` details cache (plus Coil caches or `full_res_cache`/`share_cache` when the
-      underlying asset or EXIF bytes changed), tracking `mutatingMediaIds` / `redirectedMediaIds` (reused by both
-      rotation ID swaps and `PassTwoReconciler` `LOCAL_ONLY` → `CLOUD_ONLY` merges so an open viewer stays anchored),
-      and running `SyncTimelineUseCase`. Also hook `SyncTimelineUseCase` to evict any `upserted` or `deleted_ids`
-      `cloudId`s from `MediaDetailsRepository`'s in-memory LRU cache so edits made on the web client never leave stale
-      `/item` metadata in the Info sheet.
+      underlying asset or EXIF bytes changed), tracking `mutatingMediaIds`, `pendingRotationIds`, and
+      `redirectedMediaIds` (providing `redirectMutation` for active rotation locks vs. `onItemIdRedirected` for
+      `PassTwoReconciler` `LOCAL_ONLY` → `CLOUD_ONLY` merges so an open viewer stays anchored without locking
+      `mutatingMediaIds`, plus `hasPendingOrActiveMutation(mediaId)` for `UploadWorker`), and running
+      `SyncTimelineUseCase`. Also hook `SyncTimelineUseCase` to evict any `upserted` or `deleted_ids` `cloudId`s from
+      `MediaDetailsRepository`'s in-memory LRU cache so edits made on the web client never leave stale `/item` metadata
+      in the Info sheet.
 3. **Local vs Cloud Identity, Permissions & Two-Pass Deduplication:**
     * Media items in Room contain:
         * `localContentUri`: `content://media/external/images/media/1234` (nullable, `UNIQUE`)
@@ -98,8 +103,8 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
         * `timezoneOffsetMinutes`: Offset of local capture time from `sortTimestamp`
         * `yearMonth`: Precomputed `YYYYMM` integer for contiguous local-month grouping
         * `blake3Hash`: File BLAKE3 hash (lowercase hex) matching backend `media_item.hash` (nullable, computed lazily)
-        * `syncStatus`: `LOCAL_ONLY`, `SYNCED`, `CLOUD_ONLY` (transient `SYNCING` / `UPLOADED_PENDING_SYNC` lives in
-          `upload_queue`)
+        * `syncStatus`: `LOCAL_ONLY`, `SYNCED`, `CLOUD_ONLY` (transient `QUEUED` / `HASHING` / `UPLOADING` /
+          `UPLOADED_PENDING_SYNC` / `FAILED` lives in `upload_queue`)
     * **Permissions:** Request `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, and `ACCESS_MEDIA_LOCATION`, and handle Android
       14+ partial access (`READ_MEDIA_VISUAL_USER_SELECTED`) cleanly so granting partial access does not break or loop
       permission prompts; track full vs. partial access per media type so cursor-omission deletion only runs when full
@@ -253,17 +258,21 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
       `LocalDateTime.toString()` omits `:ss` when seconds are `0` and fails validation). Note `PUT` returns
       `camelCase` (`mediaItemId`) unlike `GET /item` (`snake_case`).
     * **Bidirectional Upload Guard & Local File Overwrite Helper:** Block/disable both **Rotate** and **Date/Time
-      editing** while an item is queued/active or `UPLOADED_PENDING_SYNC` in `upload_queue`, and conversely have
-      `UploadWorker` skip (and retry) any `mediaId` in `mediaRefreshCoordinator.mutatingMediaIds` or with an active
-      viewer rotation debounce (so `size_bytes`, file bytes, and `blake3_hash` cannot change mid-transfer or mid-edit).
+      editing** while an item is actively transferring or awaiting sync (`HASHING`, `UPLOADING`,
+      `UPLOADED_PENDING_SYNC`)
+      in `upload_queue` (allowing offline/queued edits while `QUEUED` or `FAILED`, with `UploadWorker` revalidating
+      `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash && entry.totalBytes == media.sizeBytes` before
+      resuming), and conversely have `UploadWorker` skip (and retry) any `mediaId` where
+      `mediaRefreshCoordinator.hasPendingOrActiveMutation(mediaId)` is true (covering both `mutatingMediaIds` and active
+      viewer rotation debounces so `size_bytes`, file bytes, and `blake3_hash` cannot change mid-transfer or mid-edit).
       Also guard mutations when `missing_since != null`. Share a `LocalFileOverwriteHelper` for `SYNCED` photo
       mutations: obtain `MediaStore.createWriteRequest` consent, download `GET /api/photos/{cloudId}/download` into
       `full_res_cache`, verify the downloaded file is non-empty *before* truncating `localContentUri` via
       `ContentResolver.openFileDescriptor(uri, "wt")`, and trigger and **await** `MediaScannerConnection.scanFile` on
-      its
-      `MediaStore.MediaColumns.DATA` path (if available) so the phone's file stays byte-for-byte identical to the server
-      without setting `autoBackupSuppressed` and without `ContentObserver` rescanning stale `MediaStore` columns. If
-      the server `PUT` succeeded but `LocalFileOverwriteHelper` fails (e.g., network drop during `/download` or `"wt"`
+      its `MediaStore.MediaColumns.DATA` path (if available) so the phone's file stays byte-for-byte identical to the
+      server without setting `autoBackupSuppressed` and without `ContentObserver` rescanning stale `MediaStore` columns.
+      If the server `PUT` succeeded but `LocalFileOverwriteHelper` fails (e.g., network drop during `/download` or
+      `"wt"`
       write error), surface a clear retry/error state and avoid displaying stale unrotated local file bytes inside
       rotated `ratio` bounds.
     * **Rotation (`RotateMediaUseCase`):**
@@ -281,13 +290,12 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
           before committing; if the user swipes to another item or exits the viewer before the timer fires, flush the
           pending rotation immediately (skipping if net rotation is `0°`). Only swap `ratio` when
           `(netDegrees % 180) != 0`. Execute the commit in `applicationScope` (inside `MediaRefreshCoordinator` /
-          `RotateMediaUseCase`) and track `pendingRotationIds` so exiting `MediaViewerScreen` doesn't cancel an
-          in-flight server mutation and quickly re-opening or re-tapping Rotate on the same item cannot fire a duplicate
-          `PUT` against a dying `oldCloudId`. For `SYNCED`/`LOCAL_ONLY`, request `MediaStore.createWriteRequest` on the
-          **first Rotate tap** (hosted above the viewer overlay) and gate the commit on *both* the debounce finishing
-          and
-          write consent succeeding (never committing while the OS confirmation dialog is open, and reverting visual
-          rotation if denied).
+          `RotateMediaUseCase`) and track `pendingRotationIds` / `mutatingMediaIds` so exiting `MediaViewerScreen`
+          doesn't cancel an in-flight server mutation and quickly re-opening or re-tapping Rotate on the same item
+          cannot fire a duplicate `PUT` against a dying `oldCloudId`. For `SYNCED`/`LOCAL_ONLY`, request
+          `MediaStore.createWriteRequest` on the **first Rotate tap** (hosted above the viewer overlay) and gate the
+          commit on *both* the debounce finishing and write consent succeeding (never committing while the OS
+          confirmation dialog is open, and reverting visual rotation if denied).
         * **`CLOUD_ONLY`:** Call `PUT /api/photos/{oldCloudId}/item` → once `PUT` succeeds, always atomically swap
           `"cloud_$oldCloudId"` → `"cloud_$newCloudId"` in Room (`cloudId = newCloudId`, adjusted `ratio`,
           `hasThumbnails = false`) and immediately replace `"cloud_$oldCloudId"` → `"cloud_$newCloudId"` in
@@ -295,9 +303,9 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
           `HorizontalPager` neither jumps nor triggers the deleted-item guard, and `TimelineScreen` scroll-syncs to
           `"cloud_$newCloudId"` on idle/dismiss), and evict `oldCloudId` from `MediaDetailsRepository`. Eagerly fetch
           `GET /api/photos/{newCloudId}/download` into `full_res_cache` *before* clearing visual rotation when online
-          (because `try_extract_exif_thumbnail` returns raw `IFD1` bytes without the updated `IFD0` Orientation while
-          `IngestThumbnails` is pending), but still commit the Room ID swap even if that eager `/download` warm-up
-          fails so Room never stays pinned to a deleted `oldCloudId`.
+          (because `try_extract_exif_thumbnail` returns raw `IFD1` bytes while `IngestThumbnails` is pending), but still
+          commit the Room ID swap even if that eager `/download` warm-up fails so Room never stays pinned to a deleted
+          `oldCloudId`.
         * **`SYNCED`:** After obtaining `MediaStore.createWriteRequest` consent, call
           `PUT /api/photos/{oldCloudId}/item` → in one Room `@Transaction`, immediately update that Room row
           (`cloudId = newCloudId`, adjusted `ratio`, `hasThumbnails = false`, `autoBackupSuppressed = false`; keeping
@@ -310,7 +318,7 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
         * **`LOCAL_ONLY` (JPEG, PNG, WebP):** After obtaining `MediaStore.createWriteRequest`, open
           `ContentResolver.openFileDescriptor(uri, "rw")` (keeping the descriptor open across
           `ExifInterface(pfd.fileDescriptor).saveAttributes()`), query `MediaStore.MediaColumns.DATA` and trigger/await
-          `MediaScannerConnection.scanFile` on that path so `MediaStore`'s `ORIENTATION` column updates promptly
+          `MediaScannerConnection.scanFile` on that path so `MediaStore`'s `ORIENTATION` updates promptly
           (preventing `ScanLocalMediaUseCase` from overwriting `ratio` back to the stale orientation), and update
           `ratio` & `sizeBytes` in Room. Note that `openFileDescriptor(..., "rw")` bumps `MediaStore` generation and
           triggers `ContentObserver` before `scanFile` completes (unlike `SYNCED`, `LOCAL_ONLY` rows take metadata from
@@ -386,20 +394,24 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
       `readTimeout = 600s` / `writeTimeout = 120s` so `fileloft` TUS part concatenation on finalize (configured up to
       `600s` in `web/nginx.conf`) doesn't time out. Open bytes via `MediaStore.setRequireOriginal(uri)` (with plain-URI
       fallback) and use the opened stream's exact byte length for `Upload-Length` (updating `upload_queue.totalBytes` if
-      it differs from `MediaStore.SIZE`). If resuming via `HEAD`/`PATCH` returns `404`/`410` (expired/cleaned-up server
-      upload after 72h), clear `tusUploadUrl` and restart from upload creation; if `POST` TUS creation fails with `400`,
-      `401`, `403`, or `422` (`pre_create_handler` returns `TusError::InvalidMetadata` on expired upload JWTs rather
-      than
-      `401`), invalidate any cached ticket (≤ 150s TTL) and retry once with a fresh `GET /api/upload/jwt` (which must
-      decode via `ResponseBody` + `kotlinx-serialization` rather than `ScalarsConverterFactory`). Resolve relative
-      `Location` headers against `sessionManager.getServerUrl().trimEnd('/')` (or `http://localhost:5272` before
-      `DynamicBaseUrlInterceptor`) so reverse-proxy subpaths are preserved.
+      it differs from `MediaStore.SIZE`). Format `Upload-Metadata` with `Base64.NO_WRAP`, omit `filetype` if null/blank,
+      ensure `filename` has an extension, and never set `isTakeout`. If resuming via `HEAD`/`PATCH` returns
+      `404`/`410` (expired/cleaned-up server upload after 72h) or `HEAD` returns `offset > totalBytes`, clear
+      `tusUploadUrl` and restart from upload creation; if `HEAD` returns `offset == totalBytes` (e.g., after a client
+      `PATCH` timeout while `fileloft` completed finalization), mark the upload complete (`UPLOADED_PENDING_SYNC`). If
+      `POST` TUS creation fails with `400`, `401`, `403`, or `422` (`pre_create_handler` returns
+      `TusError::InvalidMetadata` on expired upload JWTs rather than `401`), invalidate any cached ticket (≤ 150s TTL)
+      and retry once with a fresh `GET /api/upload/jwt` (which must decode via `ResponseBody` +
+      `kotlinx-serialization` rather than `ScalarsConverterFactory`). When `POST` returns a relative `Location` header
+      starting with `/`, prefix `sessionManager.getServerUrl().trimEnd('/')` directly (rather than
+      `HttpUrl.resolve("/...")`, which strips reverse-proxy base paths before `DynamicBaseUrlInterceptor` runs).
     * **Background vs. Foreground Execution (Android 15–17 limits):** Because `dataSync` Foreground Services enforce a
       **6-hour cumulative cap per 24 hours** and block background starts (`ForegroundServiceStartNotAllowedException`),
       let routine background auto-backups run as **normal constrained `WorkManager` batches**—persisting the TUS upload
       URL and byte offset in Room (`upload_queue`) after every chunk means OS stops after ~10 minutes resume seamlessly
       on the next run without losing progress. Reserve `setForeground(createForegroundInfo())` (with notification
-      channel created up front, `ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC`, `SystemForegroundService` merged in
+      channel created up front, `ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC`, `FOREGROUND_SERVICE` /
+      `FOREGROUND_SERVICE_DATA_SYNC` / `POST_NOTIFICATIONS` permissions and `SystemForegroundService` merged in
       `AndroidManifest.xml`, and guarded with `try/catch (ForegroundServiceStartNotAllowedException)`) or Android's
       User-Initiated Data Transfer (`UIDT`) API for explicit user-triggered "Back up now" / manual upload sessions
       started in the foreground (and verify `work-runtime-ktx:2.12.0` against `targetSdk = 37` for
@@ -408,11 +420,12 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
       unaffected.
     * **Async ingest reconciliation (`UPLOADED_PENDING_SYNC`):** Because `HandleWebUpload` + `IngestMetadata` run
       asynchronously on the server worker after upload completion, mark the item in `upload_queue` as
-      `UPLOADED_PENDING_SYNC` until `SyncTimelineUseCase` reconciles its `blake3Hash` via
-      `POST /api/upload/check-hashes` (chunked, running even when `TimelineSyncResponse` returns an empty delta,
-      deleting `reconciledMediaIds` and orphaned queue rows from `upload_queue`, and emitting `redirectMutation` if
-      merged into an existing `CLOUD_ONLY` row)—or marks it `FAILED` once **both** a minimum age (e.g. `>= 60 min`, or
-      `24h` max age) **and** `>= 5` successful sync passes have elapsed without matching.
+      `UPLOADED_PENDING_SYNC` until `SyncTimelineUseCase` queries `POST /api/upload/check-hashes` (chunked, running
+      **after** `GET /api/timeline/sync` even when `TimelineSyncResponse` returns an empty delta, excluding newly
+      reconciled `cloudId`s from full-snapshot `staleCloudIds`, deleting `reconciledMediaIds` and orphaned queue rows
+      from `upload_queue`, and calling `mediaRefreshCoordinator.onItemIdRedirected` if merged into an existing
+      `CLOUD_ONLY` row)—or marks it `FAILED` once **both** a minimum age (e.g. `>= 60 min`, or `24h` max age) **and**
+      `>= 5` successful sync passes have elapsed without matching.
 
 ---
 ---
@@ -424,6 +437,6 @@ Adopt **Clean Architecture + MVI/MVVM** with **Unidirectional Data Flow (UDF)**.
 | **`TimelineScreen`**                     | • `LazyColumn` of typed headers + justified rows (cloud items + visible camera folders)<br>• Right-edge `TimelineScrubber` (with `systemGestureExclusion`)<br>• Floating `DateOverlay`<br>• Subtle connectivity/sync indicator<br>• Contextual multi-selection top bar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | • Fast vertical dragging on scrubber via `requestScrollToItem` (with `isScrubbing` image-load + shared-element gating)<br>• Long-press + drag down to multi-select items<br>• Tap item → open `MediaViewerScreen` overlay<br>• Silently pre-sync scroll position while viewer settles so dismiss has zero frame-1 hitch                                                                                                                                               |
 | **`MediaViewerScreen`**                  | • Hosted in a `SharedTransitionLayout` / translucent overlay above `NavHost` (`MainScreen` stays mounted with accessibility/focus hidden underneath) using `sharedElementWithCallerManagedVisibility` so `TimelineScreen` stays visible underneath during drag-to-dismiss<br>• `HorizontalPager(beyondViewportPageCount = 1)` anchored by `mediaId` (`userScrollEnabled` checks active page `zoomFraction` only)<br>• `Telephoto` `ZoomableAsyncImage` (fast preview while swiping, `settledPage`/zoom-gated full-res upgrade)<br>• Reused single `ExoPlayer` (`OkHttpDataSource` + `ContentFrame`) on `settledPage`<br>• Floating bottom pill (`Share`, `Add to`, `Bin`)<br>• Top-right `⋮` menu (`About`, `Copy` for photos, `Rotate`, `Reprocess`, `Back up`; video `Playback speed` + `Loop`) | • Double-tap / pinch to zoom (`Telephoto`)<br>• Tap to toggle chrome (`ZoomableAsyncImage` `onClick`)<br>• Single-pointer swipe down (unzoomed, `\|dy\| > \|dx\|`) interactively drags/shrinks over the visible timeline to dismiss (restoring light system bar icons on commit)<br>• Single-pointer swipe up (unzoomed) to open **Media Info Bottom Sheet** (with tappable date/time & timezone rows to edit, plus resolved location + coordinates + "Open in Maps") |
 | **`AlbumsScreen` & `AlbumDetailScreen`** | • `LazyVerticalGrid` (square cards) for album list<br>• Justified row grid for album contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | • Tap album card → open album timeline<br>• Add/remove photos to/from albums via selection flow or viewer `Add to`                                                                                                                                                                                                                                                                                                                                                    |
-| **`DeviceFoldersScreen`**                | • "On this device" folder grid (`Screenshots`, `Download`, 3rd-party cameras, etc.)<br>• Per-folder **Back up** & **Show in timeline** toggles<br>• Justified row grid for folder contents (wired to `hiddenMediaId` and its own `LazyListState` scroll-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | • Browse non-camera folders without cluttering main timeline<br>• Toggle backup on for a folder (auto-enables timeline visibility for `LOCAL_ONLY` rows) or manually upload individual items                                                                                                                                                                                                                                                                          |
+| **`DeviceFoldersScreen`**                | • "On this device" folder grid (`Screenshots`, `Download`, 3rd-party cameras, etc.)<br>• Per-folder **Back up** & **Show in timeline** toggles<br>• Justified row grid for folder contents (using `statusBarsIgnoringVisibility`, wired to `hiddenMediaId` and its own `LazyListState` scroll-sync)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | • Browse non-camera folders without cluttering main timeline<br>• Toggle backup on for a folder (auto-enables timeline visibility for `LOCAL_ONLY` rows) or manually upload individual items                                                                                                                                                                                                                                                                          |
 | **`BackupSettingsScreen`**               | • Discovered device folder checklist (defaults to `DCIM/*` excluding Screenshots)<br>• Constraint switches (Wi-Fi only, while charging, pause while roaming)<br>• Live upload queue progress bar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | • Toggle auto-backup globally or per folder<br>• "Back up now" / "Retry failed" manual triggers                                                                                                                                                                                                                                                                                                                                                                       |
 | **`AuthScreen`**                         | • Server URL input + LAN discovery scanner<br>• Email & password inputs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | • Validates connection via `GET /api/health`<br>• Stores session cookies in persistent `CookieJar` across app launches                                                                                                                                                                                                                                                                                                                                                |
