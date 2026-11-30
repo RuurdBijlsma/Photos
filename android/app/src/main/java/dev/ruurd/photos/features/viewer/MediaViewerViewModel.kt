@@ -157,18 +157,25 @@ class MediaViewerViewModel(
             viewModelScope.launch {
                 mediaRefreshCoordinator.redirectedMediaIds.collect { (oldId, newId) ->
                     rotationCoordinator.recordRedirect(oldId, newId)
+                    var itemToReload: TimelineMediaProjection? = null
                     _uiState.update { current ->
+                        itemToReload = null
                         if (current.activeMediaId != oldId) {
                             current
                         } else {
                             val newIdx = current.items.indexOfFirst { it.id == newId }
                             if (newIdx >= 0) {
+                                val newItem = current.items[newIdx]
+                                if (needsActiveInfoReload(current, newItem, idChanged = true)) {
+                                    itemToReload = newItem
+                                }
                                 current.copy(activeMediaId = newId, initialIndex = newIdx)
                             } else {
                                 current
                             }
                         }
                     }
+                    itemToReload?.let(metadataLoader::loadActiveItemInfo)
                 }
             }
         }
@@ -282,7 +289,9 @@ class MediaViewerViewModel(
         viewModelScope.launch(dispatchers.default) {
             timelineProjectionStore.state.collectLatest { state ->
                 if (state !is TimelineProjectionState.Loaded) return@collectLatest
+                var itemToReload: TimelineMediaProjection? = null
                 _uiState.update { current ->
+                    itemToReload = null
                     if (state.items.isEmpty()) {
                         return@update current.copy(
                             items = state.items,
@@ -312,7 +321,21 @@ class MediaViewerViewModel(
                             current.isChromeVisible
                         }
                     if (resolvedIdx >= 0) {
-                        val resolvedId = state.items[resolvedIdx].id
+                        val resolvedItem = state.items[resolvedIdx]
+                        val resolvedId = resolvedItem.id
+                        val prevItem = current.items.firstOrNull { it.id == current.activeMediaId }
+                        val idChanged = resolvedId != current.activeMediaId
+                        val gainedCloudId = prevItem != null &&
+                            prevItem.cloudId == null &&
+                            resolvedItem.cloudId != null
+                        val gainedLocalUri = prevItem != null &&
+                            prevItem.localContentUri == null &&
+                            resolvedItem.localContentUri != null
+                        if (idChanged || gainedCloudId || gainedLocalUri) {
+                            if (needsActiveInfoReload(current, resolvedItem, idChanged)) {
+                                itemToReload = resolvedItem
+                            }
+                        }
                         current.copy(
                             items = state.items,
                             activeMediaId = resolvedId,
@@ -323,9 +346,13 @@ class MediaViewerViewModel(
                         )
                     } else {
                         val clampedIdx = current.initialIndex.coerceIn(0, state.items.lastIndex)
+                        val fallbackItem = state.items[clampedIdx]
+                        if (fallbackItem.id != current.activeMediaId) {
+                            itemToReload = fallbackItem
+                        }
                         current.copy(
                             items = state.items,
-                            activeMediaId = state.items[clampedIdx].id,
+                            activeMediaId = fallbackItem.id,
                             initialIndex = clampedIdx,
                             isChromeVisible = resolvedChrome,
                             isActiveItemMissing = false,
@@ -333,8 +360,24 @@ class MediaViewerViewModel(
                         )
                     }
                 }
+                itemToReload?.let(metadataLoader::loadActiveItemInfo)
             }
         }
+    }
+
+    private fun needsActiveInfoReload(
+        state: MediaViewerUiState,
+        item: TimelineMediaProjection,
+        idChanged: Boolean,
+    ): Boolean = if (item.cloudId != null) {
+        state.detailsById[item.id]?.cloudId != item.cloudId ||
+            (
+                item.localContentUri != null &&
+                    !state.localInfoById.containsKey(item.id) &&
+                    state.detailsById[item.id] == null
+                )
+    } else {
+        idChanged && !state.localInfoById.containsKey(item.id)
     }
 
     fun onPageChanged(mediaId: String) {

@@ -17,8 +17,9 @@ class PassTwoReconciler(
 ) {
 
     /**
-     * Links [mediaId] to one of [cloudIds]. Returns the linked server id, or null when the row can
-     * no longer be reconciled (already synced, deleted, or no usable candidate).
+     * Links [mediaId] to one of [cloudIds] inside its own Room transaction. Returns the linked
+     * server id, or null when the row can no longer be reconciled (already synced, deleted, or no
+     * usable candidate).
      */
     suspend fun reconcile(mediaId: String, cloudIds: List<String>, hash: String): String? {
         if (cloudIds.isEmpty()) return null
@@ -28,40 +29,14 @@ class PassTwoReconciler(
 
         try {
             mediaRepository.withTransaction {
-                // Pass 1 may have linked the row while the hash was in flight.
-                val local = mediaRepository.getById(mediaId) ?: return@withTransaction
-                if (local.syncStatus != SyncStatus.LOCAL_ONLY) return@withTransaction
-
-                val cloudOnly = mediaRepository.getAllByCloudIds(cloudIds)
-                    .firstOrNull { it.localContentUri == null && it.syncStatus == SyncStatus.CLOUD_ONLY }
-
-                if (cloudOnly != null) {
-                    val merged = PassOneDeduplication.mergeSynced(
-                        local = local,
-                        cloud = cloudOnly,
-                        id = cloudOnly.id,
-                    ).copy(blake3Hash = hash)
-
-                    mediaRepository.upsert(merged)
-                    mediaRepository.deleteById(local.id)
+                linkedCloudId = reconcileInTransaction(
+                    mediaId = mediaId,
+                    cloudIds = cloudIds,
+                    hash = hash,
+                ) { oldId, newId ->
                     // Registered just before commit so an open viewer follows the merge.
-                    mediaRefreshCoordinator.onItemIdRedirected(local.id, merged.id)
-                    redirect = local.id to merged.id
-                    linkedCloudId = cloudOnly.cloudId ?: cloudIds.first()
-                } else {
-                    val cloudId = cloudIds.first()
-                    linkedCloudId = cloudId
-                    mediaRepository.upsert(
-                        local.copy(
-                            cloudId = cloudId,
-                            syncStatus = SyncStatus.SYNCED,
-                            // A second local copy of an already visible item stays hidden.
-                            isVisibleInTimeline = mediaRepository.getAllByCloudId(cloudId)
-                                .none { it.isVisibleInTimeline },
-                            autoBackupSuppressed = false,
-                            blake3Hash = hash,
-                        ),
-                    )
+                    mediaRefreshCoordinator.onItemIdRedirected(oldId, newId)
+                    redirect = oldId to newId
                 }
             }
         } catch (e: CancellationException) {
@@ -73,6 +48,53 @@ class PassTwoReconciler(
         }
 
         return linkedCloudId
+    }
+
+    /**
+     * Transaction-scoped variant used by [SyncTimelineUseCase] so the caller holds the outer
+     * transaction and rolls back every redirect if any step before commit fails.
+     */
+    internal suspend fun reconcileInTransaction(
+        mediaId: String,
+        cloudIds: List<String>,
+        hash: String,
+        onRedirect: (oldMediaId: String, newMediaId: String) -> Unit,
+    ): String? {
+        if (cloudIds.isEmpty()) return null
+
+        // Pass 1 may have linked the row while the hash was in flight.
+        val local = mediaRepository.getById(mediaId) ?: return null
+        if (local.syncStatus != SyncStatus.LOCAL_ONLY) return null
+
+        val cloudOnly = mediaRepository.getAllByCloudIds(cloudIds)
+            .firstOrNull { it.localContentUri == null && it.syncStatus == SyncStatus.CLOUD_ONLY }
+
+        return if (cloudOnly != null) {
+            val merged = PassOneDeduplication.mergeSynced(
+                local = local,
+                cloud = cloudOnly,
+                id = cloudOnly.id,
+            ).copy(blake3Hash = hash)
+
+            mediaRepository.upsert(merged)
+            mediaRepository.deleteById(local.id)
+            onRedirect(local.id, merged.id)
+            cloudOnly.cloudId ?: cloudIds.first()
+        } else {
+            val cloudId = cloudIds.first()
+            mediaRepository.upsert(
+                local.copy(
+                    cloudId = cloudId,
+                    syncStatus = SyncStatus.SYNCED,
+                    // A second local copy of an already visible item stays hidden.
+                    isVisibleInTimeline = mediaRepository.getAllByCloudId(cloudId)
+                        .none { it.isVisibleInTimeline },
+                    autoBackupSuppressed = false,
+                    blake3Hash = hash,
+                ),
+            )
+            cloudId
+        }
     }
 
     private fun rollback(redirect: Pair<String, String>?) {

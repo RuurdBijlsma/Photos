@@ -165,6 +165,7 @@ class TusUploadClientTest {
         val cases = mapOf(
             "https://cdn.example.com/files/abc" to "https://cdn.example.com/files/abc",
             "/uploads/abc" to "http://example.com/sub/uploads/abc",
+            "/sub/api/files/abc" to "http://example.com/sub/api/files/abc",
             "abc" to "http://example.com/sub/api/files/abc",
         )
 
@@ -322,6 +323,25 @@ class TusUploadClientTest {
         assertEquals(2, patches.size)
         assertEquals("8", patches.last().headers["Upload-Offset"])
         assertArrayEquals(bytes.copyOfRange(8, 10), patches.last().body)
+    }
+
+    @Test
+    fun `repeated patch conflicts stop retrying after the limit`() = runTest {
+        val harness = harness(chunkSizeBytes = 4) { recorded ->
+            when (recorded.method) {
+                "POST" -> request("POST", 201, mapOf("Location" to "/api/files/upload-1"))
+                "HEAD" -> request("HEAD", 200, mapOf("Upload-Offset" to "0"))
+                "PATCH" -> request("PATCH", 409)
+                else -> request(recorded.method, 405)
+            }
+        }
+
+        val error = runCatching { harness.client.upload(entry(totalBytes = 10), file(ByteArray(10))) }
+            .exceptionOrNull()
+
+        assertTrue(error is TusUploadException)
+        assertEquals(409, (error as TusUploadException).httpCode)
+        assertEquals(3, harness.requests.count { it.method == "PATCH" })
     }
 
     @Test

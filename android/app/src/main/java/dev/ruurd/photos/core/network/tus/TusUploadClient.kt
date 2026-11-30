@@ -5,6 +5,8 @@ import dev.ruurd.photos.core.network.UploadTicketSource
 import dev.ruurd.photos.core.network.await
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -186,6 +188,7 @@ class TusUploadClient(
         onProgress: suspend (TusProgress) -> Unit,
     ): Patch {
         var offset = startOffset
+        var conflictRetries = 0
 
         while (offset < totalBytes) {
             currentCoroutineContext().ensureActive()
@@ -200,6 +203,7 @@ class TusUploadClient(
             client.newCall(request).await().use { response ->
                 when {
                     response.isSuccessful -> {
+                        conflictRetries = 0
                         offset = response.header(HEADER_UPLOAD_OFFSET)?.toLongOrNull()
                             ?: (offset + length)
                         onProgress(TusProgress(url, offset, totalBytes))
@@ -210,6 +214,13 @@ class TusUploadClient(
 
                     // Someone else advanced the session, or our offset went stale.
                     response.code == HTTP_CONFLICT || response.code == HTTP_PRECONDITION_FAILED -> {
+                        conflictRetries++
+                        if (conflictRetries >= MAX_CONFLICT_RETRIES) {
+                            throw TusUploadException(
+                                "TUS PATCH kept conflicting at offset $offset",
+                                response.code,
+                            )
+                        }
                         when (val head = resumeOffset(url, totalBytes)) {
                             Head.Complete -> return Patch.Done
                             Head.Expired -> return Patch.Expired
@@ -231,11 +242,28 @@ class TusUploadClient(
     private fun resolveLocation(createUrl: String, location: String?): String {
         val value = location?.takeIf { it.isNotBlank() }
             ?: throw TusUploadException("TUS create returned no Location header")
+        val base = serverUrlProvider().trimEnd('/')
         return when {
             value.startsWith("http://", ignoreCase = true) ||
                 value.startsWith("https://", ignoreCase = true) -> value
 
-            value.startsWith("/") -> serverUrlProvider().trimEnd('/') + value
+            value.startsWith("/") -> {
+                val baseHttpUrl = base.toHttpUrlOrNull()
+                val basePath = baseHttpUrl?.encodedPath?.trimEnd('/').orEmpty()
+                if (baseHttpUrl != null &&
+                    basePath.isNotEmpty() &&
+                    (value == basePath || value.startsWith("$basePath/"))
+                ) {
+                    val portSuffix = if (baseHttpUrl.port != HttpUrl.defaultPort(baseHttpUrl.scheme)) {
+                        ":${baseHttpUrl.port}"
+                    } else {
+                        ""
+                    }
+                    "${baseHttpUrl.scheme}://${baseHttpUrl.host}$portSuffix$value"
+                } else {
+                    base + value
+                }
+            }
 
             else -> createUrl.trimEnd('/') + "/" + value
         }
@@ -283,6 +311,7 @@ class TusUploadClient(
         const val DEFAULT_CHUNK_BYTES = 5L * 1024L * 1024L
         const val COPY_BUFFER_BYTES = 64 * 1024
         const val MAX_RESTARTS = 2
+        const val MAX_CONFLICT_RETRIES = 3
 
         const val HEADER_TUS_RESUMABLE = "Tus-Resumable"
         const val HEADER_UPLOAD_LENGTH = "Upload-Length"

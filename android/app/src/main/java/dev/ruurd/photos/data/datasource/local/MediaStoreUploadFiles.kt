@@ -24,7 +24,13 @@ class MediaStoreUploadFiles(private val context: Context) {
         var displayName: String? = null
         var mimeType: String? = null
 
-        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE), null, null, null)?.use { cursor ->
+        resolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
             if (cursor.moveToFirst()) {
                 displayName = cursor.getStringOrNull(MediaStore.MediaColumns.DISPLAY_NAME)
                 mimeType = cursor.getStringOrNull(MediaStore.MediaColumns.MIME_TYPE)
@@ -57,12 +63,15 @@ private class ContentResolverUploadSource(
 ) : UploadSource {
 
     @Volatile
-    private var originalUsable = preferOriginal
+    private var originalState: OriginalState = if (preferOriginal) {
+        OriginalState.TRY_ORIGINAL
+    } else {
+        OriginalState.PLAIN_ONLY
+    }
 
     override val lengthBytes: Long by lazy {
-        val size = openDescriptor().use { it.statSize }
         // Some providers report -1; the caller's hashed byte count is the fallback then.
-        size
+        openDescriptor().use { it.statSize }
     }
 
     override fun openStream(offset: Long): InputStream {
@@ -71,21 +80,39 @@ private class ContentResolverUploadSource(
         return stream
     }
 
-    private fun openDescriptor(): ParcelFileDescriptor {
-        if (originalUsable) {
-            try {
+    private fun openDescriptor(): ParcelFileDescriptor = synchronized(this) {
+        when (originalState) {
+            OriginalState.ORIGINAL_REQUIRED -> {
+                // Once original bytes were measured/streamed, never fall back to redacted FUSE
+                // bytes mid-upload or chunks would mix EXIF-present and EXIF-stripped ranges.
                 return requireDescriptor(MediaStore.setRequireOriginal(uri))
-            } catch (_: SecurityException) {
-                // Location access was revoked between the check and the read.
-                originalUsable = false
-            } catch (_: UnsupportedOperationException) {
-                // Not a MediaStore URI.
-                originalUsable = false
             }
+
+            OriginalState.TRY_ORIGINAL -> {
+                try {
+                    return requireDescriptor(MediaStore.setRequireOriginal(uri)).also {
+                        originalState = OriginalState.ORIGINAL_REQUIRED
+                    }
+                } catch (_: SecurityException) {
+                    // Location access was revoked before any bytes were read.
+                    originalState = OriginalState.PLAIN_ONLY
+                } catch (_: UnsupportedOperationException) {
+                    // Not a MediaStore URI.
+                    originalState = OriginalState.PLAIN_ONLY
+                }
+            }
+
+            OriginalState.PLAIN_ONLY -> Unit
         }
         return requireDescriptor(uri)
     }
 
     private fun requireDescriptor(target: Uri): ParcelFileDescriptor = resolver.openFileDescriptor(target, "r")
         ?: throw FileNotFoundException("No readable descriptor for $target")
+
+    private enum class OriginalState {
+        TRY_ORIGINAL,
+        ORIGINAL_REQUIRED,
+        PLAIN_ONLY,
+    }
 }

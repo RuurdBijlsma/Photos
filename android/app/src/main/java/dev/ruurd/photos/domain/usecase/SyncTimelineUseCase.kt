@@ -86,103 +86,127 @@ class SyncTimelineUseCase(
                     sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
                 } else {
                     val reconciledMediaIds = HashSet<String>()
+                    val redirects = mutableListOf<Pair<String, String>>()
                     var deletedCloudIds: List<String> = emptyList()
 
-                    mediaRepository.withTransaction {
-                        // 1. Process deletions (full snapshot diff or delta deleted_ids)
-                        val cloudIdsToRemove = if (syncResponse.isFullSnapshot) {
-                            val existingCloudIds = mediaRepository.getAllCloudIds().toHashSet()
-                            val syncedCloudIds = HashSet<String>(syncResponse.upsertedCount).apply {
-                                for (item in syncResponse.upsertedList) {
-                                    add(item.id)
-                                }
-                            }
-                            // An upload that `check-hashes` just matched exists server-side even if
-                            // the snapshot was generated before its ingest committed.
-                            val protectedCloudIds = hashMatches?.values?.flatten()?.toHashSet().orEmpty()
-                            existingCloudIds.filter { it !in syncedCloudIds && it !in protectedCloudIds }
-                        } else {
-                            syncResponse.deletedIdsList
-                        }
-                        deletedCloudIds = cloudIdsToRemove
-
-                        if (cloudIdsToRemove.isNotEmpty()) {
-                            mediaRepository.deleteCloudOnlyByCloudIds(cloudIdsToRemove)
-                            // Visibility of the surviving local row comes from its device folder.
-                            mediaRepository.transitionToLocalOnlyByCloudIds(cloudIdsToRemove)
-                        }
-
-                        // 2. Process upserts in chunked batches (updating canonical, linking
-                        //    matching LOCAL_ONLY rows via Pass 1, and updating duplicate local
-                        //    rows). Rows and deduplication candidates are fetched per chunk
-                        //    instead of per item so the transaction does not run thousands of
-                        //    queries.
-                        val itemsToUpsert = ArrayList<MediaEntity>(syncResponse.upsertedCount)
-                        val matchedLocalIds = HashSet<String>()
-
-                        for (chunk in syncResponse.upsertedList.chunked(UPSERT_BATCH_SIZE)) {
-                            val rowsByCloudId = mediaRepository
-                                .getAllByCloudIds(chunk.map { it.id })
-                                .groupBy { it.cloudId }
-                            val localBySize = mediaRepository.findBySizesAndStatus(
-                                sizeBytes = chunk.mapTo(HashSet(), { it.sizeBytes }).toList(),
-                                syncStatus = SyncStatus.LOCAL_ONLY,
-                            ).groupBy { it.sizeBytes }
-
-                            for (item in chunk) {
-                                val existingRows = rowsByCloudId[item.id].orEmpty()
-                                if (existingRows.isNotEmpty()) {
-                                    for (existing in existingRows) {
-                                        itemsToUpsert.add(toMediaEntity(item, existing = existing))
+                    try {
+                        mediaRepository.withTransaction {
+                            // 1. Process deletions (full snapshot diff or delta deleted_ids)
+                            val cloudIdsToRemove = if (syncResponse.isFullSnapshot) {
+                                val existingCloudIds = mediaRepository.getAllCloudIds().toHashSet()
+                                val syncedCloudIds = HashSet<String>(syncResponse.upsertedCount).apply {
+                                    for (item in syncResponse.upsertedList) {
+                                        add(item.id)
                                     }
-                                    continue
                                 }
+                                // An upload that `check-hashes` just matched exists server-side even if
+                                // the snapshot was generated before its ingest committed.
+                                val protectedCloudIds = hashMatches?.values?.flatten()?.toHashSet().orEmpty()
+                                existingCloudIds.filter { it !in syncedCloudIds && it !in protectedCloudIds }
+                            } else {
+                                syncResponse.deletedIdsList
+                            }
+                            deletedCloudIds = cloudIdsToRemove
 
-                                val localMatch = localBySize[item.sizeBytes]?.let { candidates ->
-                                    PassOneDeduplication.findMatch(
-                                        candidates = candidates,
-                                        excludeIds = matchedLocalIds,
-                                        ratio = item.ratio,
-                                        sortTimestamp = item.sortTimestamp,
-                                    )
-                                }
+                            if (cloudIdsToRemove.isNotEmpty()) {
+                                mediaRepository.deleteCloudOnlyByCloudIds(cloudIdsToRemove)
+                                // Visibility of the surviving local row comes from its device folder.
+                                mediaRepository.transitionToLocalOnlyByCloudIds(cloudIdsToRemove)
+                            }
 
-                                if (localMatch != null) {
-                                    matchedLocalIds.add(localMatch.id)
-                                    itemsToUpsert.add(
-                                        PassOneDeduplication.mergeSynced(
-                                            local = localMatch,
-                                            cloud = toMediaEntity(item, existing = null),
-                                            id = localMatch.id,
-                                        ),
-                                    )
-                                } else {
-                                    itemsToUpsert.add(toMediaEntity(item, existing = null))
+                            // 2. Process upserts in chunked batches (updating canonical, linking
+                            //    matching LOCAL_ONLY rows via Pass 1, and updating duplicate local
+                            //    rows). Rows and deduplication candidates are fetched per chunk
+                            //    instead of per item so the transaction does not run thousands of
+                            //    queries.
+                            val itemsToUpsert = ArrayList<MediaEntity>(syncResponse.upsertedCount)
+                            val matchedLocalIds = HashSet<String>()
+
+                            for (chunk in syncResponse.upsertedList.chunked(UPSERT_BATCH_SIZE)) {
+                                val rowsByCloudId = mediaRepository
+                                    .getAllByCloudIds(chunk.map { it.id })
+                                    .groupBy { it.cloudId }
+                                val localBySize = mediaRepository.findBySizesAndStatus(
+                                    sizeBytes = chunk.mapTo(HashSet(), { it.sizeBytes }).toList(),
+                                    syncStatus = SyncStatus.LOCAL_ONLY,
+                                ).groupBy { it.sizeBytes }
+
+                                for (item in chunk) {
+                                    val existingRows = rowsByCloudId[item.id].orEmpty()
+                                    if (existingRows.isNotEmpty()) {
+                                        for (existing in existingRows) {
+                                            itemsToUpsert.add(toMediaEntity(item, existing = existing))
+                                        }
+                                        continue
+                                    }
+
+                                    val localMatch = localBySize[item.sizeBytes]?.let { candidates ->
+                                        PassOneDeduplication.findMatch(
+                                            candidates = candidates,
+                                            excludeIds = matchedLocalIds,
+                                            ratio = item.ratio,
+                                            sortTimestamp = item.sortTimestamp,
+                                        )
+                                    }
+
+                                    if (localMatch != null) {
+                                        matchedLocalIds.add(localMatch.id)
+                                        itemsToUpsert.add(
+                                            PassOneDeduplication.mergeSynced(
+                                                local = localMatch,
+                                                cloud = toMediaEntity(item, existing = null),
+                                                id = localMatch.id,
+                                            ),
+                                        )
+                                    } else {
+                                        itemsToUpsert.add(toMediaEntity(item, existing = null))
+                                    }
                                 }
                             }
-                        }
 
-                        if (itemsToUpsert.isNotEmpty()) {
-                            mediaRepository.upsertAll(itemsToUpsert)
-                        }
+                            if (itemsToUpsert.isNotEmpty()) {
+                                mediaRepository.upsertAll(itemsToUpsert)
+                            }
 
-                        // 3. Pass 2: link hashed local rows to the server items that already hold
-                        //    the same bytes, reading the rows written by step 2.
-                        if (hashMatches != null) {
-                            reconcileHashMatches(pendingSyncRows, hashMatches, reconciledMediaIds)
-                        }
+                            // 3. Pass 2: link hashed local rows to the server items that already hold
+                            //    the same bytes, reading the rows written by step 2.
+                            if (hashMatches != null) {
+                                reconcileHashMatches(
+                                    rows = pendingSyncRows,
+                                    hashMatches = hashMatches,
+                                    reconciledMediaIds = reconciledMediaIds,
+                                    redirects = redirects,
+                                )
+                            }
 
-                        // 4. Drop reconciled and orphaned queue rows, and age the rest.
-                        if (reconciledMediaIds.isNotEmpty()) {
-                            uploadQueueStore.deleteByMediaIds(reconciledMediaIds)
-                        }
-                        uploadQueueStore.pruneOrphaned()
-                        if (hashMatches != null) {
-                            agePendingRows(pendingSyncRows, reconciledMediaIds)
-                        }
+                            // 4. Drop reconciled and orphaned queue rows, and age the rest.
+                            if (reconciledMediaIds.isNotEmpty()) {
+                                uploadQueueStore.deleteByMediaIds(reconciledMediaIds)
+                            }
+                            uploadQueueStore.pruneOrphaned()
+                            if (hashMatches != null) {
+                                agePendingRows(pendingSyncRows, reconciledMediaIds)
+                            }
 
-                        // 5. Persist server sync timestamp
-                        sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
+                            // 5. Persist server sync timestamp
+                            sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
+
+                            // Emit redirects only after every step in the outer transaction succeeds
+                            // so a failure cannot strand an unmerged id in MediaRefreshCoordinator.
+                            for ((oldId, newId) in redirects) {
+                                mediaRefreshCoordinator.onItemIdRedirected(oldId, newId)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        for ((oldId, newId) in redirects) {
+                            mediaRefreshCoordinator.unredirect(oldId, newId)
+                        }
+                        throw e
+                    } catch (e: Exception) {
+                        for ((oldId, newId) in redirects) {
+                            mediaRefreshCoordinator.unredirect(oldId, newId)
+                        }
+                        throw e
                     }
 
                     mediaRefreshCoordinator.onCloudItemsChanged(
@@ -237,11 +261,18 @@ class SyncTimelineUseCase(
         rows: List<UploadQueueEntity>,
         hashMatches: Map<String, List<String>>,
         reconciledMediaIds: MutableSet<String>,
+        redirects: MutableList<Pair<String, String>>,
     ) {
         for (row in rows) {
             val hash = row.blake3Hash ?: continue
             val cloudIds = hashMatches[hash] ?: continue
-            val linkedCloudId = passTwoReconciler.reconcile(row.mediaId, cloudIds, hash)
+            val linkedCloudId = passTwoReconciler.reconcileInTransaction(
+                mediaId = row.mediaId,
+                cloudIds = cloudIds,
+                hash = hash,
+            ) { oldId, newId ->
+                redirects += oldId to newId
+            }
             if (linkedCloudId != null) reconciledMediaIds.add(row.mediaId)
         }
     }

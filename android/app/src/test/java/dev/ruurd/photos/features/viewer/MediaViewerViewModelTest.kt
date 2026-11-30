@@ -25,6 +25,7 @@ import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
@@ -452,6 +453,118 @@ class MediaViewerViewModelTest {
         // local_2 has no server details (offline/missing) -> falls back to local EXIF/MediaStore.
         assertEquals(listOf("content://media/external/images/media/2"), localSource.requestedUris)
         assertEquals("local_fallback.jpg", viewModel.uiState.value.localInfoById["local_2"]?.fileName)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `reloads active details when pass two merges open local-only item into cloud row`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsertAll(
+            listOf(
+                MediaEntity(
+                    id = "cloud_c1",
+                    cloudId = "c1",
+                    sortTimestamp = 3000L,
+                    yearMonth = 202611,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                MediaEntity(
+                    id = "local_1",
+                    localContentUri = "content://media/external/images/media/1",
+                    sortTimestamp = 2000L,
+                    yearMonth = 202611,
+                    syncStatus = SyncStatus.LOCAL_ONLY,
+                ),
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf("c1" to MediaDetails(cloudId = "c1", fileName = "merged.jpg", mimeType = "image/jpeg")),
+        )
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            scope = backgroundScope,
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+        )
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.activeDetails)
+        assertTrue(detailsRepo.requested.isEmpty())
+
+        PassTwoReconciler(repo, coordinator).reconcile("local_1", listOf("c1"), "hash-1")
+        runCurrent()
+
+        assertEquals("cloud_c1", viewModel.uiState.value.activeMediaId)
+        assertEquals("merged.jpg", viewModel.uiState.value.activeDetails?.fileName)
+        assertEquals(listOf("c1"), detailsRepo.requested)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `reloads active details when pass two links cloudId onto open local-only row in place`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf("c1" to MediaDetails(cloudId = "c1", fileName = "linked.jpg", mimeType = "image/jpeg")),
+        )
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            scope = backgroundScope,
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+        )
+        runCurrent()
+
+        assertTrue(detailsRepo.requested.isEmpty())
+
+        PassTwoReconciler(repo, coordinator).reconcile("local_1", listOf("c1"), "hash-1")
+        runCurrent()
+
+        assertEquals("local_1", viewModel.uiState.value.activeMediaId)
+        assertEquals("linked.jpg", viewModel.uiState.value.activeDetails?.fileName)
+        assertEquals(listOf("c1"), detailsRepo.requested)
 
         viewModel.viewModelScope.cancel()
         store.stop()

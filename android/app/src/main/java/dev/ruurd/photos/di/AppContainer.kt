@@ -167,9 +167,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
 
-    private val uploadTicketProvider: UploadTicketProvider by lazy {
+    private val uploadTicketProviderLazy = lazy {
         UploadTicketProvider(apiService = photosApiService)
     }
+    private val uploadTicketProvider: UploadTicketProvider by uploadTicketProviderLazy
 
     override val tusUploadClient: TusUploadClient by lazy {
         TusUploadClient(
@@ -331,6 +332,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         mediaWriteConsent.onResult(false)
         mediaImageRevisions.clear()
         mediaRefreshCoordinator.clearSessionState()
+        if (uploadTicketProviderLazy.isInitialized()) {
+            uploadTicketProvider.invalidate()
+        }
         timelineProjectionStore.stop()
         withContext(dispatchers.io) {
             mediaRepository.clearAll()

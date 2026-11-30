@@ -42,8 +42,10 @@ class SyncTimelineUseCaseTest {
 
     private class FakeSyncTimestampStore : SyncTimestampStore {
         override val latestSyncTimestamp = MutableStateFlow(0L)
+        var onSetTimestamp: (() -> Unit)? = null
 
         override suspend fun setLatestSyncTimestamp(timestamp: Long) {
+            onSetTimestamp?.invoke()
             latestSyncTimestamp.value = timestamp
         }
     }
@@ -101,6 +103,7 @@ class SyncTimelineUseCaseTest {
         val deleted = mutableListOf<String>()
         val redirected = mutableListOf<Pair<String, String>>()
         val unredirected = mutableListOf<Pair<String, String>>()
+        var onRedirect: (() -> Unit)? = null
 
         override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
             this.upserted += upserted
@@ -109,6 +112,7 @@ class SyncTimelineUseCaseTest {
 
         override fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {
             redirected += oldMediaId to newMediaId
+            onRedirect?.invoke()
         }
 
         override fun unredirect(oldMediaId: String, newMediaId: String) {
@@ -555,6 +559,36 @@ class SyncTimelineUseCaseTest {
         assertEquals("content://media/external/images/media/1", merged.localContentUri)
         assertNull(repo.getById("local_1"))
         assertTrue(uploads.rows.isEmpty())
+    }
+
+    @Test
+    fun `outer transaction failure skips and rolls back pass two redirects`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply {
+            upsert(MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.CLOUD_ONLY))
+            upsert(localPendingRow())
+        }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow()) }
+        val api = FakePhotosApiService().apply {
+            response = emptyDelta()
+            checkHashesResponse = { hashMatch("c1") }
+        }
+        val coordinator = FakeMediaRefreshCoordinator()
+        val store = FakeSyncTimestampStore().apply {
+            onSetTimestamp = { error("disk full") }
+        }
+
+        val failureBeforeEmit = useCase(api, repo, store, uploads, coordinator)()
+        assertTrue(failureBeforeEmit.isFailure)
+        assertTrue(coordinator.redirected.isEmpty())
+        assertTrue(coordinator.unredirected.isEmpty())
+
+        // Also verify unredirect runs if the transaction throws after onItemIdRedirected.
+        val commitFailureStore = FakeSyncTimestampStore()
+        coordinator.onRedirect = { error("commit failed") }
+        val failureAfterEmit = useCase(api, repo, commitFailureStore, uploads, coordinator)()
+        assertTrue(failureAfterEmit.isFailure)
+        assertEquals(listOf("local_1" to "cloud_c1"), coordinator.redirected)
+        assertEquals(listOf("local_1" to "cloud_c1"), coordinator.unredirected)
     }
 
     @Test
