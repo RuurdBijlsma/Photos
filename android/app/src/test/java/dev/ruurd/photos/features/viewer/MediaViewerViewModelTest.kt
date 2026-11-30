@@ -645,6 +645,59 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `pending rotation locks coordinator during debounce and releases immediately on fourth tap`() = testScope.runTest {
+        val repo = rotationRepository()
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val fullResStore = FakeFullResFileStore()
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+        val gate = CompletableDeferred<String?>()
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1b", gate = gate)
+        val viewModel = createRotationViewModel(
+            repo = repo,
+            store = store,
+            mutations = mutations,
+            fullResStore = fullResStore,
+            coordinator = coordinator,
+        )
+        runCurrent()
+
+        assertFalse(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+
+        // Taps 1..3 hold the upload lock; tap 4 (returning to 0 degrees) releases it immediately.
+        viewModel.rotateActiveItem()
+        assertTrue(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+        viewModel.rotateActiveItem()
+        viewModel.rotateActiveItem()
+        assertTrue(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+        viewModel.rotateActiveItem()
+        assertFalse(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+
+        advanceTimeBy(2_501L)
+        runCurrent()
+        assertFalse(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+
+        // A real rotation keeps the lock continuously across debounce -> in-flight commit.
+        viewModel.rotateActiveItem()
+        assertTrue(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+        advanceTimeBy(2_501L)
+        runCurrent()
+        assertTrue(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+
+        gate.complete("c1b")
+        runCurrent()
+        assertFalse(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+        assertFalse(coordinator.hasPendingOrActiveMutation("cloud_c1b"))
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `flush commits a pending rotation immediately`() = testScope.runTest {
         val repo = rotationRepository()
         val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)

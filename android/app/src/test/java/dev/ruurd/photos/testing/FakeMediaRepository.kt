@@ -26,6 +26,7 @@ class FakeMediaRepository : MediaRepository {
     var getAllCloudIdsCalls = 0
         private set
 
+    private val allItemsFlow = MutableStateFlow<List<MediaEntity>>(emptyList())
     private val timelineFlow = MutableStateFlow<List<TimelineMediaProjection>>(emptyList())
 
     override fun getTimelineStage1(limitMonths: Int): Flow<List<TimelineMediaProjection>> = timelineFlow.map { list ->
@@ -82,10 +83,9 @@ class FakeMediaRepository : MediaRepository {
             )
     }
 
-    override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = timelineFlow.map { list ->
-        list.filter { projection ->
-            items[projection.id]?.bucketId == bucketId
-        }
+    override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = allItemsFlow.map { list ->
+        list.filter { it.bucketId == bucketId }
+            .map { it.toTimelineProjection() }
     }
 
     override suspend fun getAutoBackupCandidates(): List<MediaEntity> = items.values
@@ -172,13 +172,14 @@ class FakeMediaRepository : MediaRepository {
     }
 
     private fun emitTimeline() {
-        timelineFlow.value = items.values
+        val sorted = items.values.sortedWith(
+            compareByDescending<MediaEntity> { it.yearMonth }
+                .thenByDescending { it.sortTimestamp }
+                .thenByDescending { it.id },
+        )
+        allItemsFlow.value = sorted
+        timelineFlow.value = sorted
             .filter { it.isVisibleInTimeline }
-            .sortedWith(
-                compareByDescending<MediaEntity> { it.yearMonth }
-                    .thenByDescending { it.sortTimestamp }
-                    .thenByDescending { it.id },
-            )
             .map { it.toTimelineProjection() }
     }
 }

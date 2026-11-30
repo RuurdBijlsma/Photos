@@ -104,8 +104,10 @@ internal class ViewerRotationCoordinator(
                     .toPersistentMap(),
             )
         }
-        requestWriteConsent(item)
-        scheduleRotationCommit(item.id)
+        if (degrees != 0) {
+            requestWriteConsent(item)
+        }
+        scheduleRotationCommit(item.id, hasRotation = degrees != 0)
     }
 
     fun flushPendingRotation() {
@@ -203,9 +205,10 @@ internal class ViewerRotationCoordinator(
         }
     }
 
-    private fun scheduleRotationCommit(mediaId: String) {
-        // Uploads must not start while the debounce could still rewrite these bytes.
-        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = true)
+    private fun scheduleRotationCommit(mediaId: String, hasRotation: Boolean) {
+        // Uploads must not start while the debounce could still rewrite these bytes; a 4th tap
+        // returning to 0 degrees releases the upload lock immediately.
+        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = hasRotation)
         pendingRotationJobs.remove(mediaId)?.cancel()
         pendingRotationJobs[mediaId] = viewModelScope.launch {
             delay(ROTATION_DEBOUNCE_MS)
@@ -249,9 +252,10 @@ internal class ViewerRotationCoordinator(
         val targetOrientation = MediaMutationPolicy.rotatedOrientationByDegrees(baseOrientation, degrees)
         val newRatio = MediaMutationPolicy.rotatedRatio(item.ratio, degrees)
 
-        // The debounce is over; mutatingMediaIds takes over as the edit lock.
-        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = false)
+        // Acquire mutatingMediaIds before releasing pendingRotation so hasPendingOrActiveMutation
+        // never observes a gap on a background upload thread.
         startMutation(mediaId)
+        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = false)
         commitScope.launch {
             try {
                 if (!awaitWriteConsent(mediaId)) {
