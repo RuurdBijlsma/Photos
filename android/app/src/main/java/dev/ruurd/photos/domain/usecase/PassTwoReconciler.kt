@@ -76,8 +76,9 @@ class PassTwoReconciler(
                 id = cloudOnly.id,
             ).copy(blake3Hash = hash)
 
-            mediaRepository.upsert(merged)
+            // Free the UNIQUE local_content_uri index entry before updating the cloud row in place.
             mediaRepository.deleteById(local.id)
+            mediaRepository.upsert(merged)
             onRedirect(local.id, merged.id)
             cloudOnly.cloudId ?: cloudIds.first()
         } else {

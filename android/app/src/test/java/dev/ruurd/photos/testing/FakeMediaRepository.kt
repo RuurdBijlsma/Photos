@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 
-/** In-memory repository mirroring the DAO semantics the use cases rely on. */
+/** In-memory repository mirroring the DAO semantics and unique constraints the use cases rely on. */
 class FakeMediaRepository : MediaRepository {
     val items = mutableMapOf<String, MediaEntity>()
 
@@ -109,12 +109,16 @@ class FakeMediaRepository : MediaRepository {
     }
 
     override suspend fun upsert(media: MediaEntity) {
+        enforceUniqueLocalContentUri(media)
         items[media.id] = media
         emitTimeline()
     }
 
     override suspend fun upsertAll(mediaList: List<MediaEntity>) {
-        mediaList.forEach { items[it.id] = it }
+        mediaList.forEach { media ->
+            enforceUniqueLocalContentUri(media)
+            items[media.id] = media
+        }
         emitTimeline()
     }
 
@@ -169,6 +173,14 @@ class FakeMediaRepository : MediaRepository {
     override suspend fun <T> withTransaction(block: suspend () -> T): T {
         transactionCount++
         return block()
+    }
+
+    private fun enforceUniqueLocalContentUri(media: MediaEntity) {
+        val uri = media.localContentUri ?: return
+        val conflict = items.values.firstOrNull { it.id != media.id && it.localContentUri == uri }
+        check(conflict == null) {
+            "UNIQUE constraint failed: media_item.local_content_uri ($uri owned by ${conflict?.id}, cannot assign to ${media.id})"
+        }
     }
 
     private fun emitTimeline() {

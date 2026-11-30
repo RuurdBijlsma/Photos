@@ -11,6 +11,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -190,7 +191,7 @@ class TusUploadClientTest {
         val bytes = ByteArray(10) { it.toByte() }
         val harness = harness { recorded ->
             when (recorded.method) {
-                "HEAD" -> request("HEAD", 200, mapOf("Upload-Offset" to "4"))
+                "HEAD" -> request("HEAD", 200, mapOf("Upload-Offset" to "4", "Upload-Length" to "10"))
                 "PATCH" -> request("PATCH", 204, mapOf("Upload-Offset" to "10"))
                 else -> request(recorded.method, 405)
             }
@@ -206,6 +207,28 @@ class TusUploadClientTest {
         val patch = harness.requests.single { it.method == "PATCH" }
         assertEquals("4", patch.headers["Upload-Offset"])
         assertArrayEquals(bytes.copyOfRange(4, 10), patch.body)
+    }
+
+    @Test
+    fun `head mismatched upload length recreates the session`() = runTest {
+        val bytes = ByteArray(10) { it.toByte() }
+        val harness = harness { recorded ->
+            when (recorded.method) {
+                "HEAD" -> request("HEAD", 200, mapOf("Upload-Offset" to "4", "Upload-Length" to "999"))
+                "POST" -> request("POST", 201, mapOf("Location" to "/api/files/upload-2"))
+                "PATCH" -> request("PATCH", 204, mapOf("Upload-Offset" to "10"))
+                else -> request(recorded.method, 405)
+            }
+        }
+
+        val result = harness.client.upload(
+            entry(tusUploadUrl = "http://localhost:5272/api/files/upload-1", bytesUploaded = 4L),
+            file(bytes),
+        )
+
+        assertEquals("http://localhost:5272/api/files/upload-2", (result as TusUploadResult.Completed).tusUploadUrl)
+        assertEquals(listOf("HEAD", "POST", "PATCH"), harness.requests.map { it.method })
+        assertEquals("0", harness.requests.single { it.method == "PATCH" }.headers["Upload-Offset"])
     }
 
     @Test
@@ -291,6 +314,25 @@ class TusUploadClientTest {
         assertEquals(2, harness.requests.count { it.method == "PATCH" })
         assertEquals("0", harness.requests.last().headers["Upload-Offset"])
         assertArrayEquals(bytes, harness.requests.last().body)
+    }
+
+    @Test
+    fun `patch returning non-advancing or out-of-range offset fails`() = runTest {
+        for (badOffset in listOf("0", "99")) {
+            val harness = harness { recorded ->
+                when (recorded.method) {
+                    "POST" -> request("POST", 201, mapOf("Location" to "/api/files/upload-1"))
+                    "PATCH" -> request("PATCH", 204, mapOf("Upload-Offset" to badOffset))
+                    else -> request(recorded.method, 405)
+                }
+            }
+
+            val error = runCatching { harness.client.upload(entry(totalBytes = 10), file(ByteArray(10))) }
+                .exceptionOrNull()
+
+            assertTrue("offset $badOffset", error is TusUploadException)
+            assertNull((error as TusUploadException).httpCode.takeIf { it != 204 })
+        }
     }
 
     @Test

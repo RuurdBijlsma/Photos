@@ -136,6 +136,8 @@ class TusUploadClient(
             if (!response.isSuccessful) {
                 throw TusUploadException("TUS HEAD failed: HTTP ${response.code}", response.code)
             }
+            val serverLength = response.header(HEADER_UPLOAD_LENGTH)?.toLongOrNull()
+            if (serverLength != null && serverLength != totalBytes) return Head.Expired
             val offset = response.header(HEADER_UPLOAD_OFFSET)?.toLongOrNull()
                 ?: throw TusUploadException("TUS HEAD returned no Upload-Offset")
             return when {
@@ -204,8 +206,15 @@ class TusUploadClient(
                 when {
                     response.isSuccessful -> {
                         conflictRetries = 0
-                        offset = response.header(HEADER_UPLOAD_OFFSET)?.toLongOrNull()
+                        val nextOffset = response.header(HEADER_UPLOAD_OFFSET)?.toLongOrNull()
                             ?: (offset + length)
+                        if (nextOffset <= offset || nextOffset > totalBytes) {
+                            throw TusUploadException(
+                                "TUS PATCH returned invalid Upload-Offset $nextOffset (was $offset / $totalBytes)",
+                                response.code,
+                            )
+                        }
+                        offset = nextOffset
                         onProgress(TusProgress(url, offset, totalBytes))
                     }
 

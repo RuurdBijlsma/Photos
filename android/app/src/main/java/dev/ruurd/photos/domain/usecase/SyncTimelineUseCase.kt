@@ -52,8 +52,6 @@ class SyncTimelineUseCase(
                     maxOf(0L, latestSyncTimestamp - 60_000L)
                 }
 
-                val pendingSyncRows = uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC)
-
                 val response = apiService.getTimelineSync(since = since)
                 if (!response.isSuccessful) {
                     _syncState.value = if (response.code() in 500..599) {
@@ -72,8 +70,9 @@ class SyncTimelineUseCase(
                     return@withLock Result.failure(Exception("Sync response body is null"))
                 }
 
-                // Runs after the delta so it observes `deleted = false` and gives an
-                // `IngestMetadata` that finished in the meantime the best chance to match.
+                // Read pending rows after getTimelineSync so any upload that finished during the
+                // delta round-trip is checked in this pass and observes `deleted = false`.
+                val pendingSyncRows = uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC)
                 val hashMatches = if (pendingSyncRows.isEmpty()) null else checkHashes(pendingSyncRows)
 
                 val hasDelta = syncResponse.isFullSnapshot ||

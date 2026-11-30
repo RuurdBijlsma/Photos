@@ -7,6 +7,9 @@ import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
+import dev.ruurd.photos.testing.TestAppDispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -16,7 +19,11 @@ import org.junit.Test
 import retrofit2.Response
 import java.io.IOException
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class UploadTicketProviderTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private val dispatchers = TestAppDispatchers(testDispatcher)
 
     private class FakeUploadApi : PhotosApiService {
         var response: () -> Response<ResponseBody> = { Response.success("\"token-1\"".toResponseBody()) }
@@ -42,17 +49,17 @@ class UploadTicketProviderTest {
     }
 
     @Test
-    fun `strips the json quotes from the ticket`() = runTest {
-        val provider = UploadTicketProvider(FakeUploadApi())
+    fun `strips the json quotes from the ticket`() = runTest(testDispatcher) {
+        val provider = UploadTicketProvider(FakeUploadApi(), dispatchers)
 
         assertEquals("token-1", provider.current())
     }
 
     @Test
-    fun `caches the ticket for less than five minutes`() = runTest {
+    fun `caches the ticket for less than five minutes`() = runTest(testDispatcher) {
         val api = FakeUploadApi()
         var now = 1_000L
-        val provider = UploadTicketProvider(api) { now }
+        val provider = UploadTicketProvider(api, dispatchers) { now }
 
         provider.current()
         now += 100_000L
@@ -65,10 +72,10 @@ class UploadTicketProviderTest {
     }
 
     @Test
-    fun `invalidate forces a fresh ticket`() = runTest {
+    fun `invalidate forces a fresh ticket`() = runTest(testDispatcher) {
         val api = FakeUploadApi()
         api.response = { Response.success("\"token-${api.calls}\"".toResponseBody()) }
-        val provider = UploadTicketProvider(api)
+        val provider = UploadTicketProvider(api, dispatchers)
 
         assertEquals("token-1", provider.current())
         provider.invalidate()
@@ -76,10 +83,10 @@ class UploadTicketProviderTest {
     }
 
     @Test
-    fun `a failed request is not cached`() = runTest {
+    fun `a failed request is not cached`() = runTest(testDispatcher) {
         val api = FakeUploadApi()
         api.response = { Response.error(500, "".toResponseBody()) }
-        val provider = UploadTicketProvider(api)
+        val provider = UploadTicketProvider(api, dispatchers)
 
         val error = runCatching { provider.current() }.exceptionOrNull()
 

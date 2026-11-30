@@ -168,7 +168,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
 
     private val uploadTicketProviderLazy = lazy {
-        UploadTicketProvider(apiService = photosApiService)
+        UploadTicketProvider(apiService = photosApiService, dispatchers = dispatchers)
     }
     private val uploadTicketProvider: UploadTicketProvider by uploadTicketProviderLazy
 

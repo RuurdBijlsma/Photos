@@ -1,8 +1,10 @@
 package dev.ruurd.photos.core.network
 
+import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.network.api.PhotosApiService
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.IOException
 
@@ -24,6 +26,7 @@ interface UploadTicketSource {
  */
 class UploadTicketProvider(
     private val apiService: PhotosApiService,
+    private val dispatchers: AppDispatchers,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) : UploadTicketSource {
     private val mutex = Mutex()
@@ -42,7 +45,7 @@ class UploadTicketProvider(
         fetchedAtMs = 0L
     }
 
-    private suspend fun fetch(): String {
+    private suspend fun fetch(): String = withContext(dispatchers.io) {
         val response = apiService.getUploadJwt()
         val body = response.body()
         if (!response.isSuccessful || body == null) {
@@ -52,7 +55,7 @@ class UploadTicketProvider(
         val value = json.decodeFromString<String>(body.use { it.string() })
         ticket = value
         fetchedAtMs = nowMs()
-        return value
+        value
     }
 
     private companion object {

@@ -76,7 +76,14 @@ private class ContentResolverUploadSource(
 
     override fun openStream(offset: Long): InputStream {
         val stream = ParcelFileDescriptor.AutoCloseInputStream(openDescriptor())
-        stream.channel.position(offset)
+        try {
+            if (offset > 0L) {
+                stream.channel.position(offset)
+            }
+        } catch (t: Throwable) {
+            stream.close()
+            throw t
+        }
         return stream
     }
 
