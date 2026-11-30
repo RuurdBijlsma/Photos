@@ -62,6 +62,20 @@ class UploadQueueRepositoryImpl(
         mediaIds.chunked(BATCH_SIZE).forEach { chunk -> uploadQueueDao.deleteByMediaIds(chunk) }
     }
 
+    override suspend fun updateSyncPasses(mediaId: String, passes: Int) = uploadQueueDao.updateSyncPasses(mediaId, passes)
+
+    override suspend fun updateStatus(
+        mediaId: String,
+        status: UploadStatus,
+        lastError: String?,
+        updatedAtMs: Long,
+    ) = uploadQueueDao.updateStatus(
+        mediaId = mediaId,
+        status = status,
+        lastError = lastError,
+        updatedAtMs = updatedAtMs,
+    )
+
     override suspend fun deleteQueuedAutoByBucket(bucketId: String) = uploadQueueDao.deleteQueuedAutoByBucket(bucketId)
 
     override suspend fun pruneOrphaned() = uploadQueueDao.pruneOrphaned()

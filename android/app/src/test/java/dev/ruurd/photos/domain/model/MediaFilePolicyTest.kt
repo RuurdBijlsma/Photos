@@ -46,6 +46,15 @@ class MediaFilePolicyTest {
     }
 
     @Test
+    fun `upload names never end in bin`() {
+        assertEquals("IMG_1234.jpg", MediaFileNames.uploadName("IMG_1234", "m1", isVideo = false, mimeType = "image/jpeg"))
+        assertEquals("clip.mp4", MediaFileNames.uploadName("clip", "m1", isVideo = true, mimeType = null))
+        assertEquals("photo_m1.jpg", MediaFileNames.uploadName(null, "m1", isVideo = false, mimeType = "image/jpeg"))
+        assertEquals("blurry.jpg", MediaFileNames.uploadName("blurry", "m1", isVideo = false, mimeType = "application/octet-stream"))
+        assertEquals("evil.jpg", MediaFileNames.uploadName("../evil.jpg", "m1", isVideo = false, mimeType = null))
+    }
+
+    @Test
     fun `full res is fetched for decodable stills that still exist`() {
         assertTrue(FullResEligibility.shouldFetchFullRes(false, "image/jpeg", null))
         assertTrue(FullResEligibility.shouldFetchFullRes(false, "IMAGE/AVIF", null))

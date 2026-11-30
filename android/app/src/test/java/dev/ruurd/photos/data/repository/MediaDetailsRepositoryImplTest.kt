@@ -1,6 +1,8 @@
 package dev.ruurd.photos.data.repository
 
 import dev.ruurd.photos.core.network.api.PhotosApiService
+import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
+import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.FullMediaItemDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
@@ -50,6 +52,10 @@ class MediaDetailsRepositoryImplTest {
         override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
         override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
         override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())
+
+        override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> = Response.success(CheckHashesResponseDto())
+
+        override suspend fun getUploadJwt(): Response<ResponseBody> = Response.success("".toResponseBody())
     }
 
     @Test

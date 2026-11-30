@@ -36,6 +36,16 @@ interface UploadQueueStore {
 
     suspend fun deleteByMediaIds(mediaIds: Collection<String>)
 
+    /** Counts a sync pass that ran `check-hashes` without finding the uploaded item. */
+    suspend fun updateSyncPasses(mediaId: String, passes: Int)
+
+    suspend fun updateStatus(
+        mediaId: String,
+        status: UploadStatus,
+        lastError: String?,
+        updatedAtMs: Long,
+    )
+
     suspend fun deleteQueuedAutoByBucket(bucketId: String)
 
     suspend fun pruneOrphaned()

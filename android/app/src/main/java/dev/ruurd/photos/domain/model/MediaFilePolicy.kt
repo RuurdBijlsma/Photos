@@ -32,6 +32,24 @@ object MediaFileNames {
     fun extensionFor(mimeType: String?): String? = MIME_EXTENSIONS[mimeType?.lowercase(Locale.US)]
 
     /**
+     * TUS `filename` metadata: the provider's display name when it has one, always with a real
+     * extension so the server never ingests a `.bin`.
+     */
+    fun uploadName(
+        displayName: String?,
+        mediaId: String,
+        isVideo: Boolean,
+        mimeType: String?,
+    ): String {
+        if (displayName.isNullOrBlank()) return fallbackName(mediaId, isVideo, mimeType)
+        val sanitized = sanitize(displayName, isVideo, mimeType)
+        // sanitize() only knows the MIME table; an exotic type would come out as ".bin".
+        if (!sanitized.endsWith(".bin")) return sanitized
+        val extension = extensionFor(mimeType) ?: if (isVideo) "mp4" else "jpg"
+        return "${sanitized.removeSuffix(".bin")}.$extension"
+    }
+
+    /**
      * `"photo_$cloudId.jpg"` / `"video_$cloudId.mp4"`, or the extension the MIME type implies.
      */
     fun fallbackName(cloudId: String, isVideo: Boolean, mimeType: String?): String {

@@ -24,13 +24,16 @@ import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
+import dev.ruurd.photos.core.network.UploadTicketProvider
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
+import dev.ruurd.photos.core.network.tus.TusUploadClient
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
+import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
@@ -49,6 +52,7 @@ import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
+import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
@@ -98,6 +102,8 @@ interface AppContainer {
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
     val blake3Hasher: Blake3Hasher
+    val uploadFiles: MediaStoreUploadFiles
+    val tusUploadClient: TusUploadClient
 
     fun authViewModelFactory(): ViewModelProvider.Factory
     fun mainViewModelFactory(): ViewModelProvider.Factory
@@ -159,6 +165,26 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
+    override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
+
+    private val uploadTicketProvider: UploadTicketProvider by lazy {
+        UploadTicketProvider(apiService = photosApiService)
+    }
+
+    override val tusUploadClient: TusUploadClient by lazy {
+        TusUploadClient(
+            client = network.uploadOkHttpClient,
+            serverUrlProvider = sessionManager::getServerUrl,
+            ticketProvider = uploadTicketProvider,
+        )
+    }
+
+    private val passTwoReconciler: PassTwoReconciler by lazy {
+        PassTwoReconciler(
+            mediaRepository = mediaRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+        )
+    }
 
     override val uploadQueueStore: UploadQueueStore by lazy {
         UploadQueueRepositoryImpl(uploadQueueDao = uploadQueueDao, dispatchers = dispatchers)
@@ -264,6 +290,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             sessionManager = sessionManager,
             dispatchers = dispatchers,
             mediaRefreshCoordinator = mediaRefreshCoordinator,
+            uploadQueueStore = uploadQueueStore,
+            passTwoReconciler = passTwoReconciler,
         )
     }
 

@@ -76,6 +76,23 @@ interface UploadQueueDao {
     @Query("DELETE FROM upload_queue WHERE media_id IN (:mediaIds)")
     suspend fun deleteByMediaIds(mediaIds: List<String>)
 
+    @Query("UPDATE upload_queue SET sync_passes_since_upload = :passes WHERE media_id = :mediaId")
+    suspend fun updateSyncPasses(mediaId: String, passes: Int)
+
+    @Query(
+        """
+        UPDATE upload_queue
+        SET status = :status, last_error = :lastError, updated_at_ms = :updatedAtMs
+        WHERE media_id = :mediaId
+        """,
+    )
+    suspend fun updateStatus(
+        mediaId: String,
+        status: UploadStatus,
+        lastError: String?,
+        updatedAtMs: Long,
+    )
+
     /** Disabling backup on a folder stops the auto uploads it already queued. */
     @Query(
         """

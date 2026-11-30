@@ -1,5 +1,7 @@
 package dev.ruurd.photos.core.network.api
 
+import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
+import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
@@ -56,4 +58,17 @@ interface PhotosApiService {
     suspend fun reprocessMediaItem(
         @Path("cloudId") cloudId: String,
     ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/upload/check-hashes")
+    suspend fun checkHashes(
+        @Body request: CheckHashesRequestDto,
+    ): Response<CheckHashesResponseDto>
+
+    /**
+     * The upload ticket is a JSON string literal, so it stays a raw body: `ScalarsConverterFactory`
+     * runs first and would hand back the value with its surrounding quotes.
+     */
+    @GET("api/upload/jwt")
+    suspend fun getUploadJwt(): Response<ResponseBody>
 }

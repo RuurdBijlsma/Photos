@@ -88,6 +88,16 @@ internal class NetworkModule(
             .build()
     }
 
+    val uploadOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            // fileloft assembles the final `_part_*` chunk server-side, which nginx allows 600s.
+            .readTimeout(10, TimeUnit.MINUTES)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            // A whole-file call timeout would abort a long resumable upload.
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
     val photosApiService: PhotosApiService by lazy {
         val builder = Retrofit.Builder()
             .baseUrl("http://localhost:5272/") // DynamicBaseUrlInterceptor rewrites this

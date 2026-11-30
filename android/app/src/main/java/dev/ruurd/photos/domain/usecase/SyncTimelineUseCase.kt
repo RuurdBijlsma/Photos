@@ -4,14 +4,18 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadQueueEntity
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.SyncTimestampStore
 import dev.ruurd.photos.core.network.api.PhotosApiService
+import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.proto.CompactTimelineItem
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import dev.ruurd.photos.domain.model.PassOneDeduplication
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.wallClockLocalDateTime
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +31,9 @@ class SyncTimelineUseCase(
     private val sessionManager: SyncTimestampStore,
     private val dispatchers: AppDispatchers,
     private val mediaRefreshCoordinator: MediaRefreshCoordinator,
+    private val uploadQueueStore: UploadQueueStore,
+    private val passTwoReconciler: PassTwoReconciler,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val syncMutex = Mutex()
 
@@ -44,6 +51,8 @@ class SyncTimelineUseCase(
                     // 60s overlap prevents missing concurrent server ingests committed after sync starts
                     maxOf(0L, latestSyncTimestamp - 60_000L)
                 }
+
+                val pendingSyncRows = uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC)
 
                 val response = apiService.getTimelineSync(since = since)
                 if (!response.isSuccessful) {
@@ -63,14 +72,22 @@ class SyncTimelineUseCase(
                     return@withLock Result.failure(Exception("Sync response body is null"))
                 }
 
-                // Most cold-start deltas change nothing; skip opening a write transaction for them.
-                if (!syncResponse.isFullSnapshot &&
-                    syncResponse.upsertedCount == 0 &&
-                    syncResponse.deletedIdsCount == 0
-                ) {
+                // Runs after the delta so it observes `deleted = false` and gives an
+                // `IngestMetadata` that finished in the meantime the best chance to match.
+                val hashMatches = if (pendingSyncRows.isEmpty()) null else checkHashes(pendingSyncRows)
+
+                val hasDelta = syncResponse.isFullSnapshot ||
+                    syncResponse.upsertedCount > 0 ||
+                    syncResponse.deletedIdsCount > 0
+
+                // Most cold-start deltas change nothing; skip opening a write transaction for them
+                // unless an upload still has to be reconciled or aged.
+                if (!hasDelta && pendingSyncRows.isEmpty()) {
                     sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
                 } else {
+                    val reconciledMediaIds = HashSet<String>()
                     var deletedCloudIds: List<String> = emptyList()
+
                     mediaRepository.withTransaction {
                         // 1. Process deletions (full snapshot diff or delta deleted_ids)
                         val cloudIdsToRemove = if (syncResponse.isFullSnapshot) {
@@ -80,7 +97,10 @@ class SyncTimelineUseCase(
                                     add(item.id)
                                 }
                             }
-                            existingCloudIds.filter { it !in syncedCloudIds }
+                            // An upload that `check-hashes` just matched exists server-side even if
+                            // the snapshot was generated before its ingest committed.
+                            val protectedCloudIds = hashMatches?.values?.flatten()?.toHashSet().orEmpty()
+                            existingCloudIds.filter { it !in syncedCloudIds && it !in protectedCloudIds }
                         } else {
                             syncResponse.deletedIdsList
                         }
@@ -146,7 +166,22 @@ class SyncTimelineUseCase(
                             mediaRepository.upsertAll(itemsToUpsert)
                         }
 
-                        // 3. Persist server sync timestamp
+                        // 3. Pass 2: link hashed local rows to the server items that already hold
+                        //    the same bytes, reading the rows written by step 2.
+                        if (hashMatches != null) {
+                            reconcileHashMatches(pendingSyncRows, hashMatches, reconciledMediaIds)
+                        }
+
+                        // 4. Drop reconciled and orphaned queue rows, and age the rest.
+                        if (reconciledMediaIds.isNotEmpty()) {
+                            uploadQueueStore.deleteByMediaIds(reconciledMediaIds)
+                        }
+                        uploadQueueStore.pruneOrphaned()
+                        if (hashMatches != null) {
+                            agePendingRows(pendingSyncRows, reconciledMediaIds)
+                        }
+
+                        // 5. Persist server sync timestamp
                         sessionManager.setLatestSyncTimestamp(syncResponse.syncTimestamp)
                     }
 
@@ -169,6 +204,73 @@ class SyncTimelineUseCase(
             } catch (e: Exception) {
                 _syncState.value = SyncState.ERROR
                 Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Hash -> server ids for the pending uploads, chunked so a large backlog stays bounded.
+     * Returns null when the check failed, so that pass neither matches nor ages anything.
+     */
+    private suspend fun checkHashes(rows: List<UploadQueueEntity>): Map<String, List<String>>? {
+        val hashes = rows.mapNotNull { it.blake3Hash }.distinct()
+        if (hashes.isEmpty()) return emptyMap()
+
+        val matches = HashMap<String, List<String>>()
+        try {
+            for (chunk in hashes.chunked(HASH_BATCH_SIZE)) {
+                val response = apiService.checkHashes(CheckHashesRequestDto(hashes = chunk))
+                val body = response.body()
+                if (!response.isSuccessful || body == null) return null
+                matches.putAll(body.hashes)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A transient check-hashes failure must not roll back the delta or age the uploads.
+            return null
+        }
+        return matches
+    }
+
+    private suspend fun reconcileHashMatches(
+        rows: List<UploadQueueEntity>,
+        hashMatches: Map<String, List<String>>,
+        reconciledMediaIds: MutableSet<String>,
+    ) {
+        for (row in rows) {
+            val hash = row.blake3Hash ?: continue
+            val cloudIds = hashMatches[hash] ?: continue
+            val linkedCloudId = passTwoReconciler.reconcile(row.mediaId, cloudIds, hash)
+            if (linkedCloudId != null) reconciledMediaIds.add(row.mediaId)
+        }
+    }
+
+    /**
+     * A pending upload only fails once it is both old and has survived several checked passes, so
+     * an offline or slow-ingest day never marks a healthy upload as broken.
+     */
+    private suspend fun agePendingRows(
+        rows: List<UploadQueueEntity>,
+        reconciledMediaIds: Set<String>,
+    ) {
+        val now = nowMs()
+        for (row in rows) {
+            if (row.mediaId in reconciledMediaIds) continue
+            val passes = row.syncPassesSinceUpload + 1
+            // The row was last written when its upload completed, which is what aging measures.
+            val ageMs = now - row.updatedAtMs
+            val failed = ageMs >= MAX_PENDING_AGE_MS ||
+                (passes >= MIN_PENDING_PASSES && ageMs >= MIN_PENDING_AGE_MS)
+            if (failed) {
+                uploadQueueStore.updateStatus(
+                    mediaId = row.mediaId,
+                    status = UploadStatus.FAILED,
+                    lastError = NEVER_APPEARED_ERROR,
+                    updatedAtMs = now,
+                )
+            } else {
+                uploadQueueStore.updateSyncPasses(row.mediaId, passes)
             }
         }
     }
@@ -215,5 +317,13 @@ class SyncTimelineUseCase(
     private companion object {
         /** Keeps per-chunk query batches bounded while loading rows & dedup candidates. */
         const val UPSERT_BATCH_SIZE = 500
+
+        /** Keeps `check-hashes` request bodies bounded for a large backlog. */
+        const val HASH_BATCH_SIZE = 500
+
+        const val MIN_PENDING_PASSES = 5
+        const val MIN_PENDING_AGE_MS = 60L * 60_000L
+        const val MAX_PENDING_AGE_MS = 24L * 60L * 60_000L
+        const val NEVER_APPEARED_ERROR = "Uploaded file never appeared on the server"
     }
 }

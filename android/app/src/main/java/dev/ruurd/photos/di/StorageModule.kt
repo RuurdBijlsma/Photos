@@ -24,6 +24,7 @@ import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoReader
 import dev.ruurd.photos.data.datasource.local.MediaStoreDataSource
 import dev.ruurd.photos.data.datasource.local.MediaStoreFileOverwriteHelper
+import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import kotlinx.coroutines.CoroutineScope
 
@@ -53,6 +54,10 @@ internal class StorageModule(
 
     val localMediaStore: LocalMediaStore by lazy {
         MediaStoreDataSource(appContext)
+    }
+
+    val uploadFiles: MediaStoreUploadFiles by lazy {
+        MediaStoreUploadFiles(appContext)
     }
 
     val fullResFileCache: FullResFileCache by lazy {

@@ -3,8 +3,12 @@ package dev.ruurd.photos.domain.usecase
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadQueueEntity
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.SyncTimestampStore
 import dev.ruurd.photos.core.network.api.PhotosApiService
+import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
+import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
@@ -12,6 +16,7 @@ import dev.ruurd.photos.core.network.proto.CompactTimelineItem
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +72,18 @@ class SyncTimelineUseCaseTest {
         ): Response<UpdateMediaItemResponseDto> = Response.success(UpdateMediaItemResponseDto())
 
         override suspend fun reprocessMediaItem(cloudId: String): Response<Unit> = Response.success(Unit)
+
+        var checkHashesResponse: (List<String>) -> Response<CheckHashesResponseDto> = {
+            Response.success(CheckHashesResponseDto())
+        }
+        val checkHashesRequests = mutableListOf<List<String>>()
+
+        override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> {
+            checkHashesRequests += request.hashes
+            return checkHashesResponse(request.hashes)
+        }
+
+        override suspend fun getUploadJwt(): Response<ResponseBody> = Response.success("".toResponseBody())
     }
 
     private fun item(id: String, sortTimestamp: Long = 1_730_000_000_000L) = CompactTimelineItem.newBuilder()
@@ -82,10 +99,20 @@ class SyncTimelineUseCaseTest {
     private class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
         val upserted = mutableListOf<String>()
         val deleted = mutableListOf<String>()
+        val redirected = mutableListOf<Pair<String, String>>()
+        val unredirected = mutableListOf<Pair<String, String>>()
 
         override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
             this.upserted += upserted
             this.deleted += deleted
+        }
+
+        override fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {
+            redirected += oldMediaId to newMediaId
+        }
+
+        override fun unredirect(oldMediaId: String, newMediaId: String) {
+            unredirected += oldMediaId to newMediaId
         }
     }
 
@@ -93,8 +120,19 @@ class SyncTimelineUseCaseTest {
         api: FakePhotosApiService,
         repo: FakeMediaRepository,
         store: FakeSyncTimestampStore,
-        coordinator: MediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
-    ) = SyncTimelineUseCase(api, repo, store, dispatchers, coordinator)
+        uploadStore: FakeUploadQueueStore = FakeUploadQueueStore(),
+        coordinator: FakeMediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
+        nowMs: () -> Long = { 0L },
+    ) = SyncTimelineUseCase(
+        apiService = api,
+        mediaRepository = repo,
+        sessionManager = store,
+        dispatchers = dispatchers,
+        mediaRefreshCoordinator = coordinator,
+        uploadQueueStore = uploadStore,
+        passTwoReconciler = PassTwoReconciler(repo, coordinator),
+        nowMs = nowMs,
+    )
 
     @Test
     fun `full snapshot upserts cloud items and persists the sync timestamp`() = runTest(testDispatcher) {
@@ -406,5 +444,188 @@ class SyncTimelineUseCaseTest {
         assertEquals(SyncState.SERVER_UNREACHABLE, useCase.syncState.value)
         assertEquals(0L, store.latestSyncTimestamp.value)
         assertTrue(repo.items.isEmpty())
+    }
+
+    private fun pendingRow(
+        mediaId: String = "local_1",
+        hash: String = "hash-1",
+        updatedAtMs: Long = 0L,
+        passes: Int = 0,
+    ) = UploadQueueEntity(
+        mediaId = mediaId,
+        localContentUri = "content://media/external/images/media/1",
+        blake3Hash = hash,
+        totalBytes = 1024L,
+        status = UploadStatus.UPLOADED_PENDING_SYNC,
+        syncPassesSinceUpload = passes,
+        updatedAtMs = updatedAtMs,
+    )
+
+    private fun localPendingRow(
+        id: String = "local_1",
+        hash: String? = "hash-1",
+    ) = MediaEntity(
+        id = id,
+        localContentUri = "content://media/external/images/media/1",
+        bucketId = "camera",
+        bucketName = "Camera",
+        relativePath = "DCIM/Camera/",
+        sizeBytes = 1024L,
+        ratio = 1.5f,
+        sortTimestamp = 1_730_000_000_000L,
+        yearMonth = 202410,
+        isVisibleInTimeline = true,
+        syncStatus = SyncStatus.LOCAL_ONLY,
+        blake3Hash = hash,
+    )
+
+    private fun emptyDelta(syncTimestamp: Long = 1_730_000_600_000L) = Response.success(
+        TimelineSyncResponse.newBuilder()
+            .setIsFullSnapshot(false)
+            .setSyncTimestamp(syncTimestamp)
+            .build(),
+    )
+
+    private fun hashMatch(vararg cloudIds: String) = Response.success(
+        CheckHashesResponseDto(hashes = mapOf("hash-1" to cloudIds.toList())),
+    )
+
+    @Test
+    fun `pending uploads are reconciled after an empty delta`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply { upsert(localPendingRow()) }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow()) }
+        val api = FakePhotosApiService().apply {
+            response = emptyDelta()
+            checkHashesResponse = { hashMatch("c1") }
+        }
+
+        val result = useCase(api, repo, FakeSyncTimestampStore(), uploads)()
+
+        assertTrue(result.isSuccess)
+        assertEquals(listOf(listOf("hash-1")), api.checkHashesRequests)
+        // An empty delta still runs the transaction because a pending upload has to be reconciled.
+        assertEquals(1, repo.transactionCount)
+
+        val linked = repo.getById("local_1")!!
+        assertEquals(SyncStatus.SYNCED, linked.syncStatus)
+        assertEquals("c1", linked.cloudId)
+        assertTrue(uploads.rows.isEmpty())
+    }
+
+    @Test
+    fun `check-hashes failure keeps the delta, the queue row, and the pass counter`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply { upsert(localPendingRow()) }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow()) }
+        val api = FakePhotosApiService().apply {
+            response = emptyDelta()
+            checkHashesResponse = { Response.error(500, "".toResponseBody()) }
+        }
+        val store = FakeSyncTimestampStore()
+
+        val result = useCase(api, repo, store, uploads)()
+
+        assertTrue(result.isSuccess)
+        assertEquals(1_730_000_600_000L, store.latestSyncTimestamp.value)
+        assertEquals(0, uploads.rows.getValue("local_1").syncPassesSinceUpload)
+        assertEquals(SyncStatus.LOCAL_ONLY, repo.getById("local_1")!!.syncStatus)
+    }
+
+    @Test
+    fun `full snapshot does not delete a cloud item matched by check-hashes`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply {
+            upsert(MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.CLOUD_ONLY))
+            upsert(localPendingRow())
+        }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow()) }
+        val api = FakePhotosApiService().apply {
+            response = Response.success(
+                TimelineSyncResponse.newBuilder()
+                    .setIsFullSnapshot(true)
+                    .setSyncTimestamp(1_730_000_600_000L)
+                    .build(),
+            )
+            checkHashesResponse = { hashMatch("c1") }
+        }
+
+        val result = useCase(api, repo, FakeSyncTimestampStore(), uploads)()
+
+        assertTrue(result.isSuccess)
+        val merged = repo.getById("cloud_c1")!!
+        assertEquals(SyncStatus.SYNCED, merged.syncStatus)
+        assertEquals("content://media/external/images/media/1", merged.localContentUri)
+        assertNull(repo.getById("local_1"))
+        assertTrue(uploads.rows.isEmpty())
+    }
+
+    @Test
+    fun `queue rows whose media item is no longer local-only are pruned`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply { upsert(localPendingRow(hash = null)) }
+        val uploads = FakeUploadQueueStore().apply {
+            put(pendingRow(mediaId = "local_1").copy(status = UploadStatus.UPLOADING))
+            isOrphaned = { mediaId -> repo.items[mediaId]?.syncStatus != SyncStatus.LOCAL_ONLY }
+        }
+        val api = FakePhotosApiService().apply {
+            response = Response.success(
+                TimelineSyncResponse.newBuilder()
+                    .setIsFullSnapshot(true)
+                    .setSyncTimestamp(1_730_000_600_000L)
+                    .addUpserted(item("c1"))
+                    .build(),
+            )
+        }
+
+        val result = useCase(api, repo, FakeSyncTimestampStore(), uploads)()
+
+        assertTrue(result.isSuccess)
+        // Pass 1 linked the local row, so its queue entry is now orphaned.
+        assertEquals(SyncStatus.SYNCED, repo.getById("local_1")!!.syncStatus)
+        assertTrue(uploads.rows.isEmpty())
+    }
+
+    @Test
+    fun `a pending upload counts a pass once it is old enough`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply { upsert(localPendingRow()) }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow(updatedAtMs = 0L, passes = 0)) }
+        val api = FakePhotosApiService().apply {
+            response = emptyDelta()
+            checkHashesResponse = { hashMatch() }
+        }
+
+        val result = useCase(api, repo, FakeSyncTimestampStore(), uploads, nowMs = { 2 * 60 * 60_000L })()
+
+        assertTrue(result.isSuccess)
+        val row = uploads.rows.getValue("local_1")
+        assertEquals(1, row.syncPassesSinceUpload)
+        assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, row.status)
+    }
+
+    @Test
+    fun `a pending upload fails once it is old and has survived five passes`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply { upsert(localPendingRow()) }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow(updatedAtMs = 0L, passes = 4)) }
+        val api = FakePhotosApiService().apply {
+            response = emptyDelta()
+            checkHashesResponse = { hashMatch() }
+        }
+
+        useCase(api, repo, FakeSyncTimestampStore(), uploads, nowMs = { 2 * 60 * 60_000L })()
+
+        val row = uploads.rows.getValue("local_1")
+        assertEquals(UploadStatus.FAILED, row.status)
+        assertEquals("Uploaded file never appeared on the server", row.lastError)
+    }
+
+    @Test
+    fun `a day old pending upload fails without waiting for five passes`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository().apply { upsert(localPendingRow()) }
+        val uploads = FakeUploadQueueStore().apply { put(pendingRow(updatedAtMs = 0L, passes = 1)) }
+        val api = FakePhotosApiService().apply {
+            response = emptyDelta()
+            checkHashesResponse = { hashMatch() }
+        }
+
+        useCase(api, repo, FakeSyncTimestampStore(), uploads, nowMs = { 25 * 60 * 60_000L })()
+
+        assertEquals(UploadStatus.FAILED, uploads.rows.getValue("local_1").status)
     }
 }
