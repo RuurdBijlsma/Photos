@@ -216,8 +216,14 @@ internal class ViewerRotationCoordinator(
 
     private fun commitRotation(mediaId: String) {
         val state = uiState.value
-        val item = state.items.firstOrNull { it.id == mediaId } ?: return
-        val degrees = state.pendingRotationById[mediaId] ?: return
+        val item = state.items.firstOrNull { it.id == mediaId } ?: run {
+            clearPendingRotation(mediaId)
+            return
+        }
+        val degrees = state.pendingRotationById[mediaId] ?: run {
+            clearPendingRotation(mediaId)
+            return
+        }
         if (degrees == 0) {
             clearPendingRotation(mediaId)
             return
@@ -232,7 +238,10 @@ internal class ViewerRotationCoordinator(
             messages.tryEmit("Wait for the upload to finish before rotating")
             return
         }
-        val useCase = rotateMediaUseCase ?: return
+        val useCase = rotateMediaUseCase ?: run {
+            clearPendingRotation(mediaId)
+            return
+        }
 
         val details = state.detailsFor(item)
         val localInfo = state.localInfoById[mediaId]

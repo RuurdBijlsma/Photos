@@ -57,8 +57,8 @@ interface DeviceFolderDao {
                f.backup_enabled,
                (SELECT COUNT(*) FROM media_item m WHERE m.bucket_id = f.bucket_id) AS item_count,
                (SELECT COUNT(*) FROM media_item m WHERE m.bucket_id = f.bucket_id AND m.sync_status = 'SYNCED') AS backed_up_count,
-               (SELECT m.local_content_uri FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC LIMIT 1) AS cover_local_content_uri,
-               (SELECT m.cloud_id FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC LIMIT 1) AS cover_cloud_id
+               (SELECT m.local_content_uri FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_local_content_uri,
+               (SELECT m.cloud_id FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_cloud_id
         FROM device_folder f
         ORDER BY f.display_name ASC
         """,

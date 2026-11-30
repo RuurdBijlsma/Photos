@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
@@ -32,6 +34,9 @@ data class BackupPreferences(
 interface BackupPreferencesSource {
     val preferences: StateFlow<BackupPreferences>
 
+    /** Awaits the initial DataStore load so background workers never read cold-start defaults. */
+    suspend fun current(): BackupPreferences = preferences.value
+
     suspend fun setAutoBackupEnabled(enabled: Boolean)
     suspend fun setWifiOnly(enabled: Boolean)
     suspend fun setWhileChargingOnly(enabled: Boolean)
@@ -43,12 +48,16 @@ class BackupPreferencesStore(
     scope: CoroutineScope,
 ) : BackupPreferencesSource {
 
+    private val initialLoad = CompletableDeferred<Unit>()
     private val _preferences = MutableStateFlow(BackupPreferences())
     override val preferences: StateFlow<BackupPreferences> = _preferences.asStateFlow()
 
     init {
         context.backupDataStore.data
-            .catch { /* keep defaults on read failure */ }
+            .catch {
+                // Keep defaults on read failure and unblock callers waiting on initialLoad.
+                initialLoad.complete(Unit)
+            }
             .onEach { prefs ->
                 _preferences.value = BackupPreferences(
                     isAutoBackupEnabled = prefs[KEY_AUTO_BACKUP] ?: true,
@@ -56,8 +65,17 @@ class BackupPreferencesStore(
                     whileChargingOnly = prefs[KEY_CHARGING_ONLY] ?: false,
                     allowRoaming = prefs[KEY_ALLOW_ROAMING] ?: false,
                 )
+                initialLoad.complete(Unit)
+            }
+            .onCompletion {
+                initialLoad.complete(Unit)
             }
             .launchIn(scope)
+    }
+
+    override suspend fun current(): BackupPreferences {
+        initialLoad.await()
+        return _preferences.value
     }
 
     override suspend fun setAutoBackupEnabled(enabled: Boolean) = write(KEY_AUTO_BACKUP, enabled) {
@@ -81,6 +99,7 @@ class BackupPreferencesStore(
         value: Boolean,
         update: (BackupPreferences) -> BackupPreferences,
     ) {
+        initialLoad.await()
         _preferences.update(update)
         withContext(NonCancellable) {
             context.backupDataStore.edit { it[key] = value }

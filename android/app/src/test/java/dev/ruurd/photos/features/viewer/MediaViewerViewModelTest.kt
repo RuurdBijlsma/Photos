@@ -8,6 +8,8 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.database.entity.UploadQueueEntity
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
@@ -21,6 +23,7 @@ import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.testing.FakeMediaRepository
@@ -30,6 +33,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -926,6 +933,90 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `active transfer blocks rotate and date-time edits while queued allows them`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                ratio = 2f,
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val uploadQueue = FakeUploadQueueStore()
+        uploadQueue.upsert(
+            UploadQueueEntity(
+                mediaId = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                status = UploadStatus.UPLOADING,
+            ),
+        )
+        val overwrite = FakeRotationOverwriteHelper()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg", orientation = 1),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            rotateMediaUseCase = RotateMediaUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = FakeRotationMutationRepository(null),
+                localFileOverwriteHelper = overwrite,
+                fullResFileCache = FakeFullResFileStore(),
+            ),
+            editMediaDateTimeUseCase = EditMediaDateTimeUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = FakeRotationMutationRepository(null),
+                localFileOverwriteHelper = overwrite,
+                fullResFileCache = FakeFullResFileStore(),
+            ),
+            uploadQueueStore = uploadQueue,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        assertTrue("local_1" in viewModel.uiState.value.activeTransferIds)
+        viewModel.rotateActiveItem()
+        viewModel.openDateTimeEditor()
+        assertTrue(viewModel.uiState.value.pendingRotationById.isEmpty())
+        assertTrue(overwrite.writtenOrientations.isEmpty())
+        assertNull(viewModel.uiState.value.dateTimeEditState)
+
+        // Dropping back to QUEUED lifts the lock immediately.
+        uploadQueue.upsert(
+            UploadQueueEntity(
+                mediaId = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                status = UploadStatus.QUEUED,
+            ),
+        )
+        runCurrent()
+
+        assertFalse("local_1" in viewModel.uiState.value.activeTransferIds)
+        viewModel.openDateTimeEditor()
+        assertNotNull(viewModel.uiState.value.dateTimeEditState)
+        viewModel.dismissDateTimeEditor()
+
+        viewModel.rotateActiveItem()
+        advanceTimeBy(2_501L)
+        runCurrent()
+        assertEquals(listOf(6), overwrite.writtenOrientations)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `openDateTimeEditor preserves seconds and disables timezone editing for local-only items`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsertAll(
@@ -1406,6 +1497,77 @@ class MediaViewerViewModelTest {
         ),
         appScope = backgroundScope,
     )
+}
+
+private class FakeUploadQueueStore : UploadQueueStore {
+    private val entries = linkedMapOf<String, UploadQueueEntity>()
+    private val flow = MutableStateFlow<List<UploadQueueEntity>>(emptyList())
+
+    override fun observeAll(): Flow<List<UploadQueueEntity>> = flow
+
+    override fun observeActiveTransferMediaIds(): Flow<Set<String>> = flow
+        .map { list -> list.filter { it.status.isActiveTransfer }.mapTo(HashSet()) { it.mediaId } }
+        .distinctUntilChanged()
+
+    override fun observeQueuedOrActiveMediaIds(): Flow<Set<String>> = flow
+        .map { list ->
+            list.filter { it.status == UploadStatus.QUEUED || it.status.isActiveTransfer }
+                .mapTo(HashSet()) { it.mediaId }
+        }
+        .distinctUntilChanged()
+
+    override suspend fun getNextQueued(): UploadQueueEntity? = entries.values
+        .filter { it.status == UploadStatus.QUEUED }
+        .sortedWith(compareByDescending<UploadQueueEntity> { it.isManual }.thenBy { it.createdAtMs })
+        .firstOrNull()
+
+    override suspend fun getByStatus(status: UploadStatus): List<UploadQueueEntity> = entries.values.filter { it.status == status }
+
+    override suspend fun getByMediaId(mediaId: String): UploadQueueEntity? = entries[mediaId]
+
+    override suspend fun upsert(entry: UploadQueueEntity) {
+        entries[entry.mediaId] = entry
+        flow.value = entries.values.toList()
+    }
+
+    override suspend fun upsertAll(entries: List<UploadQueueEntity>) {
+        entries.forEach { this.entries[it.mediaId] = it }
+        flow.value = this.entries.values.toList()
+    }
+
+    override suspend fun updateProgress(
+        mediaId: String,
+        bytesUploaded: Long,
+        status: UploadStatus,
+        tusUploadUrl: String?,
+        lastError: String?,
+        updatedAtMs: Long,
+    ) {
+        entries[mediaId]?.let { existing ->
+            entries[mediaId] = existing.copy(
+                bytesUploaded = bytesUploaded,
+                status = status,
+                tusUploadUrl = tusUploadUrl,
+                lastError = lastError,
+                updatedAtMs = updatedAtMs,
+            )
+            flow.value = entries.values.toList()
+        }
+    }
+
+    override suspend fun deleteByMediaIds(mediaIds: Collection<String>) {
+        mediaIds.forEach(entries::remove)
+        flow.value = entries.values.toList()
+    }
+
+    override suspend fun deleteQueuedAutoByBucket(bucketId: String) = Unit
+
+    override suspend fun pruneOrphaned() = Unit
+
+    override suspend fun clearAll() {
+        entries.clear()
+        flow.value = emptyList()
+    }
 }
 
 private class FakeMediaDetailsRepository(
