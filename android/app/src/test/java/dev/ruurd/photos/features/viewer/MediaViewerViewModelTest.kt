@@ -1613,6 +1613,29 @@ private class FakeUploadQueueStore : UploadQueueStore {
         flow.value = entries.values.toList()
     }
 
+    override suspend fun updateSyncPasses(mediaId: String, passes: Int) {
+        entries[mediaId]?.let { existing ->
+            entries[mediaId] = existing.copy(syncPassesSinceUpload = passes)
+            flow.value = entries.values.toList()
+        }
+    }
+
+    override suspend fun updateStatus(
+        mediaId: String,
+        status: UploadStatus,
+        lastError: String?,
+        updatedAtMs: Long,
+    ) {
+        entries[mediaId]?.let { existing ->
+            entries[mediaId] = existing.copy(
+                status = status,
+                lastError = lastError,
+                updatedAtMs = updatedAtMs,
+            )
+            flow.value = entries.values.toList()
+        }
+    }
+
     override suspend fun deleteQueuedAutoByBucket(bucketId: String) = Unit
 
     override suspend fun pruneOrphaned() = Unit

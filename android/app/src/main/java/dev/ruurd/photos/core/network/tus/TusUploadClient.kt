@@ -21,7 +21,7 @@ import java.util.Base64
  * re-openable, so an OkHttp retry or an `AuthAuthenticator` 401 refresh can replay a chunk.
  */
 interface UploadSource {
-    /** Exact length of the opened file, or a non-positive value when the provider cannot tell. */
+    /** Exact length of the opened file, or a negative value when the provider cannot tell. */
     val lengthBytes: Long
 
     fun openStream(offset: Long): InputStream
@@ -71,8 +71,8 @@ class TusUploadClient(
         file: UploadFile,
         onProgress: suspend (TusProgress) -> Unit = {},
     ): TusUploadResult {
-        // The descriptor is authoritative: MediaStore.SIZE can lag behind a rewritten file.
-        val totalBytes = file.source.lengthBytes.takeIf { it > 0L } ?: entry.totalBytes
+        // The descriptor is authoritative (including 0 bytes); fall back only when unknown (< 0).
+        val totalBytes = file.source.lengthBytes.takeIf { it >= 0L } ?: entry.totalBytes
         if (totalBytes <= 0L) return TusUploadResult.Empty
 
         var uploadUrl = entry.tusUploadUrl

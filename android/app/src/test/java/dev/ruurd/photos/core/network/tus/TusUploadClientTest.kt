@@ -19,9 +19,10 @@ import java.util.Base64
 
 class TusUploadClientTest {
 
-    private class BytesSource(private val bytes: ByteArray) : UploadSource {
-        override val lengthBytes: Long get() = bytes.size.toLong()
-
+    private class BytesSource(
+        private val bytes: ByteArray,
+        override val lengthBytes: Long = bytes.size.toLong(),
+    ) : UploadSource {
         override fun openStream(offset: Long): InputStream = ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
     }
 
@@ -422,6 +423,38 @@ class TusUploadClientTest {
 
         assertEquals(TusUploadResult.Empty, result)
         assertTrue(harness.requests.isEmpty())
+    }
+
+    @Test
+    fun `zero byte descriptor wins over a stale queue total`() = runTest {
+        val harness = harness { recorded -> request(recorded.method, 500) }
+
+        val result = harness.client.upload(entry(totalBytes = 999L), file(ByteArray(0)))
+
+        assertEquals(TusUploadResult.Empty, result)
+        assertTrue(harness.requests.isEmpty())
+    }
+
+    @Test
+    fun `unknown descriptor length falls back to queue total`() = runTest {
+        val bytes = ByteArray(10) { it.toByte() }
+        val harness = harness { recorded ->
+            when (recorded.method) {
+                "POST" -> request("POST", 201, mapOf("Location" to "/api/files/upload-1"))
+                "PATCH" -> request("PATCH", 204, mapOf("Upload-Offset" to "10"))
+                else -> request(recorded.method, 405)
+            }
+        }
+        val uploadFile = UploadFile(
+            filename = "photo.jpg",
+            mimeType = "image/jpeg",
+            source = BytesSource(bytes, lengthBytes = -1L),
+        )
+
+        val result = harness.client.upload(entry(totalBytes = 10L), uploadFile)
+
+        assertTrue(result is TusUploadResult.Completed)
+        assertEquals("10", harness.requests.single { it.method == "POST" }.headers["Upload-Length"])
     }
 
     @Test
