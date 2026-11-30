@@ -48,6 +48,7 @@ internal class ViewerRotationCoordinator(
     private val imageCacheEvictor: MediaImageCacheEvictor?,
     private val mediaImageRevisions: MediaImageRevisions?,
     private val isOnlineProvider: () -> Boolean,
+    private val isTransferringProvider: (mediaId: String) -> Boolean = { false },
 ) {
     private val localMutatingIds = MutableStateFlow<Set<String>>(emptySet())
     private val localStaleOverwriteIds = MutableStateFlow<Set<String>>(emptySet())
@@ -84,7 +85,14 @@ internal class ViewerRotationCoordinator(
         if (item.id in state.mutatingIds) return
         val details = state.detailsFor(item)
         val localInfo = state.localInfoById[item.id]
-        if (!MediaMutationPolicy.canRotate(item, details, localInfo, isOnlineProvider())) {
+        if (!MediaMutationPolicy.canRotate(
+                item,
+                details,
+                localInfo,
+                isOnlineProvider(),
+                isTransferring = isTransferringProvider(item.id),
+            )
+        ) {
             messages.tryEmit("Can't rotate this photo")
             return
         }
@@ -196,6 +204,8 @@ internal class ViewerRotationCoordinator(
     }
 
     private fun scheduleRotationCommit(mediaId: String) {
+        // Uploads must not start while the debounce could still rewrite these bytes.
+        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = true)
         pendingRotationJobs.remove(mediaId)?.cancel()
         pendingRotationJobs[mediaId] = viewModelScope.launch {
             delay(ROTATION_DEBOUNCE_MS)
@@ -216,6 +226,12 @@ internal class ViewerRotationCoordinator(
             clearPendingRotation(mediaId)
             return
         }
+        if (isTransferringProvider(mediaId)) {
+            // The dialog/debounce opened before the upload started; never rewrite bytes mid-transfer.
+            clearPendingRotation(mediaId)
+            messages.tryEmit("Wait for the upload to finish before rotating")
+            return
+        }
         val useCase = rotateMediaUseCase ?: return
 
         val details = state.detailsFor(item)
@@ -224,6 +240,8 @@ internal class ViewerRotationCoordinator(
         val targetOrientation = MediaMutationPolicy.rotatedOrientationByDegrees(baseOrientation, degrees)
         val newRatio = MediaMutationPolicy.rotatedRatio(item.ratio, degrees)
 
+        // The debounce is over; mutatingMediaIds takes over as the edit lock.
+        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = false)
         startMutation(mediaId)
         commitScope.launch {
             try {
@@ -458,6 +476,7 @@ internal class ViewerRotationCoordinator(
     }
 
     private fun clearPendingRotation(mediaId: String) {
+        mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = false)
         writeConsentJobs.remove(mediaId)?.cancel()
         uiState.update { current ->
             current.copy(

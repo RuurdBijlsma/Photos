@@ -2,6 +2,7 @@ package dev.ruurd.photos.domain.model
 
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.dto.PatchField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -258,6 +259,49 @@ class MediaMutationPolicyTest {
                 isOnline = true,
             ),
         )
+    }
+
+    @Test
+    fun `an active upload blocks rotate and date-time edits`() {
+        // Everything else is editable for this cloud photo with details and connectivity.
+        assertTrue(MediaMutationPolicy.isRotateVisible(item(), photo, localInfo = null, isOnline = true))
+        assertFalse(
+            MediaMutationPolicy.isRotateVisible(
+                item(),
+                photo,
+                localInfo = null,
+                isOnline = true,
+                isTransferring = true,
+            ),
+        )
+        assertFalse(MediaMutationPolicy.canRotate(item(), photo, null, isOnline = true, isTransferring = true))
+        assertFalse(
+            MediaMutationPolicy.canEditDateTime(
+                item(),
+                photo,
+                localInfo = null,
+                isOnline = true,
+                isTransferring = true,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditTimezone(
+                item(),
+                photo,
+                localInfo = null,
+                isOnline = true,
+                isTransferring = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `only in-flight upload states count as transferring`() {
+        assertFalse(UploadStatus.QUEUED.isActiveTransfer)
+        assertTrue(UploadStatus.HASHING.isActiveTransfer)
+        assertTrue(UploadStatus.UPLOADING.isActiveTransfer)
+        assertTrue(UploadStatus.UPLOADED_PENDING_SYNC.isActiveTransfer)
+        assertFalse(UploadStatus.FAILED.isActiveTransfer)
     }
 
     @Test

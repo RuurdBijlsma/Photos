@@ -30,6 +30,7 @@ uiautomator = "2.4.1"
 profileinstaller = "1.4.1"
 spotless = "8.12.0"
 composeLints = "1.6.1"
+commonsCodec = "1.23.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -53,6 +54,9 @@ androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchm
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 compose-lint-checks = { group = "com.slack.lint.compose", name = "compose-lint-checks", version.ref = "composeLints" }
+
+# BLAKE3 (upload hash must match the server's `media_item.hash`)
+commons-codec = { group = "commons-codec", name = "commons-codec", version.ref = "commonsCodec" }
 
 # Room
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }

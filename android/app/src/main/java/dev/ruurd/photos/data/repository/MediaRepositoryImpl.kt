@@ -22,6 +22,17 @@ class MediaRepositoryImpl(
 
     override fun getTimelineStage2(): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineStage2().flowOn(dispatchers.io)
 
+    override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineByBucket(bucketId).flowOn(dispatchers.io)
+
+    override suspend fun getAutoBackupCandidates(): List<MediaEntity> = mediaDao.getAutoBackupCandidates()
+
+    override suspend fun updateBlake3Hash(id: String, hash: String?) = mediaDao.updateBlake3Hash(id, hash)
+
+    override suspend fun clearAutoBackupSuppressed(ids: List<String>) {
+        if (ids.isEmpty()) return
+        ids.chunked(BATCH_SIZE).forEach { chunk -> mediaDao.clearAutoBackupSuppressed(chunk) }
+    }
+
     override suspend fun getById(id: String): MediaEntity? = mediaDao.getById(id)
 
     override suspend fun getByIds(ids: List<String>): List<MediaEntity> {

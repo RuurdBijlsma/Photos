@@ -1,6 +1,7 @@
 package dev.ruurd.photos.domain.usecase
 
 import dev.ruurd.photos.core.database.AppDatabase
+import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
@@ -86,10 +87,22 @@ class ScanLocalMediaUseCaseTest {
     private class FakeDeviceFolderRepository : DeviceFolderRepository {
         val folders = mutableMapOf<String, DeviceFolderEntity>()
 
+        override fun observeAllFolders(): Flow<List<DeviceFolderEntity>> = MutableStateFlow(folders.values.toList())
+
+        override fun observeFolderSummaries(): Flow<List<DeviceFolderSummary>> = emptyFlow()
+
         override suspend fun getFolder(bucketId: String): DeviceFolderEntity? = folders[bucketId]
 
         override suspend fun upsertAll(folders: List<DeviceFolderEntity>) {
             folders.forEach { this.folders[it.bucketId] = it }
+        }
+
+        override suspend fun setBackupEnabled(bucketId: String, enabled: Boolean) {
+            folders[bucketId]?.let { folders[bucketId] = it.copy(backupEnabled = enabled) }
+        }
+
+        override suspend fun setShowInTimeline(bucketId: String, show: Boolean) {
+            folders[bucketId]?.let { folders[bucketId] = it.copy(showInTimeline = show) }
         }
     }
 

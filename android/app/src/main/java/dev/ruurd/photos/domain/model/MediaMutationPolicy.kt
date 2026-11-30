@@ -96,18 +96,23 @@ object MediaMutationPolicy {
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
-    ): Boolean = canRotate(item, details, localInfo, isOnline)
+        isTransferring: Boolean = false,
+    ): Boolean = canRotate(item, details, localInfo, isOnline, isTransferring)
 
     /**
      * Cloud and synced items wait for `/item` so the current `orientation` is known; local-only
      * photos fall back to the EXIF orientation read with the info sheet and never need the network.
+     * [isTransferring] blocks the edit while `upload_queue` holds bytes that are mid-transfer or
+     * awaiting sync.
      */
     fun canRotate(
         item: TimelineMediaProjection,
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
+        isTransferring: Boolean = false,
     ): Boolean {
+        if (isTransferring) return false
         if (item.isVideo) return false
         if (details?.isMissing == true || details?.usePanoramaViewer == true) return false
         val mimeType = (details?.mimeType ?: localInfo?.mimeType)?.lowercase(Locale.US)
@@ -138,7 +143,9 @@ object MediaMutationPolicy {
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
+        isTransferring: Boolean = false,
     ): Boolean {
+        if (isTransferring) return false
         if (item.cloudId != null) {
             return isOnline && details != null && !details.isMissing
         }
@@ -156,7 +163,8 @@ object MediaMutationPolicy {
         details: MediaDetails?,
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
-    ): Boolean = item.cloudId != null && canEditDateTime(item, details, localInfo, isOnline)
+        isTransferring: Boolean = false,
+    ): Boolean = item.cloudId != null && canEditDateTime(item, details, localInfo, isOnline, isTransferring)
 
     fun formatTakenAtLocal(dateTime: LocalDateTime): String = dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
 

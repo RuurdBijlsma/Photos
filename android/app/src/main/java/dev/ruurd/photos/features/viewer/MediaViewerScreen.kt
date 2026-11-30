@@ -283,8 +283,15 @@ fun MediaViewerScreen(
             val isMutating = activeItem != null && activeItem.id in uiState.mutatingIds
             val hasPendingRotation = activeItem != null &&
                 (uiState.pendingRotationById[activeItem.id] ?: 0) != 0
+            val isTransferring = activeItem != null && activeItem.id in uiState.activeTransferIds
             val isRotateVisible = activeItem != null &&
-                MediaMutationPolicy.isRotateVisible(activeItem, activeDetails, activeLocalInfo, isOnline)
+                MediaMutationPolicy.isRotateVisible(
+                    activeItem,
+                    activeDetails,
+                    activeLocalInfo,
+                    isOnline,
+                    isTransferring = isTransferring,
+                )
             val isReprocessVisible = activeItem != null &&
                 MediaMutationPolicy.isReprocessVisible(activeItem, activeDetails)
             val hasLocalOrExistingServer = activeItem != null &&

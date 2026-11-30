@@ -40,6 +40,7 @@ internal class ViewerDateTimeCoordinator(
     private val mediaWriteConsent: MediaWriteConsent?,
     private val imageCacheEvictor: MediaImageCacheEvictor?,
     private val isOnlineProvider: () -> Boolean,
+    private val isTransferringProvider: (mediaId: String) -> Boolean = { false },
     private val onLocalMutationChanged: (mediaId: String, active: Boolean) -> Unit = { _, _ -> },
     private val onLocalStaleOverwriteChanged: (mediaId: String, stale: Boolean) -> Unit = { _, _ -> },
     private val onLocalImageRevisionBump: (mediaId: String) -> Unit = {},
@@ -56,9 +57,18 @@ internal class ViewerDateTimeCoordinator(
         val details = state.detailsFor(item)
         val localInfo = state.localInfoById[item.id]
         val isOnline = isOnlineProvider()
-        if (!MediaMutationPolicy.canEditDateTime(item, details, localInfo, isOnline)) {
+        if (!MediaMutationPolicy.canEditDateTime(
+                item,
+                details,
+                localInfo,
+                isOnline,
+                isTransferring = isTransferringProvider(item.id),
+            )
+        ) {
             messages.tryEmit(
-                if (item.cloudId != null && !isOnline) {
+                if (isTransferringProvider(item.id)) {
+                    "Wait for the upload to finish before editing date & time"
+                } else if (item.cloudId != null && !isOnline) {
                     "Connect to the internet to edit date & time"
                 } else {
                     "Can't edit date & time for this item"
@@ -69,7 +79,13 @@ internal class ViewerDateTimeCoordinator(
 
         val initialDateTime = MediaInfoFormat.resolveLocalDateTime(details, item, localInfo)
             ?: LocalDateTime.now()
-        val canEditTimezone = MediaMutationPolicy.canEditTimezone(item, details, localInfo, isOnline)
+        val canEditTimezone = MediaMutationPolicy.canEditTimezone(
+            item,
+            details,
+            localInfo,
+            isOnline,
+            isTransferring = isTransferringProvider(item.id),
+        )
         val initialOffsetSeconds = if (canEditTimezone) {
             details?.timezoneOffsetSeconds
                 ?: item.takeIf { it.cloudId != null }?.timezoneOffsetMinutes?.times(60)
@@ -117,7 +133,17 @@ internal class ViewerDateTimeCoordinator(
             return
         }
         if (item.id in state.mutatingIds) return
-
+        if (isTransferringProvider(item.id)) {
+            uiState.update {
+                it.copy(
+                    dateTimeEditState = editState.copy(
+                        isSaving = false,
+                        errorMessage = "Wait for the upload to finish before editing date & time",
+                    ),
+                )
+            }
+            return
+        }
         val dateTimeChanged = editedDateTime != editState.initialDateTime
         val timezoneChanged = editState.canEditTimezone &&
             editedOffsetSeconds != null &&

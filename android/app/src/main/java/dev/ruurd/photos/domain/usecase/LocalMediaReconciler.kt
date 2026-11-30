@@ -165,7 +165,12 @@ internal class LocalMediaReconciler(
             durationMs = if (linked) existing.durationMs else local.durationMs,
         )
         if (updated != existing) {
-            toUpsert.add(updated)
+            // A changed file needs a fresh digest; Pass 1 matches and the server hash must not be
+            // reused against different bytes.
+            val metadataChanged = updated.sizeBytes != existing.sizeBytes ||
+                updated.sortTimestamp != existing.sortTimestamp ||
+                updated.ratio != existing.ratio
+            toUpsert.add(if (!linked && metadataChanged) updated.copy(blake3Hash = null) else updated)
         }
         return false
     }

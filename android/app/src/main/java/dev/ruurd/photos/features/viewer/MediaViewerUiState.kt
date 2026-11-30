@@ -67,6 +67,8 @@ data class MediaViewerUiState(
     val localOverwriteFailedIds: ImmutableSet<String> = persistentSetOf(),
     /** Bumped after in-place mutations (`SYNCED`/`LOCAL_ONLY`) so Telephoto/Coil reload the file. */
     val imageRevisionById: ImmutableMap<String, Int> = persistentMapOf(),
+    /** Ids with bytes mid-transfer or awaiting sync; Rotate and date edits wait for them. */
+    val activeTransferIds: ImmutableSet<String> = persistentSetOf(),
     /** Active date/time & timezone edit dialog state, if open. */
     val dateTimeEditState: DateTimeEditState? = null,
 ) {

@@ -17,6 +17,9 @@ class FakeMediaRepository : MediaRepository {
     /** bucket_id -> show_in_timeline, i.e. what the DAO reads from `device_folder`. */
     val folderVisibility = mutableMapOf<String, Boolean>()
 
+    /** bucket_id -> backup_enabled, i.e. what `getAutoBackupCandidates` joins on. */
+    val folderBackupEnabled = mutableMapOf<String, Boolean>()
+
     /** Counters for tests that assert a sync does not touch the database. */
     var transactionCount = 0
         private set
@@ -77,6 +80,32 @@ class FakeMediaRepository : MediaRepository {
                 compareByDescending<MediaEntity> { it.isVisibleInTimeline }
                     .thenBy { it.id },
             )
+    }
+
+    override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = timelineFlow.map { list ->
+        list.filter { projection ->
+            items[projection.id]?.bucketId == bucketId
+        }
+    }
+
+    override suspend fun getAutoBackupCandidates(): List<MediaEntity> = items.values
+        .filter {
+            it.syncStatus == SyncStatus.LOCAL_ONLY &&
+                !it.autoBackupSuppressed &&
+                it.bucketId?.let(folderBackupEnabled::get) == true
+        }
+        .sortedBy { it.sortTimestamp }
+
+    override suspend fun updateBlake3Hash(id: String, hash: String?) {
+        items[id]?.let { items[id] = it.copy(blake3Hash = hash) }
+    }
+
+    override suspend fun clearAutoBackupSuppressed(ids: List<String>) {
+        val targetIds = ids.toHashSet()
+        items.values
+            .filter { it.id in targetIds && it.autoBackupSuppressed }
+            .forEach { items[it.id] = it.copy(autoBackupSuppressed = false) }
+        emitTimeline()
     }
 
     override suspend fun upsert(media: MediaEntity) {

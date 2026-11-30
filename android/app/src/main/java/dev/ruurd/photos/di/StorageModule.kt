@@ -3,15 +3,20 @@ package dev.ruurd.photos.di
 import android.content.Context
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.Blake3Hasher
+import dev.ruurd.photos.core.common.ContentResolverBlake3Hasher
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.UploadQueueDao
 import dev.ruurd.photos.core.image.FullResFileCache
 import dev.ruurd.photos.core.image.MediaImageCacheEvictor
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.PhotosImageLoader
 import dev.ruurd.photos.core.image.ShareCache
+import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.BackupPreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesStore
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
@@ -42,6 +47,10 @@ internal class StorageModule(
         database.deviceFolderDao()
     }
 
+    val uploadQueueDao: UploadQueueDao by lazy {
+        database.uploadQueueDao()
+    }
+
     val localMediaStore: LocalMediaStore by lazy {
         MediaStoreDataSource(appContext)
     }
@@ -66,6 +75,14 @@ internal class StorageModule(
 
     val videoPreferencesStore: VideoPreferencesSource by lazy {
         VideoPreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val backupPreferencesStore: BackupPreferencesSource by lazy {
+        BackupPreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val blake3Hasher: Blake3Hasher by lazy {
+        ContentResolverBlake3Hasher(context = appContext, dispatchers = dispatchers)
     }
 
     val localFileOverwriteHelper: LocalFileOverwriteHelper by lazy {

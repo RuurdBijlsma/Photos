@@ -46,6 +46,20 @@ interface MediaRefreshCoordinator {
 
     fun redirectMutation(oldMediaId: String, newMediaId: String) {}
 
+    /**
+     * Anchors an open viewer across a Pass 2 `LOCAL_ONLY` → `CLOUD_ONLY` merge without locking the
+     * new id in `mutatingMediaIds` (unlike [redirectMutation]).
+     */
+    fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {}
+
+    /** Rolls back [onItemIdRedirected] when the Room transaction it guarded failed. */
+    fun unredirect(oldMediaId: String, newMediaId: String) {}
+
+    /** Tracks a viewer rotation that is still debouncing so uploads cannot start mid-edit. */
+    fun setPendingRotation(mediaId: String, pending: Boolean) {}
+
+    fun hasPendingOrActiveMutation(mediaId: String): Boolean = false
+
     fun finishMutation(vararg mediaIds: String?) {}
 
     fun resolveRedirect(mediaId: String): String? = null
@@ -93,6 +107,8 @@ class DefaultMediaRefreshCoordinator(
 
     private val redirects = ConcurrentHashMap<String, String>()
 
+    private val pendingRotationIds = MutableStateFlow<Set<String>>(emptySet())
+
     override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
         val changed = (upserted + deleted).toSet()
         if (changed.isEmpty()) return
@@ -124,6 +140,22 @@ class DefaultMediaRefreshCoordinator(
         _mutatingMediaIds.update { it - toRemove }
     }
 
+    override fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {
+        if (oldMediaId == newMediaId) return
+        redirects[oldMediaId] = newMediaId
+        _redirectedMediaIds.tryEmit(oldMediaId to newMediaId)
+    }
+
+    override fun unredirect(oldMediaId: String, newMediaId: String) {
+        redirects.remove(oldMediaId, newMediaId)
+    }
+
+    override fun setPendingRotation(mediaId: String, pending: Boolean) {
+        pendingRotationIds.update { if (pending) it + mediaId else it - mediaId }
+    }
+
+    override fun hasPendingOrActiveMutation(mediaId: String): Boolean = mediaId in _mutatingMediaIds.value || mediaId in pendingRotationIds.value
+
     override fun resolveRedirect(mediaId: String): String? {
         var current = redirects[mediaId] ?: return null
         repeat(MAX_REDIRECT_HOPS) {
@@ -143,6 +175,7 @@ class DefaultMediaRefreshCoordinator(
     override fun clearSessionState() {
         redirects.clear()
         _mutatingMediaIds.value = emptySet()
+        pendingRotationIds.value = emptySet()
         _staleLocalOverwriteIds.value = emptySet()
     }
 

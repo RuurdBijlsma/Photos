@@ -21,6 +21,14 @@ interface MediaRepository {
     suspend fun findBySizesAndStatus(sizeBytes: List<Long>, syncStatus: SyncStatus): List<MediaEntity>
     suspend fun getAllCloudIds(): List<String>
 
+    fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>>
+
+    /** `LOCAL_ONLY` rows in a `backup_enabled` folder that are not suppressed. */
+    suspend fun getAutoBackupCandidates(): List<MediaEntity>
+
+    suspend fun updateBlake3Hash(id: String, hash: String?)
+    suspend fun clearAutoBackupSuppressed(ids: List<String>)
+
     suspend fun upsert(media: MediaEntity)
     suspend fun upsertAll(mediaList: List<MediaEntity>)
     suspend fun deleteById(id: String)

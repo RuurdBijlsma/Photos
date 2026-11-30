@@ -26,6 +26,7 @@
     -->
     <issue id="ComposeViewModelInjection">
         <ignore path="src/main/java/dev/ruurd/photos/features/main/PhotosAppRoot.kt" />
+        <ignore path="src/main/java/dev/ruurd/photos/features/main/AuthenticatedSession.kt" />
     </issue>
     <issue id="ComposeModifierMissing">
         <ignore path="src/main/java/dev/ruurd/photos/features/main/PhotosAppRoot.kt" />

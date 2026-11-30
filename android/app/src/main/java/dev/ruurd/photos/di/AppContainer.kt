@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.Blake3Hasher
 import dev.ruurd.photos.core.common.DefaultAppDispatchers
 import dev.ruurd.photos.core.common.DefaultMediaFileSharer
 import dev.ruurd.photos.core.common.DefaultMediaRefreshCoordinator
@@ -15,10 +16,12 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.UploadQueueDao
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareCache
+import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.network.VideoPreferencesSource
@@ -34,6 +37,7 @@ import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
+import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
@@ -41,6 +45,7 @@ import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
@@ -63,6 +68,7 @@ interface AppContainer {
     val database: AppDatabase
     val mediaDao: MediaDao
     val deviceFolderDao: DeviceFolderDao
+    val uploadQueueDao: UploadQueueDao
     val sessionManager: SessionManager
     val cookieJar: PersistentCookieJar
     val okHttpClient: OkHttpClient
@@ -89,6 +95,9 @@ interface AppContainer {
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
     val videoPreferencesStore: VideoPreferencesSource
+    val backupPreferencesStore: BackupPreferencesSource
+    val uploadQueueStore: UploadQueueStore
+    val blake3Hasher: Blake3Hasher
 
     fun authViewModelFactory(): ViewModelProvider.Factory
     fun mainViewModelFactory(): ViewModelProvider.Factory
@@ -132,6 +141,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val database: AppDatabase get() = storage.database
     override val mediaDao: MediaDao get() = storage.mediaDao
     override val deviceFolderDao: DeviceFolderDao get() = storage.deviceFolderDao
+    override val uploadQueueDao: UploadQueueDao get() = storage.uploadQueueDao
     override val sessionManager: SessionManager get() = network.sessionManager
     override val cookieJar: PersistentCookieJar get() = network.cookieJar
     override val okHttpClient: OkHttpClient get() = network.okHttpClient
@@ -147,6 +157,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val shareCache: ShareCache get() = storage.shareCache
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
+    override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
+    override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
+
+    override val uploadQueueStore: UploadQueueStore by lazy {
+        UploadQueueRepositoryImpl(uploadQueueDao = uploadQueueDao, dispatchers = dispatchers)
+    }
 
     override val authRepository: AuthRepository by lazy {
         AuthRepositoryImpl(
@@ -169,7 +185,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
 
     override val deviceFolderRepository: DeviceFolderRepository by lazy {
-        DeviceFolderRepositoryImpl(deviceFolderDao = deviceFolderDao)
+        DeviceFolderRepositoryImpl(
+            database = database,
+            deviceFolderDao = deviceFolderDao,
+            mediaDao = mediaDao,
+            uploadQueueDao = uploadQueueDao,
+        )
     }
 
     override val mediaDetailsRepository: MediaDetailsRepository by lazy {
@@ -285,6 +306,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         timelineProjectionStore.stop()
         withContext(dispatchers.io) {
             mediaRepository.clearAll()
+            uploadQueueStore.clearAll()
             imageLoader.memoryCache?.clear()
             imageLoader.diskCache?.clear()
             memoryCacheKeyRegistry.clear()
@@ -366,6 +388,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,
                 isOnlineProvider = { networkMonitor.isOnline.value },
+                uploadQueueStore = uploadQueueStore,
                 appScope = applicationScope,
             )
         }

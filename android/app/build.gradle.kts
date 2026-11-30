@@ -81,6 +81,11 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
     }
 }
 
+ksp {
+    // Exported schemas are what MIGRATION_* DDL is verified against.
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
@@ -96,6 +101,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.exifinterface)
     implementation(libs.aomedia.avif)
+    implementation(libs.commons.codec)
 
     // Room
     implementation(libs.androidx.room.runtime)

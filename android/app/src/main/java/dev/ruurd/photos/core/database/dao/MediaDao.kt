@@ -52,6 +52,44 @@ interface MediaDao {
     )
     fun getTimelineStage2(): Flow<List<TimelineMediaProjection>>
 
+    /** Device-folder view: unfiltered by `is_visible_in_timeline` so unbacked-up copies show up. */
+    @Query(
+        """
+        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
+        FROM media_item
+        WHERE bucket_id = :bucketId
+        ORDER BY year_month DESC, sort_timestamp DESC, id DESC
+        """,
+    )
+    fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>>
+
+    /** `LOCAL_ONLY` rows in a folder the user asked to back up. */
+    @Query(
+        """
+        SELECT m.* FROM media_item m
+        INNER JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE m.sync_status = 'LOCAL_ONLY'
+          AND m.auto_backup_suppressed = 0
+          AND f.backup_enabled = 1
+        ORDER BY m.sort_timestamp ASC
+        """,
+    )
+    suspend fun getAutoBackupCandidates(): List<MediaEntity>
+
+    @Query("UPDATE media_item SET blake3_hash = :hash WHERE id = :id")
+    suspend fun updateBlake3Hash(id: String, hash: String?)
+
+    @Query("UPDATE media_item SET auto_backup_suppressed = 0 WHERE id IN (:ids)")
+    suspend fun clearAutoBackupSuppressed(ids: List<String>)
+
+    @Query(
+        """
+        UPDATE media_item SET is_visible_in_timeline = :visible
+        WHERE bucket_id = :bucketId AND sync_status = 'LOCAL_ONLY'
+        """,
+    )
+    suspend fun setLocalVisibilityForBucket(bucketId: String, visible: Boolean)
+
     @Query("SELECT * FROM media_item WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaEntity?
 

@@ -21,6 +21,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import kotlinx.collections.immutable.persistentListOf
@@ -57,6 +58,7 @@ class MediaViewerViewModel(
     mediaWriteConsent: MediaWriteConsent? = null,
     imageCacheEvictor: MediaImageCacheEvictor? = null,
     mediaImageRevisions: MediaImageRevisions? = null,
+    private val uploadQueueStore: UploadQueueStore? = null,
     isOnlineProvider: () -> Boolean = { true },
     /** Application-scoped coroutine scope, so a commit survives the viewer being dismissed. */
     appScope: CoroutineScope? = null,
@@ -107,6 +109,7 @@ class MediaViewerViewModel(
         imageCacheEvictor = imageCacheEvictor,
         mediaImageRevisions = mediaImageRevisions,
         isOnlineProvider = isOnlineProvider,
+        isTransferringProvider = { mediaId -> mediaId in _uiState.value.activeTransferIds },
     )
 
     private val dateTimeCoordinator = ViewerDateTimeCoordinator(
@@ -120,6 +123,7 @@ class MediaViewerViewModel(
         mediaWriteConsent = mediaWriteConsent,
         imageCacheEvictor = imageCacheEvictor,
         isOnlineProvider = isOnlineProvider,
+        isTransferringProvider = { mediaId -> mediaId in _uiState.value.activeTransferIds },
         onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
         onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
         onLocalImageRevisionBump = rotationCoordinator::bumpLocalImageRevision,
@@ -142,6 +146,7 @@ class MediaViewerViewModel(
 
         videoStateCoordinator.observePreferences()
         observeCoordinatorFlows()
+        observeUploadTransfers()
         seedInitialProjection()
         observeProjectionUpdates()
 
@@ -183,6 +188,15 @@ class MediaViewerViewModel(
         viewModelScope.launch {
             rotationCoordinator.imageRevisionsSource.collect { revisions ->
                 _uiState.update { it.copy(imageRevisionById = revisions) }
+            }
+        }
+    }
+
+    private fun observeUploadTransfers() {
+        val store = uploadQueueStore ?: return
+        viewModelScope.launch {
+            store.observeActiveTransferMediaIds().collect { ids ->
+                _uiState.update { it.copy(activeTransferIds = ids.toPersistentSet()) }
             }
         }
     }
