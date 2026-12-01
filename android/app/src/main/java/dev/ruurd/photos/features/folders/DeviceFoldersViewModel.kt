@@ -1,0 +1,143 @@
+package dev.ruurd.photos.features.folders
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.domain.model.TimelineLayoutIndex
+import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.domain.model.uploadTileStates
+import dev.ruurd.photos.domain.repository.DeviceFolderRepository
+import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
+import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@Immutable
+data class DeviceFoldersUiState(
+    val isLoading: Boolean = true,
+    val folders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
+)
+
+/** "On this device": every discovered folder with its cover, counts and both toggles. */
+class DeviceFoldersViewModel(
+    private val deviceFolderRepository: DeviceFolderRepository,
+) : ViewModel() {
+
+    val uiState: StateFlow<DeviceFoldersUiState> = deviceFolderRepository.observeFolderSummaries()
+        .map { DeviceFoldersUiState(isLoading = false, folders = it.toPersistentList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFoldersUiState())
+
+    fun setBackupEnabled(bucketId: String, enabled: Boolean) {
+        viewModelScope.launch { deviceFolderRepository.setBackupEnabled(bucketId, enabled) }
+    }
+
+    fun setShowInTimeline(bucketId: String, show: Boolean) {
+        viewModelScope.launch { deviceFolderRepository.setShowInTimeline(bucketId, show) }
+    }
+}
+
+@Immutable
+data class DeviceFolderDetailUiState(
+    val isLoading: Boolean = true,
+    val layout: TimelineLayoutIndex = TimelineLayoutIndex(),
+    val displayName: String? = null,
+    val backupEnabled: Boolean = false,
+    val showInTimeline: Boolean = false,
+)
+
+/**
+ * One folder's justified grid. Unlike the main timeline this includes rows hidden from it (duplicate
+ * local copies and `show_in_timeline = false` folders), so the folder always shows its contents.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DeviceFolderDetailViewModel(
+    private val bucketId: String,
+    mediaRepository: MediaRepository,
+    private val deviceFolderRepository: DeviceFolderRepository,
+    private val calculateTimelineLayoutUseCase: CalculateTimelineLayoutUseCase,
+    uploadQueueStore: UploadQueueStore,
+    dispatchers: AppDispatchers,
+    initialWidthPx: Int = 0,
+    initialDensity: Float = 1f,
+) : ViewModel() {
+
+    private val viewport = MutableStateFlow(
+        if (initialWidthPx > 0 && initialDensity > 0f) {
+            Viewport(widthPx = initialWidthPx, density = initialDensity)
+        } else {
+            Viewport()
+        },
+    )
+
+    private val folder = deviceFolderRepository.observeAllFolders()
+        .map { folders -> folders.firstOrNull { it.bucketId == bucketId } }
+        .distinctUntilChanged()
+
+    val uiState: StateFlow<DeviceFolderDetailUiState> = combine(
+        mediaRepository.getTimelineByBucket(bucketId).distinctUntilChanged(),
+        viewport,
+        folder,
+    ) { media, viewport, folder ->
+        if (viewport.widthPx <= 0) {
+            DeviceFolderDetailUiState(isLoading = true, displayName = folder?.displayName)
+        } else {
+            DeviceFolderDetailUiState(
+                isLoading = false,
+                layout = calculateTimelineLayoutUseCase(
+                    media = media,
+                    params = TimelineLayoutParams(
+                        containerWidthPx = viewport.widthPx,
+                        density = viewport.density,
+                        desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                            viewport.widthPx / viewport.density,
+                        ),
+                    ),
+                ),
+                displayName = folder?.displayName,
+                backupEnabled = folder?.backupEnabled == true,
+                showInTimeline = folder?.showInTimeline == true,
+            )
+        }
+    }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFolderDetailUiState())
+
+    /** Same split as the timeline: progress updates never re-run the layout pass. */
+    val uploadStates: StateFlow<ImmutableMap<String, UploadTileState>> = uploadQueueStore.observeAll()
+        .map(::uploadTileStates)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
+
+    fun onViewportChanged(widthPx: Int, density: Float) {
+        if (widthPx <= 0 || density <= 0f) return
+        val current = viewport.value
+        if (current.widthPx != widthPx || current.density != density) {
+            viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    fun setBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch { deviceFolderRepository.setBackupEnabled(bucketId, enabled) }
+    }
+
+    fun setShowInTimeline(show: Boolean) {
+        viewModelScope.launch { deviceFolderRepository.setShowInTimeline(bucketId, show) }
+    }
+
+    private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
+}

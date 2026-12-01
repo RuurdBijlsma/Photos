@@ -68,6 +68,7 @@ fun TimelineScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
+    val uploadStates by viewModel.uploadStates.collectAsState()
     val layout = uiState.layout
     val density = LocalDensity.current
 
@@ -174,6 +175,7 @@ fun TimelineScreen(
                                 imageRevisions = imageRevisions,
                                 onMediaClick = onMediaClick,
                                 modifier = cascadeModifier,
+                                uploadStates = uploadStates,
                             )
                         }
                     }

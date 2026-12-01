@@ -294,6 +294,11 @@ fun MediaViewerScreen(
                 )
             val isReprocessVisible = activeItem != null &&
                 MediaMutationPolicy.isReprocessVisible(activeItem, activeDetails)
+            val isBackUpVisible = activeItem != null &&
+                MediaMutationPolicy.isBackUpVisible(
+                    activeItem,
+                    activeItem.id in uiState.queuedOrActiveIds,
+                )
             val hasLocalOrExistingServer = activeItem != null &&
                 (activeItem.localContentUri != null || activeDetails?.isMissing != true)
             val videoChromeState = rememberViewerVideoChromeState(
@@ -329,8 +334,10 @@ fun MediaViewerScreen(
                 isLocalOverwriteFailed = activeItem != null &&
                     activeItem.id in uiState.localOverwriteFailedIds,
                 isRetryingLocalOverwrite = isMutating,
+                isBackUpVisible = isBackUpVisible,
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,
+                onBackUp = viewModel::backUpActiveItem,
                 onRetryLocalOverwrite = {
                     activeItem?.let { viewModel.retryLocalOverwrite(it.id) }
                 },

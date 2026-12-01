@@ -5,12 +5,15 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.model.BackupSummary
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.model.backupSummaryOf
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -45,6 +50,7 @@ data class MainUiState(
     val destination: MainDestination = MainDestination.PHOTOS,
     val isAvatarMenuOpen: Boolean = false,
     val syncErrorMessage: String? = null,
+    val backupSummary: BackupSummary = BackupSummary(),
 )
 
 /**
@@ -60,6 +66,7 @@ class MainViewModel(
     backupWorkScheduler: BackupWorkScheduler,
     bootstrapState: BootstrapState,
     networkMonitor: NetworkMonitor,
+    uploadQueueStore: UploadQueueStore,
 ) : ViewModel() {
 
     private val destinationFlow = MutableStateFlow(MainDestination.PHOTOS)
@@ -91,11 +98,16 @@ class MainViewModel(
         librarySync.syncErrorMessage,
     ) { destination, menuOpen, error -> Triple(destination, menuOpen, error) }
 
+    private val backupSummaryFlow = uploadQueueStore.observeAll()
+        .map(::backupSummaryOf)
+        .distinctUntilChanged()
+
     val uiState: StateFlow<MainUiState> = combine(
         authRepository.authState,
         connectionInfoFlow,
         uiControlsFlow,
-    ) { authState, conn, controls ->
+        backupSummaryFlow,
+    ) { authState, conn, controls, backupSummary ->
         val (serverUrl, isOnline, syncState) = conn
         val (destination, menuOpen, error) = controls
 
@@ -107,6 +119,7 @@ class MainViewModel(
             destination = destination,
             isAvatarMenuOpen = menuOpen,
             syncErrorMessage = error,
+            backupSummary = backupSummary,
         )
     }.stateIn(
         scope = viewModelScope,

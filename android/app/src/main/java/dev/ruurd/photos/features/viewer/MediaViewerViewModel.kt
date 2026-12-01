@@ -14,6 +14,7 @@ import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
+import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -23,6 +24,7 @@ import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
@@ -59,6 +61,7 @@ class MediaViewerViewModel(
     imageCacheEvictor: MediaImageCacheEvictor? = null,
     mediaImageRevisions: MediaImageRevisions? = null,
     private val uploadQueueStore: UploadQueueStore? = null,
+    private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
     isOnlineProvider: () -> Boolean = { true },
     /** Application-scoped coroutine scope, so a commit survives the viewer being dismissed. */
     appScope: CoroutineScope? = null,
@@ -206,6 +209,11 @@ class MediaViewerViewModel(
         viewModelScope.launch {
             store.observeActiveTransferMediaIds().collect { ids ->
                 _uiState.update { it.copy(activeTransferIds = ids.toPersistentSet()) }
+            }
+        }
+        viewModelScope.launch {
+            store.observeQueuedOrActiveMediaIds().collect { ids ->
+                _uiState.update { it.copy(queuedOrActiveIds = ids.toPersistentSet()) }
             }
         }
     }
@@ -515,6 +523,15 @@ class MediaViewerViewModel(
     fun retryLocalOverwrite(mediaId: String) = rotationCoordinator.retryLocalOverwrite(mediaId)
 
     fun reprocessActiveItem() = rotationCoordinator.reprocessActiveItem()
+
+    /** Manual "Back up" from the viewer; no-op for items that are not a local-only row. */
+    fun backUpActiveItem() {
+        val useCase = enqueueBackupUseCase ?: return
+        val state = _uiState.value
+        val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return
+        if (!MediaMutationPolicy.isBackUpVisible(item, item.id in state.queuedOrActiveIds)) return
+        viewModelScope.launch { useCase.enqueueManual(listOf(item.id)) }
+    }
 
     fun openDateTimeEditor(mediaId: String? = null, focusTimezone: Boolean = false) = dateTimeCoordinator.openEditor(mediaId = mediaId, focusTimezone = focusTimezone)
 

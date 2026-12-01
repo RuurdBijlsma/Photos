@@ -22,6 +22,7 @@ import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareCache
+import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
@@ -37,6 +38,7 @@ import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
 import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
+import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
@@ -61,6 +63,9 @@ import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.auth.AuthViewModel
+import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
+import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
@@ -120,7 +125,13 @@ interface AppContainer {
     fun authViewModelFactory(): ViewModelProvider.Factory
     fun mainViewModelFactory(): ViewModelProvider.Factory
     fun timelineViewModelFactory(): ViewModelProvider.Factory
-    fun mediaViewerViewModelFactory(initialMediaId: String): ViewModelProvider.Factory
+    fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
+    fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
+    fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
+    fun mediaViewerViewModelFactory(
+        initialMediaId: String,
+        source: ViewerSource = ViewerSource.Timeline,
+    ): ViewModelProvider.Factory
 
     /**
      * Warms up the persisted session, Room database, connectivity monitor, networking stack, and
@@ -437,6 +448,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 backupWorkScheduler = backupWorkScheduler,
                 bootstrapState = bootstrapState,
                 networkMonitor = networkMonitor,
+                uploadQueueStore = uploadQueueStore,
             )
         }
     }
@@ -449,6 +461,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
                 dispatchers = dispatchers,
                 isBootstrapping = bootstrapState.isBootstrapping,
+                uploadQueueStore = uploadQueueStore,
                 imageRevisions = mediaImageRevisions.revisions,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
@@ -456,13 +469,47 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
+    override fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            DeviceFoldersViewModel(deviceFolderRepository = deviceFolderRepository)
+        }
+    }
+
+    override fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            DeviceFolderDetailViewModel(
+                bucketId = bucketId,
+                mediaRepository = mediaRepository,
+                deviceFolderRepository = deviceFolderRepository,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+            )
+        }
+    }
+
+    override fun backupSettingsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            BackupSettingsViewModel(
+                backupPreferencesSource = backupPreferencesStore,
+                deviceFolderRepository = deviceFolderRepository,
+                uploadQueueStore = uploadQueueStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+            )
+        }
+    }
+
     override fun mediaViewerViewModelFactory(
         initialMediaId: String,
+        source: ViewerSource,
     ): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
-                timelineProjectionStore = timelineProjectionStore,
+                timelineProjectionStore = projectionSourceFor(source),
                 mediaRepository = mediaRepository,
                 mediaDetailsRepository = mediaDetailsRepository,
                 fullResFileCache = fullResFileCache,
@@ -479,9 +526,25 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,
                 uploadQueueStore = uploadQueueStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
             )
         }
+    }
+
+    /** The timeline store is shared app-wide; a folder gets its own subscription-scoped stream. */
+    private fun projectionSourceFor(source: ViewerSource): TimelineProjectionSource = when (source) {
+        ViewerSource.Timeline -> timelineProjectionStore
+
+        is ViewerSource.DeviceFolder -> DeviceFolderProjectionSource(
+            bucketId = source.bucketId,
+            mediaRepository = mediaRepository,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+
+        // Albums are still a flat placeholder in Phase 5; show the timeline until then.
+        is ViewerSource.Album -> timelineProjectionStore
     }
 }

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
@@ -65,12 +66,14 @@ internal fun ViewerTopBar(
     isRotateEnabled: Boolean,
     isReprocessVisible: Boolean,
     isReprocessEnabled: Boolean,
+    isBackUpVisible: Boolean,
     videoChromeState: ViewerVideoChromeState?,
     onBack: () -> Unit,
     onAbout: () -> Unit,
     onCopy: () -> Unit,
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
+    onBackUp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -157,11 +160,13 @@ internal fun ViewerTopBar(
                 isRotateEnabled = isRotateEnabled,
                 isReprocessVisible = isReprocessVisible,
                 isReprocessEnabled = isReprocessEnabled,
+                isBackUpVisible = isBackUpVisible,
                 videoChromeState = videoChromeState,
                 onAbout = onAbout,
                 onCopy = onCopy,
                 onRotate = onRotate,
                 onReprocess = onReprocess,
+                onBackUp = onBackUp,
                 modifier = Modifier.graphicsLayer { this.alpha = alpha },
             )
         }
@@ -177,11 +182,13 @@ private fun ViewerOverflowMenuButton(
     isRotateEnabled: Boolean,
     isReprocessVisible: Boolean,
     isReprocessEnabled: Boolean,
+    isBackUpVisible: Boolean,
     videoChromeState: ViewerVideoChromeState?,
     onAbout: () -> Unit,
     onCopy: () -> Unit,
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
+    onBackUp: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isMenuExpanded by remember { mutableStateOf(false) }
@@ -198,6 +205,18 @@ private fun ViewerOverflowMenuButton(
             expanded = isMenuExpanded,
             onDismissRequest = { isMenuExpanded = false },
         ) {
+            if (isBackUpVisible) {
+                DropdownMenuItem(
+                    text = { Text("Back up") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Outlined.CloudUpload, contentDescription = null)
+                    },
+                    onClick = {
+                        isMenuExpanded = false
+                        onBackUp()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("About") },
                 leadingIcon = { Icon(imageVector = Icons.Outlined.Info, contentDescription = null) },

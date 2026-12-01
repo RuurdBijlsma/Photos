@@ -296,6 +296,31 @@ class EnqueueBackupUseCaseTest {
     }
 
     @Test
+    fun `backUpNow queues candidates with auto backup off and never resurrects suppressed rows`() = runTest {
+        val mediaRepo = FakeMediaRepository().apply {
+            folderBackupEnabled["cam"] = true
+            upsert(localMedia("local_1"))
+            upsert(localMedia("local_suppressed", autoBackupSuppressed = true))
+        }
+        val queue = FakeUploadQueueStore()
+        val prefs = FakeBackupPreferencesSource(BackupPreferences(isAutoBackupEnabled = false))
+        val scheduler = FakeBackupWorkScheduler()
+
+        EnqueueBackupUseCase(mediaRepo, queue, prefs, scheduler).backUpNow()
+
+        assertEquals(setOf("local_1"), queue.rows.keys)
+        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
+        assertTrue(mediaRepo.getById("local_suppressed")!!.autoBackupSuppressed)
+        val call = scheduler.enqueuedCalls.single()
+        assertEquals(UploadWorkPolicy.REPLACE, call.policy)
+        assertEquals(
+            BackupWorkConstraints(BackupNetworkType.CONNECTED, requiresCharging = false),
+            call.constraints,
+        )
+        assertTrue(call.foregroundManual)
+    }
+
+    @Test
     fun `retryFailed requeues failed rows and respects RUNNING vs ENQUEUED policy`() = runTest {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_1", autoBackupSuppressed = true))

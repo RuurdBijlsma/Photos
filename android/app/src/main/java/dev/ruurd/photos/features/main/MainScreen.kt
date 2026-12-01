@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
@@ -62,10 +61,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.features.folders.CollectionsTabContent
 import dev.ruurd.photos.features.main.components.AvatarMenuSheet
 import dev.ruurd.photos.features.main.components.FloatingBottomNav
 import dev.ruurd.photos.features.main.components.FloatingBottomNavHeight
@@ -76,6 +77,7 @@ import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
 import dev.ruurd.photos.features.timeline.TimelineScreen
 import dev.ruurd.photos.features.timeline.TimelineViewModel
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -84,6 +86,7 @@ fun MainScreen(
     viewModel: MainViewModel,
     timelineViewModel: TimelineViewModel,
     timelineListState: LazyListState,
+    deviceFolders: ImmutableList<DeviceFolderSummary>,
     modifier: Modifier = Modifier,
     hiddenTimelineMediaId: String? = null,
     onMediaClick: (
@@ -91,6 +94,9 @@ fun MainScreen(
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
+    onOpenDeviceFolders: () -> Unit = {},
+    onOpenFolder: (bucketId: String) -> Unit = {},
+    onOpenBackupSettings: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -210,10 +216,11 @@ fun MainScreen(
             }
 
             MainDestination.COLLECTIONS -> {
-                PlaceholderTabContent(
-                    title = "Collections",
-                    subtitle = "Albums, Device Folders and People will appear here in Phase 2 & 3.",
-                    icon = Icons.Default.Collections,
+                CollectionsTabContent(
+                    folders = deviceFolders,
+                    baseUrl = uiState.serverUrl,
+                    onSeeAllDeviceFolders = onOpenDeviceFolders,
+                    onFolderClick = onOpenFolder,
                     modifier = Modifier.padding(top = topInset, bottom = bottomInset),
                 )
             }
@@ -301,9 +308,12 @@ fun MainScreen(
                 isOnline = uiState.isOnline,
                 syncState = uiState.syncState,
                 syncErrorMessage = uiState.syncErrorMessage,
+                backupSummary = uiState.backupSummary,
                 onSyncClick = { viewModel.syncNow(forceFullSnapshot = true) },
                 onLogoutClick = viewModel::logout,
                 onDismissRequest = { viewModel.setAvatarMenuOpen(false) },
+                onDeviceFoldersClick = onOpenDeviceFolders,
+                onBackupSettingsClick = onOpenBackupSettings,
             )
         }
     }

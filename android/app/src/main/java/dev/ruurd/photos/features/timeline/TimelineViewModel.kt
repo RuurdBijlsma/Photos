@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
+import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.domain.model.uploadTileStates
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 data class TimelineUiState(
@@ -31,6 +35,7 @@ class TimelineViewModel(
     private val calculateTimelineLayoutUseCase: CalculateTimelineLayoutUseCase,
     private val dispatchers: AppDispatchers,
     isBootstrapping: Flow<Boolean>,
+    uploadQueueStore: UploadQueueStore,
     val imageRevisions: StateFlow<ImmutableMap<String, Int>> = MutableStateFlow(persistentMapOf()),
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
@@ -64,7 +69,7 @@ class TimelineViewModel(
                                 params = TimelineLayoutParams(
                                     containerWidthPx = viewport.widthPx,
                                     density = viewport.density,
-                                    desiredRowHeightDp = desiredRowHeightDp(
+                                    desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                                         viewport.widthPx / viewport.density,
                                     ),
                                 ),
@@ -77,6 +82,15 @@ class TimelineViewModel(
         .flowOn(dispatchers.default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, TimelineUiState())
 
+    /**
+     * Upload progress per tile, kept out of [uiState] so a chunk acknowledgement never re-runs the
+     * layout pass.
+     */
+    val uploadStates: StateFlow<ImmutableMap<String, UploadTileState>> = uploadQueueStore.observeAll()
+        .map(::uploadTileStates)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
+
     fun onViewportChanged(widthPx: Int, density: Float) {
         if (widthPx <= 0 || density <= 0f) return
         val current = viewport.value
@@ -86,13 +100,4 @@ class TimelineViewModel(
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
-
-    companion object {
-        // Taller rows once the window is tablet/landscape wide, mirroring the web timeline.
-        private const val ROW_HEIGHT_PHONE_DP = 180f
-        private const val ROW_HEIGHT_WIDE_DP = 240f
-        private const val WIDE_WIDTH_DP = 600f
-
-        private fun desiredRowHeightDp(widthDp: Float): Float = if (widthDp >= WIDE_WIDTH_DP) ROW_HEIGHT_WIDE_DP else ROW_HEIGHT_PHONE_DP
-    }
 }

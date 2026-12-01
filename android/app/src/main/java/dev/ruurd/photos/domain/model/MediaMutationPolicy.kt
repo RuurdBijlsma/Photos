@@ -1,5 +1,6 @@
 package dev.ruurd.photos.domain.model
 
+import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
@@ -126,6 +127,12 @@ object MediaMutationPolicy {
         item: TimelineMediaProjection,
         details: MediaDetails?,
     ): Boolean = item.cloudId != null && details?.isMissing != true
+
+    /** Manual backup applies to a local-only row that is not already waiting in `upload_queue`. */
+    fun isBackUpVisible(
+        item: TimelineMediaProjection,
+        isQueuedOrActive: Boolean,
+    ): Boolean = item.syncStatus == SyncStatus.LOCAL_ONLY && !isQueuedOrActive
 
     fun canReprocess(
         item: TimelineMediaProjection,

@@ -24,7 +24,31 @@ class EnqueueBackupUseCase(
     suspend fun enqueueAutoBackup() {
         val prefs = backupPreferencesSource.current()
         if (!prefs.isAutoBackupEnabled) return
+        if (!queuePendingCandidates() && uploadQueueStore.getNextQueued() == null) return
 
+        val policy = when (backupWorkScheduler.currentUploadWorkState()) {
+            UploadWorkState.RUNNING -> UploadWorkPolicy.APPEND_OR_REPLACE
+            UploadWorkState.ENQUEUED, UploadWorkState.NONE -> UploadWorkPolicy.KEEP
+        }
+        backupWorkScheduler.enqueueUpload(
+            policy = policy,
+            constraints = prefs.toBackupWorkConstraints(),
+            foregroundManual = false,
+        )
+    }
+
+    /**
+     * Queues every pending auto-backup candidate now, even with auto backup switched off.
+     * Deliberately skips `clearAutoBackupSuppressed`, so "Back up now" never resurrects items the
+     * user deleted from the server.
+     */
+    suspend fun backUpNow() {
+        if (!queuePendingCandidates() && uploadQueueStore.getNextQueued() == null) return
+        enqueueImmediate(foregroundManual = true)
+    }
+
+    /** @return whether any candidate was newly queued. */
+    private suspend fun queuePendingCandidates(): Boolean {
         val candidates = mediaRepository.getAutoBackupCandidates()
         val existingIds = uploadQueueStore.getAllMediaIds()
         val now = nowMs()
@@ -50,17 +74,7 @@ class EnqueueBackupUseCase(
         if (toInsert.isNotEmpty()) {
             uploadQueueStore.upsertAll(toInsert)
         }
-        if (toInsert.isNotEmpty() || uploadQueueStore.getNextQueued() != null) {
-            val policy = when (backupWorkScheduler.currentUploadWorkState()) {
-                UploadWorkState.RUNNING -> UploadWorkPolicy.APPEND_OR_REPLACE
-                UploadWorkState.ENQUEUED, UploadWorkState.NONE -> UploadWorkPolicy.KEEP
-            }
-            backupWorkScheduler.enqueueUpload(
-                policy = policy,
-                constraints = prefs.toBackupWorkConstraints(),
-                foregroundManual = false,
-            )
-        }
+        return toInsert.isNotEmpty()
     }
 
     suspend fun enqueueManual(mediaIds: List<String>) {

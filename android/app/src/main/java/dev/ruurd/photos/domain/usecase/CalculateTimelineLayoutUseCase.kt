@@ -252,6 +252,13 @@ class CalculateTimelineLayoutUseCase(
 
         private const val DAY_MS = 86_400_000L
 
+        private const val ROW_HEIGHT_PHONE_DP = 180f
+        private const val ROW_HEIGHT_WIDE_DP = 240f
+        private const val WIDE_WIDTH_DP = 600f
+
+        /** Taller rows once the window is tablet/landscape wide, mirroring the web timeline. */
+        fun desiredRowHeightDp(widthDp: Float): Float = if (widthDp >= WIDE_WIDTH_DP) ROW_HEIGHT_WIDE_DP else ROW_HEIGHT_PHONE_DP
+
         fun ratioOf(item: TimelineMediaProjection): Float = if (item.ratio.isFinite() && item.ratio > 0f) item.ratio else 1f
     }
 }

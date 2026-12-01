@@ -69,6 +69,8 @@ data class MediaViewerUiState(
     val imageRevisionById: ImmutableMap<String, Int> = persistentMapOf(),
     /** Ids with bytes mid-transfer or awaiting sync; Rotate and date edits wait for them. */
     val activeTransferIds: ImmutableSet<String> = persistentSetOf(),
+    /** Ids sitting in `upload_queue` at all, so "Back up" hides for already-queued items. */
+    val queuedOrActiveIds: ImmutableSet<String> = persistentSetOf(),
     /** Active date/time & timezone edit dialog state, if open. */
     val dateTimeEditState: DateTimeEditState? = null,
 ) {

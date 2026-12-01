@@ -14,7 +14,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,11 +46,14 @@ import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.TimelineGridItemUiModel
+import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.ui.theme.LocalSemanticColors
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlin.math.roundToInt
 
@@ -66,6 +72,7 @@ internal fun TimelineTile(
     cornerRadii: TileCornerRadii,
     onClick: (sourceRect: Rect?) -> Unit,
     imageRevision: Int = 0,
+    uploadState: UploadTileState? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -199,17 +206,67 @@ internal fun TimelineTile(
             }
         }
 
-        if (item.syncStatus == SyncStatus.LOCAL_ONLY && !isHidden) {
-            Icon(
+        if (!isHidden && item.syncStatus == SyncStatus.LOCAL_ONLY) {
+            UploadStateBadge(
+                uploadState = uploadState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Bottom-right backup state of a `LOCAL_ONLY` tile: a progress ring while the item waits in or
+ * runs through `upload_queue`, a warning when the last attempt failed, otherwise the plain
+ * "not backed up" cloud. Kept local so the badge never costs a layout pass.
+ */
+@Composable
+private fun UploadStateBadge(
+    uploadState: UploadTileState?,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.4f), CircleShape)
+            .padding(4.dp)
+            .size(12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (uploadState?.status) {
+            UploadStatus.QUEUED, UploadStatus.HASHING -> CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 1.5.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            UploadStatus.UPLOADING -> CircularProgressIndicator(
+                progress = { uploadState.progress ?: 0f },
+                color = Color.White,
+                strokeWidth = 1.5.dp,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            UploadStatus.UPLOADED_PENDING_SYNC -> Icon(
+                imageVector = Icons.Default.Sync,
+                contentDescription = "Backed up, waiting for sync",
+                tint = Color.White,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            UploadStatus.FAILED -> Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = "Backup failed",
+                tint = LocalSemanticColors.current.error,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            null -> Icon(
                 imageVector = Icons.Default.CloudOff,
                 contentDescription = "Not backed up",
                 tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-                    .padding(3.dp)
-                    .size(11.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }

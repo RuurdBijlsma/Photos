@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -34,6 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
 import dev.ruurd.photos.core.image.TileCornerRadii
@@ -42,11 +44,20 @@ import dev.ruurd.photos.core.navigation.AlbumDetailRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.MainRoute
+import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
+import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.features.backup.BackupSettingsScreen
+import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
+import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
+import dev.ruurd.photos.features.folders.DeviceFoldersScreen
+import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -89,6 +100,10 @@ internal fun AuthenticatedSession(
             key = "${userKey}_timeline",
             factory = container.timelineViewModelFactory(),
         )
+        val deviceFoldersViewModel: DeviceFoldersViewModel = viewModel(
+            key = "${userKey}_device_folders",
+            factory = container.deviceFoldersViewModelFactory(),
+        )
 
         val navController = rememberNavController()
         val timelineListState = rememberLazyListState(
@@ -98,6 +113,7 @@ internal fun AuthenticatedSession(
         )
         val timelineUiState by timelineViewModel.uiState.collectAsState()
         val mainUiState by mainViewModel.uiState.collectAsState()
+        val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
         val currentLayout by rememberUpdatedState(timelineUiState.layout)
         val coroutineScope = rememberCoroutineScope()
 
@@ -105,21 +121,27 @@ internal fun AuthenticatedSession(
         var viewerLaunch by rememberSaveable(user.id, stateSaver = ViewerLaunchRequestSaver) {
             mutableStateOf<ViewerLaunchRequest?>(null)
         }
-        var hiddenTimelineMediaId by remember { mutableStateOf<String?>(null) }
+        var hiddenMediaId by remember { mutableStateOf<String?>(null) }
+        // The folder grid owns its own list state, so the viewer asks it to scroll instead.
+        var pendingFolderScrollMediaId by remember { mutableStateOf<String?>(null) }
 
         fun syncTimelineToMedia(mediaId: String) {
-            val rowIndex = currentLayout.findRowIndexForMedia(mediaId) ?: return
-            val layoutInfo = timelineListState.layoutInfo
-            val clearTop = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
-            val clearBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == rowIndex }
-            val isFullyInClearViewport = itemInfo != null &&
-                itemInfo.offset >= clearTop &&
-                itemInfo.offset + itemInfo.size <= clearBottom
-            if (!isFullyInClearViewport) {
-                coroutineScope.launch {
-                    timelineListState.scrollToItem(rowIndex)
-                }
+            scrollToMedia(mediaId, timelineListState, currentLayout, coroutineScope)
+        }
+
+        fun openViewer(
+            mediaId: String,
+            sourceRect: Rect?,
+            sourceCorners: TileCornerRadii,
+            source: ViewerSource,
+        ) {
+            if (viewerLaunch == null) {
+                viewerLaunch = ViewerLaunchRequest(
+                    mediaId = mediaId,
+                    sourceRect = sourceRect,
+                    sourceCorners = sourceCorners,
+                    source = source,
+                )
             }
         }
 
@@ -153,26 +175,68 @@ internal fun AuthenticatedSession(
                             viewModel = mainViewModel,
                             timelineViewModel = timelineViewModel,
                             timelineListState = timelineListState,
-                            hiddenTimelineMediaId = hiddenTimelineMediaId,
-                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
-                                if (viewerLaunch == null) {
-                                    viewerLaunch = ViewerLaunchRequest(
-                                        mediaId = mediaId,
-                                        sourceRect = sourceRect,
-                                        sourceCorners = sourceCorners,
-                                    )
-                                }
+                            deviceFolders = deviceFoldersUiState.folders,
+                            hiddenTimelineMediaId = if (viewerLaunch?.source == ViewerSource.Timeline) {
+                                hiddenMediaId
+                            } else {
+                                null
                             },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(mediaId, sourceRect, sourceCorners, ViewerSource.Timeline)
+                            },
+                            onOpenDeviceFolders = { navController.navigate(DeviceFoldersRoute()) },
+                            onOpenFolder = { bucketId -> navController.navigate(DeviceFoldersRoute(bucketId)) },
+                            onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
                         )
                     }
-                    composable<DeviceFoldersRoute> {
-                        // Pushed destination for Phase 3
+                    composable<DeviceFoldersRoute> { backStackEntry ->
+                        val bucketId = backStackEntry.toRoute<DeviceFoldersRoute>().bucketId
+                        if (bucketId == null) {
+                            DeviceFoldersScreen(
+                                viewModel = deviceFoldersViewModel,
+                                baseUrl = mainUiState.serverUrl,
+                                onBack = { navController.popBackStack() },
+                                onFolderClick = { navController.navigate(DeviceFoldersRoute(it)) },
+                            )
+                        } else {
+                            val detailViewModel: DeviceFolderDetailViewModel = viewModel(
+                                key = "${userKey}_folder_$bucketId",
+                                factory = container.deviceFolderDetailViewModelFactory(bucketId),
+                            )
+                            DeviceFolderDetailScreen(
+                                viewModel = detailViewModel,
+                                baseUrl = mainUiState.serverUrl,
+                                hiddenMediaId = if (viewerLaunch?.source == ViewerSource.DeviceFolder(bucketId)) {
+                                    hiddenMediaId
+                                } else {
+                                    null
+                                },
+                                pendingScrollMediaId = pendingFolderScrollMediaId,
+                                onPendingScrollHandled = { pendingFolderScrollMediaId = null },
+                                onBack = { navController.popBackStack() },
+                                onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                    openViewer(
+                                        mediaId,
+                                        sourceRect,
+                                        sourceCorners,
+                                        ViewerSource.DeviceFolder(bucketId),
+                                    )
+                                },
+                            )
+                        }
                     }
                     composable<AlbumDetailRoute> {
                         // Pushed destination for Phase 5
                     }
                     composable<BackupSettingsRoute> {
-                        // Pushed destination for Phase 3
+                        val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
+                            key = "${userKey}_backup_settings",
+                            factory = container.backupSettingsViewModelFactory(),
+                        )
+                        BackupSettingsScreen(
+                            viewModel = backupSettingsViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
                     }
                 }
             }
@@ -186,18 +250,25 @@ internal fun AuthenticatedSession(
                     userId = user.id,
                     userKey = userKey,
                     viewerMediaId = launch.mediaId,
+                    source = launch.source,
                     baseUrl = mainUiState.serverUrl,
                     isOnline = mainUiState.isOnline,
                     openSourceRect = launch.sourceRect,
                     openSourceCorners = launch.sourceCorners,
                     containerSize = rootContainerSize,
-                    onHiddenTimelineMediaChanged = { hiddenTimelineMediaId = it },
-                    onPreSyncScroll = ::syncTimelineToMedia,
+                    onHiddenMediaChanged = { hiddenMediaId = it },
+                    onPreSyncScroll = { mediaId ->
+                        if (launch.source is ViewerSource.DeviceFolder) {
+                            pendingFolderScrollMediaId = mediaId
+                        } else {
+                            syncTimelineToMedia(mediaId)
+                        }
+                    },
                     onActiveMediaChanged = { activeId ->
                         viewerLaunch = viewerLaunch?.copy(mediaId = activeId)
                     },
                     onDismissFinished = {
-                        hiddenTimelineMediaId = null
+                        hiddenMediaId = null
                         viewerLaunch = null
                         sessionHolder.clearViewerStore()
                     },
@@ -216,12 +287,45 @@ private data class ViewerLaunchRequest(
     val mediaId: String,
     val sourceRect: Rect? = null,
     val sourceCorners: TileCornerRadii = TileCornerRadii.Zero,
+    val source: ViewerSource = ViewerSource.Timeline,
 )
 
-private val ViewerLaunchRequestSaver: Saver<ViewerLaunchRequest?, String> = Saver(
-    save = { it?.mediaId },
-    restore = { ViewerLaunchRequest(mediaId = it) },
+private val ViewerLaunchRequestSaver: Saver<ViewerLaunchRequest?, List<String>> = Saver(
+    save = { request -> request?.let { arrayListOf(it.mediaId, it.source.encode()) } },
+    restore = { saved -> ViewerLaunchRequest(mediaId = saved[0], source = decodeViewerSource(saved[1])) },
 )
+
+private fun ViewerSource.encode(): String = when (this) {
+    ViewerSource.Timeline -> "timeline"
+    is ViewerSource.DeviceFolder -> "folder:$bucketId"
+    is ViewerSource.Album -> "album:$albumId"
+}
+
+private fun decodeViewerSource(encoded: String): ViewerSource = when {
+    encoded.startsWith("folder:") -> ViewerSource.DeviceFolder(encoded.removePrefix("folder:"))
+    encoded.startsWith("album:") -> ViewerSource.Album(encoded.removePrefix("album:"))
+    else -> ViewerSource.Timeline
+}
+
+/** Scrolls the shared timeline list so [mediaId]'s row sits fully inside the clear viewport. */
+private fun scrollToMedia(
+    mediaId: String,
+    listState: LazyListState,
+    layout: TimelineLayoutIndex,
+    scope: CoroutineScope,
+) {
+    val rowIndex = layout.findRowIndexForMedia(mediaId) ?: return
+    val layoutInfo = listState.layoutInfo
+    val clearTop = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
+    val clearBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+    val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == rowIndex }
+    val isFullyInClearViewport = itemInfo != null &&
+        itemInfo.offset >= clearTop &&
+        itemInfo.offset + itemInfo.size <= clearBottom
+    if (!isFullyInClearViewport) {
+        scope.launch { listState.scrollToItem(rowIndex) }
+    }
+}
 
 /** The viewer gets its own per-user store so reopening it always starts from the clicked item. */
 @Composable
@@ -231,12 +335,13 @@ private fun SessionMediaViewer(
     userId: Int,
     userKey: String,
     viewerMediaId: String,
+    source: ViewerSource,
     baseUrl: String,
     isOnline: Boolean,
     openSourceRect: Rect?,
     openSourceCorners: TileCornerRadii,
     containerSize: IntSize,
-    onHiddenTimelineMediaChanged: (String?) -> Unit,
+    onHiddenMediaChanged: (String?) -> Unit,
     onPreSyncScroll: (mediaId: String) -> Unit,
     onActiveMediaChanged: (String) -> Unit,
     onDismissFinished: () -> Unit,
@@ -250,7 +355,7 @@ private fun SessionMediaViewer(
     val viewerViewModel: MediaViewerViewModel = viewModel(
         viewModelStoreOwner = viewerOwner,
         key = "${userKey}_viewer",
-        factory = container.mediaViewerViewModelFactory(viewerMediaId),
+        factory = container.mediaViewerViewModelFactory(viewerMediaId, source),
     )
 
     MediaViewerScreen(
@@ -261,7 +366,7 @@ private fun SessionMediaViewer(
         openSourceRect = openSourceRect,
         openSourceCorners = openSourceCorners,
         containerSize = containerSize,
-        onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
+        onHiddenTimelineMediaChanged = onHiddenMediaChanged,
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
         onActiveMediaChanged = onActiveMediaChanged,

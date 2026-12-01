@@ -43,11 +43,13 @@ import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.MonthHeaderUiItem
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
+import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.features.main.components.PullToRefreshState
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentMapOf
 
 @Composable
 internal fun FloatingDatePillOverlay(
@@ -146,6 +148,7 @@ internal fun TimelineRow(
     imageRevisions: ImmutableMap<String, Int>,
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
     modifier: Modifier = Modifier,
+    uploadStates: ImmutableMap<String, UploadTileState> = persistentMapOf(),
 ) {
     val shape = RoundedCornerShape(
         topStart = if (item.isFirstOfMonth) PhotosRadii.Card else 0.dp,
@@ -192,6 +195,7 @@ internal fun TimelineRow(
                     isHidden = hiddenMediaId == gridItem.id,
                     cornerRadii = cornerRadii,
                     imageRevision = imageRevisions[gridItem.id] ?: 0,
+                    uploadState = uploadStates[gridItem.id],
                     onClick = { rect -> onMediaClick(gridItem.id, rect, cornerRadii) },
                 )
             }

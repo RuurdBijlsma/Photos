@@ -47,8 +47,10 @@ fun ViewerChromeOverlay(
     isReprocessEnabled: Boolean = false,
     isLocalOverwriteFailed: Boolean = false,
     isRetryingLocalOverwrite: Boolean = false,
+    isBackUpVisible: Boolean = false,
     onRotate: () -> Unit = {},
     onReprocess: () -> Unit = {},
+    onBackUp: () -> Unit = {},
     onRetryLocalOverwrite: () -> Unit = {},
     videoChromeState: ViewerVideoChromeState? = null,
 ) {
@@ -87,12 +89,14 @@ fun ViewerChromeOverlay(
             isRotateEnabled = isRotateEnabled,
             isReprocessVisible = isReprocessVisible,
             isReprocessEnabled = isReprocessEnabled,
+            isBackUpVisible = isBackUpVisible,
             videoChromeState = videoChromeState,
             onBack = onBack,
             onAbout = onAbout,
             onCopy = onCopy,
             onRotate = onRotate,
             onReprocess = onReprocess,
+            onBackUp = onBackUp,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusBarPadding + 6.dp, start = 8.dp, end = 8.dp),
