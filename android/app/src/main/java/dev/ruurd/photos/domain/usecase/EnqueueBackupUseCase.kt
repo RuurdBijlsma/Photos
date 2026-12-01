@@ -1,0 +1,138 @@
+package dev.ruurd.photos.domain.usecase
+
+import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadQueueEntity
+import dev.ruurd.photos.core.database.entity.UploadStatus
+import dev.ruurd.photos.core.network.BackupPreferences
+import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.domain.repository.BackupNetworkType
+import dev.ruurd.photos.domain.repository.BackupWorkConstraints
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
+import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
+import dev.ruurd.photos.domain.repository.UploadWorkPolicy
+import dev.ruurd.photos.domain.repository.UploadWorkState
+
+class EnqueueBackupUseCase(
+    private val mediaRepository: MediaRepository,
+    private val uploadQueueStore: UploadQueueStore,
+    private val backupPreferencesSource: BackupPreferencesSource,
+    private val backupWorkScheduler: BackupWorkScheduler,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
+
+    suspend fun enqueueAutoBackup() {
+        val prefs = backupPreferencesSource.current()
+        if (!prefs.isAutoBackupEnabled) return
+
+        val candidates = mediaRepository.getAutoBackupCandidates()
+        val existingIds = uploadQueueStore.getAllMediaIds()
+        val now = nowMs()
+        val toInsert = candidates.mapNotNull { media ->
+            val uri = media.localContentUri ?: return@mapNotNull null
+            if (media.id in existingIds) return@mapNotNull null
+            UploadQueueEntity(
+                mediaId = media.id,
+                localContentUri = uri,
+                blake3Hash = media.blake3Hash,
+                totalBytes = media.sizeBytes,
+                bytesUploaded = 0L,
+                status = UploadStatus.QUEUED,
+                tusUploadUrl = null,
+                isManual = false,
+                attempts = 0,
+                syncPassesSinceUpload = 0,
+                lastError = null,
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+        }
+        if (toInsert.isNotEmpty()) {
+            uploadQueueStore.upsertAll(toInsert)
+        }
+        if (toInsert.isNotEmpty() || uploadQueueStore.getNextQueued() != null) {
+            backupWorkScheduler.enqueueUpload(
+                policy = UploadWorkPolicy.KEEP,
+                constraints = prefs.toBackupWorkConstraints(),
+                foregroundManual = false,
+            )
+        }
+    }
+
+    suspend fun enqueueManual(mediaIds: List<String>) {
+        if (mediaIds.isEmpty()) return
+        val distinctIds = mediaIds.distinct()
+        mediaRepository.clearAutoBackupSuppressed(distinctIds)
+        val rows = mediaRepository.getByIds(distinctIds)
+        val now = nowMs()
+        val toUpsert = mutableListOf<UploadQueueEntity>()
+
+        for (media in rows) {
+            val uri = media.localContentUri ?: continue
+            if (media.syncStatus != SyncStatus.LOCAL_ONLY) continue
+            val existing = uploadQueueStore.getByMediaId(media.id)
+            if (existing?.status?.isActiveTransfer == true) continue
+            toUpsert += UploadQueueEntity(
+                mediaId = media.id,
+                localContentUri = uri,
+                blake3Hash = existing?.blake3Hash ?: media.blake3Hash,
+                totalBytes = existing?.totalBytes?.takeIf { it > 0L } ?: media.sizeBytes,
+                bytesUploaded = existing?.bytesUploaded ?: 0L,
+                status = UploadStatus.QUEUED,
+                tusUploadUrl = existing?.tusUploadUrl,
+                isManual = true,
+                attempts = 0,
+                syncPassesSinceUpload = 0,
+                lastError = null,
+                createdAtMs = existing?.createdAtMs ?: now,
+                updatedAtMs = now,
+            )
+        }
+
+        if (toUpsert.isEmpty()) return
+        uploadQueueStore.upsertAll(toUpsert)
+        enqueueImmediate(foregroundManual = true)
+    }
+
+    suspend fun retryFailed(foregroundManual: Boolean = true) {
+        val failed = uploadQueueStore.getByStatus(UploadStatus.FAILED)
+        if (failed.isEmpty()) return
+        val now = nowMs()
+        mediaRepository.clearAutoBackupSuppressed(failed.map { it.mediaId })
+        val requeued = failed.map { entry ->
+            entry.copy(
+                status = UploadStatus.QUEUED,
+                attempts = 0,
+                syncPassesSinceUpload = 0,
+                lastError = null,
+                updatedAtMs = now,
+            )
+        }
+        uploadQueueStore.upsertAll(requeued)
+        enqueueImmediate(foregroundManual = foregroundManual)
+    }
+
+    private suspend fun enqueueImmediate(foregroundManual: Boolean) {
+        val policy = when (backupWorkScheduler.currentUploadWorkState()) {
+            UploadWorkState.RUNNING -> UploadWorkPolicy.APPEND_OR_REPLACE
+            UploadWorkState.ENQUEUED, UploadWorkState.NONE -> UploadWorkPolicy.REPLACE
+        }
+        backupWorkScheduler.enqueueUpload(
+            policy = policy,
+            constraints = BackupWorkConstraints(
+                networkType = BackupNetworkType.CONNECTED,
+                requiresCharging = false,
+            ),
+            foregroundManual = foregroundManual,
+        )
+    }
+}
+
+internal fun BackupPreferences.toBackupWorkConstraints(): BackupWorkConstraints = BackupWorkConstraints(
+    networkType = when {
+        wifiOnly -> BackupNetworkType.UNMETERED
+        !allowRoaming -> BackupNetworkType.NOT_ROAMING
+        else -> BackupNetworkType.CONNECTED
+    },
+    requiresCharging = whileChargingOnly,
+)
