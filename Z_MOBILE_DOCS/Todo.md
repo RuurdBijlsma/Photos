@@ -112,3 +112,10 @@ implement notes
       body. Pass stable lambdas/IDs.
 
 See phases 1 through 5 in `./TODO/phase_{}.md`
+
+---
+
+Core work not covered in phase 1 through 5:
+
+* Map view in media info panel in media viewer
+* Browse "On device" folders - like google photos
