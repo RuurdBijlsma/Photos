@@ -7,17 +7,28 @@ data class DeviceFolderDefaults(
 
 /**
  * First-discovery defaults for a `MediaStore` bucket: camera folders under `DCIM/` are backed up
- * and shown in the timeline, everything else (Screenshots, Download, WhatsApp, ...) is opt-in.
+ * and shown in the timeline, everything else (Screenshots, Download, WhatsApp, ...) is opt-in
+ * unless "Back up all device folders" is enabled.
  */
 object DeviceFolderRules {
 
     private const val CAMERA_ROOT = "DCIM/"
 
-    fun defaultsFor(relativePath: String?): DeviceFolderDefaults {
+    fun isCameraFolder(relativePath: String?): Boolean {
         val path = relativePath ?: ""
-        val isCamera = path.startsWith(CAMERA_ROOT, ignoreCase = true) &&
+        return path.startsWith(CAMERA_ROOT, ignoreCase = true) &&
             !path.startsWith("DCIM/Screenshots", ignoreCase = true) &&
             !path.startsWith("DCIM/Screen", ignoreCase = true)
-        return DeviceFolderDefaults(showInTimeline = isCamera, backupEnabled = isCamera)
+    }
+
+    fun defaultsFor(
+        relativePath: String?,
+        backUpAllFolders: Boolean = false,
+    ): DeviceFolderDefaults {
+        val isCamera = isCameraFolder(relativePath)
+        return DeviceFolderDefaults(
+            showInTimeline = isCamera || backUpAllFolders,
+            backupEnabled = isCamera || backUpAllFolders,
+        )
     }
 }

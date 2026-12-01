@@ -31,7 +31,6 @@ import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
-import dev.ruurd.photos.core.network.interceptor.DynamicBaseUrlInterceptor
 import dev.ruurd.photos.core.network.tus.TusUploadClient
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
@@ -63,6 +62,7 @@ import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.auth.AuthViewModel
+import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
@@ -128,6 +128,7 @@ interface AppContainer {
     fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
+    fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource = ViewerSource.Timeline,
@@ -344,6 +345,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             scanStateStore = sessionManager,
             dispatchers = dispatchers,
             uploadQueueStore = uploadQueueStore,
+            backUpAllNewFolders = { backupPreferencesStore.current().backUpAllFolders },
         )
     }
 
@@ -494,9 +496,21 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override fun backupSettingsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             BackupSettingsViewModel(
+                authRepository = authRepository,
                 backupPreferencesSource = backupPreferencesStore,
                 deviceFolderRepository = deviceFolderRepository,
                 uploadQueueStore = uploadQueueStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+            )
+        }
+    }
+
+    override fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            BackupDeviceFoldersViewModel(
+                authRepository = authRepository,
+                backupPreferencesSource = backupPreferencesStore,
+                deviceFolderRepository = deviceFolderRepository,
                 enqueueBackupUseCase = enqueueBackupUseCase,
             )
         }

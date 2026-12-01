@@ -25,6 +25,7 @@ internal class LocalMediaReconciler(
         knownByUri: Map<String, MediaEntity>,
         zone: ZoneId,
         removed: Int,
+        backUpAllNewFolders: Boolean = false,
     ): ScanResult {
         if (files.isEmpty()) {
             return ScanResult(scanned = 0, deduplicated = 0, removed = removed)
@@ -36,7 +37,7 @@ internal class LocalMediaReconciler(
         val hiddenFiles = ArrayList<Pair<LocalMediaFile, DeviceFolderEntity>>()
 
         for (file in files) {
-            val folder = folderFor(file, folders, newFolders)
+            val folder = folderFor(file, folders, newFolders, backUpAllNewFolders)
             if (folder.showInTimeline) {
                 visibleFiles.add(file to folder)
             } else {
@@ -113,11 +114,15 @@ internal class LocalMediaReconciler(
         file: LocalMediaFile,
         cache: MutableMap<String, DeviceFolderEntity>,
         newFolders: MutableList<DeviceFolderEntity>,
+        backUpAllNewFolders: Boolean,
     ): DeviceFolderEntity {
         cache[file.bucketId]?.let { return it }
 
         val folder = deviceFolderRepository.getFolder(file.bucketId) ?: run {
-            val defaults = DeviceFolderRules.defaultsFor(file.relativePath)
+            val defaults = DeviceFolderRules.defaultsFor(
+                relativePath = file.relativePath,
+                backUpAllFolders = backUpAllNewFolders,
+            )
             val displayName = file.bucketName?.takeIf { it.isNotBlank() }
                 ?: file.relativePath?.trimEnd('/')?.takeIf { it.isNotEmpty() }
                 ?: file.bucketId

@@ -1,5 +1,6 @@
 package dev.ruurd.photos.core.database.dao
 
+import androidx.compose.runtime.Immutable
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
@@ -9,6 +10,7 @@ import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import kotlinx.coroutines.flow.Flow
 
 /** One row per discovered device folder with its counts and newest-item cover. */
+@Immutable
 data class DeviceFolderSummary(
     @ColumnInfo(name = "bucket_id")
     val bucketId: String,
@@ -38,6 +40,25 @@ data class DeviceFolderSummary(
     val coverCloudId: String?,
 )
 
+/** Up to four newest items per device folder for 2×2 folder preview collages. */
+@Immutable
+data class FolderCoverItem(
+    @ColumnInfo(name = "bucket_id")
+    val bucketId: String,
+
+    @ColumnInfo(name = "local_content_uri")
+    val localContentUri: String?,
+
+    @ColumnInfo(name = "cloud_id")
+    val cloudId: String?,
+
+    @ColumnInfo(name = "is_video")
+    val isVideo: Boolean,
+
+    @ColumnInfo(name = "has_thumbnails")
+    val hasThumbnails: Boolean,
+)
+
 @Dao
 interface DeviceFolderDao {
 
@@ -64,6 +85,28 @@ interface DeviceFolderDao {
         """,
     )
     fun observeFolderSummaries(): Flow<List<DeviceFolderSummary>>
+
+    @Query(
+        """
+        SELECT bucket_id, local_content_uri, cloud_id, is_video, has_thumbnails
+        FROM (
+            SELECT bucket_id,
+                   local_content_uri,
+                   cloud_id,
+                   is_video,
+                   has_thumbnails,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY bucket_id
+                       ORDER BY sort_timestamp DESC, id DESC
+                   ) AS rn
+            FROM media_item
+            WHERE bucket_id IS NOT NULL
+        )
+        WHERE rn <= 4
+        ORDER BY bucket_id ASC, rn ASC
+        """,
+    )
+    fun observeFolderCoverItems(): Flow<List<FolderCoverItem>>
 
     @Query("SELECT * FROM device_folder WHERE bucket_id = :bucketId LIMIT 1")
     suspend fun getFolder(bucketId: String): DeviceFolderEntity?

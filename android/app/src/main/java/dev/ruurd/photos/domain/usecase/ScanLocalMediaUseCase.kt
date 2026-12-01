@@ -39,6 +39,7 @@ class ScanLocalMediaUseCase(
     private val dispatchers: AppDispatchers,
     private val uploadQueueStore: UploadQueueStore? = null,
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val backUpAllNewFolders: suspend () -> Boolean = { false },
 ) {
     private val scanMutex = Mutex()
     private val reconciler = LocalMediaReconciler(mediaRepository, deviceFolderRepository)
@@ -49,9 +50,10 @@ class ScanLocalMediaUseCase(
                 if (!access.hasAnyAccess) return@withLock Result.success(ScanResult())
 
                 val zone = zoneProvider()
+                val defaultBackupAll = backUpAllNewFolders()
                 if (access.hasPartialAccess) {
                     // Partial selection isn't tracked by volume generation; always run full scan.
-                    return@withLock Result.success(runFullScan(access, zone))
+                    return@withLock Result.success(runFullScan(access, zone, defaultBackupAll))
                 }
 
                 // Read generation & version *before* querying so any concurrent MediaStore write
@@ -75,13 +77,18 @@ class ScanLocalMediaUseCase(
                                 return@withLock Result.success(ScanResult())
 
                             currentGeneration > previous.generation ->
-                                runIncrementalScan(access, zone, sinceGeneration = previous.generation)
+                                runIncrementalScan(
+                                    access = access,
+                                    zone = zone,
+                                    sinceGeneration = previous.generation,
+                                    backUpAllNewFolders = defaultBackupAll,
+                                )
 
-                            else -> runFullScan(access, zone)
+                            else -> runFullScan(access, zone, defaultBackupAll)
                         }
                     }
 
-                    else -> runFullScan(access, zone)
+                    else -> runFullScan(access, zone, defaultBackupAll)
                 }
 
                 scanStateStore.setLastScanSignature(currentWatermark.serialize())
@@ -94,7 +101,11 @@ class ScanLocalMediaUseCase(
         }
     }
 
-    private suspend fun runFullScan(access: MediaAccessState, zone: ZoneId): ScanResult {
+    private suspend fun runFullScan(
+        access: MediaAccessState,
+        zone: ZoneId,
+        backUpAllNewFolders: Boolean,
+    ): ScanResult {
         val images =
             if (access.images != MediaAccess.NONE) localMediaStore.queryImages() else emptyList()
         val videos =
@@ -127,6 +138,7 @@ class ScanLocalMediaUseCase(
                 knownByUri = knownByUri,
                 zone = zone,
                 removed = removed,
+                backUpAllNewFolders = backUpAllNewFolders,
             )
             if (result.removed > 0 || result.deduplicated > 0) {
                 uploadQueueStore?.pruneOrphaned()
@@ -139,6 +151,7 @@ class ScanLocalMediaUseCase(
         access: MediaAccessState,
         zone: ZoneId,
         sinceGeneration: Long,
+        backUpAllNewFolders: Boolean,
     ): ScanResult {
         val modifiedImages = if (access.images != MediaAccess.NONE) {
             localMediaStore.queryImages(modifiedAfterGeneration = sinceGeneration)
@@ -218,6 +231,7 @@ class ScanLocalMediaUseCase(
                 knownByUri = knownByUri,
                 zone = zone,
                 removed = removed,
+                backUpAllNewFolders = backUpAllNewFolders,
             )
             if (result.removed > 0 || result.deduplicated > 0) {
                 uploadQueueStore?.pruneOrphaned()

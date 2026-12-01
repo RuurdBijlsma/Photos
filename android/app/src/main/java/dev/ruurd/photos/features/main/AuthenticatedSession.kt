@@ -41,6 +41,8 @@ import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.core.image.TimelineTileBoundsRegistry
 import dev.ruurd.photos.core.navigation.AlbumDetailRoute
+import dev.ruurd.photos.core.navigation.BackupDeviceFoldersRoute
+import dev.ruurd.photos.core.navigation.BackupOptionsRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.MainRoute
@@ -48,6 +50,9 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.features.backup.BackupDeviceFoldersScreen
+import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
+import dev.ruurd.photos.features.backup.BackupOptionsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
@@ -235,6 +240,30 @@ internal fun AuthenticatedSession(
                         )
                         BackupSettingsScreen(
                             viewModel = backupSettingsViewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenBackupOptions = { navController.navigate(BackupOptionsRoute) },
+                        )
+                    }
+                    composable<BackupOptionsRoute> {
+                        val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
+                            key = "${userKey}_backup_options",
+                            factory = container.backupSettingsViewModelFactory(),
+                        )
+                        BackupOptionsScreen(
+                            viewModel = backupSettingsViewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenDeviceFolders = {
+                                navController.navigate(BackupDeviceFoldersRoute)
+                            },
+                        )
+                    }
+                    composable<BackupDeviceFoldersRoute> { backStackEntry ->
+                        val backupDeviceFoldersViewModel: BackupDeviceFoldersViewModel = viewModel(
+                            viewModelStoreOwner = backStackEntry,
+                            factory = container.backupDeviceFoldersViewModelFactory(),
+                        )
+                        BackupDeviceFoldersScreen(
+                            viewModel = backupDeviceFoldersViewModel,
                             onBack = { navController.popBackStack() },
                         )
                     }

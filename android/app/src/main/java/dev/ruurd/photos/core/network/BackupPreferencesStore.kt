@@ -29,6 +29,7 @@ data class BackupPreferences(
     val wifiOnly: Boolean = true,
     val whileChargingOnly: Boolean = false,
     val allowRoaming: Boolean = false,
+    val backUpAllFolders: Boolean = false,
 )
 
 interface BackupPreferencesSource {
@@ -41,6 +42,7 @@ interface BackupPreferencesSource {
     suspend fun setWifiOnly(enabled: Boolean)
     suspend fun setWhileChargingOnly(enabled: Boolean)
     suspend fun setAllowRoaming(enabled: Boolean)
+    suspend fun setBackUpAllFolders(enabled: Boolean) = Unit
 }
 
 class BackupPreferencesStore(
@@ -64,6 +66,7 @@ class BackupPreferencesStore(
                     wifiOnly = prefs[KEY_WIFI_ONLY] ?: true,
                     whileChargingOnly = prefs[KEY_CHARGING_ONLY] ?: false,
                     allowRoaming = prefs[KEY_ALLOW_ROAMING] ?: false,
+                    backUpAllFolders = prefs[KEY_BACKUP_ALL_FOLDERS] ?: false,
                 )
                 initialLoad.complete(Unit)
             }
@@ -94,6 +97,10 @@ class BackupPreferencesStore(
         it.copy(allowRoaming = enabled)
     }
 
+    override suspend fun setBackUpAllFolders(enabled: Boolean) = write(KEY_BACKUP_ALL_FOLDERS, enabled) {
+        it.copy(backUpAllFolders = enabled)
+    }
+
     private suspend fun write(
         key: Preferences.Key<Boolean>,
         value: Boolean,
@@ -111,5 +118,6 @@ class BackupPreferencesStore(
         val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val KEY_CHARGING_ONLY = booleanPreferencesKey("while_charging_only")
         val KEY_ALLOW_ROAMING = booleanPreferencesKey("allow_roaming")
+        val KEY_BACKUP_ALL_FOLDERS = booleanPreferencesKey("backup_all_folders")
     }
 }
