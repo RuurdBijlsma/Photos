@@ -13,6 +13,8 @@ import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.ScanStateStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
@@ -36,54 +38,57 @@ class ScanLocalMediaUseCase(
     private val dispatchers: AppDispatchers,
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
+    private val scanMutex = Mutex()
     private val reconciler = LocalMediaReconciler(mediaRepository, deviceFolderRepository)
 
     suspend operator fun invoke(access: MediaAccessState): Result<ScanResult> = withContext(dispatchers.io) {
-        try {
-            if (!access.hasAnyAccess) return@withContext Result.success(ScanResult())
+        scanMutex.withLock {
+            try {
+                if (!access.hasAnyAccess) return@withLock Result.success(ScanResult())
 
-            val zone = zoneProvider()
-            if (access.hasPartialAccess) {
-                // Partial selection isn't tracked by volume generation; always run full scan.
-                return@withContext Result.success(runFullScan(access, zone))
-            }
-
-            // Read generation & version *before* querying so any concurrent MediaStore write
-            // during the query bumps generation above what we persist, triggering a rescan.
-            val currentGeneration = localMediaStore.generation()
-            val currentVersion = localMediaStore.version()
-            val previous = ScanWatermark.parse(scanStateStore.lastScanSignature())
-            val currentWatermark = ScanWatermark(
-                dbVersion = AppDatabase.VERSION,
-                mediaStoreVersion = currentVersion,
-                imageAccess = access.images,
-                videoAccess = access.videos,
-                zoneId = zone.id,
-                generation = currentGeneration,
-            )
-
-            val result = when {
-                previous != null && previous.matchesContext(currentWatermark) -> {
-                    when {
-                        currentGeneration == previous.generation ->
-                            return@withContext Result.success(ScanResult())
-
-                        currentGeneration > previous.generation ->
-                            runIncrementalScan(access, zone, sinceGeneration = previous.generation)
-
-                        else -> runFullScan(access, zone)
-                    }
+                val zone = zoneProvider()
+                if (access.hasPartialAccess) {
+                    // Partial selection isn't tracked by volume generation; always run full scan.
+                    return@withLock Result.success(runFullScan(access, zone))
                 }
 
-                else -> runFullScan(access, zone)
-            }
+                // Read generation & version *before* querying so any concurrent MediaStore write
+                // during the query bumps generation above what we persist, triggering a rescan.
+                val currentGeneration = localMediaStore.generation()
+                val currentVersion = localMediaStore.version()
+                val previous = ScanWatermark.parse(scanStateStore.lastScanSignature())
+                val currentWatermark = ScanWatermark(
+                    dbVersion = AppDatabase.VERSION,
+                    mediaStoreVersion = currentVersion,
+                    imageAccess = access.images,
+                    videoAccess = access.videos,
+                    zoneId = zone.id,
+                    generation = currentGeneration,
+                )
 
-            scanStateStore.setLastScanSignature(currentWatermark.serialize())
-            Result.success(result)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+                val result = when {
+                    previous != null && previous.matchesContext(currentWatermark) -> {
+                        when {
+                            currentGeneration == previous.generation ->
+                                return@withLock Result.success(ScanResult())
+
+                            currentGeneration > previous.generation ->
+                                runIncrementalScan(access, zone, sinceGeneration = previous.generation)
+
+                            else -> runFullScan(access, zone)
+                        }
+                    }
+
+                    else -> runFullScan(access, zone)
+                }
+
+                scanStateStore.setLastScanSignature(currentWatermark.serialize())
+                Result.success(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
         }
     }
 

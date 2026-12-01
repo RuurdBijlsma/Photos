@@ -1,5 +1,6 @@
 package dev.ruurd.photos.work
 
+import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.Blake3Hasher
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.SyncStatus
@@ -50,14 +51,15 @@ class UploadQueueRunner(
     private val passTwoReconciler: PassTwoReconciler,
     private val uploadFileResolver: UploadFileResolver,
     private val tusUploader: TusUploader,
+    private val dispatchers: AppDispatchers,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
 
     suspend fun runBatch(
         foregroundManual: Boolean,
         onProgress: suspend (TusProgress) -> Unit = {},
-    ): UploadBatchOutcome {
-        if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
+    ): UploadBatchOutcome = withContext(dispatchers.io) {
+        if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
 
         // A killed worker can strand rows in HASHING/UPLOADING; restore them so getNextQueued picks them up.
         recoverInterruptedTransfers()
@@ -68,7 +70,7 @@ class UploadQueueRunner(
 
         while (true) {
             currentCoroutineContext().ensureActive()
-            if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
+            if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
 
             val entry = nextQueuedExcluding(skippedMediaIds) ?: break
             val media = mediaRepository.getById(entry.mediaId)
@@ -233,7 +235,7 @@ class UploadQueueRunner(
             } catch (_: SecurityException) {
                 uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
             } catch (e: TusUploadException) {
-                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
+                if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
                 val code = e.httpCode
                 if (code != null && code in 400..499 && code != 408 && code != 429) {
                     uploadQueueStore.upsert(
@@ -249,7 +251,7 @@ class UploadQueueRunner(
                     break
                 }
             } catch (e: IOException) {
-                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
+                if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
                 recordTransientFailure(activeEntry, e)
                 shouldRetry = true
                 break
@@ -283,7 +285,7 @@ class UploadQueueRunner(
             }
         }
 
-        return if (shouldRetry) UploadBatchOutcome.RETRY else UploadBatchOutcome.SUCCESS
+        if (shouldRetry) UploadBatchOutcome.RETRY else UploadBatchOutcome.SUCCESS
     }
 
     private suspend fun recoverInterruptedTransfers() {

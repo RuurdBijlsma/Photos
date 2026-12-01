@@ -13,11 +13,15 @@ import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.ScanStateStore
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +44,7 @@ class ScanLocalMediaUseCaseTest {
         var generation: Long = 1L,
         var version: String = "v1",
         var liveImageUrisOverride: Set<String>? = null,
+        var queryImagesGate: CompletableDeferred<Unit>? = null,
     ) : LocalMediaStore {
         val lastModifiedAfterRequests = mutableListOf<Long?>()
 
@@ -49,6 +54,7 @@ class ScanLocalMediaUseCaseTest {
 
         override suspend fun queryImages(modifiedAfterGeneration: Long?): List<LocalMediaFile> {
             lastModifiedAfterRequests.add(modifiedAfterGeneration)
+            queryImagesGate?.await()
             return if (modifiedAfterGeneration == null) {
                 images.map { it.second }
             } else {
@@ -596,6 +602,34 @@ class ScanLocalMediaUseCaseTest {
         assertEquals(1, incrementalResult.scanned)
         assertEquals(listOf(null, 1L), store.lastModifiedAfterRequests)
         assertNotNull(repo.getById("local_2"))
+    }
+
+    @Test
+    fun `concurrent scans serialize and skip duplicate work`() = runTest(testDispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repo = FakeMediaRepository()
+        val store = FakeLocalMediaStore(
+            images = listOf(2L to file(1), 2L to file(2)),
+            generation = 2L,
+            queryImagesGate = gate,
+        )
+        val scanState = FakeScanStateStore()
+        val scan = useCase(store, repo, FakeDeviceFolderRepository(), scanState)
+
+        val first = async { scan(fullAccess()) }
+        runCurrent()
+
+        val second = async { scan(fullAccess()) }
+        runCurrent()
+        assertEquals(1, store.lastModifiedAfterRequests.size)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, first.await().getOrThrow().scanned)
+        assertEquals(0, second.await().getOrThrow().scanned)
+        assertEquals(1, store.lastModifiedAfterRequests.size)
+        assertEquals("${AppDatabase.VERSION}|v1|FULL|FULL|UTC|2", scanState.signature)
     }
 
     @Test

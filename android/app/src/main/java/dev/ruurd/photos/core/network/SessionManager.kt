@@ -94,6 +94,15 @@ class SessionManager(
         }
     }
 
+    /**
+     * Waits for the initial DataStore load so background workers on a cold start do not mistake
+     * [AuthState.Loading] for signed out or read the fallback server URL.
+     */
+    suspend fun awaitAuthState(): AuthState {
+        initJob.join()
+        return _authState.value
+    }
+
     suspend fun setServerUrl(url: String) {
         initJob.join()
         val cleanUrl = normalizeServerUrl(url)

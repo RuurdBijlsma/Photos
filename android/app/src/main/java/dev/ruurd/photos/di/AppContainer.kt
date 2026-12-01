@@ -220,6 +220,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             passTwoReconciler = passTwoReconciler,
             uploadFileResolver = uploadFiles,
             tusUploader = tusUploadClient,
+            dispatchers = dispatchers,
         )
     }
 

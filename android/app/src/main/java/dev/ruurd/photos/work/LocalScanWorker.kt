@@ -29,7 +29,7 @@ class LocalScanWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        if (sessionManager.authState.value !is AuthState.Authenticated) {
+        if (sessionManager.awaitAuthState() !is AuthState.Authenticated) {
             return Result.success()
         }
         val access = MediaPermissions.read(applicationContext)

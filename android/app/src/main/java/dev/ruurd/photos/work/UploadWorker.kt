@@ -25,7 +25,7 @@ class UploadWorker(
     private val notificationManager = appContext.getSystemService(NotificationManager::class.java)
 
     override suspend fun doWork(): Result {
-        if (sessionManager.authState.value !is AuthState.Authenticated) {
+        if (sessionManager.awaitAuthState() !is AuthState.Authenticated) {
             return Result.success()
         }
 
