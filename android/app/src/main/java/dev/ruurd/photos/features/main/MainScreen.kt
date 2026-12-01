@@ -312,7 +312,6 @@ fun MainScreen(
                 onSyncClick = { viewModel.syncNow(forceFullSnapshot = true) },
                 onLogoutClick = viewModel::logout,
                 onDismissRequest = { viewModel.setAvatarMenuOpen(false) },
-                onDeviceFoldersClick = onOpenDeviceFolders,
                 onBackupSettingsClick = onOpenBackupSettings,
             )
         }

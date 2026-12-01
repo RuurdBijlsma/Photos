@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.WarningAmber
@@ -61,7 +60,6 @@ fun AvatarMenuSheet(
     modifier: Modifier = Modifier,
     syncErrorMessage: String? = null,
     backupSummary: BackupSummary = BackupSummary(),
-    onDeviceFoldersClick: () -> Unit = {},
     onBackupSettingsClick: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -212,15 +210,6 @@ fun AvatarMenuSheet(
                 }
             }
 
-            // Folder and backup destinations
-            MenuEntry(
-                label = "Device folders",
-                icon = Icons.Default.Folder,
-                onClick = {
-                    onDeviceFoldersClick()
-                    onDismissRequest()
-                },
-            )
             MenuEntry(
                 label = "Backup settings",
                 icon = Icons.Default.Settings,

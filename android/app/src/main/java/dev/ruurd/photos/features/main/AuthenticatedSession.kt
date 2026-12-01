@@ -1,8 +1,11 @@
 package dev.ruurd.photos.features.main
 
 import android.app.Activity
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -174,6 +177,55 @@ internal fun AuthenticatedSession(
                     navController = navController,
                     startDestination = MainRoute,
                     modifier = Modifier.fillMaxSize(),
+                    enterTransition = {
+                        slideIntoContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(NAV_TRANSITION_MS),
+                        )
+                    },
+                    exitTransition = {
+                        slideOutOfContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(NAV_TRANSITION_MS),
+                            targetOffset = { it / 4 },
+                        )
+                    },
+                    popEnterTransition = {
+                        slideIntoContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(NAV_TRANSITION_MS),
+                            initialOffset = { it / 4 },
+                        )
+                    },
+                    popExitTransition = {
+                        slideOutOfContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(NAV_TRANSITION_MS),
+                        )
+                    },
+                    predictivePopEnterTransition = { swipeEdge ->
+                        val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
+                            AnimatedContentTransitionScope.SlideDirection.Left
+                        } else {
+                            AnimatedContentTransitionScope.SlideDirection.Right
+                        }
+                        slideIntoContainer(
+                            towards = direction,
+                            animationSpec = tween(NAV_TRANSITION_MS),
+                            initialOffset = { it / 4 },
+                        )
+                    },
+                    predictivePopExitTransition = { swipeEdge ->
+                        val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
+                            AnimatedContentTransitionScope.SlideDirection.Left
+                        } else {
+                            AnimatedContentTransitionScope.SlideDirection.Right
+                        }
+                        slideOutOfContainer(
+                            towards = direction,
+                            animationSpec = tween(NAV_TRANSITION_MS),
+                        )
+                    },
                 ) {
                     composable<MainRoute> {
                         MainScreen(
@@ -306,6 +358,8 @@ internal fun AuthenticatedSession(
         }
     }
 }
+
+private const val NAV_TRANSITION_MS = 300
 
 /**
  * The item the viewer was opened from, plus the timeline tile it flew out of. The bounds only

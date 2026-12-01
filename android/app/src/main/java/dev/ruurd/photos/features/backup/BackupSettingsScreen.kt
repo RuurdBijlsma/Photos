@@ -436,23 +436,20 @@ private fun AccountBackupCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    FilledTonalButton(
-                        onClick = onRetryFailed,
-                        enabled = summary.failedCount > 0,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp),
-                    ) {
-                        Text(
-                            text = if (summary.failedCount > 0) {
-                                "Retry (${summary.failedCount})"
-                            } else {
-                                "Retry failed"
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (summary.failedCount > 0) {
+                        FilledTonalButton(
+                            onClick = onRetryFailed,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp),
+                        ) {
+                            Text(
+                                text = "Retry (${summary.failedCount})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
