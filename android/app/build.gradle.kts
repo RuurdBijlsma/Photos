@@ -102,6 +102,7 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.aomedia.avif)
     implementation(libs.commons.codec)
+    implementation(libs.androidx.work.runtime.ktx)
 
     // Room
     implementation(libs.androidx.room.runtime)

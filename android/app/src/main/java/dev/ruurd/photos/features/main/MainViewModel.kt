@@ -9,7 +9,9 @@ import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.domain.repository.AuthRepository
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.main.components.MainNavTab
@@ -54,6 +56,8 @@ class MainViewModel(
     private val syncTimelineUseCase: SyncTimelineUseCase,
     scanLocalMediaUseCase: ScanLocalMediaUseCase,
     localMediaStore: LocalMediaStore,
+    enqueueBackupUseCase: EnqueueBackupUseCase,
+    backupWorkScheduler: BackupWorkScheduler,
     bootstrapState: BootstrapState,
     networkMonitor: NetworkMonitor,
 ) : ViewModel() {
@@ -68,6 +72,8 @@ class MainViewModel(
         syncTimelineUseCase = syncTimelineUseCase,
         scanLocalMediaUseCase = scanLocalMediaUseCase,
         localMediaStore = localMediaStore,
+        enqueueBackupUseCase = enqueueBackupUseCase,
+        backupWorkScheduler = backupWorkScheduler,
         bootstrapState = bootstrapState,
         networkMonitor = networkMonitor,
         onSignedOut = ::resetForSignOut,

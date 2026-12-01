@@ -1,6 +1,7 @@
 package dev.ruurd.photos
 
 import android.app.Application
+import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import dev.ruurd.photos.di.AppContainer
@@ -8,10 +9,16 @@ import dev.ruurd.photos.di.DefaultAppContainer
 
 class PhotosApplication :
     Application(),
-    SingletonImageLoader.Factory {
+    SingletonImageLoader.Factory,
+    Configuration.Provider {
 
     lateinit var container: AppContainer
         private set
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(container.workerFactory)
+            .build()
 
     override fun onCreate() {
         super.onCreate()

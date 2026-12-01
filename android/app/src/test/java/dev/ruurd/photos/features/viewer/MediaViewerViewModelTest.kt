@@ -1691,6 +1691,8 @@ private class FakeUploadQueueStore : UploadQueueStore {
 
     override suspend fun getByMediaId(mediaId: String): UploadQueueEntity? = entries[mediaId]
 
+    override suspend fun getAllMediaIds(): Set<String> = entries.keys.toSet()
+
     override suspend fun upsert(entry: UploadQueueEntity) {
         entries[entry.mediaId] = entry
         flow.value = entries.values.toList()

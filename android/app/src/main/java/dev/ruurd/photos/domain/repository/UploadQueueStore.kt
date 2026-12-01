@@ -21,6 +21,8 @@ interface UploadQueueStore {
 
     suspend fun getByMediaId(mediaId: String): UploadQueueEntity?
 
+    suspend fun getAllMediaIds(): Set<String>
+
     suspend fun upsert(entry: UploadQueueEntity)
 
     suspend fun upsertAll(entries: List<UploadQueueEntity>)

@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.work.WorkerFactory
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.Blake3Hasher
@@ -42,6 +43,7 @@ import dev.ruurd.photos.data.repository.MediaRepositoryImpl
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
 import dev.ruurd.photos.domain.repository.AuthRepository
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -51,6 +53,7 @@ import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
@@ -60,6 +63,10 @@ import dev.ruurd.photos.features.auth.AuthViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import dev.ruurd.photos.work.AndroidBackupConstraintChecker
+import dev.ruurd.photos.work.PhotosWorkerFactory
+import dev.ruurd.photos.work.UploadQueueRunner
+import dev.ruurd.photos.work.WorkManagerBackupScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -104,6 +111,10 @@ interface AppContainer {
     val blake3Hasher: Blake3Hasher
     val uploadFiles: MediaStoreUploadFiles
     val tusUploadClient: TusUploadClient
+    val backupWorkScheduler: BackupWorkScheduler
+    val enqueueBackupUseCase: EnqueueBackupUseCase
+    val uploadQueueRunner: UploadQueueRunner
+    val workerFactory: WorkerFactory
 
     fun authViewModelFactory(): ViewModelProvider.Factory
     fun mainViewModelFactory(): ViewModelProvider.Factory
@@ -178,6 +189,42 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             serverUrlProvider = sessionManager::getServerUrl,
             ticketProvider = uploadTicketProvider,
         )
+    }
+
+    override val backupWorkScheduler: BackupWorkScheduler by lazy {
+        WorkManagerBackupScheduler(context)
+    }
+
+    override val enqueueBackupUseCase: EnqueueBackupUseCase by lazy {
+        EnqueueBackupUseCase(
+            mediaRepository = mediaRepository,
+            uploadQueueStore = uploadQueueStore,
+            backupPreferencesSource = backupPreferencesStore,
+            backupWorkScheduler = backupWorkScheduler,
+        )
+    }
+
+    override val uploadQueueRunner: UploadQueueRunner by lazy {
+        UploadQueueRunner(
+            isAuthenticated = {
+                sessionManager.authState.value is dev.ruurd.photos.domain.model.AuthState.Authenticated
+            },
+            mediaRepository = mediaRepository,
+            deviceFolderRepository = deviceFolderRepository,
+            uploadQueueStore = uploadQueueStore,
+            backupPreferencesSource = backupPreferencesStore,
+            constraintChecker = AndroidBackupConstraintChecker(context),
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            blake3Hasher = blake3Hasher,
+            apiService = photosApiService,
+            passTwoReconciler = passTwoReconciler,
+            uploadFileResolver = uploadFiles,
+            tusUploader = tusUploadClient,
+        )
+    }
+
+    override val workerFactory: WorkerFactory by lazy {
+        PhotosWorkerFactory(this)
     }
 
     private val passTwoReconciler: PassTwoReconciler by lazy {
@@ -337,6 +384,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
         timelineProjectionStore.stop()
         withContext(dispatchers.io) {
+            backupWorkScheduler.cancelAllWork()
             mediaRepository.clearAll()
             uploadQueueStore.clearAll()
             imageLoader.memoryCache?.clear()
@@ -376,6 +424,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 syncTimelineUseCase = syncTimelineUseCase,
                 scanLocalMediaUseCase = scanLocalMediaUseCase,
                 localMediaStore = localMediaStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                backupWorkScheduler = backupWorkScheduler,
                 bootstrapState = bootstrapState,
                 networkMonitor = networkMonitor,
             )

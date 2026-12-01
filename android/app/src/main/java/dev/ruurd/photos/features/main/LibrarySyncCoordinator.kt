@@ -7,9 +7,12 @@ import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.repository.AuthRepository
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,6 +41,8 @@ class LibrarySyncCoordinator(
     private val syncTimelineUseCase: SyncTimelineUseCase,
     private val scanLocalMediaUseCase: ScanLocalMediaUseCase,
     private val localMediaStore: LocalMediaStore,
+    private val enqueueBackupUseCase: EnqueueBackupUseCase,
+    private val backupWorkScheduler: BackupWorkScheduler,
     private val bootstrapState: BootstrapState,
     private val networkMonitor: NetworkMonitor,
     private val onSignedOut: () -> Unit,
@@ -196,9 +201,22 @@ class LibrarySyncCoordinator(
                     // SQLite and MediaStore; the scan result only affects later frames.
                     delay(STARTUP_SCAN_DELAY_MS)
                 }
-                scanLocalMediaUseCase(access).onFailure { error ->
-                    Log.w(TAG, "Local media scan failed", error)
-                }
+                scanLocalMediaUseCase(access)
+                    .onSuccess {
+                        if (isActive && authRepository.authState.value is AuthState.Authenticated) {
+                            try {
+                                enqueueBackupUseCase.enqueueAutoBackup()
+                                backupWorkScheduler.ensureLocalScanScheduled()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (error: Exception) {
+                                Log.w(TAG, "Failed to schedule background backup/scan", error)
+                            }
+                        }
+                    }
+                    .onFailure { error ->
+                        Log.w(TAG, "Local media scan failed", error)
+                    }
                 bootstrapState.onScanSettled()
             } finally {
                 val nextAccess = pendingScanAccess

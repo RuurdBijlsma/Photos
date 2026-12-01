@@ -34,6 +34,8 @@ class UploadQueueRepositoryImpl(
 
     override suspend fun getByMediaId(mediaId: String): UploadQueueEntity? = uploadQueueDao.getByMediaId(mediaId)
 
+    override suspend fun getAllMediaIds(): Set<String> = uploadQueueDao.getAllMediaIds().toHashSet()
+
     override suspend fun upsert(entry: UploadQueueEntity) = uploadQueueDao.upsert(entry)
 
     override suspend fun upsertAll(entries: List<UploadQueueEntity>) {

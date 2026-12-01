@@ -56,6 +56,14 @@ class TusUploadException(
     cause: Throwable? = null,
 ) : IOException(message, cause)
 
+interface TusUploader {
+    suspend fun upload(
+        entry: UploadQueueEntity,
+        file: UploadFile,
+        onProgress: suspend (TusProgress) -> Unit = {},
+    ): TusUploadResult
+}
+
 /**
  * Minimal TUS 1.0.0 client (create, `HEAD` resume, `PATCH` chunks) for the server's `fileloft`
  * endpoints. Progress is reported per acknowledged chunk so the caller can persist the offset and
@@ -66,12 +74,12 @@ class TusUploadClient(
     private val serverUrlProvider: () -> String,
     private val ticketProvider: UploadTicketSource,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_BYTES,
-) {
+) : TusUploader {
 
-    suspend fun upload(
+    override suspend fun upload(
         entry: UploadQueueEntity,
         file: UploadFile,
-        onProgress: suspend (TusProgress) -> Unit = {},
+        onProgress: suspend (TusProgress) -> Unit,
     ): TusUploadResult {
         // The descriptor is authoritative (including 0 bytes); fall back only when unknown (< 0).
         val totalBytes = file.source.lengthBytes.takeIf { it >= 0L } ?: entry.totalBytes

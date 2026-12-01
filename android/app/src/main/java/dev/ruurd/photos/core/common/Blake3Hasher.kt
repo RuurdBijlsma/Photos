@@ -3,6 +3,7 @@ package dev.ruurd.photos.core.common
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import dev.ruurd.photos.core.permissions.MediaPermissions
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -53,6 +54,8 @@ object Blake3DigestComputer {
 interface Blake3Hasher {
     /** Digest of the file at [uri]; the length is the number of bytes actually read. */
     suspend fun hash(uri: Uri): Blake3Digest
+
+    suspend fun hash(contentUri: String): Blake3Digest = hash(contentUri.toUri())
 }
 
 /**

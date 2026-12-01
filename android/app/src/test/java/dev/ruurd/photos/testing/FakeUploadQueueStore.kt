@@ -39,6 +39,8 @@ class FakeUploadQueueStore : UploadQueueStore {
 
     override suspend fun getByMediaId(mediaId: String): UploadQueueEntity? = rows[mediaId]
 
+    override suspend fun getAllMediaIds(): Set<String> = rows.keys.toSet()
+
     override suspend fun upsert(entry: UploadQueueEntity) {
         rows[entry.mediaId] = entry
     }

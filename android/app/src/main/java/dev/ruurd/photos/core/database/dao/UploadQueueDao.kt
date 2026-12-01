@@ -47,6 +47,9 @@ interface UploadQueueDao {
     @Query("SELECT * FROM upload_queue WHERE media_id = :mediaId LIMIT 1")
     suspend fun getByMediaId(mediaId: String): UploadQueueEntity?
 
+    @Query("SELECT media_id FROM upload_queue")
+    suspend fun getAllMediaIds(): List<String>
+
     @Upsert
     suspend fun upsert(entry: UploadQueueEntity)
 

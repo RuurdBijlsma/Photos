@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import dev.ruurd.photos.core.network.tus.UploadFile
 import dev.ruurd.photos.core.network.tus.UploadSource
 import dev.ruurd.photos.core.permissions.MediaPermissions
@@ -12,12 +13,18 @@ import dev.ruurd.photos.domain.model.MediaFileNames
 import java.io.FileNotFoundException
 import java.io.InputStream
 
+interface UploadFileResolver {
+    fun resolve(mediaId: String, contentUri: String, isVideo: Boolean): UploadFile
+}
+
 /**
  * Reads what TUS needs from a `MediaStore` row: display name, MIME type, and a re-openable stream
  * over the original bytes. Room only keeps the columns the scanner uses, so display name and MIME
  * type come from the provider here.
  */
-class MediaStoreUploadFiles(private val context: Context) {
+class MediaStoreUploadFiles(private val context: Context) : UploadFileResolver {
+
+    override fun resolve(mediaId: String, contentUri: String, isVideo: Boolean): UploadFile = resolve(mediaId, contentUri.toUri(), isVideo)
 
     fun resolve(mediaId: String, uri: Uri, isVideo: Boolean): UploadFile {
         val resolver = context.contentResolver
