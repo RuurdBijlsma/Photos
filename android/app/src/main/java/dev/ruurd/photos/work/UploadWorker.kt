@@ -85,12 +85,12 @@ class UploadWorker(
                 if (!isStopped && sessionManager.isSessionActive) {
                     val prefs = backupPreferencesSource.current()
                     if (prefs.isAutoBackupEnabled) {
-                        // A manual CONNECTED request must hand off remaining auto items to
-                        // WorkManager's auto constraints rather than polling on cellular.
+                        // Append a successor rather than REPLACE so this RUNNING worker finishes
+                        // cleanly instead of cancelling itself right before returning success.
                         val policy = if (backupWorkScheduler.hasPendingUploadSuccessor()) {
                             UploadWorkPolicy.KEEP
                         } else {
-                            UploadWorkPolicy.REPLACE
+                            UploadWorkPolicy.APPEND_OR_REPLACE
                         }
                         backupWorkScheduler.enqueueUpload(
                             policy = policy,

@@ -332,6 +332,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             deviceFolderRepository = deviceFolderRepository,
             scanStateStore = sessionManager,
             dispatchers = dispatchers,
+            uploadQueueStore = uploadQueueStore,
         )
     }
 

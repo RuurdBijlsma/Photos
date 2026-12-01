@@ -108,6 +108,7 @@ class MediaViewerViewModel(
         mediaWriteConsent = mediaWriteConsent,
         imageCacheEvictor = imageCacheEvictor,
         mediaImageRevisions = mediaImageRevisions,
+        uploadQueueStore = uploadQueueStore,
         isOnlineProvider = isOnlineProvider,
         isTransferringProvider = { mediaId -> mediaId in _uiState.value.activeTransferIds },
     )
@@ -122,6 +123,7 @@ class MediaViewerViewModel(
         editMediaDateTimeUseCase = editMediaDateTimeUseCase,
         mediaWriteConsent = mediaWriteConsent,
         imageCacheEvictor = imageCacheEvictor,
+        uploadQueueStore = uploadQueueStore,
         isOnlineProvider = isOnlineProvider,
         isTransferringProvider = { mediaId -> mediaId in _uiState.value.activeTransferIds },
         onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,

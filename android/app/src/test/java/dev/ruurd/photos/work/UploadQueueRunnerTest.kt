@@ -365,6 +365,56 @@ class UploadQueueRunnerTest {
     }
 
     @Test
+    fun `mutation starting during hashing discards digest and reverts to QUEUED`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
+        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
+        val coordinator = FakeMediaRefreshCoordinator()
+        val hasher = FakeBlake3Hasher {
+            coordinator.mutating += "local_1"
+            Blake3Digest("concurrent_hash", 1024L)
+        }
+        val tus = FakeTusUploader()
+
+        val outcome = runner(
+            mediaRepo = mediaRepo,
+            queue = queue,
+            coordinator = coordinator,
+            hasher = hasher,
+            tus = tus,
+        ).runBatch(foregroundManual = false)
+
+        assertEquals(UploadBatchOutcome.RETRY, outcome)
+        assertTrue(tus.uploadedEntries.isEmpty())
+        assertNull(mediaRepo.getById("local_1")!!.blake3Hash)
+        assertNull(queue.rows.getValue("local_1").blake3Hash)
+        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
+    }
+
+    @Test
+    fun `mutation starting during checkHashes prevents UPLOADING and reverts to QUEUED`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
+        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
+        val coordinator = FakeMediaRefreshCoordinator()
+        val api = FakePhotosApiService {
+            coordinator.mutating += "local_1"
+            Response.success(CheckHashesResponseDto())
+        }
+        val tus = FakeTusUploader()
+
+        val outcome = runner(
+            mediaRepo = mediaRepo,
+            queue = queue,
+            coordinator = coordinator,
+            api = api,
+            tus = tus,
+        ).runBatch(foregroundManual = false)
+
+        assertEquals(UploadBatchOutcome.RETRY, outcome)
+        assertTrue(tus.uploadedEntries.isEmpty())
+        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
+    }
+
+    @Test
     fun `manual item blocked by mutation keeps RETRY precedence over unmet auto constraints`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_manual"))

@@ -178,16 +178,8 @@ class UploadQueueRunner(
                             continue
                         }
 
-                        mediaRepository.updateBlake3Hash(activeEntry.mediaId, digest.hash)
-                        activeEntry = activeEntry.copy(
-                            blake3Hash = digest.hash,
-                            totalBytes = digest.sizeBytes,
-                            bytesUploaded = 0L,
-                            tusUploadUrl = null,
-                            updatedAtMs = nowMs(),
-                        )
-                        uploadQueueStore.upsert(activeEntry)
-
+                        // Check before persisting digest.hash so a concurrent file edit never stores
+                        // a digest computed over in-progress EXIF writes.
                         if (mediaRefreshCoordinator.hasPendingOrActiveMutation(activeEntry.mediaId)) {
                             activeEntry = activeEntry.copy(
                                 status = UploadStatus.QUEUED,
@@ -198,18 +190,51 @@ class UploadQueueRunner(
                             shouldRetry = true
                             continue
                         }
+
+                        mediaRepository.updateBlake3Hash(activeEntry.mediaId, digest.hash)
+                        activeEntry = activeEntry.copy(
+                            blake3Hash = digest.hash,
+                            totalBytes = digest.sizeBytes,
+                            bytesUploaded = 0L,
+                            tusUploadUrl = null,
+                            updatedAtMs = nowMs(),
+                        )
+                        uploadQueueStore.upsert(activeEntry)
                     }
 
                     // Step 2: check-hashes
                     val hash = activeEntry.blake3Hash ?: continue
                     val cloudIds = checkHash(hash)
                     if (cloudIds.isNotEmpty()) {
+                        if (mediaRefreshCoordinator.hasPendingOrActiveMutation(activeEntry.mediaId)) {
+                            activeEntry = activeEntry.copy(
+                                status = UploadStatus.QUEUED,
+                                updatedAtMs = nowMs(),
+                            )
+                            uploadQueueStore.upsert(activeEntry)
+                            skippedMediaIds.add(activeEntry.mediaId)
+                            shouldRetry = true
+                            continue
+                        }
                         passTwoReconciler.reconcile(
                             mediaId = activeEntry.mediaId,
                             cloudIds = cloudIds,
                             hash = hash,
                         )
                         uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                        continue
+                    }
+
+                    // Re-check after checkHashes network I/O so an edit started during the call
+                    // cannot race with Step 3's UPLOADING transition.
+                    if (mediaRefreshCoordinator.hasPendingOrActiveMutation(activeEntry.mediaId)) {
+                        activeEntry = activeEntry.copy(
+                            status = UploadStatus.QUEUED,
+                            updatedAtMs = nowMs(),
+                        )
+                        uploadQueueStore.upsert(activeEntry)
+                        skippedMediaIds.add(activeEntry.mediaId)
+                        shouldRetry = true
                         continue
                     }
 

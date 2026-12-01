@@ -10,6 +10,7 @@ import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.model.MediaInfoFormat
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.WriteConsentDeniedException
 import kotlinx.collections.immutable.toImmutableList
@@ -39,6 +40,7 @@ internal class ViewerDateTimeCoordinator(
     private val editMediaDateTimeUseCase: EditMediaDateTimeUseCase?,
     private val mediaWriteConsent: MediaWriteConsent?,
     private val imageCacheEvictor: MediaImageCacheEvictor?,
+    private val uploadQueueStore: UploadQueueStore? = null,
     private val isOnlineProvider: () -> Boolean,
     private val isTransferringProvider: (mediaId: String) -> Boolean = { false },
     private val onLocalMutationChanged: (mediaId: String, active: Boolean) -> Unit = { _, _ -> },
@@ -138,7 +140,7 @@ internal class ViewerDateTimeCoordinator(
                 it.copy(
                     dateTimeEditState = editState.copy(
                         isSaving = false,
-                        errorMessage = "Wait for the upload to finish before editing date & time",
+                        errorMessage = UPLOAD_IN_PROGRESS_MESSAGE,
                     ),
                 )
             }
@@ -176,6 +178,11 @@ internal class ViewerDateTimeCoordinator(
         // mid-flight never releases mutatingIds early or leaves stale grid thumbnails behind.
         val commitDeferred = commitScope.async {
             try {
+                // Re-check against Room directly in case an upload transitioned to HASHING/UPLOADING
+                // before the Flow emitted to activeTransferIds.
+                if (uploadQueueStore?.getByMediaId(item.id)?.status?.isActiveTransfer == true) {
+                    return@async Result.failure(ActiveUploadInProgressException())
+                }
                 useCase.commit(
                     item = item,
                     details = details,
@@ -400,10 +407,16 @@ internal class ViewerDateTimeCoordinator(
 
     private fun MediaViewerUiState.detailsFor(item: TimelineMediaProjection): MediaDetails? = detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
 
+    private class ActiveUploadInProgressException : Exception(UPLOAD_IN_PROGRESS_MESSAGE)
+
     private companion object {
+        const val UPLOAD_IN_PROGRESS_MESSAGE =
+            "Wait for the upload to finish before editing date & time"
         const val GENERIC_SERVER_INTERNAL_ERROR = "An unexpected internal error occurred."
 
         fun formatDateTimeEditError(error: Throwable, isVideo: Boolean): String = when (error) {
+            is ActiveUploadInProgressException -> UPLOAD_IN_PROGRESS_MESSAGE
+
             is WriteConsentDeniedException ->
                 "Permission required to update device copy"
 

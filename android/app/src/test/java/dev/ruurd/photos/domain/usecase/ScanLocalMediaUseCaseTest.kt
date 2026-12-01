@@ -5,13 +5,17 @@ import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadQueueEntity
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.domain.model.LocalMediaFile
 import dev.ruurd.photos.domain.model.MediaAccess
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.ScanStateStore
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -141,6 +145,7 @@ class ScanLocalMediaUseCaseTest {
         repo: FakeMediaRepository,
         folders: FakeDeviceFolderRepository,
         scanState: FakeScanStateStore = FakeScanStateStore(),
+        uploadQueueStore: UploadQueueStore? = null,
         zoneProvider: () -> ZoneId = { ZoneId.of("UTC") },
     ) = ScanLocalMediaUseCase(
         localMediaStore = store,
@@ -148,6 +153,7 @@ class ScanLocalMediaUseCaseTest {
         deviceFolderRepository = folders,
         scanStateStore = scanState,
         dispatchers = dispatchers,
+        uploadQueueStore = uploadQueueStore,
         zoneProvider = zoneProvider,
     )
 
@@ -501,7 +507,7 @@ class ScanLocalMediaUseCaseTest {
     }
 
     @Test
-    fun `full access drops a local-only row whose file is gone`() = runTest(testDispatcher) {
+    fun `full access drops a local-only row whose file is gone and prunes its upload queue entry`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
         repo.upsert(
             MediaEntity(
@@ -510,12 +516,64 @@ class ScanLocalMediaUseCaseTest {
                 syncStatus = SyncStatus.LOCAL_ONLY,
             ),
         )
+        val uploadQueue = FakeUploadQueueStore().apply {
+            isOrphaned = { id -> repo.items[id]?.syncStatus != SyncStatus.LOCAL_ONLY }
+            put(
+                UploadQueueEntity(
+                    mediaId = "local_gone",
+                    localContentUri = "content://media/external/media/99",
+                    status = UploadStatus.FAILED,
+                    lastError = "Previous error",
+                ),
+            )
+        }
         val store = FakeLocalMediaStore().apply { setImageFiles(listOf(file(1))) }
 
-        val result = useCase(store, repo, FakeDeviceFolderRepository())(fullAccess()).getOrThrow()
+        val result = useCase(
+            store = store,
+            repo = repo,
+            folders = FakeDeviceFolderRepository(),
+            uploadQueueStore = uploadQueue,
+        )(fullAccess()).getOrThrow()
 
         assertEquals(1, result.removed)
         assertNull(repo.getById("local_gone"))
+        assertTrue(uploadQueue.rows.isEmpty())
+    }
+
+    @Test
+    fun `incremental scan prunes upload queue entries on removal and pass 1 deduplication`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository()
+        val uploadQueue = FakeUploadQueueStore().apply {
+            isOrphaned = { id -> repo.items[id]?.syncStatus != SyncStatus.LOCAL_ONLY }
+        }
+        val store = FakeLocalMediaStore().apply {
+            images = listOf(1L to file(1), 1L to file(2))
+        }
+        val scanState = FakeScanStateStore()
+        val scan = useCase(store, repo, FakeDeviceFolderRepository(), scanState, uploadQueue)
+
+        // Initial scan at generation 1 discovers local_1 and local_2.
+        scan(fullAccess()).getOrThrow()
+        uploadQueue.put(
+            UploadQueueEntity(
+                mediaId = "local_2",
+                localContentUri = file(2).contentUri,
+                status = UploadStatus.FAILED,
+            ),
+        )
+
+        // File 2 is deleted and file 3 arrives matching an existing CLOUD_ONLY row via Pass 1.
+        repo.upsert(cloudOnly("c3", sizeBytes = 1_003L))
+        store.images = listOf(1L to file(1), 2L to file(3))
+        store.generation = 2L
+
+        val result = scan(fullAccess()).getOrThrow()
+
+        assertEquals(1, result.removed)
+        assertEquals(1, result.deduplicated)
+        assertNull(repo.getById("local_2"))
+        assertNull(uploadQueue.rows["local_2"])
     }
 
     @Test

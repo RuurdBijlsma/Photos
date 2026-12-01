@@ -12,6 +12,7 @@ import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.ScanStateStore
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +37,7 @@ class ScanLocalMediaUseCase(
     deviceFolderRepository: DeviceFolderRepository,
     private val scanStateStore: ScanStateStore,
     private val dispatchers: AppDispatchers,
+    private val uploadQueueStore: UploadQueueStore? = null,
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private val scanMutex = Mutex()
@@ -120,12 +122,16 @@ class ScanLocalMediaUseCase(
                 row.localContentUri?.let { knownByUri[it] = row }
             }
 
-            reconciler.applyFiles(
+            val result = reconciler.applyFiles(
                 files = images + videos,
                 knownByUri = knownByUri,
                 zone = zone,
                 removed = removed,
             )
+            if (result.removed > 0 || result.deduplicated > 0) {
+                uploadQueueStore?.pruneOrphaned()
+            }
+            result
         }
     }
 
@@ -207,12 +213,16 @@ class ScanLocalMediaUseCase(
                 emptyMap()
             }
 
-            reconciler.applyFiles(
+            val result = reconciler.applyFiles(
                 files = modifiedFiles,
                 knownByUri = knownByUri,
                 zone = zone,
                 removed = removed,
             )
+            if (result.removed > 0 || result.deduplicated > 0) {
+                uploadQueueStore?.pruneOrphaned()
+            }
+            result
         }
     }
 

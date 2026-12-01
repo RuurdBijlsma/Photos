@@ -53,12 +53,16 @@ class LocalScanWorker(
             // Keep trigger armed even if a transient scan error occurred.
         }
 
-        if (inputData.getBoolean(KEY_RESCHEDULE_TRIGGER, false) &&
-            !isStopped &&
+        if (!isStopped &&
             sessionManager.isSessionActive &&
             MediaPermissions.read(applicationContext).hasAnyAccess
         ) {
-            backupWorkScheduler.rescheduleLocalScanTrigger()
+            if (inputData.getBoolean(KEY_RESCHEDULE_TRIGGER, false)) {
+                backupWorkScheduler.rescheduleLocalScanTrigger()
+            } else {
+                // Periodic run: re-arm the TriggerContentUri work if the OS dropped it.
+                backupWorkScheduler.ensureLocalScanScheduled()
+            }
         }
 
         return Result.success()

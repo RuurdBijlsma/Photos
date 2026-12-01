@@ -12,6 +12,7 @@ import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentMapOf
@@ -47,6 +48,7 @@ internal class ViewerRotationCoordinator(
     private val mediaWriteConsent: MediaWriteConsent?,
     private val imageCacheEvictor: MediaImageCacheEvictor?,
     private val mediaImageRevisions: MediaImageRevisions?,
+    private val uploadQueueStore: UploadQueueStore? = null,
     private val isOnlineProvider: () -> Boolean,
     private val isTransferringProvider: (mediaId: String) -> Boolean = { false },
 ) {
@@ -258,6 +260,13 @@ internal class ViewerRotationCoordinator(
         mediaRefreshCoordinator?.setPendingRotation(mediaId, pending = false)
         commitScope.launch {
             try {
+                // Re-check against Room directly in case an upload transitioned to HASHING/UPLOADING
+                // before the Flow emitted to activeTransferIds.
+                if (uploadQueueStore?.getByMediaId(mediaId)?.status?.isActiveTransfer == true) {
+                    clearPendingRotation(mediaId)
+                    messages.tryEmit("Wait for the upload to finish before rotating")
+                    return@launch
+                }
                 if (!awaitWriteConsent(mediaId)) {
                     clearPendingRotation(mediaId)
                     messages.tryEmit("Rotation cancelled")

@@ -1183,6 +1183,98 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `db transfer check blocks rotate and date-time save even before activeTransferIds flow updates`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                ratio = 2f,
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val uploadQueue = FakeUploadQueueStore(emitFlowUpdates = false)
+        uploadQueue.upsert(
+            UploadQueueEntity(
+                mediaId = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                status = UploadStatus.QUEUED,
+            ),
+        )
+        val overwrite = FakeRotationOverwriteHelper()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg", orientation = 1),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            rotateMediaUseCase = RotateMediaUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = FakeRotationMutationRepository(null),
+                localFileOverwriteHelper = overwrite,
+                fullResFileCache = FakeFullResFileStore(),
+            ),
+            editMediaDateTimeUseCase = EditMediaDateTimeUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = FakeRotationMutationRepository(null),
+                localFileOverwriteHelper = overwrite,
+                fullResFileCache = FakeFullResFileStore(),
+            ),
+            uploadQueueStore = uploadQueue,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        // Open editor while QUEUED, then transition DB row to HASHING without emitting Flow yet.
+        viewModel.openDateTimeEditor()
+        assertNotNull(viewModel.uiState.value.dateTimeEditState)
+        uploadQueue.upsert(
+            UploadQueueEntity(
+                mediaId = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                status = UploadStatus.HASHING,
+            ),
+        )
+        assertFalse("local_1" in viewModel.uiState.value.activeTransferIds)
+
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2026, 11, 20, 12, 0, 0),
+            editedOffsetSeconds = null,
+        )
+        runCurrent()
+
+        val editState = viewModel.uiState.value.dateTimeEditState
+        assertNotNull(editState)
+        assertFalse(editState!!.isSaving)
+        assertTrue(editState.errorMessage!!.contains("upload", ignoreCase = true))
+        assertTrue(overwrite.writtenDateTimes.isEmpty())
+        assertTrue(viewModel.uiState.value.mutatingIds.isEmpty())
+        viewModel.dismissDateTimeEditor()
+
+        // Same stale-Flow window for rotate commit.
+        viewModel.rotateActiveItem()
+        viewModel.flushPendingRotation()
+        runCurrent()
+
+        assertTrue(overwrite.writtenOrientations.isEmpty())
+        assertTrue(viewModel.uiState.value.pendingRotationById.isEmpty())
+        assertTrue(viewModel.uiState.value.mutatingIds.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `openDateTimeEditor preserves seconds and disables timezone editing for local-only items`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsertAll(
@@ -1665,7 +1757,9 @@ class MediaViewerViewModelTest {
     )
 }
 
-private class FakeUploadQueueStore : UploadQueueStore {
+private class FakeUploadQueueStore(
+    private val emitFlowUpdates: Boolean = true,
+) : UploadQueueStore {
     private val entries = linkedMapOf<String, UploadQueueEntity>()
     private val flow = MutableStateFlow<List<UploadQueueEntity>>(emptyList())
 
@@ -1695,12 +1789,16 @@ private class FakeUploadQueueStore : UploadQueueStore {
 
     override suspend fun upsert(entry: UploadQueueEntity) {
         entries[entry.mediaId] = entry
-        flow.value = entries.values.toList()
+        if (emitFlowUpdates) {
+            flow.value = entries.values.toList()
+        }
     }
 
     override suspend fun upsertAll(entries: List<UploadQueueEntity>) {
         entries.forEach { this.entries[it.mediaId] = it }
-        flow.value = this.entries.values.toList()
+        if (emitFlowUpdates) {
+            flow.value = this.entries.values.toList()
+        }
     }
 
     override suspend fun updateProgress(
@@ -1719,19 +1817,25 @@ private class FakeUploadQueueStore : UploadQueueStore {
                 lastError = lastError,
                 updatedAtMs = updatedAtMs,
             )
-            flow.value = entries.values.toList()
+            if (emitFlowUpdates) {
+                flow.value = entries.values.toList()
+            }
         }
     }
 
     override suspend fun deleteByMediaIds(mediaIds: Collection<String>) {
         mediaIds.forEach(entries::remove)
-        flow.value = entries.values.toList()
+        if (emitFlowUpdates) {
+            flow.value = entries.values.toList()
+        }
     }
 
     override suspend fun updateSyncPasses(mediaId: String, passes: Int) {
         entries[mediaId]?.let { existing ->
             entries[mediaId] = existing.copy(syncPassesSinceUpload = passes)
-            flow.value = entries.values.toList()
+            if (emitFlowUpdates) {
+                flow.value = entries.values.toList()
+            }
         }
     }
 
@@ -1747,7 +1851,9 @@ private class FakeUploadQueueStore : UploadQueueStore {
                 lastError = lastError,
                 updatedAtMs = updatedAtMs,
             )
-            flow.value = entries.values.toList()
+            if (emitFlowUpdates) {
+                flow.value = entries.values.toList()
+            }
         }
     }
 
@@ -1757,7 +1863,9 @@ private class FakeUploadQueueStore : UploadQueueStore {
 
     override suspend fun clearAll() {
         entries.clear()
-        flow.value = emptyList()
+        if (emitFlowUpdates) {
+            flow.value = emptyList()
+        }
     }
 }
 
@@ -1875,6 +1983,7 @@ private class FakeRotationOverwriteHelper(
     var overwriteResult: Long? = 100L,
 ) : LocalFileOverwriteHelper {
     val writtenOrientations = mutableListOf<Int>()
+    val writtenDateTimes = mutableListOf<String>()
 
     override suspend fun writeOrientation(contentUri: String, orientation: Int): Long {
         writtenOrientations += orientation
@@ -1885,7 +1994,10 @@ private class FakeRotationOverwriteHelper(
         contentUri: String,
         exifDateTime: String,
         exifOffset: String,
-    ): Long = 100L
+    ): Long {
+        writtenDateTimes += exifDateTime
+        return 100L
+    }
 
     override suspend fun overwriteFromCloud(
         cloudId: String,
