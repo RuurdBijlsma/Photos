@@ -4,17 +4,16 @@ import android.content.Context
 import android.provider.MediaStore
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import kotlinx.coroutines.CancellationException
@@ -26,6 +25,7 @@ class LocalScanWorker(
     private val sessionManager: SessionManager,
     private val scanLocalMediaUseCase: ScanLocalMediaUseCase,
     private val enqueueBackupUseCase: EnqueueBackupUseCase,
+    private val backupWorkScheduler: BackupWorkScheduler,
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
@@ -58,12 +58,7 @@ class LocalScanWorker(
             sessionManager.isSessionActive &&
             MediaPermissions.read(applicationContext).hasAnyAccess
         ) {
-            // This worker is still RUNNING, so KEEP would drop the next TriggerContentUri request.
-            WorkManager.getInstance(applicationContext).enqueueUniqueWork(
-                WorkManagerBackupScheduler.LOCAL_SCAN_TRIGGER_WORK_NAME,
-                ExistingWorkPolicy.REPLACE,
-                buildTriggerRequest(),
-            )
+            backupWorkScheduler.rescheduleLocalScanTrigger()
         }
 
         return Result.success()

@@ -13,6 +13,7 @@ import dev.ruurd.photos.core.network.tus.TusProgress
 import dev.ruurd.photos.core.network.tus.TusUploadException
 import dev.ruurd.photos.core.network.tus.TusUploadResult
 import dev.ruurd.photos.core.network.tus.TusUploader
+import dev.ruurd.photos.core.network.tus.UploadFile
 import dev.ruurd.photos.data.datasource.local.UploadFileResolver
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
@@ -85,225 +86,262 @@ class UploadQueueRunner(
         val skippedMediaIds = HashSet<String>()
         var shouldRetry = false
         var constraintsUnmet = false
-        var hasCompletedUploads = false
 
         while (true) {
-            currentCoroutineContext().ensureActive()
-            if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
+            var hasCompletedUploadsThisPass = false
 
-            val entry = nextQueuedExcluding(skippedMediaIds) ?: break
-            val media = mediaRepository.getById(entry.mediaId)
-            if (media == null || media.syncStatus != SyncStatus.LOCAL_ONLY || media.localContentUri == null) {
-                uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
-                continue
-            }
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
 
-            if (!entry.isManual) {
-                val prefs = backupPreferencesSource.current()
-                if (!prefs.isAutoBackupEnabled) {
+                val entry = nextQueuedExcluding(skippedMediaIds) ?: break
+                val media = mediaRepository.getById(entry.mediaId)
+                if (media == null || media.syncStatus != SyncStatus.LOCAL_ONLY || media.localContentUri == null) {
                     uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
                     continue
                 }
-                val folder = media.bucketId?.let { deviceFolderRepository.getFolder(it) }
-                if (folder?.backupEnabled != true || media.autoBackupSuppressed) {
-                    uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
+
+                if (!entry.isManual) {
+                    val prefs = backupPreferencesSource.current()
+                    if (!prefs.isAutoBackupEnabled) {
+                        uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
+                        continue
+                    }
+                    val folder = media.bucketId?.let { deviceFolderRepository.getFolder(it) }
+                    if (folder?.backupEnabled != true || media.autoBackupSuppressed) {
+                        uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
+                        continue
+                    }
+                    if (!constraintChecker.matches(prefs)) {
+                        constraintsUnmet = true
+                        break
+                    }
+                }
+
+                if (mediaRefreshCoordinator.hasPendingOrActiveMutation(entry.mediaId)) {
+                    skippedMediaIds.add(entry.mediaId)
+                    shouldRetry = true
                     continue
                 }
-                if (!constraintChecker.matches(prefs)) {
-                    constraintsUnmet = true
-                    break
-                }
-            }
 
-            if (mediaRefreshCoordinator.hasPendingOrActiveMutation(entry.mediaId)) {
-                skippedMediaIds.add(entry.mediaId)
-                shouldRetry = true
-                continue
-            }
+                var activeEntry = entry
+                try {
+                    // LocalMediaReconciler and local EXIF edits clear media.blake3Hash on metadata/file
+                    // changes; avoid comparing activeEntry.totalBytes to media.sizeBytes here so a
+                    // MediaStore.SIZE != setRequireOriginal length discrepancy does not reset resume.
+                    val canReuseExistingHash = media.blake3Hash != null &&
+                        activeEntry.blake3Hash == media.blake3Hash
+                    var resolvedUploadFile: UploadFile? = null
+                    var needsRehash = !canReuseExistingHash
+                    if (canReuseExistingHash) {
+                        val candidateFile = uploadFileResolver.resolve(
+                            mediaId = activeEntry.mediaId,
+                            contentUri = media.localContentUri,
+                            isVideo = media.isVideo,
+                        )
+                        val actualLength = candidateFile.source.lengthBytes
+                        if (actualLength == 0L) {
+                            uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                            continue
+                        }
+                        if (actualLength > 0L &&
+                            activeEntry.totalBytes > 0L &&
+                            actualLength != activeEntry.totalBytes
+                        ) {
+                            needsRehash = true
+                        } else {
+                            resolvedUploadFile = candidateFile
+                        }
+                    }
 
-            var activeEntry = entry
-            try {
-                val canReuseExistingHash = media.blake3Hash != null &&
-                    activeEntry.blake3Hash == media.blake3Hash &&
-                    activeEntry.totalBytes == media.sizeBytes
-                if (!canReuseExistingHash) {
-                    activeEntry = activeEntry.copy(
-                        blake3Hash = null,
-                        tusUploadUrl = null,
-                        bytesUploaded = 0L,
-                        updatedAtMs = nowMs(),
-                    )
-                }
+                    if (needsRehash) {
+                        activeEntry = activeEntry.copy(
+                            blake3Hash = null,
+                            tusUploadUrl = null,
+                            bytesUploaded = 0L,
+                            updatedAtMs = nowMs(),
+                        )
+                    }
 
-                // Step 1: HASHING
-                if (activeEntry.blake3Hash == null) {
-                    activeEntry = activeEntry.copy(
-                        status = UploadStatus.HASHING,
-                        lastError = null,
-                        updatedAtMs = nowMs(),
-                    )
-                    uploadQueueStore.upsert(activeEntry)
+                    // Step 1: HASHING
+                    if (activeEntry.blake3Hash == null) {
+                        activeEntry = activeEntry.copy(
+                            status = UploadStatus.HASHING,
+                            lastError = null,
+                            updatedAtMs = nowMs(),
+                        )
+                        uploadQueueStore.upsert(activeEntry)
 
-                    val digest = blake3Hasher.hash(media.localContentUri)
-                    if (digest.sizeBytes <= 0L) {
+                        val digest = blake3Hasher.hash(media.localContentUri)
+                        if (digest.sizeBytes <= 0L) {
+                            uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                            continue
+                        }
+
+                        mediaRepository.updateBlake3Hash(activeEntry.mediaId, digest.hash)
+                        activeEntry = activeEntry.copy(
+                            blake3Hash = digest.hash,
+                            totalBytes = digest.sizeBytes,
+                            bytesUploaded = 0L,
+                            tusUploadUrl = null,
+                            updatedAtMs = nowMs(),
+                        )
+                        uploadQueueStore.upsert(activeEntry)
+
+                        if (mediaRefreshCoordinator.hasPendingOrActiveMutation(activeEntry.mediaId)) {
+                            activeEntry = activeEntry.copy(
+                                status = UploadStatus.QUEUED,
+                                updatedAtMs = nowMs(),
+                            )
+                            uploadQueueStore.upsert(activeEntry)
+                            skippedMediaIds.add(activeEntry.mediaId)
+                            shouldRetry = true
+                            continue
+                        }
+                    }
+
+                    // Step 2: check-hashes
+                    val hash = activeEntry.blake3Hash ?: continue
+                    val cloudIds = checkHash(hash)
+                    if (cloudIds.isNotEmpty()) {
+                        passTwoReconciler.reconcile(
+                            mediaId = activeEntry.mediaId,
+                            cloudIds = cloudIds,
+                            hash = hash,
+                        )
                         uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
                         continue
                     }
 
-                    mediaRepository.updateBlake3Hash(activeEntry.mediaId, digest.hash)
-                    activeEntry = activeEntry.copy(
-                        blake3Hash = digest.hash,
-                        totalBytes = digest.sizeBytes,
-                        bytesUploaded = 0L,
-                        tusUploadUrl = null,
-                        updatedAtMs = nowMs(),
+                    // Step 3: UPLOADING
+                    val uploadFile = resolvedUploadFile ?: uploadFileResolver.resolve(
+                        mediaId = activeEntry.mediaId,
+                        contentUri = media.localContentUri,
+                        isVideo = media.isVideo,
                     )
-                    uploadQueueStore.upsert(activeEntry)
-
-                    if (mediaRefreshCoordinator.hasPendingOrActiveMutation(activeEntry.mediaId)) {
-                        activeEntry = activeEntry.copy(
-                            status = UploadStatus.QUEUED,
-                            updatedAtMs = nowMs(),
-                        )
-                        uploadQueueStore.upsert(activeEntry)
-                        skippedMediaIds.add(activeEntry.mediaId)
-                        shouldRetry = true
+                    if (uploadFile.source.lengthBytes == 0L) {
+                        uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
                         continue
                     }
-                }
 
-                // Step 2: check-hashes
-                val hash = activeEntry.blake3Hash ?: continue
-                val cloudIds = checkHash(hash)
-                if (cloudIds.isNotEmpty()) {
-                    passTwoReconciler.reconcile(
-                        mediaId = activeEntry.mediaId,
-                        cloudIds = cloudIds,
-                        hash = hash,
-                    )
-                    uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
-                    continue
-                }
-
-                // Step 3: UPLOADING
-                val uploadFile = uploadFileResolver.resolve(
-                    mediaId = activeEntry.mediaId,
-                    contentUri = media.localContentUri,
-                    isVideo = media.isVideo,
-                )
-                if (uploadFile.source.lengthBytes == 0L) {
-                    uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
-                    continue
-                }
-
-                activeEntry = activeEntry.copy(
-                    status = UploadStatus.UPLOADING,
-                    lastError = null,
-                    updatedAtMs = nowMs(),
-                )
-                uploadQueueStore.upsert(activeEntry)
-
-                val result = tusUploader.upload(entry = activeEntry, file = uploadFile) { progress ->
                     activeEntry = activeEntry.copy(
-                        tusUploadUrl = progress.tusUploadUrl,
-                        bytesUploaded = progress.bytesUploaded,
-                        totalBytes = progress.totalBytes,
                         status = UploadStatus.UPLOADING,
                         lastError = null,
                         updatedAtMs = nowMs(),
                     )
                     uploadQueueStore.upsert(activeEntry)
-                    onProgress(progress)
-                }
 
-                // Step 4: UPLOADED_PENDING_SYNC
-                when (result) {
-                    TusUploadResult.Empty -> {
-                        uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                    val result = tusUploader.upload(entry = activeEntry, file = uploadFile) { progress ->
+                        activeEntry = activeEntry.copy(
+                            tusUploadUrl = progress.tusUploadUrl,
+                            bytesUploaded = progress.bytesUploaded,
+                            totalBytes = progress.totalBytes,
+                            status = UploadStatus.UPLOADING,
+                            lastError = null,
+                            updatedAtMs = nowMs(),
+                        )
+                        uploadQueueStore.upsert(activeEntry)
+                        onProgress(progress)
                     }
 
-                    is TusUploadResult.Completed -> {
+                    // Step 4: UPLOADED_PENDING_SYNC
+                    when (result) {
+                        TusUploadResult.Empty -> {
+                            uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                        }
+
+                        is TusUploadResult.Completed -> {
+                            uploadQueueStore.upsert(
+                                activeEntry.copy(
+                                    tusUploadUrl = result.tusUploadUrl,
+                                    bytesUploaded = result.totalBytes,
+                                    totalBytes = result.totalBytes,
+                                    status = UploadStatus.UPLOADED_PENDING_SYNC,
+                                    syncPassesSinceUpload = 0,
+                                    lastError = null,
+                                    updatedAtMs = nowMs(),
+                                ),
+                            )
+                            hasCompletedUploadsThisPass = true
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable) {
+                        if (isAuthenticated()) {
+                            val latest = uploadQueueStore.getByMediaId(activeEntry.mediaId)
+                            if (latest != null &&
+                                (latest.status == UploadStatus.HASHING || latest.status == UploadStatus.UPLOADING)
+                            ) {
+                                uploadQueueStore.upsert(
+                                    latest.copy(status = UploadStatus.QUEUED, updatedAtMs = nowMs()),
+                                )
+                            }
+                        }
+                    }
+                    throw e
+                } catch (_: FileNotFoundException) {
+                    uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                } catch (_: SecurityException) {
+                    uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
+                } catch (e: TusUploadException) {
+                    if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
+                    val code = e.httpCode
+                    if (code != null && code in 400..499 && code != 401 && code != 408 && code != 429) {
                         uploadQueueStore.upsert(
                             activeEntry.copy(
-                                tusUploadUrl = result.tusUploadUrl,
-                                bytesUploaded = result.totalBytes,
-                                totalBytes = result.totalBytes,
-                                status = UploadStatus.UPLOADED_PENDING_SYNC,
-                                syncPassesSinceUpload = 0,
-                                lastError = null,
+                                status = UploadStatus.FAILED,
+                                lastError = e.message ?: "Upload failed (HTTP $code)",
                                 updatedAtMs = nowMs(),
                             ),
                         )
-                        hasCompletedUploads = true
+                    } else {
+                        recordTransientFailure(activeEntry, e)
+                        shouldRetry = true
+                        break
                     }
-                }
-            } catch (e: CancellationException) {
-                withContext(NonCancellable) {
-                    if (isAuthenticated()) {
-                        val latest = uploadQueueStore.getByMediaId(activeEntry.mediaId)
-                        if (latest != null &&
-                            (latest.status == UploadStatus.HASHING || latest.status == UploadStatus.UPLOADING)
-                        ) {
-                            uploadQueueStore.upsert(
-                                latest.copy(status = UploadStatus.QUEUED, updatedAtMs = nowMs()),
-                            )
-                        }
-                    }
-                }
-                throw e
-            } catch (_: FileNotFoundException) {
-                uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
-            } catch (_: SecurityException) {
-                uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
-            } catch (e: TusUploadException) {
-                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
-                val code = e.httpCode
-                if (code != null && code in 400..499 && code != 401 && code != 408 && code != 429) {
-                    uploadQueueStore.upsert(
-                        activeEntry.copy(
-                            status = UploadStatus.FAILED,
-                            lastError = e.message ?: "Upload failed (HTTP $code)",
-                            updatedAtMs = nowMs(),
-                        ),
-                    )
-                } else {
+                } catch (e: IOException) {
+                    if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
                     recordTransientFailure(activeEntry, e)
                     shouldRetry = true
                     break
+                } catch (e: Exception) {
+                    uploadQueueStore.upsert(
+                        activeEntry.copy(
+                            status = UploadStatus.FAILED,
+                            lastError = e.message ?: e.javaClass.simpleName,
+                            updatedAtMs = nowMs(),
+                        ),
+                    )
                 }
-            } catch (e: IOException) {
-                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
-                recordTransientFailure(activeEntry, e)
-                shouldRetry = true
-                break
-            } catch (e: Exception) {
-                uploadQueueStore.upsert(
-                    activeEntry.copy(
-                        status = UploadStatus.FAILED,
-                        lastError = e.message ?: e.javaClass.simpleName,
-                        updatedAtMs = nowMs(),
-                    ),
-                )
             }
-        }
 
-        if (hasCompletedUploads && isAuthenticated()) {
-            try {
-                mediaRefreshCoordinator.syncNowAndAwait()
-                if (foregroundManual &&
-                    isAuthenticated() &&
-                    uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC).isNotEmpty()
-                ) {
-                    delay(FOLLOW_UP_SYNC_DELAY_MS)
-                    if (isAuthenticated()) {
-                        mediaRefreshCoordinator.syncNowAndAwait()
+            if (hasCompletedUploadsThisPass && isAuthenticated()) {
+                try {
+                    mediaRefreshCoordinator.syncNowAndAwait()
+                    if (foregroundManual &&
+                        isAuthenticated() &&
+                        uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC).isNotEmpty()
+                    ) {
+                        delay(FOLLOW_UP_SYNC_DELAY_MS)
+                        if (isAuthenticated()) {
+                            mediaRefreshCoordinator.syncNowAndAwait()
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Sync failure does not undo UPLOADED_PENDING_SYNC; the next sync will reconcile it.
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Sync failure does not undo UPLOADED_PENDING_SYNC; the next sync will reconcile it.
             }
+
+            // Re-check queue once after syncNowAndAwait() so newly scanned items do not wait for
+            // another trigger when WorkManager would otherwise treat this worker as already running.
+            val canDrainMore = !shouldRetry &&
+                !constraintsUnmet &&
+                isAuthenticated() &&
+                hasCompletedUploadsThisPass &&
+                nextQueuedExcluding(skippedMediaIds) != null
+            if (!canDrainMore) break
         }
 
         return when {

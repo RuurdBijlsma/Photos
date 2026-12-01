@@ -28,6 +28,8 @@ interface BackupWorkScheduler {
 
     suspend fun hasPendingUploadSuccessor(): Boolean = false
 
+    suspend fun hasPendingAutoUploadSuccessor(): Boolean = false
+
     suspend fun enqueueUpload(
         policy: UploadWorkPolicy,
         constraints: BackupWorkConstraints,
@@ -35,6 +37,8 @@ interface BackupWorkScheduler {
     )
 
     fun ensureLocalScanScheduled()
+
+    fun rescheduleLocalScanTrigger() {}
 
     suspend fun cancelAllWork()
 }

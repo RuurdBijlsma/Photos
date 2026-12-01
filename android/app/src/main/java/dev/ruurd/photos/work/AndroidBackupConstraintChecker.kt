@@ -26,10 +26,9 @@ class AndroidBackupConstraintChecker(context: Context) : BackupConstraintChecker
         if (!hasValidatedInternet) return false
 
         if (preferences.wifiOnly) {
-            val isUnmetered =
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
-                    !connectivityManager.isActiveNetworkMetered
-            if (!isUnmetered) return false
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+                return false
+            }
         } else if (!preferences.allowRoaming) {
             if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)) {
                 return false

@@ -57,6 +57,9 @@ class SessionManager(
     private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
+    private val _isSessionActive = MutableStateFlow(false)
+    val isSessionActiveFlow: StateFlow<Boolean> = _isSessionActive.asStateFlow()
+
     private val _latestSyncTimestamp = MutableStateFlow(0L)
     override val latestSyncTimestamp: StateFlow<Long> = _latestSyncTimestamp.asStateFlow()
 
@@ -84,7 +87,7 @@ class SessionManager(
             val name = prefs[KEY_USER_NAME]
             val role = prefs[KEY_USER_ROLE]
 
-            _authState.value = if (userId != null && email != null && name != null && role != null) {
+            val loadedState = if (userId != null && email != null && name != null && role != null) {
                 AuthState.Authenticated(
                     User(
                         id = userId,
@@ -98,10 +101,13 @@ class SessionManager(
             } else {
                 AuthState.Unauthenticated
             }
+            _authState.value = loadedState
+            _isSessionActive.value = !signingOut && loadedState is AuthState.Authenticated
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             _authState.value = AuthState.Unauthenticated
+            _isSessionActive.value = false
         }
     }
 
@@ -127,6 +133,7 @@ class SessionManager(
         initJob.join()
         sessionMutex.withLock {
             _authState.value = AuthState.Authenticated(user)
+            _isSessionActive.value = !signingOut
             context.sessionDataStore.edit { prefs ->
                 prefs[KEY_USER_ID] = user.id
                 prefs[KEY_USER_EMAIL] = user.email
@@ -156,6 +163,7 @@ class SessionManager(
         sessionMutex.withLock {
             if (_authState.value is AuthState.Unauthenticated) return@withLock
             signingOut = true
+            _isSessionActive.value = false
             try {
                 cookieJar.clear()
                 try {
@@ -181,6 +189,7 @@ class SessionManager(
                 }
             } finally {
                 signingOut = false
+                _isSessionActive.value = _authState.value is AuthState.Authenticated
             }
         }
     }

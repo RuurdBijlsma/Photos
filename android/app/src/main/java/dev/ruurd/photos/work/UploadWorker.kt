@@ -17,6 +17,7 @@ import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.UploadWorkPolicy
 import dev.ruurd.photos.domain.usecase.toBackupWorkConstraints
+import kotlinx.coroutines.CancellationException
 
 class UploadWorker(
     appContext: Context,
@@ -43,6 +44,8 @@ class UploadWorker(
             try {
                 setForeground(createForegroundInfo(progress = null))
                 foregroundActive = true
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: IllegalStateException) {
                 // Covers ForegroundServiceStartNotAllowedException and targetSdk 37 FGS type
                 // restrictions; fall back to normal constrained WorkManager execution.

@@ -28,9 +28,9 @@ class EnqueueBackupUseCase(
         val candidates = mediaRepository.getAutoBackupCandidates()
         val existingIds = uploadQueueStore.getAllMediaIds()
         val now = nowMs()
-        val toInsert = candidates.mapNotNull { media ->
-            val uri = media.localContentUri ?: return@mapNotNull null
-            if (media.id in existingIds) return@mapNotNull null
+        val toInsert = candidates.mapIndexedNotNull { index, media ->
+            val uri = media.localContentUri ?: return@mapIndexedNotNull null
+            if (media.id in existingIds) return@mapIndexedNotNull null
             UploadQueueEntity(
                 mediaId = media.id,
                 localContentUri = uri,
@@ -43,7 +43,7 @@ class EnqueueBackupUseCase(
                 attempts = 0,
                 syncPassesSinceUpload = 0,
                 lastError = null,
-                createdAtMs = now,
+                createdAtMs = now + index,
                 updatedAtMs = now,
             )
         }
@@ -51,8 +51,12 @@ class EnqueueBackupUseCase(
             uploadQueueStore.upsertAll(toInsert)
         }
         if (toInsert.isNotEmpty() || uploadQueueStore.getNextQueued() != null) {
+            val policy = when (backupWorkScheduler.currentUploadWorkState()) {
+                UploadWorkState.RUNNING -> UploadWorkPolicy.APPEND_OR_REPLACE
+                UploadWorkState.ENQUEUED, UploadWorkState.NONE -> UploadWorkPolicy.KEEP
+            }
             backupWorkScheduler.enqueueUpload(
-                policy = UploadWorkPolicy.KEEP,
+                policy = policy,
                 constraints = prefs.toBackupWorkConstraints(),
                 foregroundManual = false,
             )
@@ -114,7 +118,12 @@ class EnqueueBackupUseCase(
 
     private suspend fun enqueueImmediate(foregroundManual: Boolean) {
         val policy = when (backupWorkScheduler.currentUploadWorkState()) {
-            UploadWorkState.RUNNING -> UploadWorkPolicy.APPEND_OR_REPLACE
+            UploadWorkState.RUNNING -> if (backupWorkScheduler.hasPendingAutoUploadSuccessor()) {
+                UploadWorkPolicy.REPLACE
+            } else {
+                UploadWorkPolicy.APPEND_OR_REPLACE
+            }
+
             UploadWorkState.ENQUEUED, UploadWorkState.NONE -> UploadWorkPolicy.REPLACE
         }
         backupWorkScheduler.enqueueUpload(

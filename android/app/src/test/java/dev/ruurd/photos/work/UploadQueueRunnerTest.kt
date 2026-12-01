@@ -452,6 +452,68 @@ class UploadQueueRunnerTest {
     }
 
     @Test
+    fun `matching hash resumes TUS even when MediaStore size differs from stream length`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            // MediaStore.SIZE reported 1000 while the original EXIF-intact stream is 1024 bytes.
+            upsert(localMedia("local_1", sizeBytes = 1000L, blake3Hash = "existing_hash"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(
+                queuedEntry(
+                    mediaId = "local_1",
+                    blake3Hash = "existing_hash",
+                    totalBytes = 1024L,
+                    bytesUploaded = 512L,
+                    tusUploadUrl = "http://localhost/api/files/resume-1",
+                ),
+            )
+        }
+        val hasher = FakeBlake3Hasher()
+        val tus = FakeTusUploader()
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher, tus = tus)
+            .runBatch(foregroundManual = false)
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertTrue(hasher.calls.isEmpty())
+        val passedToTus = tus.uploadedEntries.single()
+        assertEquals("http://localhost/api/files/resume-1", passedToTus.tusUploadUrl)
+        assertEquals(512L, passedToTus.bytesUploaded)
+    }
+
+    @Test
+    fun `on-disk size change resets TUS session and re-hashes even if MediaStore has not rescanned`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_1", sizeBytes = 1024L, blake3Hash = "stale_hash"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(
+                queuedEntry(
+                    mediaId = "local_1",
+                    blake3Hash = "stale_hash",
+                    totalBytes = 1024L,
+                    bytesUploaded = 512L,
+                    tusUploadUrl = "http://localhost/api/files/old",
+                ),
+            )
+        }
+        val files = FakeUploadFileResolver { 2048L }
+        val hasher = FakeBlake3Hasher { Blake3Digest("new_hash", 2048L) }
+        val tus = FakeTusUploader()
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher, files = files, tus = tus)
+            .runBatch(foregroundManual = false)
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertEquals(listOf("content://media/local_1"), hasher.calls)
+        val passedToTus = tus.uploadedEntries.single()
+        assertNull(passedToTus.tusUploadUrl)
+        assertEquals(0L, passedToTus.bytesUploaded)
+        assertEquals("new_hash", passedToTus.blake3Hash)
+        assertEquals(2048L, passedToTus.totalBytes)
+    }
+
+    @Test
     fun `folder backupEnabled false deletes auto row but keeps manual upload`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_auto", bucketId = "shots"))
@@ -629,6 +691,35 @@ class UploadQueueRunnerTest {
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_1").status)
+    }
+
+    @Test
+    fun `drains items queued while post-upload sync is running`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_1"))
+            upsert(localMedia("local_2"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(queuedEntry("local_1"))
+        }
+        val tus = FakeTusUploader()
+        val coordinator = FakeMediaRefreshCoordinator().apply {
+            var enqueuedDuringSync = false
+            onSync = {
+                if (!enqueuedDuringSync) {
+                    enqueuedDuringSync = true
+                    queue.put(queuedEntry("local_2", createdAtMs = 500L))
+                }
+            }
+        }
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, coordinator = coordinator, tus = tus)
+            .runBatch(foregroundManual = false)
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertEquals(listOf("local_1", "local_2"), tus.uploadedEntries.map { it.mediaId })
+        assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_2").status)
+        assertEquals(2, coordinator.syncCalls)
     }
 
     @Test

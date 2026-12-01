@@ -50,6 +50,7 @@ class AuthRepositoryImpl(
     }
 
     override val authState: StateFlow<AuthState> = sessionManager.authState
+    override val isSessionActive: StateFlow<Boolean> = sessionManager.isSessionActiveFlow
     override val serverUrl: StateFlow<String> = sessionManager.serverUrl
 
     override suspend fun setServerUrl(url: String) {

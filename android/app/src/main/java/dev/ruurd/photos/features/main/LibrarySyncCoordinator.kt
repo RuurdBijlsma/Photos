@@ -3,7 +3,6 @@ package dev.ruurd.photos.features.main
 import android.util.Log
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.state.BootstrapState
-import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.repository.AuthRepository
@@ -61,12 +60,12 @@ class LibrarySyncCoordinator(
     /** Delta-syncs on launch and whenever connectivity returns. */
     fun start() {
         scope.launch {
-            combine(authRepository.authState, networkMonitor.isOnline) { auth, online ->
-                (auth is AuthState.Authenticated) to online
+            combine(authRepository.isSessionActive, networkMonitor.isOnline) { isSessionActive, online ->
+                isSessionActive to online
             }
                 .distinctUntilChanged()
-                .collectLatest { (isAuthenticated, isOnline) ->
-                    if (!isAuthenticated) {
+                .collectLatest { (isSessionActive, isOnline) ->
+                    if (!isSessionActive) {
                         resetForSignOut()
                         onSignedOut()
                         return@collectLatest
@@ -136,6 +135,7 @@ class LibrarySyncCoordinator(
     }
 
     fun syncNow(forceFullSnapshot: Boolean = false) {
+        if (!authRepository.isSessionActive.value) return
         if (syncJob?.isActive == true || syncTimelineUseCase.syncState.value == SyncState.SYNCING) {
             if (!bootstrapState.isSyncSettled && syncJob?.isActive != true) {
                 scope.launch {
@@ -171,13 +171,14 @@ class LibrarySyncCoordinator(
     suspend fun observeLocalMediaChanges(accessProvider: () -> MediaAccessState) {
         localMediaStore.observeChanges().collect {
             val currentAccess = accessProvider()
-            if (currentAccess.hasAnyAccess) {
+            if (currentAccess.hasAnyAccess && authRepository.isSessionActive.value) {
                 scanLocalMedia(currentAccess)
             }
         }
     }
 
     fun scanLocalMedia(access: MediaAccessState, immediate: Boolean = false) {
+        if (!authRepository.isSessionActive.value) return
         if (!access.hasAnyAccess) {
             bootstrapState.onScanSettled()
             return
@@ -201,9 +202,10 @@ class LibrarySyncCoordinator(
                     // SQLite and MediaStore; the scan result only affects later frames.
                     delay(STARTUP_SCAN_DELAY_MS)
                 }
+                if (!authRepository.isSessionActive.value) return@launch
                 scanLocalMediaUseCase(access)
                     .onSuccess {
-                        if (isActive && authRepository.authState.value is AuthState.Authenticated) {
+                        if (isActive && authRepository.isSessionActive.value) {
                             try {
                                 enqueueBackupUseCase.enqueueAutoBackup()
                                 backupWorkScheduler.ensureLocalScanScheduled()
@@ -225,7 +227,7 @@ class LibrarySyncCoordinator(
                     scanJob = null
                 }
                 if (isActive &&
-                    authRepository.authState.value is AuthState.Authenticated &&
+                    authRepository.isSessionActive.value &&
                     nextAccess != null &&
                     nextAccess.hasAnyAccess
                 ) {

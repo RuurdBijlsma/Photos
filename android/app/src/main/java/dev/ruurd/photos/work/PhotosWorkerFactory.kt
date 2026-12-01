@@ -30,6 +30,7 @@ class PhotosWorkerFactory(
             sessionManager = container.sessionManager,
             scanLocalMediaUseCase = container.scanLocalMediaUseCase,
             enqueueBackupUseCase = container.enqueueBackupUseCase,
+            backupWorkScheduler = container.backupWorkScheduler,
         )
 
         else -> null

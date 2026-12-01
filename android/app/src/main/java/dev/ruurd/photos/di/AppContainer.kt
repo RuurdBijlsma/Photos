@@ -193,7 +193,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
 
     override val backupWorkScheduler: BackupWorkScheduler by lazy {
-        WorkManagerBackupScheduler(context)
+        WorkManagerBackupScheduler(
+            context = context,
+            isSessionActive = { sessionManager.isSessionActive },
+        )
     }
 
     override val enqueueBackupUseCase: EnqueueBackupUseCase by lazy {
