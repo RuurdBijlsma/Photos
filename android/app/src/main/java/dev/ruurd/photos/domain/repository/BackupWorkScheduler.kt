@@ -26,6 +26,8 @@ enum class UploadWorkState {
 interface BackupWorkScheduler {
     suspend fun currentUploadWorkState(): UploadWorkState
 
+    suspend fun hasPendingUploadSuccessor(): Boolean = false
+
     suspend fun enqueueUpload(
         policy: UploadWorkPolicy,
         constraints: BackupWorkConstraints,

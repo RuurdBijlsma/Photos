@@ -32,8 +32,10 @@ import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -228,6 +230,7 @@ class UploadQueueRunnerTest {
         bytesUploaded: Long = 0L,
         tusUploadUrl: String? = null,
         attempts: Int = 0,
+        createdAtMs: Long = 0L,
         status: UploadStatus = UploadStatus.QUEUED,
     ) = UploadQueueEntity(
         mediaId = mediaId,
@@ -238,6 +241,7 @@ class UploadQueueRunnerTest {
         tusUploadUrl = tusUploadUrl,
         isManual = isManual,
         attempts = attempts,
+        createdAtMs = createdAtMs,
         status = status,
     )
 
@@ -318,6 +322,25 @@ class UploadQueueRunnerTest {
     }
 
     @Test
+    fun `manual uploads drain before older auto uploads`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_auto"))
+            upsert(localMedia("local_manual"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(queuedEntry("local_auto", isManual = false, createdAtMs = 100L))
+            put(queuedEntry("local_manual", isManual = true, createdAtMs = 200L))
+        }
+        val tus = FakeTusUploader()
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
+            .runBatch(foregroundManual = true)
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertEquals(listOf("local_manual", "local_auto"), tus.uploadedEntries.map { it.mediaId })
+    }
+
+    @Test
     fun `hasPendingOrActiveMutation skips mutated item, drains others, and returns RETRY`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_1"))
@@ -339,6 +362,32 @@ class UploadQueueRunnerTest {
         assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
         assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_2").status)
         assertEquals(listOf("local_2"), tus.uploadedEntries.map { it.mediaId })
+    }
+
+    @Test
+    fun `manual item blocked by mutation keeps RETRY precedence over unmet auto constraints`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_manual"))
+            upsert(localMedia("local_auto"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(queuedEntry("local_manual", isManual = true))
+            put(queuedEntry("local_auto", isManual = false))
+        }
+        val coordinator = FakeMediaRefreshCoordinator().apply {
+            mutating += "local_manual"
+        }
+
+        val outcome = runner(
+            mediaRepo = mediaRepo,
+            queue = queue,
+            constraintsMatch = { false },
+            coordinator = coordinator,
+        ).runBatch(foregroundManual = true)
+
+        assertEquals(UploadBatchOutcome.RETRY, outcome)
+        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_manual").status)
+        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_auto").status)
     }
 
     @Test
@@ -426,9 +475,15 @@ class UploadQueueRunnerTest {
     }
 
     @Test
-    fun `constraint mismatch on auto item breaks batch and returns RETRY without deleting row`() = runTest(testDispatcher) {
-        val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
-        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1", isManual = false)) }
+    fun `constraint mismatch on auto item breaks batch and returns CONSTRAINTS_UNMET without deleting row`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_manual"))
+            upsert(localMedia("local_auto"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(queuedEntry("local_manual", isManual = true))
+            put(queuedEntry("local_auto", isManual = false))
+        }
         val tus = FakeTusUploader()
 
         val outcome = runner(
@@ -436,11 +491,12 @@ class UploadQueueRunnerTest {
             queue = queue,
             constraintsMatch = { false },
             tus = tus,
-        ).runBatch(foregroundManual = false)
+        ).runBatch(foregroundManual = true)
 
-        assertEquals(UploadBatchOutcome.RETRY, outcome)
-        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
-        assertTrue(tus.uploadedEntries.isEmpty())
+        assertEquals(UploadBatchOutcome.CONSTRAINTS_UNMET, outcome)
+        assertEquals(listOf("local_manual"), tus.uploadedEntries.map { it.mediaId })
+        assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_manual").status)
+        assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_auto").status)
     }
 
     @Test
@@ -466,6 +522,21 @@ class UploadQueueRunnerTest {
         assertEquals(1, first.attempts)
         assertEquals("connection reset", first.lastError)
         assertEquals(0, queue.rows.getValue("local_2").attempts)
+    }
+
+    @Test
+    fun `http 401 is treated as transient retry rather than permanently failing the item`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
+        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
+        val tus = FakeTusUploader { _, _ -> throw TusUploadException("TUS create failed: HTTP 401", httpCode = 401) }
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
+            .runBatch(foregroundManual = false)
+
+        assertEquals(UploadBatchOutcome.RETRY, outcome)
+        val row = queue.rows.getValue("local_1")
+        assertEquals(UploadStatus.QUEUED, row.status)
+        assertEquals(1, row.attempts)
     }
 
     @Test
@@ -514,18 +585,26 @@ class UploadQueueRunnerTest {
     }
 
     @Test
-    fun `FileNotFoundException deletes stale queue row and continues draining`() = runTest(testDispatcher) {
+    fun `FileNotFoundException, SecurityException, and empty files delete stale queue rows and continue`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_missing"))
+            upsert(localMedia("local_denied"))
+            upsert(localMedia("local_empty"))
             upsert(localMedia("local_good"))
         }
         val queue = FakeUploadQueueStore().apply {
             put(queuedEntry("local_missing"))
+            put(queuedEntry("local_denied"))
+            put(queuedEntry("local_empty"))
             put(queuedEntry("local_good"))
         }
         val hasher = FakeBlake3Hasher { uri ->
-            if (uri.endsWith("local_missing")) throw FileNotFoundException("gone")
-            Blake3Digest("hash_$uri", 1024L)
+            when {
+                uri.endsWith("local_missing") -> throw FileNotFoundException("gone")
+                uri.endsWith("local_denied") -> throw SecurityException("revoked")
+                uri.endsWith("local_empty") -> Blake3Digest("empty", 0L)
+                else -> Blake3Digest("hash_$uri", 1024L)
+            }
         }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher)
@@ -533,6 +612,8 @@ class UploadQueueRunnerTest {
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertNull(queue.rows["local_missing"])
+        assertNull(queue.rows["local_denied"])
+        assertNull(queue.rows["local_empty"])
         assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_good").status)
     }
 
@@ -554,10 +635,10 @@ class UploadQueueRunnerTest {
     fun `cancellation mid-upload reverts active row back to QUEUED`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
         val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
-        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
         val tus = FakeTusUploader { _, _ ->
             started.complete(Unit)
-            kotlinx.coroutines.awaitCancellation()
+            awaitCancellation()
         }
         val r = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
 
@@ -575,5 +656,40 @@ class UploadQueueRunnerTest {
         advanceUntilIdle()
 
         assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
+    }
+
+    @Test
+    fun `cancellation during sign-out does not resurrect cleared queue rows`() = runTest(testDispatcher) {
+        var authenticated = true
+        val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
+        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
+        val started = CompletableDeferred<Unit>()
+        val tus = FakeTusUploader { _, _ ->
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val r = runner(
+            isAuthenticated = { authenticated },
+            mediaRepo = mediaRepo,
+            queue = queue,
+            tus = tus,
+        )
+
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                r.runBatch(foregroundManual = false)
+            } catch (_: CancellationException) {
+                // Expected
+            }
+        }
+        started.await()
+
+        authenticated = false
+        job.cancel()
+        r.awaitIdle()
+        queue.clearAll()
+        advanceUntilIdle()
+
+        assertTrue(queue.rows.isEmpty())
     }
 }

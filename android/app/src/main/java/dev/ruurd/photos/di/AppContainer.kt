@@ -30,6 +30,7 @@ import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
+import dev.ruurd.photos.core.network.interceptor.DynamicBaseUrlInterceptor
 import dev.ruurd.photos.core.network.tus.TusUploadClient
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
@@ -204,11 +205,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    override val uploadQueueRunner: UploadQueueRunner by lazy {
+    private val uploadQueueRunnerLazy = lazy {
         UploadQueueRunner(
-            isAuthenticated = {
-                sessionManager.authState.value is dev.ruurd.photos.domain.model.AuthState.Authenticated
-            },
+            isAuthenticated = { sessionManager.isSessionActive },
             mediaRepository = mediaRepository,
             deviceFolderRepository = deviceFolderRepository,
             uploadQueueStore = uploadQueueStore,
@@ -223,6 +222,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             dispatchers = dispatchers,
         )
     }
+    override val uploadQueueRunner: UploadQueueRunner by uploadQueueRunnerLazy
 
     override val workerFactory: WorkerFactory by lazy {
         PhotosWorkerFactory(this)
@@ -386,6 +386,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         timelineProjectionStore.stop()
         withContext(dispatchers.io) {
             backupWorkScheduler.cancelAllWork()
+            if (uploadQueueRunnerLazy.isInitialized()) {
+                // Wait for any cancelled worker's NonCancellable cleanup before clearing Room.
+                uploadQueueRunner.awaitIdle()
+            }
             mediaRepository.clearAll()
             uploadQueueStore.clearAll()
             imageLoader.memoryCache?.clear()
@@ -470,8 +474,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaWriteConsent = mediaWriteConsent,
                 imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,
-                isOnlineProvider = { networkMonitor.isOnline.value },
                 uploadQueueStore = uploadQueueStore,
+                isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
             )
         }

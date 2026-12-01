@@ -29,7 +29,9 @@ class LocalScanWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        if (sessionManager.awaitAuthState() !is AuthState.Authenticated) {
+        if (sessionManager.awaitAuthState() !is AuthState.Authenticated ||
+            !sessionManager.isSessionActive
+        ) {
             return Result.success()
         }
         val access = MediaPermissions.read(applicationContext)
@@ -41,7 +43,7 @@ class LocalScanWorker(
             val scanResult = scanLocalMediaUseCase(access)
             if (scanResult.isSuccess &&
                 !isStopped &&
-                sessionManager.authState.value is AuthState.Authenticated
+                sessionManager.isSessionActive
             ) {
                 enqueueBackupUseCase.enqueueAutoBackup()
             }
@@ -53,7 +55,7 @@ class LocalScanWorker(
 
         if (inputData.getBoolean(KEY_RESCHEDULE_TRIGGER, false) &&
             !isStopped &&
-            sessionManager.authState.value is AuthState.Authenticated &&
+            sessionManager.isSessionActive &&
             MediaPermissions.read(applicationContext).hasAnyAccess
         ) {
             // This worker is still RUNNING, so KEEP would drop the next TriggerContentUri request.

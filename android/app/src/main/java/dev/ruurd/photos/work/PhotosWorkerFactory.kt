@@ -20,6 +20,8 @@ class PhotosWorkerFactory(
             workerParams = workerParameters,
             sessionManager = container.sessionManager,
             uploadQueueRunner = container.uploadQueueRunner,
+            backupPreferencesSource = container.backupPreferencesStore,
+            backupWorkScheduler = container.backupWorkScheduler,
         )
 
         LocalScanWorker::class.java.name -> LocalScanWorker(

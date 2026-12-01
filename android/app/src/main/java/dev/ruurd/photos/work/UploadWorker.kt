@@ -1,6 +1,5 @@
 package dev.ruurd.photos.work
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,21 +10,29 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import dev.ruurd.photos.R
+import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.network.tus.TusProgress
 import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
+import dev.ruurd.photos.domain.repository.UploadWorkPolicy
+import dev.ruurd.photos.domain.usecase.toBackupWorkConstraints
 
 class UploadWorker(
     appContext: Context,
     workerParams: WorkerParameters,
     private val sessionManager: SessionManager,
     private val uploadQueueRunner: UploadQueueRunner,
+    private val backupPreferencesSource: BackupPreferencesSource,
+    private val backupWorkScheduler: BackupWorkScheduler,
 ) : CoroutineWorker(appContext, workerParams) {
 
     private val notificationManager = appContext.getSystemService(NotificationManager::class.java)
 
     override suspend fun doWork(): Result {
-        if (sessionManager.awaitAuthState() !is AuthState.Authenticated) {
+        if (sessionManager.awaitAuthState() !is AuthState.Authenticated ||
+            !sessionManager.isSessionActive
+        ) {
             return Result.success()
         }
 
@@ -36,18 +43,23 @@ class UploadWorker(
             try {
                 setForeground(createForegroundInfo(progress = null))
                 foregroundActive = true
-            } catch (_: ForegroundServiceStartNotAllowedException) {
-                // App moved out of an FGS-eligible state; run as a normal constrained WorkManager job.
+            } catch (_: IllegalStateException) {
+                // Covers ForegroundServiceStartNotAllowedException and targetSdk 37 FGS type
+                // restrictions; fall back to normal constrained WorkManager execution.
             }
         }
 
+        var currentUploadUrl: String? = null
         var lastNotifyMs = 0L
         val outcome = uploadQueueRunner.runBatch(
             foregroundManual = foregroundManual,
             onProgress = { progress ->
                 if (foregroundActive) {
+                    val isNewFile = progress.tusUploadUrl != currentUploadUrl
+                    currentUploadUrl = progress.tusUploadUrl
                     val now = System.currentTimeMillis()
-                    if (now - lastNotifyMs >= NOTIFICATION_UPDATE_INTERVAL_MS ||
+                    if (isNewFile ||
+                        now - lastNotifyMs >= NOTIFICATION_UPDATE_INTERVAL_MS ||
                         progress.bytesUploaded >= progress.totalBytes
                     ) {
                         lastNotifyMs = now
@@ -63,7 +75,29 @@ class UploadWorker(
 
         return when (outcome) {
             UploadBatchOutcome.SUCCESS, UploadBatchOutcome.UNAUTHENTICATED -> Result.success()
+
             UploadBatchOutcome.RETRY -> Result.retry()
+
+            UploadBatchOutcome.CONSTRAINTS_UNMET -> {
+                if (!isStopped && sessionManager.isSessionActive) {
+                    val prefs = backupPreferencesSource.current()
+                    if (prefs.isAutoBackupEnabled) {
+                        // A manual CONNECTED request must hand off remaining auto items to
+                        // WorkManager's auto constraints rather than polling on cellular.
+                        val policy = if (backupWorkScheduler.hasPendingUploadSuccessor()) {
+                            UploadWorkPolicy.KEEP
+                        } else {
+                            UploadWorkPolicy.REPLACE
+                        }
+                        backupWorkScheduler.enqueueUpload(
+                            policy = policy,
+                            constraints = prefs.toBackupWorkConstraints(),
+                            foregroundManual = false,
+                        )
+                    }
+                }
+                Result.success()
+            }
         }
     }
 

@@ -23,6 +23,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -30,6 +32,7 @@ import java.io.IOException
 enum class UploadBatchOutcome {
     SUCCESS,
     RETRY,
+    CONSTRAINTS_UNMET,
     UNAUTHENTICATED,
 }
 
@@ -54,23 +57,39 @@ class UploadQueueRunner(
     private val dispatchers: AppDispatchers,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
+    private val batchMutex = Mutex()
+
+    /** Suspends until any active or cancelling [runBatch] finishes its cleanup. */
+    suspend fun awaitIdle() {
+        batchMutex.withLock { }
+    }
 
     suspend fun runBatch(
         foregroundManual: Boolean,
         onProgress: suspend (TusProgress) -> Unit = {},
     ): UploadBatchOutcome = withContext(dispatchers.io) {
-        if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
+        batchMutex.withLock {
+            runBatchLocked(foregroundManual = foregroundManual, onProgress = onProgress)
+        }
+    }
+
+    private suspend fun runBatchLocked(
+        foregroundManual: Boolean,
+        onProgress: suspend (TusProgress) -> Unit,
+    ): UploadBatchOutcome {
+        if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
 
         // A killed worker can strand rows in HASHING/UPLOADING; restore them so getNextQueued picks them up.
         recoverInterruptedTransfers()
 
         val skippedMediaIds = HashSet<String>()
         var shouldRetry = false
+        var constraintsUnmet = false
         var hasCompletedUploads = false
 
         while (true) {
             currentCoroutineContext().ensureActive()
-            if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
+            if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
 
             val entry = nextQueuedExcluding(skippedMediaIds) ?: break
             val media = mediaRepository.getById(entry.mediaId)
@@ -91,7 +110,7 @@ class UploadQueueRunner(
                     continue
                 }
                 if (!constraintChecker.matches(prefs)) {
-                    shouldRetry = true
+                    constraintsUnmet = true
                     break
                 }
             }
@@ -220,13 +239,15 @@ class UploadQueueRunner(
                 }
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {
-                    val latest = uploadQueueStore.getByMediaId(activeEntry.mediaId)
-                    if (latest != null &&
-                        (latest.status == UploadStatus.HASHING || latest.status == UploadStatus.UPLOADING)
-                    ) {
-                        uploadQueueStore.upsert(
-                            latest.copy(status = UploadStatus.QUEUED, updatedAtMs = nowMs()),
-                        )
+                    if (isAuthenticated()) {
+                        val latest = uploadQueueStore.getByMediaId(activeEntry.mediaId)
+                        if (latest != null &&
+                            (latest.status == UploadStatus.HASHING || latest.status == UploadStatus.UPLOADING)
+                        ) {
+                            uploadQueueStore.upsert(
+                                latest.copy(status = UploadStatus.QUEUED, updatedAtMs = nowMs()),
+                            )
+                        }
                     }
                 }
                 throw e
@@ -235,9 +256,9 @@ class UploadQueueRunner(
             } catch (_: SecurityException) {
                 uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
             } catch (e: TusUploadException) {
-                if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
+                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
                 val code = e.httpCode
-                if (code != null && code in 400..499 && code != 408 && code != 429) {
+                if (code != null && code in 400..499 && code != 401 && code != 408 && code != 429) {
                     uploadQueueStore.upsert(
                         activeEntry.copy(
                             status = UploadStatus.FAILED,
@@ -251,7 +272,7 @@ class UploadQueueRunner(
                     break
                 }
             } catch (e: IOException) {
-                if (!isAuthenticated()) return@withContext UploadBatchOutcome.UNAUTHENTICATED
+                if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
                 recordTransientFailure(activeEntry, e)
                 shouldRetry = true
                 break
@@ -285,7 +306,11 @@ class UploadQueueRunner(
             }
         }
 
-        if (shouldRetry) UploadBatchOutcome.RETRY else UploadBatchOutcome.SUCCESS
+        return when {
+            shouldRetry -> UploadBatchOutcome.RETRY
+            constraintsUnmet -> UploadBatchOutcome.CONSTRAINTS_UNMET
+            else -> UploadBatchOutcome.SUCCESS
+        }
     }
 
     private suspend fun recoverInterruptedTransfers() {

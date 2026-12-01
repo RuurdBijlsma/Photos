@@ -38,6 +38,13 @@ class WorkManagerBackupScheduler(context: Context) : BackupWorkScheduler {
         }
     }
 
+    override suspend fun hasPendingUploadSuccessor(): Boolean {
+        val infos = workManager.getWorkInfosForUniqueWork(UPLOAD_WORK_NAME).await()
+        return infos.any {
+            it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED
+        }
+    }
+
     override suspend fun enqueueUpload(
         policy: UploadWorkPolicy,
         constraints: BackupWorkConstraints,
@@ -65,11 +72,7 @@ class WorkManagerBackupScheduler(context: Context) : BackupWorkScheduler {
             UploadWorkPolicy.REPLACE -> ExistingWorkPolicy.REPLACE
 
             UploadWorkPolicy.APPEND_OR_REPLACE -> {
-                val infos = workManager.getWorkInfosForUniqueWork(UPLOAD_WORK_NAME).await()
-                val hasPendingSuccessor = infos.any {
-                    it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED
-                }
-                if (hasPendingSuccessor) {
+                if (hasPendingUploadSuccessor()) {
                     ExistingWorkPolicy.KEEP
                 } else {
                     ExistingWorkPolicy.APPEND_OR_REPLACE
