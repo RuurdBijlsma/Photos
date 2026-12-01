@@ -583,12 +583,25 @@ class SyncTimelineUseCaseTest {
         assertTrue(coordinator.unredirected.isEmpty())
 
         // Also verify unredirect runs if the transaction throws after onItemIdRedirected.
+        val repoAfter = FakeMediaRepository().apply {
+            upsert(MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.CLOUD_ONLY))
+            upsert(localPendingRow())
+        }
+        val uploadsAfter = FakeUploadQueueStore().apply { put(pendingRow()) }
+        val coordinatorAfter = FakeMediaRefreshCoordinator().apply {
+            onRedirect = { error("commit failed") }
+        }
         val commitFailureStore = FakeSyncTimestampStore()
-        coordinator.onRedirect = { error("commit failed") }
-        val failureAfterEmit = useCase(api, repo, commitFailureStore, uploads, coordinator)()
+        val failureAfterEmit = useCase(
+            api = api,
+            repo = repoAfter,
+            store = commitFailureStore,
+            uploadStore = uploadsAfter,
+            coordinator = coordinatorAfter,
+        )()
         assertTrue(failureAfterEmit.isFailure)
-        assertEquals(listOf("local_1" to "cloud_c1"), coordinator.redirected)
-        assertEquals(listOf("local_1" to "cloud_c1"), coordinator.unredirected)
+        assertEquals(listOf("local_1" to "cloud_c1"), coordinatorAfter.redirected)
+        assertEquals(listOf("local_1" to "cloud_c1"), coordinatorAfter.unredirected)
     }
 
     @Test

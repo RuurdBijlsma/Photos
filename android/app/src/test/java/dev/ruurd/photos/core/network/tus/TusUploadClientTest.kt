@@ -45,6 +45,7 @@ class TusUploadClientTest {
         val method: String,
         val url: String,
         val headers: Map<String, String>,
+        val contentType: String?,
         val body: ByteArray,
     )
 
@@ -69,6 +70,7 @@ class TusUploadClientTest {
                     method = request.method,
                     url = request.url.toString(),
                     headers = request.headers.toMap(),
+                    contentType = request.header("Content-Type") ?: request.body?.contentType()?.toString(),
                     body = body,
                 )
                 recorded += entry
@@ -153,7 +155,7 @@ class TusUploadClientTest {
 
         val patch = harness.requests.single { it.method == "PATCH" }
         assertEquals("http://localhost:5272/api/files/upload-1", patch.url)
-        assertEquals("application/offset+octet-stream", patch.headers["Content-Type"])
+        assertEquals("application/offset+octet-stream", patch.contentType)
         assertEquals("0", patch.headers["Upload-Offset"])
         assertArrayEquals(bytes, patch.body)
 
@@ -292,6 +294,8 @@ class TusUploadClientTest {
         val bytes = ByteArray(10) { it.toByte() }
         val harness = harness { recorded ->
             when (recorded.method) {
+                "HEAD" -> request("HEAD", 200, mapOf("Upload-Offset" to "4", "Upload-Length" to "10"))
+
                 "POST" -> request("POST", 201, mapOf("Location" to "/api/files/upload-2"))
 
                 "PATCH" -> if (recorded.url.endsWith("upload-1")) {

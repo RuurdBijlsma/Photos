@@ -86,6 +86,7 @@ class SyncTimelineUseCase(
                 } else {
                     val reconciledMediaIds = HashSet<String>()
                     val redirects = mutableListOf<Pair<String, String>>()
+                    val emittedRedirects = mutableListOf<Pair<String, String>>()
                     var deletedCloudIds: List<String> = emptyList()
 
                     try {
@@ -192,17 +193,18 @@ class SyncTimelineUseCase(
 
                             // Emit redirects only after every step in the outer transaction succeeds
                             // so a failure cannot strand an unmerged id in MediaRefreshCoordinator.
-                            for ((oldId, newId) in redirects) {
-                                mediaRefreshCoordinator.onItemIdRedirected(oldId, newId)
+                            for (redirect in redirects) {
+                                emittedRedirects += redirect
+                                mediaRefreshCoordinator.onItemIdRedirected(redirect.first, redirect.second)
                             }
                         }
                     } catch (e: CancellationException) {
-                        for ((oldId, newId) in redirects) {
+                        for ((oldId, newId) in emittedRedirects) {
                             mediaRefreshCoordinator.unredirect(oldId, newId)
                         }
                         throw e
                     } catch (e: Exception) {
-                        for ((oldId, newId) in redirects) {
+                        for ((oldId, newId) in emittedRedirects) {
                             mediaRefreshCoordinator.unredirect(oldId, newId)
                         }
                         throw e
