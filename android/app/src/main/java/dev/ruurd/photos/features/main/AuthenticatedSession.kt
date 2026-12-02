@@ -47,7 +47,7 @@ import dev.ruurd.photos.core.navigation.AlbumDetailRoute
 import dev.ruurd.photos.core.navigation.BackupDeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.BackupOptionsRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
-import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
+import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
 import dev.ruurd.photos.core.navigation.MainRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
@@ -60,7 +60,6 @@ import dev.ruurd.photos.features.backup.BackupSettingsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
-import dev.ruurd.photos.features.folders.DeviceFoldersScreen
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
@@ -241,47 +240,39 @@ internal fun AuthenticatedSession(
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(mediaId, sourceRect, sourceCorners, ViewerSource.Timeline)
                             },
-                            onOpenDeviceFolders = { navController.navigate(DeviceFoldersRoute()) },
-                            onOpenFolder = { bucketId -> navController.navigate(DeviceFoldersRoute(bucketId)) },
+                            onOpenFolder = { bucketId ->
+                                navController.navigate(DeviceFolderDetailRoute(bucketId))
+                            },
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
                         )
                     }
-                    composable<DeviceFoldersRoute> { backStackEntry ->
-                        val bucketId = backStackEntry.toRoute<DeviceFoldersRoute>().bucketId
-                        if (bucketId == null) {
-                            DeviceFoldersScreen(
-                                viewModel = deviceFoldersViewModel,
-                                baseUrl = mainUiState.serverUrl,
-                                onBack = { navController.popBackStack() },
-                                onFolderClick = { navController.navigate(DeviceFoldersRoute(it)) },
-                            )
-                        } else {
-                            val detailViewModel: DeviceFolderDetailViewModel = viewModel(
-                                viewModelStoreOwner = backStackEntry,
-                                key = "${userKey}_folder_$bucketId",
-                                factory = container.deviceFolderDetailViewModelFactory(bucketId),
-                            )
-                            DeviceFolderDetailScreen(
-                                viewModel = detailViewModel,
-                                baseUrl = mainUiState.serverUrl,
-                                hiddenMediaId = if (viewerLaunch?.source == ViewerSource.DeviceFolder(bucketId)) {
-                                    hiddenMediaId
-                                } else {
-                                    null
-                                },
-                                pendingScrollMediaId = pendingFolderScrollMediaId,
-                                onPendingScrollHandled = { pendingFolderScrollMediaId = null },
-                                onBack = { navController.popBackStack() },
-                                onMediaClick = { mediaId, sourceRect, sourceCorners ->
-                                    openViewer(
-                                        mediaId,
-                                        sourceRect,
-                                        sourceCorners,
-                                        ViewerSource.DeviceFolder(bucketId),
-                                    )
-                                },
-                            )
-                        }
+                    composable<DeviceFolderDetailRoute> { backStackEntry ->
+                        val bucketId = backStackEntry.toRoute<DeviceFolderDetailRoute>().bucketId
+                        val detailViewModel: DeviceFolderDetailViewModel = viewModel(
+                            viewModelStoreOwner = backStackEntry,
+                            key = "${userKey}_folder_$bucketId",
+                            factory = container.deviceFolderDetailViewModelFactory(bucketId),
+                        )
+                        DeviceFolderDetailScreen(
+                            viewModel = detailViewModel,
+                            baseUrl = mainUiState.serverUrl,
+                            hiddenMediaId = if (viewerLaunch?.source == ViewerSource.DeviceFolder(bucketId)) {
+                                hiddenMediaId
+                            } else {
+                                null
+                            },
+                            pendingScrollMediaId = pendingFolderScrollMediaId,
+                            onPendingScrollHandled = { pendingFolderScrollMediaId = null },
+                            onBack = { navController.popBackStack() },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.DeviceFolder(bucketId),
+                                )
+                            },
+                        )
                     }
                     composable<AlbumDetailRoute> {
                         // Pushed destination for Phase 5

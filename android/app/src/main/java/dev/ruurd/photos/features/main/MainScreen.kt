@@ -94,7 +94,6 @@ fun MainScreen(
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
-    onOpenDeviceFolders: () -> Unit = {},
     onOpenFolder: (bucketId: String) -> Unit = {},
     onOpenBackupSettings: () -> Unit = {},
 ) {
@@ -219,7 +218,6 @@ fun MainScreen(
                 CollectionsTabContent(
                     folders = deviceFolders,
                     baseUrl = uiState.serverUrl,
-                    onSeeAllDeviceFolders = onOpenDeviceFolders,
                     onFolderClick = onOpenFolder,
                     modifier = Modifier.padding(top = topInset, bottom = bottomInset),
                 )

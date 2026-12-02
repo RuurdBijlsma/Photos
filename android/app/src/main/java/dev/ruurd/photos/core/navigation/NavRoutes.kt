@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 data object MainRoute
 
 @Serializable
-data class DeviceFoldersRoute(val bucketId: String? = null)
+data class DeviceFolderDetailRoute(val bucketId: String)
 
 @Serializable
 data class AlbumDetailRoute(val albumId: String)

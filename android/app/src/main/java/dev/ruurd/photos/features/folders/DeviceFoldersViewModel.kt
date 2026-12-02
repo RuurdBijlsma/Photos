@@ -34,22 +34,14 @@ data class DeviceFoldersUiState(
     val folders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
 )
 
-/** "On this device": every discovered folder with its cover, counts and both toggles. */
+/** Folder summaries for the Collections tab's "On this device" strip. */
 class DeviceFoldersViewModel(
-    private val deviceFolderRepository: DeviceFolderRepository,
+    deviceFolderRepository: DeviceFolderRepository,
 ) : ViewModel() {
 
     val uiState: StateFlow<DeviceFoldersUiState> = deviceFolderRepository.observeFolderSummaries()
         .map { DeviceFoldersUiState(isLoading = false, folders = it.toPersistentList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFoldersUiState())
-
-    fun setBackupEnabled(bucketId: String, enabled: Boolean) {
-        viewModelScope.launch { deviceFolderRepository.setBackupEnabled(bucketId, enabled) }
-    }
-
-    fun setShowInTimeline(bucketId: String, show: Boolean) {
-        viewModelScope.launch { deviceFolderRepository.setShowInTimeline(bucketId, show) }
-    }
 }
 
 @Immutable

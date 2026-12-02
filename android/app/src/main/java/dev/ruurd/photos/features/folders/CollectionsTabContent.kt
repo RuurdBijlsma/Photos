@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +18,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -43,7 +40,6 @@ import kotlinx.collections.immutable.ImmutableList
 fun CollectionsTabContent(
     folders: ImmutableList<DeviceFolderSummary>,
     baseUrl: String,
-    onSeeAllDeviceFolders: () -> Unit,
     onFolderClick: (bucketId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -52,11 +48,7 @@ fun CollectionsTabContent(
         contentPadding = PaddingValues(vertical = 8.dp),
     ) {
         item {
-            SectionHeader(
-                title = "On this device",
-                showSeeAll = folders.isNotEmpty(),
-                onSeeAll = onSeeAllDeviceFolders,
-            )
+            SectionHeader(title = "On this device")
         }
         item {
             if (folders.isEmpty()) {
@@ -97,25 +89,15 @@ fun CollectionsTabContent(
 private fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier,
-    showSeeAll: Boolean = false,
-    onSeeAll: () -> Unit = {},
 ) {
-    Row(
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onBackground,
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f),
-        )
-        if (showSeeAll) {
-            TextButton(onClick = onSeeAll) { Text("See all") }
-        }
-    }
+            .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
+    )
 }
 
 @Composable
