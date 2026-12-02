@@ -24,9 +24,6 @@ import retrofit2.http.Query
  */
 interface PhotosApiService {
 
-    @GET("api/health")
-    suspend fun healthCheck(): Response<String>
-
     @Headers("Content-Type: application/json")
     @POST("api/auth/login")
     suspend fun login(

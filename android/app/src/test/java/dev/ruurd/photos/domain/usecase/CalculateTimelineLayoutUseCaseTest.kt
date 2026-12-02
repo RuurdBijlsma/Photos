@@ -122,7 +122,7 @@ class CalculateTimelineLayoutUseCaseTest {
     }
 
     @Test
-    fun `layout index resolves media, months and percentages`() {
+    fun `layout index resolves media, offsets, and year marks`() {
         val layout = useCase(
             listOf(square("new1", 202610), square("new2", 202610), square("old1", 202506)),
             params,
@@ -132,16 +132,16 @@ class CalculateTimelineLayoutUseCaseTest {
         assertNotNull(rowForNew2)
         assertTrue(layout.rows[rowForNew2!!] is TimelineRowUiItem)
 
-        val oldMonthIndex = layout.findIndexForDate(202506)
-        assertTrue(layout.rows[oldMonthIndex] is MonthHeaderUiItem)
+        val oldMonthIndex = layout.monthOffsets[202506]
+        assertNotNull(oldMonthIndex)
+        assertTrue(layout.rows[oldMonthIndex!!] is MonthHeaderUiItem)
 
-        assertEquals(0, layout.findRowIndexAtPercentage(0f))
-        assertEquals(layout.rows.lastIndex, layout.findRowIndexAtPercentage(1f))
-        assertTrue(layout.findRowIndexAtPercentage(0.5f) in 0..layout.rows.lastIndex)
         assertEquals(0, layout.findRowIndexAtOffsetDp(0f))
         assertEquals(layout.rows.lastIndex, layout.findRowIndexAtOffsetDp(layout.totalHeightDp))
+        assertTrue(layout.findRowIndexAtOffsetDp(layout.totalHeightDp * 0.5f) in 0..layout.rows.lastIndex)
         assertTrue(layout.yearFractions.isNotEmpty())
         assertEquals(2026, layout.yearAt(0))
+        assertNotNull(layout.monthLabelAt(0))
     }
 
     @Test

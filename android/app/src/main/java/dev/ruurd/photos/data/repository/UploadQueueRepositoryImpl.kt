@@ -43,22 +43,6 @@ class UploadQueueRepositoryImpl(
         uploadQueueDao.upsertAll(entries)
     }
 
-    override suspend fun updateProgress(
-        mediaId: String,
-        bytesUploaded: Long,
-        status: UploadStatus,
-        tusUploadUrl: String?,
-        lastError: String?,
-        updatedAtMs: Long,
-    ) = uploadQueueDao.updateProgress(
-        mediaId = mediaId,
-        bytesUploaded = bytesUploaded,
-        status = status,
-        tusUploadUrl = tusUploadUrl,
-        lastError = lastError,
-        updatedAtMs = updatedAtMs,
-    )
-
     override suspend fun deleteByMediaIds(mediaIds: Collection<String>) {
         if (mediaIds.isEmpty()) return
         mediaIds.chunked(BATCH_SIZE).forEach { chunk -> uploadQueueDao.deleteByMediaIds(chunk) }

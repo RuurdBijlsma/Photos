@@ -13,7 +13,6 @@ interface MediaRepository {
     suspend fun getById(id: String): MediaEntity?
     suspend fun getByIds(ids: List<String>): List<MediaEntity>
     suspend fun getByLocalContentUris(uris: List<String>): List<MediaEntity>
-    suspend fun getByCloudId(cloudId: String): MediaEntity?
     suspend fun getAllByCloudId(cloudId: String): List<MediaEntity>
     suspend fun getAllByCloudIds(cloudIds: List<String>): List<MediaEntity>
     suspend fun getLocalRows(isVideo: Boolean): List<MediaEntity>
@@ -34,8 +33,6 @@ interface MediaRepository {
     suspend fun deleteById(id: String)
     suspend fun transitionToLocalOnlyByCloudIds(cloudIds: List<String>)
     suspend fun deleteCloudOnlyByCloudIds(cloudIds: List<String>)
-    suspend fun deleteByCloudId(cloudId: String)
-    suspend fun deleteByCloudIds(cloudIds: List<String>)
     suspend fun clearAll()
     suspend fun <T> withTransaction(block: suspend () -> T): T
 }

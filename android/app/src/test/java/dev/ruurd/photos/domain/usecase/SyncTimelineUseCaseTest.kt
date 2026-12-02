@@ -55,8 +55,6 @@ class SyncTimelineUseCaseTest {
             Response.success(TimelineSyncResponse.getDefaultInstance())
         var lastRequestedSince: Long? = null
 
-        override suspend fun healthCheck(): Response<String> = Response.success("OK")
-
         override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
 
         override suspend fun getMe(): Response<ResponseBody> = Response.success(null)

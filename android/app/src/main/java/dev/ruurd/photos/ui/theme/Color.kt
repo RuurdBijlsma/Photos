@@ -19,9 +19,6 @@ val SemanticOfflineDark = Color(0xFFFBBF24)
 val SemanticSyncingLight = Color(0xFF2563EB)
 val SemanticSyncingDark = Color(0xFF60A5FA)
 
-val SemanticLocalOnlyLight = Color(0xFF6B7280)
-val SemanticLocalOnlyDark = Color(0xFF9CA3AF)
-
 val SemanticErrorLight = Color(0xFFDC2626)
 val SemanticErrorDark = Color(0xFFF87171)
 
@@ -29,7 +26,6 @@ val SemanticErrorDark = Color(0xFFF87171)
 data class SemanticColors(
     val offline: Color,
     val syncing: Color,
-    val localOnly: Color,
     val error: Color,
 )
 
@@ -37,7 +33,6 @@ val LocalSemanticColors = staticCompositionLocalOf {
     SemanticColors(
         offline = SemanticOfflineLight,
         syncing = SemanticSyncingLight,
-        localOnly = SemanticLocalOnlyLight,
         error = SemanticErrorLight,
     )
 }

@@ -61,9 +61,6 @@ class ViewerVideoController(
     var isBuffering: Boolean by mutableStateOf(false)
         private set
 
-    var isEnded: Boolean by mutableStateOf(false)
-        private set
-
     var durationMs: Long by mutableLongStateOf(0L)
         private set
 
@@ -90,7 +87,6 @@ class ViewerVideoController(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            isEnded = playbackState == Player.STATE_ENDED
             isBuffering = playbackState == Player.STATE_BUFFERING && player.playWhenReady
             val knownDuration = player.duration
             if (knownDuration != C.TIME_UNSET && knownDuration > 0L) {
@@ -249,7 +245,6 @@ class ViewerVideoController(
             activeSource = source
             activeCloudQuality = (source as? ResolvedVideoSource.Cloud)?.quality
             isBuffering = resumePlayWhenReady
-            isEnded = false
             player.setMediaItem(MediaItem.fromUri(uri), resumePosMs)
             player.playWhenReady = resumePlayWhenReady
             player.prepare()
@@ -268,7 +263,6 @@ class ViewerVideoController(
             bufferedPositionMsState = 0L
             durationMs = fallbackDurationMs.coerceAtLeast(0L)
             isPlaying = false
-            isEnded = false
             isBuffering = autoPlay
             player.stop()
             player.clearMediaItems()
@@ -291,7 +285,6 @@ class ViewerVideoController(
         hasRenderedFirstFrame = false
         isPlaying = false
         isBuffering = false
-        isEnded = false
         positionMsState = 0L
         bufferedPositionMsState = 0L
         durationMs = 0L

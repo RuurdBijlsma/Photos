@@ -45,8 +45,6 @@ class MediaRepositoryImpl(
         return uris.chunked(BATCH_SIZE).flatMap { chunk -> mediaDao.getByLocalContentUris(chunk) }
     }
 
-    override suspend fun getByCloudId(cloudId: String): MediaEntity? = mediaDao.getByCloudId(cloudId)
-
     override suspend fun getAllByCloudId(cloudId: String): List<MediaEntity> = mediaDao.getAllByCloudId(cloudId)
 
     override suspend fun getAllByCloudIds(cloudIds: List<String>): List<MediaEntity> = if (cloudIds.isEmpty()) {
@@ -99,15 +97,6 @@ class MediaRepositoryImpl(
         if (cloudIds.isEmpty()) return
         cloudIds.chunked(BATCH_SIZE).forEach { chunk ->
             mediaDao.deleteCloudOnlyByCloudIds(chunk)
-        }
-    }
-
-    override suspend fun deleteByCloudId(cloudId: String) = mediaDao.deleteByCloudId(cloudId)
-
-    override suspend fun deleteByCloudIds(cloudIds: List<String>) {
-        if (cloudIds.isEmpty()) return
-        cloudIds.chunked(BATCH_SIZE).forEach { chunk ->
-            mediaDao.deleteByCloudIds(chunk)
         }
     }
 

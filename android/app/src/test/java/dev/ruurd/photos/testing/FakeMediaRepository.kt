@@ -49,7 +49,7 @@ class FakeMediaRepository : MediaRepository {
         return items.values.filter { it.localContentUri in uriSet }
     }
 
-    override suspend fun getByCloudId(cloudId: String): MediaEntity? = items.values.firstOrNull { it.cloudId == cloudId }
+    fun getByCloudId(cloudId: String): MediaEntity? = items.values.firstOrNull { it.cloudId == cloudId }
 
     override suspend fun getAllByCloudId(cloudId: String): List<MediaEntity> = items.values.filter { it.cloudId == cloudId }
 
@@ -151,17 +151,6 @@ class FakeMediaRepository : MediaRepository {
             .filter { it.cloudId in targetIds && it.localContentUri == null }
             .map { it.id }
             .forEach { items.remove(it) }
-        emitTimeline()
-    }
-
-    override suspend fun deleteByCloudId(cloudId: String) {
-        items.values.filter { it.cloudId == cloudId }.map { it.id }.forEach { items.remove(it) }
-        emitTimeline()
-    }
-
-    override suspend fun deleteByCloudIds(cloudIds: List<String>) {
-        val targetIds = cloudIds.toHashSet()
-        items.values.filter { it.cloudId in targetIds }.map { it.id }.forEach { items.remove(it) }
         emitTimeline()
     }
 

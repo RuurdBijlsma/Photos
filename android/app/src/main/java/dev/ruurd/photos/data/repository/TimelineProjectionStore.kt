@@ -1,7 +1,6 @@
 package dev.ruurd.photos.data.repository
 
 import dev.ruurd.photos.core.common.AppDispatchers
-import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
@@ -48,22 +47,8 @@ class TimelineProjectionStore(
         _state.value = TimelineProjectionState.Loading
     }
 
-    fun clear() {
-        reset()
-        start()
-    }
-
     fun stop() {
         job?.cancel()
         job = null
-    }
-
-    fun getById(id: String): TimelineMediaProjection? {
-        val current = _state.value
-        return if (current is TimelineProjectionState.Loaded) {
-            current.items.firstOrNull { it.id == id }
-        } else {
-            null
-        }
     }
 }

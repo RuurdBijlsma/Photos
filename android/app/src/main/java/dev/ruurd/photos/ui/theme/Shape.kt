@@ -10,8 +10,6 @@ object PhotosRadii {
     val Card = 24.dp // Daily cards, Album cards, Month outer corners
     val NestedCard = 16.dp // Concentric inner content (24.dp - 8.dp padding)
     val TileOverlay = 6.dp // Video duration badge inside grid cell
-    val GridTile = 0.dp // Sharp inner photo grid items
-    val GridGap = 2.dp
 }
 
 val PhotosShapes = Shapes(

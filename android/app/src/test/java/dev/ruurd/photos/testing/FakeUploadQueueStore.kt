@@ -49,25 +49,6 @@ class FakeUploadQueueStore : UploadQueueStore {
         entries.forEach { rows[it.mediaId] = it }
     }
 
-    override suspend fun updateProgress(
-        mediaId: String,
-        bytesUploaded: Long,
-        status: UploadStatus,
-        tusUploadUrl: String?,
-        lastError: String?,
-        updatedAtMs: Long,
-    ) {
-        rows[mediaId]?.let {
-            rows[mediaId] = it.copy(
-                bytesUploaded = bytesUploaded,
-                status = status,
-                tusUploadUrl = tusUploadUrl,
-                lastError = lastError,
-                updatedAtMs = updatedAtMs,
-            )
-        }
-    }
-
     override suspend fun deleteByMediaIds(mediaIds: Collection<String>) {
         mediaIds.forEach { rows.remove(it) }
     }

@@ -146,8 +146,6 @@ class UploadQueueRunnerTest {
     ) : PhotosApiService {
         val checkedHashes = mutableListOf<List<String>>()
 
-        override suspend fun healthCheck(): Response<String> = Response.success("OK")
-
         override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
 
         override suspend fun getMe(): Response<ResponseBody> = Response.success(null)

@@ -30,9 +30,6 @@ object MediaMutationPolicy {
 
     private val UTC_OFFSET_REGEX = Regex("^([+-])(\\d{2}):(\\d{2})$")
 
-    /** Rotation each EXIF orientation needs to display upright, indexed by `orientation - 1`. */
-    private val EXIF_ROTATION_DEGREES = intArrayOf(0, 0, 180, 180, 90, 90, 270, 270)
-
     /** Web's 8-entry EXIF orientation lookup table for 0°/90°/180°/270° clockwise turns. */
     private val ROTATION_TABLE = arrayOf(
         intArrayOf(1, 6, 3, 8), // 1
@@ -45,16 +42,6 @@ object MediaMutationPolicy {
         intArrayOf(8, 1, 6, 3), // 8
     )
 
-    fun rotationDegrees(orientation: Int): Int = EXIF_ROTATION_DEGREES[(orientation - 1).coerceIn(0, 7)]
-
-    /** The non-mirrored orientation for a clockwise rotation from upright. */
-    fun orientationForDegrees(degrees: Int): Int = when (((degrees % 360) + 360) % 360) {
-        90 -> 6
-        180 -> 3
-        270 -> 8
-        else -> 1
-    }
-
     /** Applies [degrees] clockwise rotation to [orientation], preserving mirror state when present. */
     fun rotatedOrientationByDegrees(orientation: Int, degrees: Int): Int {
         val row = ROTATION_TABLE[(orientation - 1).coerceIn(0, 7)]
@@ -63,10 +50,6 @@ object MediaMutationPolicy {
     }
 
     fun rotatedRatio(ratio: Float, netDegrees: Int): Float = if (((netDegrees % 180) + 180) % 180 != 0) 1f / ratio else ratio
-
-    fun rotatedRatio(ratio: Float, baseDegrees: Int, targetDegrees: Int): Float = if (isQuarterTurn(baseDegrees, targetDegrees)) 1f / ratio else ratio
-
-    fun isQuarterTurn(baseDegrees: Int, targetDegrees: Int): Boolean = (((targetDegrees - baseDegrees) % 180) + 180) % 180 != 0
 
     /**
      * Scale that keeps a photo inside the screen while its preview is optimistically rotated by
@@ -224,7 +207,4 @@ object MediaMutationPolicy {
 
     /** EXIF orientation (1–8) the optimistic rotation starts from. */
     fun baseOrientation(details: MediaDetails?, localInfo: LocalMediaInfo?): Int = details?.orientation ?: localInfo?.orientation ?: 1
-
-    /** Orientation degrees the optimistic rotation starts from. */
-    fun baseRotationDegrees(details: MediaDetails?, localInfo: LocalMediaInfo?): Int = rotationDegrees(baseOrientation(details, localInfo))
 }

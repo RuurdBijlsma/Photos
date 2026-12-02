@@ -27,15 +27,6 @@ interface UploadQueueStore {
 
     suspend fun upsertAll(entries: List<UploadQueueEntity>)
 
-    suspend fun updateProgress(
-        mediaId: String,
-        bytesUploaded: Long,
-        status: UploadStatus,
-        tusUploadUrl: String?,
-        lastError: String?,
-        updatedAtMs: Long,
-    )
-
     suspend fun deleteByMediaIds(mediaIds: Collection<String>)
 
     /** Counts a sync pass that ran `check-hashes` without finding the uploaded item. */

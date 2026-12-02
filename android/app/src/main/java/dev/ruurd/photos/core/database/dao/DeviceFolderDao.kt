@@ -120,9 +120,6 @@ interface DeviceFolderDao {
     suspend fun getFolder(bucketId: String): DeviceFolderEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(folder: DeviceFolderEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(folders: List<DeviceFolderEntity>)
 
     @Query("UPDATE device_folder SET show_in_timeline = :show WHERE bucket_id = :bucketId")
@@ -130,7 +127,4 @@ interface DeviceFolderDao {
 
     @Query("UPDATE device_folder SET backup_enabled = :enabled WHERE bucket_id = :bucketId")
     suspend fun updateBackupEnabled(bucketId: String, enabled: Boolean)
-
-    @Query("DELETE FROM device_folder WHERE bucket_id = :bucketId")
-    suspend fun delete(bucketId: String)
 }

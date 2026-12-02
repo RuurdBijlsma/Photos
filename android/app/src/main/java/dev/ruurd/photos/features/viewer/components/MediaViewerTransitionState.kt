@@ -87,7 +87,6 @@ internal class MediaViewerTransitionState(
     val viewerSize: IntSize get() = geometry.viewerSize
 
     // Opening hero animation state
-    val hasFinishedOpening: Boolean get() = hero.hasFinishedOpening
     val openingHeroImageReady: Boolean get() = hero.openingHeroImageReady
 
     // Closing hero animation state

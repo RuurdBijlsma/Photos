@@ -34,7 +34,6 @@ class UploadTicketProviderTest {
             return response()
         }
 
-        override suspend fun healthCheck(): Response<String> = Response.success("OK")
         override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
         override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
         override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())

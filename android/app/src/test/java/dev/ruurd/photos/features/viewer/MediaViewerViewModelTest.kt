@@ -1801,28 +1801,6 @@ private class FakeUploadQueueStore(
         }
     }
 
-    override suspend fun updateProgress(
-        mediaId: String,
-        bytesUploaded: Long,
-        status: UploadStatus,
-        tusUploadUrl: String?,
-        lastError: String?,
-        updatedAtMs: Long,
-    ) {
-        entries[mediaId]?.let { existing ->
-            entries[mediaId] = existing.copy(
-                bytesUploaded = bytesUploaded,
-                status = status,
-                tusUploadUrl = tusUploadUrl,
-                lastError = lastError,
-                updatedAtMs = updatedAtMs,
-            )
-            if (emitFlowUpdates) {
-                flow.value = entries.values.toList()
-            }
-        }
-    }
-
     override suspend fun deleteByMediaIds(mediaIds: Collection<String>) {
         mediaIds.forEach(entries::remove)
         if (emitFlowUpdates) {

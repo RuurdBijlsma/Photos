@@ -73,9 +73,6 @@ class TimelineLayoutIndex(
 
     val isEmpty: Boolean get() = rows.isEmpty()
 
-    /** Row/header index whose top is nearest above [fraction] (0f..1f) of the total height. */
-    fun findRowIndexAtPercentage(fraction: Float): Int = findRowIndexAtOffsetDp(fraction.coerceIn(0f, 1f) * totalHeightDp)
-
     /** Row/header index whose top is nearest above [offsetDp] from the top of the timeline. */
     fun findRowIndexAtOffsetDp(offsetDp: Float): Int {
         if (rows.isEmpty()) return 0
@@ -94,8 +91,6 @@ class TimelineLayoutIndex(
         }
         return index
     }
-
-    fun findIndexForDate(yearMonth: Int): Int = monthOffsets[yearMonth] ?: 0
 
     fun findRowIndexForMedia(mediaId: String): Int? = itemOffsets[mediaId]
 

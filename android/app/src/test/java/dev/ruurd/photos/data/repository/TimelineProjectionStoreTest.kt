@@ -10,7 +10,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,7 +39,6 @@ class TimelineProjectionStoreTest {
         val loaded = state as TimelineProjectionState.Loaded
         assertEquals(1, loaded.items.size)
         assertEquals("photo_1", loaded.items[0].id)
-        assertNotNull(store.getById("photo_1"))
 
         // Add another photo
         repo.upsert(MediaEntity(id = "photo_2", sortTimestamp = 2000L, yearMonth = 202611))
@@ -49,11 +47,12 @@ class TimelineProjectionStoreTest {
         val updatedState = store.state.value as TimelineProjectionState.Loaded
         assertEquals(2, updatedState.items.size)
 
-        // Clear resets and reconnects
-        store.clear()
+        // Reset returns to Loading, then start reconnects
+        store.reset()
+        assertTrue(store.state.value is TimelineProjectionState.Loading)
+        store.start()
         runCurrent()
-        val afterClear = store.state.value
-        assertTrue(afterClear is TimelineProjectionState.Loaded)
+        assertTrue(store.state.value is TimelineProjectionState.Loaded)
 
         store.stop()
     }

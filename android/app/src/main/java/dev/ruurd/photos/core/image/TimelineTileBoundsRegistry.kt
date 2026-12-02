@@ -69,11 +69,6 @@ class TimelineTileBoundsRegistry {
     }
 
     fun cornerRadii(id: String): TileCornerRadii = corners[id] ?: TileCornerRadii.Zero
-
-    fun clear() {
-        coordinates.clear()
-        corners.clear()
-    }
 }
 
 /** Provided once by the app root; the viewer reads the tile bounds the timeline registered. */

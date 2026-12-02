@@ -14,20 +14,35 @@ class MediaInfoFormatTest {
     @Test
     fun `capture date renders the naive local timestamp in compact format`() {
         val details = MediaDetails(cloudId = "c1", takenAtLocal = "2020-08-09T13:42:05")
+        val resolved = MediaInfoFormat.resolveLocalDateTime(details, null, null)!!
 
         assertEquals(
             "Sun, 9 Aug 2020 • 13:42",
-            MediaInfoFormat.captureDateTime(details, english),
+            MediaInfoFormat.formatCompactDateTime(resolved, english),
         )
     }
 
     @Test
     fun `offline capture date applies the stored timezone offset`() {
         val utcMay3At17 = 1_714_755_600_000L
+        val projection = TimelineMediaProjection(
+            id = "cloud_c1",
+            cloudId = "c1",
+            localContentUri = null,
+            yearMonth = 202405,
+            ratio = 1.5f,
+            isVideo = false,
+            durationMs = null,
+            hasThumbnails = true,
+            syncStatus = SyncStatus.CLOUD_ONLY,
+            sortTimestamp = utcMay3At17,
+            timezoneOffsetMinutes = 120,
+        )
+        val resolved = MediaInfoFormat.resolveLocalDateTime(null, projection, null)!!
 
         assertEquals(
             "Fri, 3 May 2024 • 19:00",
-            MediaInfoFormat.offlineCaptureDateTime(utcMay3At17, 120, english),
+            MediaInfoFormat.formatCompactDateTime(resolved, english),
         )
     }
 

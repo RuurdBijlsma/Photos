@@ -56,26 +56,6 @@ interface UploadQueueDao {
     @Upsert
     suspend fun upsertAll(entries: List<UploadQueueEntity>)
 
-    @Query(
-        """
-        UPDATE upload_queue
-        SET bytes_uploaded = :bytesUploaded,
-            status = :status,
-            tus_upload_url = :tusUploadUrl,
-            last_error = :lastError,
-            updated_at_ms = :updatedAtMs
-        WHERE media_id = :mediaId
-        """,
-    )
-    suspend fun updateProgress(
-        mediaId: String,
-        bytesUploaded: Long,
-        status: UploadStatus,
-        tusUploadUrl: String?,
-        lastError: String?,
-        updatedAtMs: Long,
-    )
-
     @Query("DELETE FROM upload_queue WHERE media_id IN (:mediaIds)")
     suspend fun deleteByMediaIds(mediaIds: List<String>)
 

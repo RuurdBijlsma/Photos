@@ -3,7 +3,6 @@ package dev.ruurd.photos.core.database.dao
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Query
-import androidx.room.Update
 import androidx.room.Upsert
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
@@ -99,9 +98,6 @@ interface MediaDao {
     @Query("SELECT * FROM media_item WHERE local_content_uri IN (:uris)")
     suspend fun getByLocalContentUris(uris: List<String>): List<MediaEntity>
 
-    @Query("SELECT * FROM media_item WHERE cloud_id = :cloudId LIMIT 1")
-    suspend fun getByCloudId(cloudId: String): MediaEntity?
-
     @Query("SELECT * FROM media_item WHERE cloud_id = :cloudId")
     suspend fun getAllByCloudId(cloudId: String): List<MediaEntity>
 
@@ -141,20 +137,8 @@ interface MediaDao {
     @Upsert
     suspend fun upsertAll(mediaList: List<MediaEntity>)
 
-    @Update
-    suspend fun update(media: MediaEntity)
-
     @Query("DELETE FROM media_item WHERE id = :id")
     suspend fun deleteById(id: String)
-
-    @Query("DELETE FROM media_item WHERE id IN (:ids)")
-    suspend fun deleteByIds(ids: List<String>)
-
-    @Query("DELETE FROM media_item WHERE cloud_id = :cloudId")
-    suspend fun deleteByCloudId(cloudId: String)
-
-    @Query("DELETE FROM media_item WHERE cloud_id IN (:cloudIds)")
-    suspend fun deleteByCloudIds(cloudIds: List<String>)
 
     @Query(
         """

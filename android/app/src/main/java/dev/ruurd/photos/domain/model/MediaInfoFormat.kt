@@ -39,28 +39,6 @@ object MediaInfoFormat {
         locale: Locale = Locale.getDefault(),
     ): String = dateTime.format(DateTimeFormatter.ofPattern(COMPACT_DATE_TIME_PATTERN, locale))
 
-    fun captureDateTime(details: MediaDetails?, locale: Locale = Locale.getDefault()): String? {
-        val local = details?.takenAtLocal ?: return null
-        val parsed = parseNaiveLocal(local) ?: return null
-        return formatCompactDateTime(parsed, locale)
-    }
-
-    /** Offline wall clock: the UTC instant shifted by the item's stored capture-time offset. */
-    fun offlineCaptureDateTime(
-        sortTimestamp: Long,
-        timezoneOffsetMinutes: Int,
-        locale: Locale = Locale.getDefault(),
-    ): String = formatCompactDateTime(
-        wallClockLocalDateTime(sortTimestamp, timezoneOffsetMinutes),
-        locale,
-    )
-
-    /** MediaStore `DATE_TAKEN` (UTC epoch) rendered in the device's timezone. */
-    fun epochDateTime(epochMillis: Long, locale: Locale = Locale.getDefault()): String = formatCompactDateTime(
-        LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMillis), ZoneId.systemDefault()),
-        locale,
-    )
-
     fun viewerTopTitle(
         details: MediaDetails?,
         item: TimelineMediaProjection?,
