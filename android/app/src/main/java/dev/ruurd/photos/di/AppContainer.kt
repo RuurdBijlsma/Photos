@@ -473,7 +473,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
 
     override fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
-            DeviceFoldersViewModel(deviceFolderRepository = deviceFolderRepository)
+            DeviceFoldersViewModel(
+                deviceFolderRepository = deviceFolderRepository,
+                backupPreferencesSource = backupPreferencesStore,
+            )
         }
     }
 

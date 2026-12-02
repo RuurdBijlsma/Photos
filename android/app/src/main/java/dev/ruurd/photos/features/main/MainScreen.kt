@@ -88,6 +88,7 @@ fun MainScreen(
     timelineListState: LazyListState,
     deviceFolders: ImmutableList<DeviceFolderSummary>,
     modifier: Modifier = Modifier,
+    isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
     onMediaClick: (
         mediaId: String,
@@ -95,6 +96,7 @@ fun MainScreen(
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
     onOpenFolder: (bucketId: String) -> Unit = {},
+    onViewAllFoldersClick: () -> Unit = {},
     onOpenBackupSettings: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -217,9 +219,11 @@ fun MainScreen(
             MainDestination.COLLECTIONS -> {
                 CollectionsTabContent(
                     folders = deviceFolders,
+                    isAutoBackupEnabled = isAutoBackupEnabled,
                     baseUrl = uiState.serverUrl,
                     onFolderClick = onOpenFolder,
-                    modifier = Modifier.padding(top = topInset, bottom = bottomInset),
+                    onViewAllFoldersClick = onViewAllFoldersClick,
+                    contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
                 )
             }
 

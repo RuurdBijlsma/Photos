@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.model.uploadTileStates
@@ -32,16 +33,33 @@ import kotlinx.coroutines.launch
 data class DeviceFoldersUiState(
     val isLoading: Boolean = true,
     val folders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
+    val isAutoBackupEnabled: Boolean = true,
 )
 
-/** Folder summaries for the Collections tab's "On this device" strip. */
+/** Folder summaries for the Collections tab's "On this device" strip, sorted largest first. */
 class DeviceFoldersViewModel(
     deviceFolderRepository: DeviceFolderRepository,
+    backupPreferencesSource: BackupPreferencesSource,
 ) : ViewModel() {
 
-    val uiState: StateFlow<DeviceFoldersUiState> = deviceFolderRepository.observeFolderSummaries()
-        .map { DeviceFoldersUiState(isLoading = false, folders = it.toPersistentList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFoldersUiState())
+    val uiState: StateFlow<DeviceFoldersUiState> = combine(
+        deviceFolderRepository.observeFolderSummaries(),
+        backupPreferencesSource.preferences,
+    ) { folders, prefs ->
+        val sorted = folders
+            .asSequence()
+            .filter { it.itemCount > 0 }
+            .sortedWith(
+                compareByDescending<DeviceFolderSummary> { it.itemCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName },
+            )
+            .toPersistentList()
+        DeviceFoldersUiState(
+            isLoading = false,
+            folders = sorted,
+            isAutoBackupEnabled = prefs.isAutoBackupEnabled,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFoldersUiState())
 }
 
 @Immutable

@@ -4,28 +4,43 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
@@ -33,39 +48,48 @@ import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 
 /**
- * Collections tab: the "On this device" folder row plus the not-yet-implemented album and people
- * sections, so the tab has real content before Phase 5.
+ * Collections tab: the "On this device" folder carousel (sorted by item count descending) plus
+ * placeholder sections for Albums and People until Phase 5 / face clustering.
  */
 @Composable
 fun CollectionsTabContent(
     folders: ImmutableList<DeviceFolderSummary>,
+    isAutoBackupEnabled: Boolean,
     baseUrl: String,
     onFolderClick: (bucketId: String) -> Unit,
+    onViewAllFoldersClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp),
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+        ),
     ) {
-        item {
-            SectionHeader(title = "On this device")
+        item(key = "device_folders_header") {
+            SectionHeader(
+                title = "On this device",
+                actionLabel = if (folders.isNotEmpty()) "View all" else null,
+                onActionClick = onViewAllFoldersClick,
+            )
         }
-        item {
+        item(key = "device_folders_row") {
             if (folders.isEmpty()) {
-                Text(
+                PlaceholderSectionCard(
+                    icon = Icons.Outlined.Folder,
                     text = "Device folders appear here after the next media scan.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 )
             } else {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(folders, key = { it.bucketId }) { folder ->
                         DeviceFolderCard(
                             folder = folder,
+                            isBackupEnabled = isAutoBackupEnabled && folder.backupEnabled,
                             baseUrl = baseUrl,
                             onClick = { onFolderClick(folder.bucketId) },
                         )
@@ -73,15 +97,22 @@ fun CollectionsTabContent(
                 }
             }
         }
-        item {
+        item(key = "albums_section") {
+            Spacer(modifier = Modifier.height(12.dp))
             SectionHeader(title = "Albums")
-            PlaceholderLine("Albums arrive in a later phase.")
+            PlaceholderSectionCard(
+                icon = Icons.Outlined.PhotoLibrary,
+                text = "Albums will appear here in a later update.",
+            )
         }
-        item {
-            SectionHeader(title = "People")
-            PlaceholderLine("People and faces arrive in a later phase.")
+        item(key = "people_section") {
+            Spacer(modifier = Modifier.height(12.dp))
+            SectionHeader(title = "People and pets")
+            PlaceholderSectionCard(
+                icon = Icons.Outlined.Face,
+                text = "People and pets will appear here in a later update.",
+            )
         }
-        item { Spacer(modifier = Modifier.height(24.dp)) }
     }
 }
 
@@ -89,30 +120,73 @@ fun CollectionsTabContent(
 private fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null,
 ) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        color = MaterialTheme.colorScheme.onBackground,
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 8.dp),
-    )
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.weight(1f),
+        )
+        if (actionLabel != null && onActionClick != null) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onActionClick)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+    }
 }
 
 @Composable
-private fun PlaceholderLine(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-    )
+private fun PlaceholderSectionCard(
+    icon: ImageVector,
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable
 private fun DeviceFolderCard(
     folder: DeviceFolderSummary,
+    isBackupEnabled: Boolean,
     baseUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -130,43 +204,93 @@ private fun DeviceFolderCard(
             isVideo = folder.coverIsVideo == true,
             hasThumbnails = folder.coverHasThumbnails == true,
             baseUrl = baseUrl,
-            heightPx = 360,
+            heightPx = FOLDER_CARD_THUMB_HEIGHT_PX,
             bypassPlatformThumbnail = false,
         )
     }
-    Column(
+    val cardShape = RoundedCornerShape(PhotosRadii.NestedCard)
+
+    Box(
         modifier = modifier
-            .width(132.dp)
-            .clip(RoundedCornerShape(PhotosRadii.NestedCard))
+            .width(102.dp)
+            .height(140.dp)
+            .clip(cardShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(132.dp)
-                .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        ) {
+        if (model != null) {
             AsyncImage(
                 model = model,
-                contentDescription = null,
+                contentDescription = folder.displayName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Folder,
+                contentDescription = folder.displayName,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(28.dp),
+            )
         }
-        Spacer(modifier = Modifier.height(6.dp))
+
+        if (!isBackupEnabled) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.36f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+            )
+            Icon(
+                imageVector = Icons.Outlined.CloudOff,
+                contentDescription = "Backup is off",
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(18.dp),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(68.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.4f to Color.Black.copy(alpha = 0.38f),
+                        1.0f to Color.Black.copy(alpha = 0.80f),
+                    ),
+                ),
+        )
+
         Text(
             text = folder.displayName,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+            ),
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = "${folder.itemCount} items",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
         )
     }
 }
+
+private const val FOLDER_CARD_THUMB_HEIGHT_PX = 420

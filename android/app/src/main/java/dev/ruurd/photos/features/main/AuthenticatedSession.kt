@@ -48,6 +48,7 @@ import dev.ruurd.photos.core.navigation.BackupDeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.BackupOptionsRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
 import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
+import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.MainRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
@@ -60,6 +61,7 @@ import dev.ruurd.photos.features.backup.BackupSettingsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
+import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
@@ -232,6 +234,7 @@ internal fun AuthenticatedSession(
                             timelineViewModel = timelineViewModel,
                             timelineListState = timelineListState,
                             deviceFolders = deviceFoldersUiState.folders,
+                            isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
                             hiddenTimelineMediaId = if (viewerLaunch?.source == ViewerSource.Timeline) {
                                 hiddenMediaId
                             } else {
@@ -243,7 +246,20 @@ internal fun AuthenticatedSession(
                             onOpenFolder = { bucketId ->
                                 navController.navigate(DeviceFolderDetailRoute(bucketId))
                             },
+                            onViewAllFoldersClick = {
+                                navController.navigate(DeviceFoldersRoute)
+                            },
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
+                        )
+                    }
+                    composable<DeviceFoldersRoute> {
+                        DeviceFoldersOverviewScreen(
+                            uiState = deviceFoldersUiState,
+                            baseUrl = mainUiState.serverUrl,
+                            onBack = { navController.popBackStack() },
+                            onFolderClick = { bucketId ->
+                                navController.navigate(DeviceFolderDetailRoute(bucketId))
+                            },
                         )
                     }
                     composable<DeviceFolderDetailRoute> { backStackEntry ->

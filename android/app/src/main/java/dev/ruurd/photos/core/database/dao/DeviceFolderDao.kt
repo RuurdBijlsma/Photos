@@ -89,7 +89,7 @@ interface DeviceFolderDao {
                (SELECT m.is_video FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_is_video,
                (SELECT m.has_thumbnails FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_has_thumbnails
         FROM device_folder f
-        ORDER BY f.display_name ASC
+        ORDER BY item_count DESC, f.display_name COLLATE NOCASE ASC
         """,
     )
     fun observeFolderSummaries(): Flow<List<DeviceFolderSummary>>
