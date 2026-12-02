@@ -277,12 +277,18 @@ private fun TimelineVisibilityRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val coverModel = remember(folder.coverLocalContentUri, folder.coverCloudId, baseUrl) {
+    val coverModel = remember(
+        folder.coverLocalContentUri,
+        folder.coverCloudId,
+        folder.coverIsVideo,
+        folder.coverHasThumbnails,
+        baseUrl,
+    ) {
         MediaImageRequests.previewModel(
             localContentUri = folder.coverLocalContentUri,
             cloudId = folder.coverCloudId,
-            isVideo = false,
-            hasThumbnails = false,
+            isVideo = folder.coverIsVideo == true,
+            hasThumbnails = folder.coverHasThumbnails == true,
             baseUrl = baseUrl,
             heightPx = 240,
             bypassPlatformThumbnail = false,

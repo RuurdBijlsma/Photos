@@ -61,6 +61,7 @@ class WorkManagerBackupScheduler(
         policy: UploadWorkPolicy,
         constraints: BackupWorkConstraints,
         foregroundManual: Boolean,
+        overrideAutoConstraints: Boolean,
     ) {
         val wmNetworkType = when (constraints.networkType) {
             BackupNetworkType.UNMETERED -> NetworkType.UNMETERED
@@ -74,7 +75,12 @@ class WorkManagerBackupScheduler(
 
         val request = OneTimeWorkRequestBuilder<UploadWorker>()
             .setConstraints(wmConstraints)
-            .setInputData(workDataOf(UploadWorker.KEY_FOREGROUND_MANUAL to foregroundManual))
+            .setInputData(
+                workDataOf(
+                    UploadWorker.KEY_FOREGROUND_MANUAL to foregroundManual,
+                    UploadWorker.KEY_OVERRIDE_AUTO_CONSTRAINTS to overrideAutoConstraints,
+                ),
+            )
             .addTag(if (foregroundManual) TAG_UPLOAD_MANUAL else TAG_UPLOAD_AUTO)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_DELAY_SECONDS, TimeUnit.SECONDS)
             .build()

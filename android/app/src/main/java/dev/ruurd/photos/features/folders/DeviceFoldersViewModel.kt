@@ -18,12 +18,12 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentList
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -65,7 +65,6 @@ data class DeviceFolderDetailUiState(
  * One folder's justified grid. Unlike the main timeline this includes rows hidden from it (duplicate
  * local copies and `show_in_timeline = false` folders), so the folder always shows its contents.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class DeviceFolderDetailViewModel(
     private val bucketId: String,
     mediaRepository: MediaRepository,
@@ -73,6 +72,7 @@ class DeviceFolderDetailViewModel(
     private val calculateTimelineLayoutUseCase: CalculateTimelineLayoutUseCase,
     uploadQueueStore: UploadQueueStore,
     dispatchers: AppDispatchers,
+    val imageRevisions: StateFlow<ImmutableMap<String, Int>> = MutableStateFlow(persistentMapOf()),
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
 ) : ViewModel() {
@@ -115,6 +115,7 @@ class DeviceFolderDetailViewModel(
             )
         }
     }
+        .flowOn(dispatchers.default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFolderDetailUiState())
 
     /** Same split as the timeline: progress updates never re-run the layout pass. */

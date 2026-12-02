@@ -34,6 +34,7 @@ interface BackupWorkScheduler {
         policy: UploadWorkPolicy,
         constraints: BackupWorkConstraints,
         foregroundManual: Boolean,
+        overrideAutoConstraints: Boolean = false,
     )
 
     fun ensureLocalScanScheduled()

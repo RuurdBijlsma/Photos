@@ -67,15 +67,21 @@ class UploadQueueRunner(
 
     suspend fun runBatch(
         foregroundManual: Boolean,
+        overrideAutoConstraints: Boolean = false,
         onProgress: suspend (TusProgress) -> Unit = {},
     ): UploadBatchOutcome = withContext(dispatchers.io) {
         batchMutex.withLock {
-            runBatchLocked(foregroundManual = foregroundManual, onProgress = onProgress)
+            runBatchLocked(
+                foregroundManual = foregroundManual,
+                overrideAutoConstraints = overrideAutoConstraints,
+                onProgress = onProgress,
+            )
         }
     }
 
     private suspend fun runBatchLocked(
         foregroundManual: Boolean,
+        overrideAutoConstraints: Boolean,
         onProgress: suspend (TusProgress) -> Unit,
     ): UploadBatchOutcome {
         if (!isAuthenticated()) return UploadBatchOutcome.UNAUTHENTICATED
@@ -102,19 +108,21 @@ class UploadQueueRunner(
                 }
 
                 if (!entry.isManual) {
-                    val prefs = backupPreferencesSource.current()
-                    if (!prefs.isAutoBackupEnabled) {
-                        uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
-                        continue
-                    }
                     val folder = media.bucketId?.let { deviceFolderRepository.getFolder(it) }
                     if (folder?.backupEnabled != true || media.autoBackupSuppressed) {
                         uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
                         continue
                     }
-                    if (!constraintChecker.matches(prefs)) {
-                        constraintsUnmet = true
-                        break
+                    if (!overrideAutoConstraints) {
+                        val prefs = backupPreferencesSource.current()
+                        if (!prefs.isAutoBackupEnabled) {
+                            uploadQueueStore.deleteByMediaIds(listOf(entry.mediaId))
+                            continue
+                        }
+                        if (!constraintChecker.matches(prefs)) {
+                            constraintsUnmet = true
+                            break
+                        }
                     }
                 }
 

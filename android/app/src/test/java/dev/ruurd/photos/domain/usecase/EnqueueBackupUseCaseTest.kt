@@ -57,6 +57,7 @@ class EnqueueBackupUseCaseTest {
             val policy: UploadWorkPolicy,
             val constraints: BackupWorkConstraints,
             val foregroundManual: Boolean,
+            val overrideAutoConstraints: Boolean,
         )
 
         val enqueuedCalls = mutableListOf<EnqueuedCall>()
@@ -71,8 +72,14 @@ class EnqueueBackupUseCaseTest {
             policy: UploadWorkPolicy,
             constraints: BackupWorkConstraints,
             foregroundManual: Boolean,
+            overrideAutoConstraints: Boolean,
         ) {
-            enqueuedCalls += EnqueuedCall(policy, constraints, foregroundManual)
+            enqueuedCalls += EnqueuedCall(
+                policy = policy,
+                constraints = constraints,
+                foregroundManual = foregroundManual,
+                overrideAutoConstraints = overrideAutoConstraints,
+            )
         }
 
         override fun ensureLocalScanScheduled() {
@@ -185,6 +192,7 @@ class EnqueueBackupUseCaseTest {
             scheduler.enqueuedCalls.single().constraints,
         )
         assertFalse(scheduler.enqueuedCalls.single().foregroundManual)
+        assertFalse(scheduler.enqueuedCalls.single().overrideAutoConstraints)
     }
 
     @Test
@@ -209,6 +217,7 @@ class EnqueueBackupUseCaseTest {
         assertEquals(1001L, queue.rows.getValue("local_newer").createdAtMs)
         assertEquals(UploadWorkPolicy.APPEND_OR_REPLACE, scheduler.enqueuedCalls.single().policy)
         assertFalse(scheduler.enqueuedCalls.single().foregroundManual)
+        assertFalse(scheduler.enqueuedCalls.single().overrideAutoConstraints)
     }
 
     @Test
@@ -237,6 +246,7 @@ class EnqueueBackupUseCaseTest {
             call.constraints,
         )
         assertTrue(call.foregroundManual)
+        assertFalse(call.overrideAutoConstraints)
     }
 
     @Test
@@ -270,6 +280,7 @@ class EnqueueBackupUseCaseTest {
         val call = scheduler.enqueuedCalls.single()
         assertEquals(UploadWorkPolicy.APPEND_OR_REPLACE, call.policy)
         assertTrue(call.foregroundManual)
+        assertFalse(call.overrideAutoConstraints)
     }
 
     @Test
@@ -293,6 +304,7 @@ class EnqueueBackupUseCaseTest {
             call.constraints,
         )
         assertTrue(call.foregroundManual)
+        assertFalse(call.overrideAutoConstraints)
     }
 
     @Test
@@ -318,6 +330,7 @@ class EnqueueBackupUseCaseTest {
             call.constraints,
         )
         assertTrue(call.foregroundManual)
+        assertTrue(call.overrideAutoConstraints)
     }
 
     @Test
@@ -354,5 +367,6 @@ class EnqueueBackupUseCaseTest {
         assertEquals(512L, retried.bytesUploaded)
         assertEquals(9000L, retried.updatedAtMs)
         assertEquals(UploadWorkPolicy.REPLACE, scheduler.enqueuedCalls.single().policy)
+        assertTrue(scheduler.enqueuedCalls.single().overrideAutoConstraints)
     }
 }

@@ -257,6 +257,7 @@ internal fun AuthenticatedSession(
                             )
                         } else {
                             val detailViewModel: DeviceFolderDetailViewModel = viewModel(
+                                viewModelStoreOwner = backStackEntry,
                                 key = "${userKey}_folder_$bucketId",
                                 factory = container.deviceFolderDetailViewModelFactory(bucketId),
                             )
@@ -350,6 +351,7 @@ internal fun AuthenticatedSession(
                     },
                     onDismissFinished = {
                         hiddenMediaId = null
+                        pendingFolderScrollMediaId = null
                         viewerLaunch = null
                         sessionHolder.clearViewerStore()
                     },

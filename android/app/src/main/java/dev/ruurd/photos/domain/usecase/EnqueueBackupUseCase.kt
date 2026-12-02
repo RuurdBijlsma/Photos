@@ -34,17 +34,18 @@ class EnqueueBackupUseCase(
             policy = policy,
             constraints = prefs.toBackupWorkConstraints(),
             foregroundManual = false,
+            overrideAutoConstraints = false,
         )
     }
 
     /**
-     * Queues every pending auto-backup candidate now, even with auto backup switched off.
-     * Deliberately skips `clearAutoBackupSuppressed`, so "Back up now" never resurrects items the
-     * user deleted from the server.
+     * Queues every pending auto-backup candidate now, even with auto backup switched off or
+     * Wi-Fi/charging constraints unmet. Deliberately skips `clearAutoBackupSuppressed`, so
+     * "Back up now" never resurrects items the user deleted from the server.
      */
     suspend fun backUpNow() {
         if (!queuePendingCandidates() && uploadQueueStore.getNextQueued() == null) return
-        enqueueImmediate(foregroundManual = true)
+        enqueueImmediate(foregroundManual = true, overrideAutoConstraints = true)
     }
 
     /** @return whether any candidate was newly queued. */
@@ -109,7 +110,7 @@ class EnqueueBackupUseCase(
 
         if (toUpsert.isEmpty()) return
         uploadQueueStore.upsertAll(toUpsert)
-        enqueueImmediate(foregroundManual = true)
+        enqueueImmediate(foregroundManual = true, overrideAutoConstraints = false)
     }
 
     suspend fun retryFailed(foregroundManual: Boolean = true) {
@@ -127,10 +128,13 @@ class EnqueueBackupUseCase(
             )
         }
         uploadQueueStore.upsertAll(requeued)
-        enqueueImmediate(foregroundManual = foregroundManual)
+        enqueueImmediate(foregroundManual = foregroundManual, overrideAutoConstraints = true)
     }
 
-    private suspend fun enqueueImmediate(foregroundManual: Boolean) {
+    private suspend fun enqueueImmediate(
+        foregroundManual: Boolean,
+        overrideAutoConstraints: Boolean = false,
+    ) {
         val policy = when (backupWorkScheduler.currentUploadWorkState()) {
             UploadWorkState.RUNNING -> if (backupWorkScheduler.hasPendingAutoUploadSuccessor()) {
                 UploadWorkPolicy.REPLACE
@@ -147,6 +151,7 @@ class EnqueueBackupUseCase(
                 requiresCharging = false,
             ),
             foregroundManual = foregroundManual,
+            overrideAutoConstraints = overrideAutoConstraints,
         )
     }
 }

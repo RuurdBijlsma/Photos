@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,10 +32,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +50,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
@@ -56,12 +63,12 @@ import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import dev.ruurd.photos.features.timeline.components.MonthHeader
 import dev.ruurd.photos.features.timeline.components.TimelineRow
 import dev.ruurd.photos.ui.theme.PhotosRadii
-import kotlinx.collections.immutable.persistentMapOf
 
 /**
  * "On this device" overview: one row per discovered folder with its cover, backed-up count and the
  * two independent toggles. Deliberately a list rather than a grid so both switches stay reachable.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeviceFoldersScreen(
     viewModel: DeviceFoldersViewModel,
@@ -72,10 +79,21 @@ fun DeviceFoldersScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    val mediaAccess = remember(context) { MediaPermissions.read(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var mediaAccess by remember(context) { mutableStateOf(MediaPermissions.read(context)) }
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
         .asPaddingValues()
         .calculateTopPadding()
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                mediaAccess = MediaPermissions.read(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = modifier
@@ -99,7 +117,12 @@ fun DeviceFoldersScreen(
         }
 
         when {
-            uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.fillMaxSize())
+            uiState.isLoading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
 
             uiState.folders.isEmpty() -> EmptyFoldersMessage()
 
@@ -178,12 +201,18 @@ private fun FolderCover(
     baseUrl: String,
     modifier: Modifier = Modifier,
 ) {
-    val model = remember(folder.coverLocalContentUri, folder.coverCloudId, baseUrl) {
+    val model = remember(
+        folder.coverLocalContentUri,
+        folder.coverCloudId,
+        folder.coverIsVideo,
+        folder.coverHasThumbnails,
+        baseUrl,
+    ) {
         MediaImageRequests.previewModel(
             localContentUri = folder.coverLocalContentUri,
             cloudId = folder.coverCloudId,
-            isVideo = false,
-            hasThumbnails = false,
+            isVideo = folder.coverIsVideo == true,
+            hasThumbnails = folder.coverHasThumbnails == true,
             baseUrl = baseUrl,
             heightPx = COVER_HEIGHT_PX,
             bypassPlatformThumbnail = false,
@@ -225,6 +254,7 @@ private fun ToggleLine(
  * One folder's contents as the same justified grid the timeline uses, so the tile bounds registry,
  * hero transition and hidden-tile behaviour work unchanged.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeviceFolderDetailScreen(
     viewModel: DeviceFolderDetailViewModel,
@@ -237,11 +267,11 @@ fun DeviceFolderDetailScreen(
     onPendingScrollHandled: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val imageRevisions by viewModel.imageRevisions.collectAsState()
     val uploadStates by viewModel.uploadStates.collectAsState()
     val layout = uiState.layout
     val density = LocalDensity.current
     val listState = rememberLazyListState()
-    val emptyRevisions = remember { persistentMapOf<String, Int>() }
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
         .asPaddingValues()
         .calculateTopPadding()
@@ -250,8 +280,8 @@ fun DeviceFolderDetailScreen(
         val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
         val rowIndex = layout.findRowIndexForMedia(mediaId) ?: return@LaunchedEffect
         val layoutInfo = listState.layoutInfo
-        val clearTop = layoutInfo.viewportStartOffset
-        val clearBottom = layoutInfo.viewportEndOffset
+        val clearTop = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
+        val clearBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
         val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == rowIndex }
         val isFullyInClearViewport = itemInfo != null &&
             itemInfo.offset >= clearTop &&
@@ -266,7 +296,8 @@ fun DeviceFolderDetailScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(top = statusBarHeight),
+            .padding(top = statusBarHeight)
+            .onSizeChanged { viewModel.onViewportChanged(it.width, density.density) },
     ) {
         FoldersTopBar(title = uiState.displayName ?: "Folder", onBack = onBack)
 
@@ -284,7 +315,12 @@ fun DeviceFolderDetailScreen(
         )
 
         when {
-            uiState.isLoading -> CircularProgressIndicator(modifier = Modifier.fillMaxSize())
+            uiState.isLoading -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
 
             layout.isEmpty -> Box(
                 modifier = Modifier.fillMaxSize(),
@@ -299,9 +335,7 @@ fun DeviceFolderDetailScreen(
 
             else -> LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { viewModel.onViewportChanged(it.width, density.density) },
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = 8.dp,
                     bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp,
@@ -320,7 +354,7 @@ fun DeviceFolderDetailScreen(
                             baseUrl = baseUrl,
                             isScrubbing = false,
                             hiddenMediaId = hiddenMediaId,
-                            imageRevisions = emptyRevisions,
+                            imageRevisions = imageRevisions,
                             onMediaClick = onMediaClick,
                             uploadStates = uploadStates,
                         )

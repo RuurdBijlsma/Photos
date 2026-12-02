@@ -487,6 +487,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
                 uploadQueueStore = uploadQueueStore,
                 dispatchers = dispatchers,
+                imageRevisions = mediaImageRevisions.revisions,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
             )

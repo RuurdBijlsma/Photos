@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -136,12 +135,18 @@ private fun DeviceFolderCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val model = remember(folder.coverLocalContentUri, folder.coverCloudId, baseUrl) {
+    val model = remember(
+        folder.coverLocalContentUri,
+        folder.coverCloudId,
+        folder.coverIsVideo,
+        folder.coverHasThumbnails,
+        baseUrl,
+    ) {
         MediaImageRequests.previewModel(
             localContentUri = folder.coverLocalContentUri,
             cloudId = folder.coverCloudId,
-            isVideo = false,
-            hasThumbnails = false,
+            isVideo = folder.coverIsVideo == true,
+            hasThumbnails = folder.coverHasThumbnails == true,
             baseUrl = baseUrl,
             heightPx = 360,
             bypassPlatformThumbnail = false,

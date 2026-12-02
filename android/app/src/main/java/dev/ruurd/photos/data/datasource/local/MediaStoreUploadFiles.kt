@@ -11,6 +11,7 @@ import dev.ruurd.photos.core.network.tus.UploadSource
 import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.MediaFileNames
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 
 interface UploadFileResolver {
@@ -85,7 +86,24 @@ private class ContentResolverUploadSource(
         val stream = ParcelFileDescriptor.AutoCloseInputStream(openDescriptor())
         try {
             if (offset > 0L) {
-                stream.channel.position(offset)
+                try {
+                    stream.channel.position(offset)
+                } catch (_: IOException) {
+                    // Non-seekable fd (e.g. virtual/pipe stream): fall back to skipping bytes.
+                    var remaining = offset
+                    val skipBuffer = ByteArray(SKIP_BUFFER_BYTES)
+                    while (remaining > 0L) {
+                        val read = stream.read(
+                            skipBuffer,
+                            0,
+                            minOf(skipBuffer.size.toLong(), remaining).toInt(),
+                        )
+                        if (read < 0) {
+                            throw IOException("Upload source ended before offset $offset")
+                        }
+                        remaining -= read
+                    }
+                }
             }
         } catch (t: Throwable) {
             stream.close()
@@ -128,5 +146,9 @@ private class ContentResolverUploadSource(
         TRY_ORIGINAL,
         ORIGINAL_REQUIRED,
         PLAIN_ONLY,
+    }
+
+    private companion object {
+        const val SKIP_BUFFER_BYTES = 8 * 1024
     }
 }

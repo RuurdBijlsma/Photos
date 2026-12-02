@@ -341,6 +341,43 @@ class UploadQueueRunnerTest {
     }
 
     @Test
+    fun `overrideAutoConstraints uploads eligible auto rows when auto backup is off or constraints unmet`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_eligible"))
+            upsert(localMedia("local_suppressed", autoBackupSuppressed = true))
+            upsert(localMedia("local_disabled_folder", bucketId = "shots"))
+        }
+        val folders = FakeDeviceFolderRepository(
+            listOf(
+                DeviceFolderEntity("cam", "Camera", "DCIM/Camera/", showInTimeline = true, backupEnabled = true),
+                DeviceFolderEntity("shots", "Screenshots", "Pictures/Screenshots/", showInTimeline = false, backupEnabled = false),
+            ),
+        )
+        val queue = FakeUploadQueueStore().apply {
+            put(queuedEntry("local_eligible", isManual = false))
+            put(queuedEntry("local_suppressed", isManual = false))
+            put(queuedEntry("local_disabled_folder", isManual = false))
+        }
+        val prefs = FakeBackupPreferencesSource(BackupPreferences(isAutoBackupEnabled = false))
+        val tus = FakeTusUploader()
+
+        val outcome = runner(
+            mediaRepo = mediaRepo,
+            folders = folders,
+            queue = queue,
+            prefs = prefs,
+            constraintsMatch = { false },
+            tus = tus,
+        ).runBatch(foregroundManual = true, overrideAutoConstraints = true)
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertEquals(listOf("local_eligible"), tus.uploadedEntries.map { it.mediaId })
+        assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_eligible").status)
+        assertNull(queue.rows["local_suppressed"])
+        assertNull(queue.rows["local_disabled_folder"])
+    }
+
+    @Test
     fun `hasPendingOrActiveMutation skips mutated item, drains others, and returns RETRY`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_1"))

@@ -38,6 +38,7 @@ class UploadWorker(
         }
 
         val foregroundManual = inputData.getBoolean(KEY_FOREGROUND_MANUAL, false)
+        val overrideAutoConstraints = inputData.getBoolean(KEY_OVERRIDE_AUTO_CONSTRAINTS, false)
         var foregroundActive = false
         if (foregroundManual) {
             ensureNotificationChannel()
@@ -56,6 +57,7 @@ class UploadWorker(
         var lastNotifyMs = 0L
         val outcome = uploadQueueRunner.runBatch(
             foregroundManual = foregroundManual,
+            overrideAutoConstraints = overrideAutoConstraints,
             onProgress = { progress ->
                 if (foregroundActive) {
                     val isNewFile = progress.tusUploadUrl != currentUploadUrl
@@ -144,6 +146,7 @@ class UploadWorker(
 
     companion object {
         const val KEY_FOREGROUND_MANUAL = "foreground_manual"
+        const val KEY_OVERRIDE_AUTO_CONSTRAINTS = "override_auto_constraints"
         private const val CHANNEL_ID = "ruurd_photos_uploads"
         private const val NOTIFICATION_ID = 1001
         private const val NOTIFICATION_UPDATE_INTERVAL_MS = 500L

@@ -38,6 +38,12 @@ data class DeviceFolderSummary(
 
     @ColumnInfo(name = "cover_cloud_id")
     val coverCloudId: String?,
+
+    @ColumnInfo(name = "cover_is_video")
+    val coverIsVideo: Boolean? = null,
+
+    @ColumnInfo(name = "cover_has_thumbnails")
+    val coverHasThumbnails: Boolean? = null,
 )
 
 /** Up to four newest items per device folder for 2×2 folder preview collages. */
@@ -79,7 +85,9 @@ interface DeviceFolderDao {
                (SELECT COUNT(*) FROM media_item m WHERE m.bucket_id = f.bucket_id) AS item_count,
                (SELECT COUNT(*) FROM media_item m WHERE m.bucket_id = f.bucket_id AND m.sync_status = 'SYNCED') AS backed_up_count,
                (SELECT m.local_content_uri FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_local_content_uri,
-               (SELECT m.cloud_id FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_cloud_id
+               (SELECT m.cloud_id FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_cloud_id,
+               (SELECT m.is_video FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_is_video,
+               (SELECT m.has_thumbnails FROM media_item m WHERE m.bucket_id = f.bucket_id ORDER BY m.sort_timestamp DESC, m.id DESC LIMIT 1) AS cover_has_thumbnails
         FROM device_folder f
         ORDER BY f.display_name ASC
         """,
