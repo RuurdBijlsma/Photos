@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
@@ -13,6 +14,7 @@ import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -69,6 +72,9 @@ data class DeviceFolderDetailUiState(
     val displayName: String? = null,
     val backupEnabled: Boolean = false,
     val showInTimeline: Boolean = false,
+    val isGlobalAutoBackupEnabled: Boolean = true,
+    val itemCount: Int = 0,
+    val backedUpCount: Int = 0,
 )
 
 /**
@@ -85,6 +91,8 @@ class DeviceFolderDetailViewModel(
     val imageRevisions: StateFlow<ImmutableMap<String, Int>> = MutableStateFlow(persistentMapOf()),
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
+    backupPreferencesSource: BackupPreferencesSource? = null,
+    private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -99,13 +107,26 @@ class DeviceFolderDetailViewModel(
         .map { folders -> folders.firstOrNull { it.bucketId == bucketId } }
         .distinctUntilChanged()
 
+    private val globalAutoBackupEnabled = backupPreferencesSource?.preferences
+        ?.map { it.isAutoBackupEnabled }
+        ?.distinctUntilChanged()
+        ?: flowOf(true)
+
     val uiState: StateFlow<DeviceFolderDetailUiState> = combine(
         mediaRepository.getTimelineByBucket(bucketId).distinctUntilChanged(),
         viewport,
         folder,
-    ) { media, viewport, folder ->
+        globalAutoBackupEnabled,
+    ) { media, viewport, folder, isGlobalAutoBackup ->
+        val backedUpCount = media.count { it.syncStatus == SyncStatus.SYNCED }
         if (viewport.widthPx <= 0) {
-            DeviceFolderDetailUiState(isLoading = true, displayName = folder?.displayName)
+            DeviceFolderDetailUiState(
+                isLoading = true,
+                displayName = folder?.displayName,
+                isGlobalAutoBackupEnabled = isGlobalAutoBackup,
+                itemCount = media.size,
+                backedUpCount = backedUpCount,
+            )
         } else {
             DeviceFolderDetailUiState(
                 isLoading = false,
@@ -122,6 +143,9 @@ class DeviceFolderDetailViewModel(
                 displayName = folder?.displayName,
                 backupEnabled = folder?.backupEnabled == true,
                 showInTimeline = folder?.showInTimeline == true,
+                isGlobalAutoBackupEnabled = isGlobalAutoBackup,
+                itemCount = media.size,
+                backedUpCount = backedUpCount,
             )
         }
     }
@@ -143,7 +167,12 @@ class DeviceFolderDetailViewModel(
     }
 
     fun setBackupEnabled(enabled: Boolean) {
-        viewModelScope.launch { deviceFolderRepository.setBackupEnabled(bucketId, enabled) }
+        viewModelScope.launch {
+            deviceFolderRepository.setBackupEnabled(bucketId, enabled)
+            if (enabled) {
+                enqueueBackupUseCase?.enqueueAutoBackup()
+            }
+        }
     }
 
     fun setShowInTimeline(show: Boolean) {
