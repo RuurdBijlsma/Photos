@@ -71,14 +71,18 @@ internal fun DrawScope.drawYearPills(
     paddingX: Float,
     paddingY: Float,
     gap: Float,
+    leadingFractionOffset: Float = 0f,
 ) {
     if (marks.isEmpty()) return
 
+    val clampedOffset = leadingFractionOffset.coerceIn(0f, 1f)
     val placed = marks.map { mark ->
         val isActive = mark.year == activeYear
         val text = if (isActive) mark.activeTextLayout else mark.textLayout
         val pillHeight = text.size.height + paddingY * 2
-        val pillTop = (size.height * mark.fraction - pillHeight / 2f)
+        val adjustedFraction =
+            (clampedOffset + mark.fraction * (1f - clampedOffset)).coerceIn(0f, 1f)
+        val pillTop = (size.height * adjustedFraction - pillHeight / 2f)
             .coerceIn(0f, (size.height - pillHeight).coerceAtLeast(0f))
         PlacedYearMark(top = pillTop, height = pillHeight)
     }

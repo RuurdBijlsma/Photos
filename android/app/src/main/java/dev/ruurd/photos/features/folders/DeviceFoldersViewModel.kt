@@ -21,9 +21,13 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
@@ -113,7 +117,9 @@ class DeviceFolderDetailViewModel(
         ?: flowOf(true)
 
     val uiState: StateFlow<DeviceFolderDetailUiState> = combine(
-        mediaRepository.getTimelineByBucket(bucketId).distinctUntilChanged(),
+        mediaRepository.getTimelineByBucket(bucketId)
+            .distinctUntilChanged()
+            .debounceAfterFirst(BACKGROUND_DEBOUNCE_MS),
         viewport,
         folder,
         globalAutoBackupEnabled,
@@ -180,4 +186,21 @@ class DeviceFolderDetailViewModel(
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
+
+    private companion object {
+        const val BACKGROUND_DEBOUNCE_MS = 150L
+    }
+}
+
+private fun <T> Flow<T>.debounceAfterFirst(timeoutMs: Long): Flow<T> = channelFlow {
+    var isFirst = true
+    collectLatest { value ->
+        if (isFirst) {
+            isFirst = false
+            send(value)
+        } else {
+            delay(timeoutMs)
+            send(value)
+        }
+    }
 }

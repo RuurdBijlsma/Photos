@@ -5,6 +5,11 @@ import dev.ruurd.photos.core.database.entity.SyncStatus
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 
+enum class TimelineGroupingMode {
+    BY_MONTH,
+    FLAT,
+}
+
 /**
  * One entry of the justified timeline: either a month header or a single precomputed row of photos.
  * All geometry is precomputed off the main thread, so composables never measure or format anything.
@@ -33,8 +38,8 @@ data class TimelineRowUiItem(
     override val yearMonth: Int,
     val heightDp: Float,
     val items: ImmutableList<TimelineGridItemUiModel>,
-    val isFirstOfMonth: Boolean,
-    val isLastOfMonth: Boolean,
+    val isFirstOfSection: Boolean,
+    val isLastOfSection: Boolean,
     /** Thumbnail ladder step in px, picked from the rendered row height. */
     val thumbnailTargetHeightPx: Int,
     /** Pre-formatted capture date of the first item in this row (e.g. "Today", "Sat, 24 Oct"). */
@@ -69,11 +74,14 @@ class TimelineLayoutIndex(
     val monthLabels: Map<Int, String> = emptyMap(),
     val itemOffsets: Map<String, Int> = emptyMap(),
     val yearFractions: ImmutableList<TimelineYearMark> = persistentListOf(),
+    val groupingMode: TimelineGroupingMode = TimelineGroupingMode.BY_MONTH,
 ) {
 
     val isEmpty: Boolean get() = rows.isEmpty()
 
-    /** Row/header index whose top is nearest above [offsetDp] from the top of the timeline. */
+    val supportsDateLabels: Boolean get() = groupingMode == TimelineGroupingMode.BY_MONTH
+
+    /** Row/header index whose top is nearest above [offsetDp] from the top of the grid. */
     fun findRowIndexAtOffsetDp(offsetDp: Float): Int {
         if (rows.isEmpty()) return 0
         val target = offsetDp.coerceIn(0f, totalHeightDp)
@@ -96,9 +104,21 @@ class TimelineLayoutIndex(
 
     fun monthLabelAt(index: Int): String? = rows.getOrNull(index)?.let { monthLabels[it.yearMonth] }
 
-    fun yearAt(index: Int): Int? = rows.getOrNull(index)?.let { it.yearMonth / 100 }
+    /** Tooltip text shown next to the scrubber thumb while dragging, or `null` for thumb-only mode. */
+    fun scrubberLabelAt(index: Int): String? = if (groupingMode == TimelineGroupingMode.BY_MONTH) {
+        monthLabelAt(index)
+    } else {
+        null
+    }
+
+    fun yearAt(index: Int): Int? = if (groupingMode == TimelineGroupingMode.BY_MONTH) {
+        rows.getOrNull(index)?.let { it.yearMonth / 100 }
+    } else {
+        null
+    }
 
     fun dateLabelAt(index: Int): String? {
+        if (groupingMode == TimelineGroupingMode.FLAT) return null
         val row = when (val item = rows.getOrNull(index)) {
             is TimelineRowUiItem -> item
             is MonthHeaderUiItem -> rows.getOrNull(index + 1) as? TimelineRowUiItem

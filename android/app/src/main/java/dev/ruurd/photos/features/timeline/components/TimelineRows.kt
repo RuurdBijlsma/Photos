@@ -8,15 +8,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -32,10 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -45,7 +40,6 @@ import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
-import dev.ruurd.photos.features.main.components.PullToRefreshState
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableMap
@@ -59,17 +53,24 @@ internal fun FloatingDatePillOverlay(
     topBarHeight: Dp,
     topBarVisible: Boolean,
     modifier: Modifier = Modifier,
+    leadingItemCount: Int = 0,
 ) {
     val topBufferPx = with(LocalDensity.current) { DATE_PILL_TOP_BUFFER_DP.dp.roundToPx() }
 
-    val datePillLabel by remember(layout, listState, topBufferPx) {
+    val datePillLabel by remember(layout, listState, topBufferPx, leadingItemCount) {
         derivedStateOf {
-            val isScrolledPastTop = listState.firstVisibleItemIndex > 0 ||
-                listState.firstVisibleItemScrollOffset > topBufferPx
-            if (!isScrolledPastTop || layout.isEmpty) {
+            if (!layout.supportsDateLabels || layout.isEmpty) {
                 null
             } else {
-                layout.dateLabelAt(listState.firstVisibleItemIndex)
+                val firstIndex = listState.firstVisibleItemIndex
+                if (firstIndex < leadingItemCount) {
+                    null
+                } else {
+                    val gridRowIndex = firstIndex - leadingItemCount
+                    val isScrolledPastTop = gridRowIndex > 0 ||
+                        listState.firstVisibleItemScrollOffset > topBufferPx
+                    if (!isScrolledPastTop) null else layout.dateLabelAt(gridRowIndex)
+                }
             }
         }
     }
@@ -151,16 +152,16 @@ internal fun TimelineRow(
     uploadStates: ImmutableMap<String, UploadTileState> = persistentMapOf(),
 ) {
     val shape = RoundedCornerShape(
-        topStart = if (item.isFirstOfMonth) PhotosRadii.Card else 0.dp,
-        topEnd = if (item.isFirstOfMonth) PhotosRadii.Card else 0.dp,
-        bottomStart = if (item.isLastOfMonth) PhotosRadii.Card else 0.dp,
-        bottomEnd = if (item.isLastOfMonth) PhotosRadii.Card else 0.dp,
+        topStart = if (item.isFirstOfSection) PhotosRadii.Card else 0.dp,
+        topEnd = if (item.isFirstOfSection) PhotosRadii.Card else 0.dp,
+        bottomStart = if (item.isLastOfSection) PhotosRadii.Card else 0.dp,
+        bottomEnd = if (item.isLastOfSection) PhotosRadii.Card else 0.dp,
     )
     val cornerRadiusDp = PhotosRadii.Card.value
 
     Box(
         modifier = modifier.padding(
-            bottom = if (item.isLastOfMonth) 0.dp else ITEM_GAP_DP.dp,
+            bottom = if (item.isLastOfSection) 0.dp else ITEM_GAP_DP.dp,
         ),
     ) {
         Row(
@@ -173,17 +174,17 @@ internal fun TimelineRow(
                 val isFirstInRow = index == 0
                 val isLastInRow = index == item.items.lastIndex
                 val cornerRadii = remember(
-                    item.isFirstOfMonth,
-                    item.isLastOfMonth,
+                    item.isFirstOfSection,
+                    item.isLastOfSection,
                     isFirstInRow,
                     isLastInRow,
                     cornerRadiusDp,
                 ) {
                     TileCornerRadii(
-                        topStartDp = if (item.isFirstOfMonth && isFirstInRow) cornerRadiusDp else 0f,
-                        topEndDp = if (item.isFirstOfMonth && isLastInRow) cornerRadiusDp else 0f,
-                        bottomEndDp = if (item.isLastOfMonth && isLastInRow) cornerRadiusDp else 0f,
-                        bottomStartDp = if (item.isLastOfMonth && isFirstInRow) cornerRadiusDp else 0f,
+                        topStartDp = if (item.isFirstOfSection && isFirstInRow) cornerRadiusDp else 0f,
+                        topEndDp = if (item.isFirstOfSection && isLastInRow) cornerRadiusDp else 0f,
+                        bottomEndDp = if (item.isLastOfSection && isLastInRow) cornerRadiusDp else 0f,
+                        bottomStartDp = if (item.isLastOfSection && isFirstInRow) cornerRadiusDp else 0f,
                     )
                 }
                 TimelineTile(
@@ -197,40 +198,6 @@ internal fun TimelineRow(
                     imageRevision = imageRevisions[gridItem.id] ?: 0,
                     uploadState = uploadStates[gridItem.id],
                     onClick = { rect -> onMediaClick(gridItem.id, rect, cornerRadii) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun EmptyTimeline(
-    contentPadding: PaddingValues,
-    pullToRefreshState: PullToRefreshState?,
-    modifier: Modifier = Modifier,
-) {
-    val emptyListState = rememberLazyListState()
-    LazyColumn(
-        state = emptyListState,
-        contentPadding = contentPadding,
-        modifier = modifier.graphicsLayer {
-            val offset = pullToRefreshState?.contentOffsetPx ?: 0f
-            if (offset != 0f) {
-                translationY = offset
-            }
-        },
-    ) {
-        item {
-            Box(
-                modifier = Modifier
-                    .fillParentMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "No photos yet.\nBacked-up photos and camera folders will appear here.",
-                    style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

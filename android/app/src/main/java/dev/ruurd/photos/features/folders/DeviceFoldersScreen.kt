@@ -20,12 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,8 +67,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,10 +74,9 @@ import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
-import dev.ruurd.photos.domain.model.MonthHeaderUiItem
-import dev.ruurd.photos.domain.model.TimelineRowUiItem
-import dev.ruurd.photos.features.timeline.components.MonthHeader
-import dev.ruurd.photos.features.timeline.components.TimelineRow
+import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
+import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
+import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.ui.theme.PhotosRadii
 
 /**
@@ -260,9 +254,9 @@ private fun DeviceFolderOverviewCard(
 }
 
 /**
- * One folder's contents as the same justified grid the timeline uses, so the tile bounds registry,
- * hero transition and hidden-tile behaviour work unchanged. Controls scroll away with the grid
- * while remaining reachable from the top bar overflow menu.
+ * One folder's contents rendered through [JustifiedMediaGrid], keeping the tile bounds registry,
+ * hero transition, hidden-tile behaviour, floating date pill, and right-edge scrubber unified with
+ * the main timeline.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -280,34 +274,27 @@ fun DeviceFolderDetailScreen(
     val imageRevisions by viewModel.imageRevisions.collectAsState()
     val uploadStates by viewModel.uploadStates.collectAsState()
     val layout = uiState.layout
-    val density = LocalDensity.current
-    val listState = rememberLazyListState()
+    val listState = rememberTimelineLazyListState()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
 
     LaunchedEffect(pendingScrollMediaId, layout) {
         val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
-        val rowIndex = layout.findRowIndexForMedia(mediaId) ?: return@LaunchedEffect
-        val listIndex = rowIndex + DETAIL_HEADER_ITEM_COUNT
-        val layoutInfo = listState.layoutInfo
-        val clearTop = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
-        val clearBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == listIndex }
-        val isFullyInClearViewport = itemInfo != null &&
-            itemInfo.offset >= clearTop &&
-            itemInfo.offset + itemInfo.size <= clearBottom
-        if (!isFullyInClearViewport) {
-            listState.scrollToItem(listIndex)
+        if (listState.scrollToMediaIfNeeded(
+                mediaId = mediaId,
+                layout = layout,
+                leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
+            )
+        ) {
+            currentOnPendingScrollHandled()
         }
-        currentOnPendingScrollHandled()
     }
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
-            .onSizeChanged { viewModel.onViewportChanged(it.width, density.density) },
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             FolderDetailTopBar(
@@ -321,75 +308,38 @@ fun DeviceFolderDetailScreen(
             )
         },
     ) { innerPadding ->
-        if (uiState.isLoading) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 4.dp,
-                    bottom = navBarBottom + 24.dp,
-                ),
-            ) {
-                item(key = "folder_controls", contentType = "controls") {
-                    FolderControlsCard(
-                        uiState = uiState,
-                        onToggleBackup = viewModel::setBackupEnabled,
-                        onToggleShowInTimeline = viewModel::setShowInTimeline,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                    )
-                }
-
-                if (layout.isEmpty) {
-                    item(key = "empty_folder", contentType = "empty") {
-                        Box(
-                            modifier = Modifier
-                                .fillParentMaxHeight(0.6f)
-                                .fillMaxWidth()
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "This folder has no items.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                } else {
-                    items(
-                        items = layout.rows,
-                        key = { it.id },
-                        contentType = { if (it is MonthHeaderUiItem) "header" else "row" },
-                    ) { item ->
-                        when (item) {
-                            is MonthHeaderUiItem -> MonthHeader(
-                                item = item,
-                                heightDp = layout.headerHeightDp,
-                            )
-
-                            is TimelineRowUiItem -> TimelineRow(
-                                item = item,
-                                baseUrl = baseUrl,
-                                isScrubbing = false,
-                                hiddenMediaId = hiddenMediaId,
-                                imageRevisions = imageRevisions,
-                                onMediaClick = onMediaClick,
-                                uploadStates = uploadStates,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        JustifiedMediaGrid(
+            layout = layout,
+            listState = listState,
+            baseUrl = baseUrl,
+            isLoading = uiState.isLoading,
+            imageRevisions = imageRevisions,
+            uploadStates = uploadStates,
+            onViewportChanged = viewModel::onViewportChanged,
+            onMediaClick = onMediaClick,
+            contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding() + 4.dp,
+                bottom = navBarBottom,
+            ),
+            topBarVisible = true,
+            hiddenMediaId = hiddenMediaId,
+            leadingContent = {
+                FolderControlsCard(
+                    uiState = uiState,
+                    onToggleBackup = viewModel::setBackupEnabled,
+                    onToggleShowInTimeline = viewModel::setShowInTimeline,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                )
+            },
+            emptyContent = {
+                Text(
+                    text = "This folder has no items.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 

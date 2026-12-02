@@ -6,12 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -52,7 +48,6 @@ import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.MainRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
-import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersScreen
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
@@ -64,12 +59,12 @@ import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
+import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
+import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AuthenticatedSession(
     container: AppContainer,
@@ -115,11 +110,7 @@ internal fun AuthenticatedSession(
         )
 
         val navController = rememberNavController()
-        val timelineListState = rememberLazyListState(
-            cacheWindow = remember {
-                LazyLayoutCacheWindow(aheadFraction = 0.75f, behindFraction = 0.4f)
-            },
-        )
+        val timelineListState = rememberTimelineLazyListState()
         val timelineUiState by timelineViewModel.uiState.collectAsState()
         val mainUiState by mainViewModel.uiState.collectAsState()
         val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
@@ -135,7 +126,9 @@ internal fun AuthenticatedSession(
         var pendingFolderScrollMediaId by remember { mutableStateOf<String?>(null) }
 
         fun syncTimelineToMedia(mediaId: String) {
-            scrollToMedia(mediaId, timelineListState, currentLayout, coroutineScope)
+            coroutineScope.launch {
+                timelineListState.scrollToMediaIfNeeded(mediaId, currentLayout)
+            }
         }
 
         fun openViewer(
@@ -397,26 +390,6 @@ private fun decodeViewerSource(encoded: String): ViewerSource = when {
     encoded.startsWith("folder:") -> ViewerSource.DeviceFolder(encoded.removePrefix("folder:"))
     encoded.startsWith("album:") -> ViewerSource.Album(encoded.removePrefix("album:"))
     else -> ViewerSource.Timeline
-}
-
-/** Scrolls the shared timeline list so [mediaId]'s row sits fully inside the clear viewport. */
-private fun scrollToMedia(
-    mediaId: String,
-    listState: LazyListState,
-    layout: TimelineLayoutIndex,
-    scope: CoroutineScope,
-) {
-    val rowIndex = layout.findRowIndexForMedia(mediaId) ?: return
-    val layoutInfo = listState.layoutInfo
-    val clearTop = layoutInfo.viewportStartOffset + layoutInfo.beforeContentPadding
-    val clearBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-    val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == rowIndex }
-    val isFullyInClearViewport = itemInfo != null &&
-        itemInfo.offset >= clearTop &&
-        itemInfo.offset + itemInfo.size <= clearBottom
-    if (!isFullyInClearViewport) {
-        scope.launch { listState.scrollToItem(rowIndex) }
-    }
 }
 
 /** The viewer gets its own per-user store so reopening it always starts from the clicked item. */

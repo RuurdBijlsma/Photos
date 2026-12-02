@@ -62,9 +62,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Right-edge timeline scrubber. Jumps synchronously with `requestScrollToItem` while dragging,
- * tracks the thumb by row offset instead of row index so unequal row heights do not make it jitter,
- * and keeps a <= 200dp system-gesture exclusion window centered on the thumb.
+ * Right-edge grid scrubber. Jumps synchronously with `requestScrollToItem` while dragging, tracks
+ * the thumb by row offset instead of row index so unequal row heights do not make it jitter,
+ * accounts for any leading header items above `layout.rows`, and keeps a <= 200dp system-gesture
+ * exclusion window centered on the thumb.
  */
 @Composable
 fun TimelineScrubber(
@@ -75,6 +76,8 @@ fun TimelineScrubber(
     modifier: Modifier = Modifier,
     bottomPaddingDp: Float = 0f,
     topPaddingDp: Float = 0f,
+    leadingItemCount: Int = 0,
+    leadingContentHeightDp: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -82,8 +85,16 @@ fun TimelineScrubber(
     val textMeasurer = rememberTextMeasurer()
 
     val currentLayout by rememberUpdatedState(layout)
+    val currentLeadingItemCount by rememberUpdatedState(leadingItemCount)
+    val currentLeadingHeightDp by rememberUpdatedState(leadingContentHeightDp)
     val currentMaxScrollDp by rememberUpdatedState(
-        maxScrollDp(layout, viewportHeightDp, topPaddingDp, bottomPaddingDp),
+        maxScrollDp(
+            layout = layout,
+            leadingContentHeightDp = leadingContentHeightDp,
+            viewportHeightDp = viewportHeightDp,
+            topPaddingDp = topPaddingDp,
+            bottomPaddingDp = bottomPaddingDp,
+        ),
     )
     val currentOnScrubbingChanged by rememberUpdatedState(onScrubbingChanged)
 
@@ -148,16 +159,35 @@ fun TimelineScrubber(
         }
     }
 
-    val scrollFraction = remember(layout, listState, viewportHeightDp, topPaddingDp, bottomPaddingDp) {
+    val scrollFraction = remember(
+        layout,
+        listState,
+        viewportHeightDp,
+        topPaddingDp,
+        bottomPaddingDp,
+        leadingItemCount,
+        leadingContentHeightDp,
+    ) {
         derivedStateOf {
-            val maxScroll = maxScrollDp(layout, viewportHeightDp, topPaddingDp, bottomPaddingDp)
+            val maxScroll = maxScrollDp(
+                layout = layout,
+                leadingContentHeightDp = leadingContentHeightDp,
+                viewportHeightDp = viewportHeightDp,
+                topPaddingDp = topPaddingDp,
+                bottomPaddingDp = bottomPaddingDp,
+            )
             if (maxScroll <= 1f || layout.rows.isEmpty()) {
                 0f
             } else {
-                val firstIndex = listState.firstVisibleItemIndex.coerceIn(0, layout.rows.lastIndex)
-                val rowOffsetDp = layout.rows[firstIndex].estimatedOffsetTopDp
+                val firstIndex = listState.firstVisibleItemIndex
                 val itemScrollDp = listState.firstVisibleItemScrollOffset / density.density
-                ((rowOffsetDp + itemScrollDp) / maxScroll).coerceIn(0f, 1f)
+                val scrolledDp = if (firstIndex < leadingItemCount) {
+                    itemScrollDp.coerceIn(0f, leadingContentHeightDp)
+                } else {
+                    val gridIndex = (firstIndex - leadingItemCount).coerceIn(0, layout.rows.lastIndex)
+                    leadingContentHeightDp + layout.rows[gridIndex].estimatedOffsetTopDp + itemScrollDp
+                }
+                (scrolledDp / maxScroll).coerceIn(0f, 1f)
             }
         }
     }
@@ -181,10 +211,22 @@ fun TimelineScrubber(
         dragFraction = target
 
         val targetOffsetDp = target * currentMaxScrollDp
-        val index = activeLayout.findRowIndexAtOffsetDp(targetOffsetDp)
-        draggedLabel = activeLayout.monthLabelAt(index)
+        val leadingCount = currentLeadingItemCount
+        val leadingHeightDp = currentLeadingHeightDp
 
-        val year = activeLayout.yearAt(index)
+        if (leadingCount > 0 && targetOffsetDp < leadingHeightDp) {
+            draggedLabel = null
+            dragState.lastHapticYear = null
+            val headerOffsetPx = (targetOffsetDp * density.density).roundToInt().coerceAtLeast(0)
+            listState.requestScrollToItem(0, headerOffsetPx)
+            return
+        }
+
+        val gridOffsetDp = (targetOffsetDp - leadingHeightDp).coerceAtLeast(0f)
+        val rowIndex = activeLayout.findRowIndexAtOffsetDp(gridOffsetDp)
+        draggedLabel = activeLayout.scrubberLabelAt(rowIndex)
+
+        val year = activeLayout.yearAt(rowIndex)
         if (year != null && year != dragState.lastHapticYear) {
             if (triggerYearHaptic && dragState.lastHapticYear != null) {
                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -192,11 +234,11 @@ fun TimelineScrubber(
             dragState.lastHapticYear = year
         }
 
-        val rowTopDp = activeLayout.rows.getOrNull(index)?.estimatedOffsetTopDp ?: 0f
+        val rowTopDp = activeLayout.rows.getOrNull(rowIndex)?.estimatedOffsetTopDp ?: 0f
         val withinRowOffsetPx =
-            ((targetOffsetDp - rowTopDp).coerceAtLeast(0f) * density.density).roundToInt()
+            ((gridOffsetDp - rowTopDp).coerceAtLeast(0f) * density.density).roundToInt()
 
-        listState.requestScrollToItem(index, withinRowOffsetPx)
+        listState.requestScrollToItem(rowIndex + leadingCount, withinRowOffsetPx)
     }
 
     Box(
@@ -274,10 +316,21 @@ fun TimelineScrubber(
                 .systemGestureExclusion(),
         )
 
-        val activeYear = if (isDragging) {
-            layout.yearAt(layout.findRowIndexAtOffsetDp(dragFraction * currentMaxScrollDp))
+        val activeYear = if (isDragging && measuredYearMarks.isNotEmpty()) {
+            val gridOffsetDp = dragFraction * currentMaxScrollDp - leadingContentHeightDp
+            if (gridOffsetDp >= 0f) {
+                layout.yearAt(layout.findRowIndexAtOffsetDp(gridOffsetDp))
+            } else {
+                null
+            }
         } else {
             null
+        }
+        val totalWithLeadingDp = leadingContentHeightDp + layout.totalHeightDp
+        val leadingFractionOffset = if (totalWithLeadingDp > 0f) {
+            (leadingContentHeightDp / totalWithLeadingDp).coerceIn(0f, 1f)
+        } else {
+            0f
         }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -293,6 +346,7 @@ fun TimelineScrubber(
                     paddingX = 6.dp.toPx(),
                     paddingY = 2.dp.toPx(),
                     gap = 4.dp.toPx(),
+                    leadingFractionOffset = leadingFractionOffset,
                 )
             }
         }
@@ -378,11 +432,17 @@ fun TimelineScrubber(
 
 private fun maxScrollDp(
     layout: TimelineLayoutIndex,
+    leadingContentHeightDp: Float,
     viewportHeightDp: Float,
     topPaddingDp: Float,
     bottomPaddingDp: Float,
-): Float = (layout.totalHeightDp + topPaddingDp + bottomPaddingDp - viewportHeightDp)
-    .coerceAtLeast(1f)
+): Float = (
+    leadingContentHeightDp +
+        layout.totalHeightDp +
+        topPaddingDp +
+        bottomPaddingDp -
+        viewportHeightDp
+    ).coerceAtLeast(1f)
 
 private class ScrubberDragState {
     var lastHapticYear: Int? = null
