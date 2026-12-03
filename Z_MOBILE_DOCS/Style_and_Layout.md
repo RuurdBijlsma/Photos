@@ -101,7 +101,8 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
   `NavHost` while the overlay renders above it, coordinate shared-bounds visibility with
   `sharedElementWithCallerManagedVisibility` (or explicit rect/bounds capture), suppress accessibility and focus on the
   underlying `NavHost` container while the viewer is open, and expose a hoisted scroll-sync bridge to `TimelineScreen`'s
-  `timelineListState`:
+  `timelineListState` (and `DeviceFolderDetailScreen` / future `AlbumDetailScreen` grid states via
+  `scrollToMediaIfNeeded`):
     * Keep `sharedElement` modifiers inactive/bypassed during `isScrubbing` (or attach only for the active viewer item)
       so fast timeline scrubbing incurs zero shared-element registration overhead (verify against
       `TimelineScrollBenchmark.kt`).
@@ -180,17 +181,18 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 ### 6.4 Timeline Grid, Month Grouping & Tile Overlays
 
-* **Month Headers:**
+* **Month Headers (`TimelineGroupingMode.BY_MONTH`):**
     * Padded generously (`horizontal = 24.dp`, `top = 16.dp`, `bottom = 10.dp`).
     * Month name in **Montserrat SemiBold**; if `year != currentYear`, show the year beside it with `16.dp` spacing in
       muted `onSurface.copy(alpha = 0.7f)`.
-* **Justified Rows & Month-Block Clipping (Web `VirtualRow.vue` Parity):**
+* **Justified Rows & Section-Block Clipping (Web `VirtualRow.vue` Parity, shared via `JustifiedMediaGrid`):**
     * `2.dp` horizontal and vertical gaps between items/rows (`ITEM_GAP = 2.dp`).
     * **No corner rounding (`0.dp`) on inner photo/video tiles.**
-    * **Outer month block corners (`24.dp`):**
-        * First row of a month: clip top-left and top-right corners to `24.dp`.
-        * Last row of a month: clip bottom-left and bottom-right corners to `24.dp`.
-        * Single-row month: all four outer corners clipped to `24.dp`.
+    * **Outer section block corners (`24.dp`)** (per month in `BY_MONTH`, or for the single continuous grid block in
+      `FLAT` collections like manual/added-order albums and relevance-ranked Search):
+        * First row of a section: clip top-left and top-right corners to `24.dp`.
+        * Last row of a section: clip bottom-left and bottom-right corners to `24.dp`.
+        * Single-row section: all four outer corners clipped to `24.dp`.
 * **Tile Corner Overlays (Restrained Photo Wall):**
     * **Top-Right — Video Indicator:** Dark translucent pill (`Color.Black.copy(alpha = 0.6f)`, `6.dp` radius,
       `horizontal = 6.dp, vertical = 2.dp` padding) with duration text (`0:14`) + play icon (`12.dp`) in white.
@@ -207,19 +209,22 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 ### 6.5 Right-Edge Timeline Scrubber
 
-* Positioned on the right edge with `Modifier.systemGestureExclusion()` so dragging never triggers Android predictive
-  back.
+* Positioned on the right edge of `JustifiedMediaGrid` (with `Modifier.systemGestureExclusion()` anchored to the thumb)
+  so dragging never triggers Android predictive back, and shown automatically whenever content overflows the viewport.
 * Touch strip stays active along the right edge while the visual **`52.dp` circular `surfaceContainerHigh` thumb** (with
   `UnfoldMore` icon, overhanging ~33% past the right screen edge) slides in smoothly while scrolling/dragging and hides
   after `1.5s` of inactivity.
-* While dragging:
-    * Show **year pills** (`surfaceContainerHighest`, active year highlighted in `primary`) left of the thumb so the
-      finger never obscures them, always prioritizing the newest and oldest year marks.
+* While dragging in `TimelineGroupingMode.BY_MONTH`:
+    * Show **year pills** (`surfaceContainerHighest`, active year highlighted in `primary`, offset below any
+      `leadingContent`) left of the thumb so the finger never obscures them, always prioritizing the newest and oldest
+      year marks.
     * Show the floating **Montserrat month tooltip** (`"Nov 2026"`, `primaryContainer`, asymmetric
       `RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 4.dp, bottomEnd = 4.dp)` matching web)
       anchored to the user's touch Y.
     * Trigger subtle haptic tick on drag start (`SegmentFrequentTick`) and when crossing **year** boundaries
       (`ContextClick`).
+* While dragging in `TimelineGroupingMode.FLAT`: run in thumb-only mode (no month tooltip, year pills, or
+  `FloatingDatePillOverlay`), keeping `isScrubbing` image-request gating active.
 
 ### 6.6 Multi-Selection Mode
 

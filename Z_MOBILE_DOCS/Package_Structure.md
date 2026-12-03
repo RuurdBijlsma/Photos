@@ -58,10 +58,11 @@ app/src/main/java/dev/ruurd/photos/
 └── features/               # Presentation layer (Compose UI + ViewModels)
     ├── auth/               # Login screen, Server URL & LAN discovery
     ├── main/               # MainScreen shell, FloatingBottomNav, PhotosTopBar, AvatarMenuSheet, PullToRefreshState
-    ├── timeline/           # Justified row gallery view
-    │   └── components/     # TimelineRows, TimelineTile, TimelineScrubber
+    ├── timeline/           # Justified row gallery view & reusable grid components
+    │   └── components/     # JustifiedMediaGrid, TimelineRows, TimelineTile, TimelineScrubber, TimelineScrubberYearMarks, TimelineTopPinEffect
     ├── viewer/             # Media viewer (HorizontalPager, Telephoto, Media3, Info Panel)
     │   └── components/     # ZoomablePhotoPage, VideoPlayerPage, MediaInfoPanel, DateTimeEditDialog, PlaybackSpeedDialog
-    ├── albums/             # Albums listing, DeviceFoldersScreen ("On this device"), & album detail views
-    └── backup/             # BackupSettingsScreen & upload queue status
+    ├── folders/            # CollectionsTabContent, DeviceFoldersScreen ("On this device"), & DeviceFolderDetailScreen
+    ├── albums/             # Phase 5: Albums listing & AlbumDetailScreen (reusing JustifiedMediaGrid)
+    └── backup/             # BackupSettingsScreen, BackupOptionsScreen, BackupDeviceFoldersScreen & upload queue status
 ```

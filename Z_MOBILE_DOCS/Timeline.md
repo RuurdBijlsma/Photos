@@ -1,4 +1,3 @@
-
 ### Part 1: The Justified Horizontal Row Grid
 
 The gallery layout is a **Justified Horizontal Row Layout** (linear partition), identical in principle to Google Photos
@@ -12,24 +11,28 @@ edge with uniform gaps.
 `LazyVerticalGrid` is designed for fixed or adaptive column counts with rigid aspect-ratio spans. It forces irregular
 span math and causes measurement recalculations during scrolling.
 
-Instead, the cleanest and most performant pattern in Jetpack Compose is **a `LazyColumn` of precomputed rows**:
+Instead, the cleanest and most performant pattern in Jetpack Compose is **a `LazyColumn` of precomputed rows** (shared
+via `JustifiedMediaGrid` across `TimelineScreen`, `DeviceFolderDetailScreen`, and Phase 5+ album/search/location grids):
 
 * Each item in the `LazyColumn` is a sealed `TimelineListItem` representing either a **Month Header** or a **Row of 2–5
   photos**, typed via `contentType` so Compose recycles row and header compositions independently without conditional
-  header branches inside rows.
+  header branches inside rows (plus an optional `leadingContent` slot above the grid for folder controls or album
+  headers).
 * In Compose, a row item is a `Row` containing photo composables with **explicit pixel-snapped `.width(item.widthDp)`
   and `.height(row.heightDp)`** (never `Modifier.weight(aspectRatio)`, which forces extra intrinsic/weighted measure
   passes).
-* Measure the timeline container width **once** at the screen level (`onSizeChanged`), never inside `LazyColumn` items.
+* Measure the container width **once** at the grid level (`onSizeChanged` on `JustifiedMediaGrid`), never inside
+  `LazyColumn` items.
 * **Why this is fast:** Compose treats each row as a single virtualized element with uniform slot structure. Measurement
   overhead is virtually zero during scroll because row heights, item widths, and pixel target sizes are precomputed on
   background threads.
 
 ```
-LazyColumn (contentType = Header | PhotoRow)
-├── Item 0: MonthHeaderUiItem("October")
-├── Item 1: TimelineRowUiItem(height = 180.dp, items = [PhotoA, PhotoB, PhotoC])
-├── Item 2: TimelineRowUiItem(height = 195.dp, items = [PhotoD, PhotoE])
+LazyColumn (contentType = leading_content? | Header | PhotoRow)
+├── (Optional) Item 0: leadingContent (FolderControlsCard, AlbumHeader, ...)
+├── Item 1: MonthHeaderUiItem("October")            // emitted when groupingMode == BY_MONTH
+├── Item 2: TimelineRowUiItem(height = 180.dp, items = [PhotoA, PhotoB, PhotoC])
+├── Item 3: TimelineRowUiItem(height = 195.dp, items = [PhotoD, PhotoE])
 └── ...
 ```
 
@@ -44,10 +47,21 @@ Truth, the layout calculator receives slim, fully resolved projections directly 
 never re-reads 50k rows from SQLite)—with `yearMonth` precomputed on write so month boundary detection is a simple
 integer comparison with zero date parsing during layout.
 
+`CalculateTimelineLayoutUseCase` supports two `TimelineGroupingMode`s:
+* `BY_MONTH` (default for main timeline, device folders, date-sorted albums, People, Camera, Location): partitions
+  consecutive `yearMonth` runs with `MonthHeaderUiItem`s, year marks, and row date labels.
+* `FLAT` (for relevance-ranked Search, manual/`added_*`-sorted albums, Storage Review): preserves input order in a
+  single continuous section with rounded outer top/bottom corners, zero month headers, and a thumb-only scrubber.
+
 To maximize Compose skipping and avoid recompositions during scroll or background syncs, mark UI models `@Immutable` and
 back row item lists with `ImmutableList`:
 
 ```kotlin
+enum class TimelineGroupingMode {
+    BY_MONTH,
+    FLAT,
+}
+
 @Immutable
 sealed interface TimelineListItem {
     val id: String
@@ -70,8 +84,8 @@ data class TimelineRowUiItem(
     override val yearMonth: Int,   // Precomputed e.g. 202610
     val heightDp: Float,
     val items: ImmutableList<TimelineGridItemUiModel>,
-    val isFirstOfMonth: Boolean,
-    val isLastOfMonth: Boolean,
+    val isFirstOfSection: Boolean,
+    val isLastOfSection: Boolean,
     val thumbnailTargetHeightPx: Int, // Ladder height selected in px (e.g. 240, 360, 480, 720)
     val dateLabel: String = "",    // Pre-formatted capture date of first item ("Today", "Sat, 24 Oct")
     override val estimatedOffsetTopDp: Float
@@ -111,8 +125,8 @@ upload tick or start, so upload activity never re-triggers `CalculateTimelineLay
    decoding fast.
 6. Finalize the row, compute its cumulative vertical offset (`estimatedOffsetTopDp`, as well as on each
    `MonthHeaderUiItem`), and advance.
-7. If the `yearMonth` boundary ends on an incomplete row, cap its scale factor to `1.0` so the last 1 or 2 items don't
-   stretch into giant blocks.
+7. If a section (`yearMonth` run in `BY_MONTH`, or the whole list in `FLAT`) ends on an incomplete row, cap its scale
+   factor to `1.0` so the last 1 or 2 items don't stretch into giant blocks.
 
 ---
 
@@ -305,8 +319,9 @@ ingests.
 6. **Room Invalidation & Coalescing:**
     * Always wrap sync and `MediaStore` batch updates in a single Room `@Transaction` (`withTransaction { ... }`) so
       Room emits one `Flow` invalidation per batch rather than per row.
-    * Apply `.debounce(150)` on background Room timeline `Flow` emissions (after the initial Stage 1 emission)
-      so overlapping `MediaStore` scans and sync batches coalesce into a single `CalculateTimelineLayoutUseCase` pass.
+    * Apply `.debounce(150)` on background Room timeline `Flow` emissions (after the initial Stage 1 emission, or
+      `debounceAfterFirst(150)` in detail ViewModels such as `DeviceFolderDetailViewModel`) so overlapping `MediaStore`
+      scans and sync batches coalesce into a single `CalculateTimelineLayoutUseCase` pass.
 
 ##### Two-Pass Local/Cloud Deduplication Strategy
 
@@ -506,32 +521,35 @@ class TimelineLayoutIndex(
     val rows: ImmutableList<TimelineListItem> = persistentListOf(),
     val totalHeightDp: Float = 0f,
     val headerHeightDp: Float = 0f,
-    val monthOffsets: Map<Int, Int> = emptyMap(), // yearMonth (e.g. 202610) -> LazyColumn item index
+    val monthOffsets: Map<Int, Int> = emptyMap(), // yearMonth (e.g. 202610) -> LazyColumn row index
     val monthLabels: Map<Int, String> = emptyMap(),
-    val itemOffsets: Map<String, Int> = emptyMap(), // mediaId -> LazyColumn item index
-    val yearFractions: ImmutableList<TimelineYearMark> = persistentListOf()
+    val itemOffsets: Map<String, Int> = emptyMap(), // mediaId -> LazyColumn row index
+    val yearFractions: ImmutableList<TimelineYearMark> = persistentListOf(),
+    val groupingMode: TimelineGroupingMode = TimelineGroupingMode.BY_MONTH,
 ) {
-    fun findRowIndexAtPercentage(fraction: Float): Int =
-        findRowIndexAtOffsetDp(fraction.coerceIn(0f, 1f) * totalHeightDp)
+    val supportsDateLabels: Boolean get() = groupingMode == TimelineGroupingMode.BY_MONTH
 
     fun findRowIndexAtOffsetDp(offsetDp: Float): Int {
         // Binary search rows and headers by estimatedOffsetTopDp: O(log N)
         ...
     }
 
-    fun findIndexForDate(yearMonth: Int): Int = monthOffsets[yearMonth] ?: 0
-
     fun findRowIndexForMedia(mediaId: String): Int? = itemOffsets[mediaId]
+
+    fun scrubberLabelAt(index: Int): String? =
+        if (groupingMode == TimelineGroupingMode.BY_MONTH) monthLabelAt(index) else null
 }
 ```
 
 **Fast-Scrubbing FPS, Viewer Sync & Gesture Rules:**
 
-* **Instant jumps & smooth thumb tracking:** Always use `lazyListState.requestScrollToItem(index, withinRowOffsetPx)`
-  while dragging the `TimelineScrubber`—never `animateScrollToItem`. When the user scrolls the `LazyColumn` normally,
-  compute the scrubber thumb fraction from
-  `(rows[firstVisibleItemIndex].estimatedOffsetTopDp + itemScrollDp) / maxScrollDp`
-  rather than `firstVisibleItemIndex / rows.size` so variable row heights don't make the thumb jitter.
+* **Instant jumps, leading headers & smooth thumb tracking:** Always use
+  `lazyListState.requestScrollToItem(index, withinRowOffsetPx)` while dragging `TimelineScrubber`—never
+  `animateScrollToItem`. When a screen passes a `leadingContent` slot to `JustifiedMediaGrid`, `TimelineScrubber`
+  accounts for `leadingItemCount` (`0` or `1`) and `leadingContentHeightDp` when computing `maxScrollDp`, thumb
+  fraction (`(leadingContentHeightDp + rows[gridIndex].estimatedOffsetTopDp + itemScrollDp) / maxScrollDp`), year mark
+  offsets (`leadingFractionOffset`), and target scroll indices. In `TimelineGroupingMode.FLAT`, `TimelineScrubber`
+  automatically runs in thumb-only mode without month tooltips or year pills.
 * **Image request gating while scrubbing (`isScrubbing`):** Mirroring `isScrollingFast` in `TimelineContainer.vue`,
   while the user is actively dragging the scrubber rapidly, restrict Coil to `memoryCache`/`diskCache` `READ_ONLY`
   (with `networkCachePolicy(CachePolicy.DISABLED)`) and resume full loading once scrubbing pauses (~80ms) or lifts.
@@ -544,11 +562,11 @@ class TimelineLayoutIndex(
   1
   of a swipe-down dismiss (which forces synchronous `LazyColumn` layout and `MediaStore` IPC right under the user's
   drag finger). Instead, check `layoutIndex.findRowIndexForMedia(activeMediaId)` ~250ms after `settledPage` pauses and,
-  if offscreen, silently `listState.scrollToItem(index)` while the viewer is idle—so `LazyLayoutCacheWindow` and
-  shared-element bounds are already prepared before dismiss starts. If the user swipes and immediately dismisses
-  mid-fling before the settle sync ran, fall back to a scale-to-center + fade dismiss and jump
-  `listState.scrollToItem(index)`
-  as dismiss settles.
+  if offscreen, silently call `listState.scrollToMediaIfNeeded(activeMediaId, layout, leadingItemCount)` while the
+  viewer is idle—so `LazyLayoutCacheWindow` and shared-element bounds are already prepared before dismiss starts. If the
+  user swipes and immediately dismisses mid-fling before the settle sync ran, fall back to a scale-to-center + fade
+  dismiss and jump `listState.scrollToMediaIfNeeded(...)` as dismiss settles.
 * **Edge-to-edge & gesture navigation safety (API 37):** Apply `Modifier.systemGestureExclusion()` on the right-edge
   scrubber handle so vertical scrubbing doesn't trigger Android's predictive back gesture, and pass
-  `WindowInsets.statusBars` / `navigationBars` into `LazyColumn` `contentPadding` and scrubber vertical bounds.
+  `WindowInsets.statusBars` / `navigationBars` into `JustifiedMediaGrid`'s `contentPadding` and scrubber vertical
+  bounds.

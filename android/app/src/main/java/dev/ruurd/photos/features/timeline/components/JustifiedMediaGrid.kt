@@ -3,6 +3,8 @@ package dev.ruurd.photos.features.timeline.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+sta import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,11 +16,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +30,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -108,8 +113,10 @@ fun JustifiedMediaGrid(
     emptyContent: @Composable () -> Unit = {},
 ) {
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
 
     var isScrubbing by remember { mutableStateOf(false) }
+    var containerWidthPx by remember { mutableIntStateOf(0) }
     var viewportHeightDp by remember { mutableFloatStateOf(0f) }
     var leadingContentHeightPx by remember { mutableIntStateOf(0) }
 
@@ -125,8 +132,22 @@ fun JustifiedMediaGrid(
     }
 
     val isEmptyState = !isLoading && layout.isEmpty && !isSyncing
+    val startPaddingDp = contentPadding.calculateStartPadding(layoutDirection)
+    val endPaddingDp = contentPadding.calculateEndPadding(layoutDirection)
+    val horizontalPaddingPx = with(density) { (startPaddingDp + endPaddingDp).roundToPx() }
+    val currentHorizontalPaddingPx by rememberUpdatedState(horizontalPaddingPx)
+    val currentOnViewportChanged by rememberUpdatedState(onViewportChanged)
     val topPaddingDp = contentPadding.calculateTopPadding().value
     val bottomPaddingDp = contentPadding.calculateBottomPadding().value + EXTRA_BOTTOM_PADDING_DP
+
+    LaunchedEffect(containerWidthPx, horizontalPaddingPx, density.density) {
+        if (containerWidthPx > 0) {
+            currentOnViewportChanged(
+                (containerWidthPx - horizontalPaddingPx).coerceAtLeast(0),
+                density.density,
+            )
+        }
+    }
 
     Box(
         modifier = modifier
@@ -151,11 +172,17 @@ fun JustifiedMediaGrid(
                 },
             )
             .onSizeChanged {
-                onViewportChanged(it.width, density.density)
+                containerWidthPx = it.width
+                onViewportChanged(
+                    (it.width - currentHorizontalPaddingPx).coerceAtLeast(0),
+                    density.density,
+                )
                 viewportHeightDp = with(density) { it.height.toDp().value }
             },
     ) {
-        if (isLoading || (layout.isEmpty && isSyncing)) {
+        val showStandaloneLoader =
+            isLoading || (layout.isEmpty && isSyncing && leadingContent == null)
+        if (showStandaloneLoader) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         } else {
             LazyColumn(
@@ -178,7 +205,9 @@ fun JustifiedMediaGrid(
                         if (listTestTag != null) Modifier.testTag(listTestTag) else Modifier,
                     ),
                 contentPadding = PaddingValues(
+                    start = startPaddingDp,
                     top = topPaddingDp.dp,
+                    end = endPaddingDp,
                     bottom = bottomPaddingDp.dp,
                 ),
             ) {
@@ -195,7 +224,10 @@ fun JustifiedMediaGrid(
                 }
 
                 if (layout.isEmpty) {
-                    item(key = "empty_grid", contentType = "empty") {
+                    item(
+                        key = if (isSyncing) "syncing_grid" else "empty_grid",
+                        contentType = if (isSyncing) "syncing" else "empty",
+                    ) {
                         Box(
                             modifier = (
                                 if (leadingContent == null) {
@@ -208,7 +240,11 @@ fun JustifiedMediaGrid(
                                 ).padding(32.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            emptyContent()
+                            if (isSyncing) {
+                                CircularProgressIndicator()
+                            } else {
+                                emptyContent()
+                            }
                         }
                     }
                 } else {
@@ -282,7 +318,11 @@ fun JustifiedMediaGrid(
                         onScrubbingChanged = { isScrubbing = it },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(top = topPaddingDp.dp, bottom = bottomPaddingDp.dp)
+                            .padding(
+                                top = topPaddingDp.dp,
+                                end = endPaddingDp,
+                                bottom = bottomPaddingDp.dp,
+                            )
                             .then(
                                 if (scrubberTestTag != null) {
                                     Modifier.testTag(scrubberTestTag)
