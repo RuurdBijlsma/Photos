@@ -114,7 +114,6 @@ impl TestContext {
         let options = AppOptions {
             no_api: false,
             no_scaler: false,
-            no_watcher: false,
             no_scheduler: true, // Disable scheduled background crons during integration testing
         };
 

@@ -11,7 +11,6 @@ use tracing::info;
 
 #[derive(Parser, Debug, Clone, Default)]
 #[command(version, about = "Ruurd Photos Server", long_about = None)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct AppOptions {
     /// Disable the API web server
     #[clap(long, default_value_t = false)]
@@ -20,10 +19,6 @@ pub struct AppOptions {
     /// Disable the background worker scaler
     #[clap(long, default_value_t = false)]
     pub no_scaler: bool,
-
-    /// Disable the file system watcher
-    #[clap(long, default_value_t = false)]
-    pub no_watcher: bool,
 
     /// Disable the background cron/task scheduler in the API
     #[clap(long, default_value_t = false)]
@@ -78,21 +73,6 @@ pub async fn run_app(
             worker_scaler::start_scaler(pool, settings, model_provider, shutdown_rx)
                 .await
                 .map_err(|e| eyre!("Worker scaler failed: {e}"))
-        }));
-    }
-
-    // 3. File System Watcher
-    if options.no_watcher {
-        info!("ℹ️ File watcher is disabled by --no-watcher");
-    } else {
-        let pool = pool.clone();
-        let ingest_settings = settings.ingest.clone();
-        let shutdown_rx = shutdown_rx.clone();
-
-        handles.push(tokio::spawn(async move {
-            watcher::watcher::create_watcher(&pool, &ingest_settings, shutdown_rx)
-                .await
-                .map_err(|e| eyre!("File watcher failed: {e}"))
         }));
     }
 

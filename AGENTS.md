@@ -23,13 +23,12 @@ env vars (`ORT_DYLIB_PATH`, `DATABASE_URL`, `RP__INGEST__MEDIA_FOLDER`, `RP__ING
 
 ### Server crates
 
-- `apps/photos_app` — the binary used by Docker and the integration tests: runs API + worker scaler + watcher in one
-  process (toggle with `--no-api`, `--no-scaler`, `--no-watcher`, `--no-scheduler`).
+- `apps/photos_app` — the binary used by Docker and the integration tests: runs API + worker scaler in one
+  process (toggle with `--no-api`, `--no-scaler`, `--no-scheduler`).
 - `apps/api` — axum HTTP API. Routers/handlers in `src/routes/<domain>/`, wiring in `src/routes/mod.rs`.
 - `apps/worker` — job executor. Dispatch table: `src/handlers/mod.rs` (`JobType` → handler module).
 - `apps/worker_scaler` — spawns/retires worker processes from queued job demand and system memory
   (`config/settings.yaml` → `scaler.profiles`).
-- `apps/watcher` — `notify`-based media folder watcher; enqueues ingest/removal jobs.
 - `libs/common_services` — business logic (`src/api/<domain>/service.rs` + `interfaces.rs`), DB tables/stores, job
   queue, `AppError`.
 - `libs/app_state` — settings/constants loading (`config/settings.yaml`, `RP__*` env overrides).
@@ -134,14 +133,14 @@ batch, its items are ready for browsing while thumbnail generation and visual an
 
 A terminal `IngestMetadata` failure (a corrupt file) records the path in `failed_ingest` and cancels that file's
 thumbnail and analysis jobs; scans skip those paths, and `IngestAnalysis` returns `Cancelled` when no metadata job is
-queued or running. A later successful ingest, watcher create event, or removal deletes the row.
+queued or running. A later successful ingest or removal deletes the row.
 
 ### Mobile uploads are invisible until `IngestMetadata` commits
 
 The Android app (`android/`) can only confirm an upload by calling `POST /api/upload/check-hashes`, which matches on
 `media_item.hash`. That column is written by `IngestMetadata` (`hash_file` over the file in the media folder), so a
-finished TUS upload is not visible to that endpoint yet: `HandleWebUpload` first moves the file in, the watcher picks it
-up (1s batch window), then metadata runs (~5s end to end on the dev setup). There is no push channel and the client has
+finished TUS upload is not visible to that endpoint yet: `HandleWebUpload` first moves the file in and enqueues that
+file's ingest jobs, so metadata runs a few seconds later. There is no push channel and the client has
 no periodic sync — it delta-syncs on launch, network regain, pull-to-refresh, status-pill tap, and after an upload
 batch. Any "has the server got it yet" check therefore has to retry with backoff (see `UploadQueueRunner`'s ~30s
 post-upload poll); a single sync right after the upload always misses. The same hash is the cross-device dedupe key, so
@@ -199,7 +198,6 @@ running `photos_app` locks `target/release/photos_app.exe`, so cargo cannot reli
 cargo run -p photos_app                       # full stack in one process
 cargo run -p api -- --no-scheduler            # API only
 cargo run -p worker -- --exclude <job_type>   # worker only
-cargo run -p watcher                          # watcher only
 cargo build --release -p photos_app           # release binary
 just setup | just run api | just check        # justfile shortcuts (see server/justfile)
 
@@ -359,7 +357,7 @@ sure to use the `useRefreshFunction.ts`.
 
 ## Gotchas
 
-- **Tokio runtime responsiveness**: `photos_app` runs the API, worker scaler, watcher, and worker tasks together.
+- **Tokio runtime responsiveness**: `photos_app` runs the API, worker scaler, and worker tasks together.
   Synchronous CPU or blocking work called from an `async fn` still occupies a Tokio worker and can delay unrelated
   API requests; this includes synchronous methods in dependency crates. Move substantial work such as HDBSCAN,
   ONNX inference, and image decoding/processing to `tokio::task::spawn_blocking` or a dedicated bounded pool. Keep
@@ -372,7 +370,9 @@ sure to use the `useRefreshFunction.ts`.
   `./scripts/disconnect_postgres.ps1` clears blocking connections.
 - The integration suite is destructive to the `test_db` database and slow on first run (model downloads).
 - `--features load-dynamic` requires `ORT_DYLIB_PATH` pointing at `onnxruntime`; the default build links it statically.
-- In Docker the backend runs only `photos_app`; do not start `api`/`watcher`/`worker` as separate containers.
+- In Docker the backend runs only `photos_app`; do not start `api`/`worker` as separate containers.
+- There is no file watcher: files added or deleted on disk outside the app are picked up by the daily `Scan` job or a
+  manual scan, not immediately.
 - Thumbnails and the Hugging Face cache live under `app_data/` (gitignored). The API serves them at `/thumbnails` and
   `/hosted` when `api.serve_static_assets` is true; nginx does it in compose.
 - Manual API poking: Bruno collection in `server/bruno/ruurd_photos`. The first `POST /api/auth/register` on an empty

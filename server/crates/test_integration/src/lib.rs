@@ -32,7 +32,6 @@ mod test_runner {
         test_prune_missing_ingest_jobs, test_scan_repairs_incomplete_items,
         test_scan_skips_failed_ingest, test_stage_failure_and_retry, test_thumbnail_drift_reset,
         test_update_full_resets_ingest_stages, test_visual_analysis_unique_percentage,
-        test_watcher_delete,
     };
     use crate::tests::test_mobile::{
         test_check_hashes, test_mobile_sync_delta, test_mobile_sync_full_snapshot,
@@ -114,7 +113,6 @@ mod test_runner {
                 test_metadata_failure_records_failed_ingest,
                 test_metadata_stage_active,
                 test_scan_skips_failed_ingest,
-                test_watcher_delete,
                 // -- Mobile sync --
                 test_mobile_sync_full_snapshot,
                 test_mobile_sync_delta,

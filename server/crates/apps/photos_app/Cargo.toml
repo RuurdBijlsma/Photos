@@ -10,7 +10,6 @@ path = "src/main.rs"
 [dependencies]
 api = { path = "../api" }
 worker_scaler = { path = "../worker_scaler" }
-watcher = { path = "../watcher" }
 model_provider = { path = "../../libs/model_provider" }
 app_state = { path = "../../libs/app_state" }
 common_services = { path = "../../libs/common_services" }
@@ -24,7 +23,6 @@ sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-native-tls", "post
 load-dynamic = [
     "api/load-dynamic",
     "worker_scaler/load-dynamic",
-    "watcher/load-dynamic",
     "model_provider/load-dynamic",
     "common_services/load-dynamic"
 ]

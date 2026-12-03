@@ -5,7 +5,6 @@ members = [
     "crates/apps/api",
     "crates/apps/worker",
     "crates/apps/worker_scaler",
-    "crates/apps/watcher",
     "crates/apps/photos_app",
     # Libs
     "crates/libs/tasks",

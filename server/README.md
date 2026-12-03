@@ -9,7 +9,6 @@ and search.
 * ML-based analysis (tagging, embeddings, facial recognition)
 * REST API for frontend integration
 * Hybrid semantic/text search
-* File system watcher for new media
 
 ## Prerequisites
 
@@ -103,17 +102,15 @@ cargo clippy --no-deps --all-features -- -D clippy::all -D clippy::pedantic -D c
 
 ### 3. Run the backend crates
 
-There are 3 binaries required for full backend functionality:
+There are 2 binaries required for full backend functionality:
 
 1. `crates/apps/api` – Web API
-2. `crates/apps/watcher` – Watches media directories and enqueues jobs for created/deleted files
-3. `crates/apps/worker` – Processes jobs (generates thumbnails, analyzes metadata, updates database)
+2. `crates/apps/worker` – Processes jobs (generates thumbnails, analyzes metadata, updates database)
 
 Run each crate in a separate terminal:
 
 ```bash
 cargo run -p api
-cargo run -p watcher
 cargo run -p worker
 ```
 
