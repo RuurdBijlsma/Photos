@@ -34,7 +34,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         /** Bumping this drops every table, so callers caching derived state include it. */
-        const val VERSION = 4
+        const val VERSION = 5
 
         private const val DATABASE_NAME = "photos.db"
 
@@ -103,13 +103,114 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `media_item_new` (
+                        `id` TEXT NOT NULL,
+                        `cloud_id` TEXT,
+                        `local_content_uri` TEXT,
+                        `bucket_id` TEXT,
+                        `bucket_name` TEXT,
+                        `relative_path` TEXT,
+                        `auto_backup_suppressed` INTEGER NOT NULL,
+                        `size_bytes` INTEGER NOT NULL,
+                        `ratio` REAL NOT NULL,
+                        `sort_timestamp` INTEGER NOT NULL,
+                        `timezone_offset_minutes` INTEGER NOT NULL,
+                        `year_month` INTEGER NOT NULL,
+                        `is_video` INTEGER NOT NULL,
+                        `duration_ms` INTEGER,
+                        `has_thumbnails` INTEGER NOT NULL,
+                        `blake3_hash` TEXT,
+                        `sync_status` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `media_item_new` (
+                        `id`, `cloud_id`, `local_content_uri`, `bucket_id`, `bucket_name`,
+                        `relative_path`, `auto_backup_suppressed`, `size_bytes`, `ratio`,
+                        `sort_timestamp`, `timezone_offset_minutes`, `year_month`, `is_video`,
+                        `duration_ms`, `has_thumbnails`, `blake3_hash`, `sync_status`
+                    )
+                    SELECT
+                        `id`, `cloud_id`, `local_content_uri`, `bucket_id`, `bucket_name`,
+                        `relative_path`, `auto_backup_suppressed`, `size_bytes`, `ratio`,
+                        `sort_timestamp`, `timezone_offset_minutes`, `year_month`, `is_video`,
+                        `duration_ms`, `has_thumbnails`, `blake3_hash`, `sync_status`
+                    FROM `media_item`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `media_item`")
+                db.execSQL("ALTER TABLE `media_item_new` RENAME TO `media_item`")
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS `index_media_item_local_content_uri`
+                    ON `media_item` (`local_content_uri`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_media_item_cloud_id`
+                    ON `media_item` (`cloud_id`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_media_item_size_bytes`
+                    ON `media_item` (`size_bytes`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_media_item_bucket_id`
+                    ON `media_item` (`bucket_id`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_media_item_year_month_sort_timestamp_id`
+                    ON `media_item` (`year_month` DESC, `sort_timestamp` DESC, `id` DESC)
+                    """.trimIndent(),
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `device_folder_new` (
+                        `bucket_id` TEXT NOT NULL,
+                        `display_name` TEXT NOT NULL,
+                        `relative_path` TEXT NOT NULL,
+                        `backup_enabled` INTEGER NOT NULL,
+                        PRIMARY KEY(`bucket_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `device_folder_new` (
+                        `bucket_id`, `display_name`, `relative_path`, `backup_enabled`
+                    )
+                    SELECT
+                        `bucket_id`, `display_name`, `relative_path`, `backup_enabled`
+                    FROM `device_folder`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `device_folder`")
+                db.execSQL("ALTER TABLE `device_folder_new` RENAME TO `device_folder`")
+            }
+        }
+
         fun create(context: Context): AppDatabase = Room.databaseBuilder(
             context.applicationContext,
             AppDatabase::class.java,
             DATABASE_NAME,
         )
             .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-            .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }

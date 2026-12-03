@@ -14,10 +14,7 @@ import kotlinx.coroutines.flow.map
 class FakeMediaRepository : MediaRepository {
     val items = mutableMapOf<String, MediaEntity>()
 
-    /** bucket_id -> show_in_timeline, i.e. what the DAO reads from `device_folder`. */
-    val folderVisibility = mutableMapOf<String, Boolean>()
-
-    /** bucket_id -> backup_enabled, i.e. what `getAutoBackupCandidates` joins on. */
+    /** bucket_id -> backup_enabled, mirroring `device_folder.backup_enabled` in timeline & candidate queries. */
     val folderBackupEnabled = mutableMapOf<String, Boolean>()
 
     /** Counters for tests that assert a sync does not touch the database. */
@@ -28,6 +25,11 @@ class FakeMediaRepository : MediaRepository {
 
     private val allItemsFlow = MutableStateFlow<List<MediaEntity>>(emptyList())
     private val timelineFlow = MutableStateFlow<List<TimelineMediaProjection>>(emptyList())
+
+    fun setFolderBackupEnabled(bucketId: String, enabled: Boolean) {
+        folderBackupEnabled[bucketId] = enabled
+        emitTimeline()
+    }
 
     override fun getTimelineStage1(limitMonths: Int): Flow<List<TimelineMediaProjection>> = timelineFlow.map { list ->
         val topMonths = list.asSequence()
@@ -77,10 +79,7 @@ class FakeMediaRepository : MediaRepository {
         val sizes = sizeBytes.toHashSet()
         return items.values
             .filter { it.sizeBytes in sizes && it.syncStatus == syncStatus }
-            .sortedWith(
-                compareByDescending<MediaEntity> { it.isVisibleInTimeline }
-                    .thenBy { it.id },
-            )
+            .sortedBy { it.id }
     }
 
     override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = allItemsFlow.map { list ->
@@ -145,8 +144,6 @@ class FakeMediaRepository : MediaRepository {
                     cloudId = null,
                     syncStatus = SyncStatus.LOCAL_ONLY,
                     autoBackupSuppressed = true,
-                    // Mirrors the DAO's COALESCE(device_folder.show_in_timeline, 1) subquery.
-                    isVisibleInTimeline = it.bucketId?.let(folderVisibility::get) ?: true,
                 )
             }
         emitTimeline()
@@ -180,6 +177,10 @@ class FakeMediaRepository : MediaRepository {
         }
     }
 
+    private fun isVisibleInTimeline(row: MediaEntity): Boolean = row.bucketId == null ||
+        folderBackupEnabled[row.bucketId] == true ||
+        row.syncStatus == SyncStatus.SYNCED
+
     private fun emitTimeline() {
         val sorted = items.values.sortedWith(
             compareByDescending<MediaEntity> { it.yearMonth }
@@ -188,7 +189,7 @@ class FakeMediaRepository : MediaRepository {
         )
         allItemsFlow.value = sorted
         timelineFlow.value = sorted
-            .filter { it.isVisibleInTimeline }
+            .filter(::isVisibleInTimeline)
             .map { it.toTimelineProjection() }
     }
 }

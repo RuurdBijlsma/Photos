@@ -7,29 +7,26 @@ import org.junit.Test
 class DeviceFolderRulesTest {
 
     @Test
-    fun `camera folders under DCIM are shown and backed up`() {
+    fun `camera folders under DCIM are backed up by default`() {
         for (path in listOf("DCIM/Camera/", "DCIM/OpenCamera/", "dcim/camera/")) {
-            val defaults = DeviceFolderRules.defaultsFor(path)
-            assertTrue(path, defaults.showInTimeline)
-            assertTrue(path, defaults.backupEnabled)
+            assertTrue(path, DeviceFolderRules.isCameraFolder(path))
+            assertTrue(path, DeviceFolderRules.defaultBackupEnabled(path))
         }
     }
 
     @Test
-    fun `screenshots and screen recordings stay out of the timeline`() {
+    fun `screenshots and screen recordings are not backed up by default`() {
         for (path in listOf("DCIM/Screenshots/", "DCIM/Screen recordings/", "Pictures/Screenshots/")) {
-            val defaults = DeviceFolderRules.defaultsFor(path)
-            assertFalse(path, defaults.showInTimeline)
-            assertFalse(path, defaults.backupEnabled)
+            assertFalse(path, DeviceFolderRules.isCameraFolder(path))
+            assertFalse(path, DeviceFolderRules.defaultBackupEnabled(path))
         }
     }
 
     @Test
-    fun `other device folders are opt-in`() {
+    fun `other device folders are opt-in unless backUpAllFolders is enabled`() {
         for (path in listOf("Download/", "Pictures/WhatsApp/", "Movies/", null)) {
-            val defaults = DeviceFolderRules.defaultsFor(path)
-            assertFalse(defaults.showInTimeline)
-            assertFalse(defaults.backupEnabled)
+            assertFalse(DeviceFolderRules.defaultBackupEnabled(path))
+            assertTrue(DeviceFolderRules.defaultBackupEnabled(path, backUpAllFolders = true))
         }
     }
 }

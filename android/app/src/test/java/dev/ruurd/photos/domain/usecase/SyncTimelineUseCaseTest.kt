@@ -23,13 +23,13 @@ import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -166,7 +166,7 @@ class SyncTimelineUseCaseTest {
         assertNull(saved.localContentUri)
         assertEquals(1.5f, saved.ratio)
         assertEquals(202410, saved.yearMonth)
-        assertEquals(true, saved.isVisibleInTimeline)
+        assertEquals(listOf("cloud_a1B2c3D4e5"), repo.getTimelineStage2().first().map { it.id })
 
         assertEquals(1_730_000_005_000L, store.latestSyncTimestamp.value)
         assertEquals(SyncState.IDLE, useCase.syncState.value)
@@ -175,6 +175,7 @@ class SyncTimelineUseCaseTest {
     @Test
     fun `sync links matching local-only rows via pass 1 without creating duplicates`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
+        repo.folderBackupEnabled["camera"] = true
         repo.upsert(
             MediaEntity(
                 id = "local_1",
@@ -186,7 +187,6 @@ class SyncTimelineUseCaseTest {
                 ratio = 1.5f,
                 sortTimestamp = 1_730_000_000_000L + 3_600_000L,
                 yearMonth = 202410,
-                isVisibleInTimeline = true,
                 syncStatus = SyncStatus.LOCAL_ONLY,
             ),
         )
@@ -212,15 +212,16 @@ class SyncTimelineUseCaseTest {
         assertEquals("a1B2c3D4e5", synced.cloudId)
         assertEquals("content://media/external/images/media/1", synced.localContentUri)
         assertEquals(1_730_000_000_000L, synced.sortTimestamp)
-        assertTrue(synced.isVisibleInTimeline)
 
         val second = repo.getById("cloud_secondCloud")!!
         assertEquals(SyncStatus.CLOUD_ONLY, second.syncStatus)
     }
 
     @Test
-    fun `pass 1 prefers visible local copy over hidden duplicate when linking`() = runTest(testDispatcher) {
+    fun `pass 1 links the first matching local copy by id when duplicates exist`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
+        repo.folderBackupEnabled["downloads"] = false
+        repo.folderBackupEnabled["camera"] = true
         repo.upsert(
             MediaEntity(
                 id = "local_1_download",
@@ -232,7 +233,6 @@ class SyncTimelineUseCaseTest {
                 ratio = 1.5f,
                 sortTimestamp = 1_730_000_000_000L,
                 yearMonth = 202410,
-                isVisibleInTimeline = false,
                 syncStatus = SyncStatus.LOCAL_ONLY,
             ),
         )
@@ -247,7 +247,6 @@ class SyncTimelineUseCaseTest {
                 ratio = 1.5f,
                 sortTimestamp = 1_730_000_000_000L,
                 yearMonth = 202410,
-                isVisibleInTimeline = true,
                 syncStatus = SyncStatus.LOCAL_ONLY,
             ),
         )
@@ -265,15 +264,13 @@ class SyncTimelineUseCaseTest {
 
         assertTrue(result.isSuccess)
 
-        val cameraRow = repo.getById("local_2_camera")!!
-        assertEquals(SyncStatus.SYNCED, cameraRow.syncStatus)
-        assertEquals("c1", cameraRow.cloudId)
-        assertTrue(cameraRow.isVisibleInTimeline)
-
         val downloadRow = repo.getById("local_1_download")!!
-        assertEquals(SyncStatus.LOCAL_ONLY, downloadRow.syncStatus)
-        assertNull(downloadRow.cloudId)
-        assertFalse(downloadRow.isVisibleInTimeline)
+        assertEquals(SyncStatus.SYNCED, downloadRow.syncStatus)
+        assertEquals("c1", downloadRow.cloudId)
+
+        val cameraRow = repo.getById("local_2_camera")!!
+        assertEquals(SyncStatus.LOCAL_ONLY, cameraRow.syncStatus)
+        assertNull(cameraRow.cloudId)
     }
 
     @Test
@@ -318,7 +315,6 @@ class SyncTimelineUseCaseTest {
                 cloudId = "keepMe",
                 localContentUri = "content://media/external/images/media/9",
                 ratio = 1f,
-                isVisibleInTimeline = false,
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
@@ -334,7 +330,6 @@ class SyncTimelineUseCaseTest {
         assertEquals(SyncStatus.LOCAL_ONLY, reverted.syncStatus)
         assertNull(reverted.cloudId)
         assertEquals(true, reverted.autoBackupSuppressed)
-        assertEquals(true, reverted.isVisibleInTimeline)
 
         val updated = repo.getById("local_keepMe")!!
         assertEquals(1.5f, updated.ratio)
@@ -343,7 +338,7 @@ class SyncTimelineUseCaseTest {
 
         val updatedDup = repo.getById("local_keepMeDup")!!
         assertEquals(1.5f, updatedDup.ratio)
-        assertEquals(false, updatedDup.isVisibleInTimeline)
+        assertEquals(SyncStatus.SYNCED, updatedDup.syncStatus)
 
         assertEquals(1_730_000_200_000L, store.latestSyncTimestamp.value)
     }
@@ -382,9 +377,9 @@ class SyncTimelineUseCaseTest {
     }
 
     @Test
-    fun `local row visibility follows its device folder after a cloud deletion`() = runTest(testDispatcher) {
+    fun `local row visibility follows its device folder backup state after a cloud deletion`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
-        repo.folderVisibility["shots"] = false
+        repo.folderBackupEnabled["shots"] = false
         repo.upsert(
             MediaEntity(
                 id = "local_shot",
@@ -394,6 +389,9 @@ class SyncTimelineUseCaseTest {
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
+        // SYNCED item is visible even when its folder's backup is off.
+        assertEquals(listOf("local_shot"), repo.getTimelineStage2().first().map { it.id })
+
         val api = FakePhotosApiService().apply {
             response = Response.success(
                 TimelineSyncResponse.newBuilder()
@@ -408,7 +406,10 @@ class SyncTimelineUseCaseTest {
         assertTrue(result.isSuccess)
         val reverted = repo.getById("local_shot")!!
         assertEquals(SyncStatus.LOCAL_ONLY, reverted.syncStatus)
-        assertEquals(false, reverted.isVisibleInTimeline)
+        assertTrue(repo.getTimelineStage2().first().none { it.id == "local_shot" })
+
+        repo.setFolderBackupEnabled("shots", true)
+        assertEquals(listOf("local_shot"), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
@@ -482,7 +483,6 @@ class SyncTimelineUseCaseTest {
         ratio = 1.5f,
         sortTimestamp = 1_730_000_000_000L,
         yearMonth = 202410,
-        isVisibleInTimeline = true,
         syncStatus = SyncStatus.LOCAL_ONLY,
         blake3Hash = hash,
     )

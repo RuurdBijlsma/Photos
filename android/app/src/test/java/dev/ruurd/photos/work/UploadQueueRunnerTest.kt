@@ -84,10 +84,6 @@ class UploadQueueRunnerTest {
         override suspend fun setBackupEnabled(bucketId: String, enabled: Boolean) {
             map[bucketId]?.let { map[bucketId] = it.copy(backupEnabled = enabled) }
         }
-
-        override suspend fun setShowInTimeline(bucketId: String, show: Boolean) {
-            map[bucketId]?.let { map[bucketId] = it.copy(showInTimeline = show) }
-        }
     }
 
     private class FakeBackupPreferencesSource(
@@ -251,7 +247,7 @@ class UploadQueueRunnerTest {
         isAuthenticated: () -> Boolean = { true },
         mediaRepo: FakeMediaRepository = FakeMediaRepository(),
         folders: FakeDeviceFolderRepository = FakeDeviceFolderRepository(
-            listOf(DeviceFolderEntity("cam", "Camera", "DCIM/Camera/", showInTimeline = true, backupEnabled = true)),
+            listOf(DeviceFolderEntity("cam", "Camera", "DCIM/Camera/", backupEnabled = true)),
         ),
         queue: FakeUploadQueueStore = FakeUploadQueueStore(),
         prefs: FakeBackupPreferencesSource = FakeBackupPreferencesSource(),
@@ -419,8 +415,8 @@ class UploadQueueRunnerTest {
         }
         val folders = FakeDeviceFolderRepository(
             listOf(
-                DeviceFolderEntity("cam", "Camera", "DCIM/Camera/", showInTimeline = true, backupEnabled = true),
-                DeviceFolderEntity("shots", "Screenshots", "Pictures/Screenshots/", showInTimeline = false, backupEnabled = false),
+                DeviceFolderEntity("cam", "Camera", "DCIM/Camera/", backupEnabled = true),
+                DeviceFolderEntity("shots", "Screenshots", "Pictures/Screenshots/", backupEnabled = false),
             ),
         )
         val queue = FakeUploadQueueStore().apply {
@@ -675,7 +671,7 @@ class UploadQueueRunnerTest {
             upsert(localMedia("local_manual", bucketId = "shots"))
         }
         val folders = FakeDeviceFolderRepository(
-            listOf(DeviceFolderEntity("shots", "Screenshots", "Pictures/Screenshots/", false, backupEnabled = false)),
+            listOf(DeviceFolderEntity("shots", "Screenshots", "Pictures/Screenshots/", backupEnabled = false)),
         )
         val queue = FakeUploadQueueStore().apply {
             put(queuedEntry("local_auto", isManual = false))

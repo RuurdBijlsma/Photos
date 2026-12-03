@@ -41,7 +41,7 @@ class LocalMediaReconcilerTest {
     )
 
     private fun repoWith(existingFile: LocalMediaFile, hash: String? = "old-hash", cloudId: String? = null) = FakeMediaRepository().apply {
-        val row = LocalMediaMapper.toEntity(existingFile, isVisibleInTimeline = true, zone = zone)
+        val row = LocalMediaMapper.toEntity(existingFile, zone = zone)
         items[row.id] = row.copy(cloudId = cloudId, blake3Hash = hash)
     }
 
@@ -113,7 +113,7 @@ private class FakeDeviceFolderRepository : DeviceFolderRepository {
             bucketId = "camera",
             displayName = "Camera",
             relativePath = "DCIM/Camera/",
-            showInTimeline = true,
+            backupEnabled = true,
         ),
     )
 
@@ -126,5 +126,4 @@ private class FakeDeviceFolderRepository : DeviceFolderRepository {
     }
 
     override suspend fun setBackupEnabled(bucketId: String, enabled: Boolean) = Unit
-    override suspend fun setShowInTimeline(bucketId: String, show: Boolean) = Unit
 }

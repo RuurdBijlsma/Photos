@@ -204,7 +204,6 @@ data class BackupDeviceFoldersUiState(
     val isSaving: Boolean = false,
     val backUpAllFolders: Boolean = false,
     val folders: ImmutableList<FolderBackupCardUiModel> = persistentListOf(),
-    val allFolders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
     val hasPendingChanges: Boolean = false,
     val serverUrl: String = "",
 )
@@ -276,7 +275,6 @@ class BackupDeviceFoldersViewModel(
             isSaving = draft.isSaving,
             backUpAllFolders = effectiveBackUpAll,
             folders = cards,
-            allFolders = persisted.folders.toPersistentList(),
             hasPendingChanges = hasChanges,
             serverUrl = persisted.serverUrl,
         )

@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -94,7 +95,9 @@ class ScanLocalMediaUseCaseTest {
         }
     }
 
-    private class FakeDeviceFolderRepository : DeviceFolderRepository {
+    private class FakeDeviceFolderRepository(
+        private val onBackupChanged: ((bucketId: String, enabled: Boolean) -> Unit)? = null,
+    ) : DeviceFolderRepository {
         val folders = mutableMapOf<String, DeviceFolderEntity>()
 
         override fun observeAllFolders(): Flow<List<DeviceFolderEntity>> = MutableStateFlow(folders.values.toList())
@@ -104,15 +107,15 @@ class ScanLocalMediaUseCaseTest {
         override suspend fun getFolder(bucketId: String): DeviceFolderEntity? = folders[bucketId]
 
         override suspend fun upsertAll(folders: List<DeviceFolderEntity>) {
-            folders.forEach { this.folders[it.bucketId] = it }
+            folders.forEach {
+                this.folders[it.bucketId] = it
+                onBackupChanged?.invoke(it.bucketId, it.backupEnabled)
+            }
         }
 
         override suspend fun setBackupEnabled(bucketId: String, enabled: Boolean) {
             folders[bucketId]?.let { folders[bucketId] = it.copy(backupEnabled = enabled) }
-        }
-
-        override suspend fun setShowInTimeline(bucketId: String, show: Boolean) {
-            folders[bucketId]?.let { folders[bucketId] = it.copy(showInTimeline = show) }
+            onBackupChanged?.invoke(bucketId, enabled)
         }
     }
 
@@ -172,9 +175,9 @@ class ScanLocalMediaUseCaseTest {
     )
 
     @Test
-    fun `camera folder is registered and its files become visible local rows`() = runTest(testDispatcher) {
+    fun `camera folder is registered and its files appear in timeline`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
-        val folders = FakeDeviceFolderRepository()
+        val folders = FakeDeviceFolderRepository(onBackupChanged = repo::setFolderBackupEnabled)
         val store = FakeLocalMediaStore().apply { setImageFiles(listOf(file(1))) }
 
         val result = useCase(store, repo, folders)(fullAccess()).getOrThrow()
@@ -183,48 +186,47 @@ class ScanLocalMediaUseCaseTest {
         assertEquals(0, result.deduplicated)
 
         val folder = folders.folders.getValue("camera")
-        assertTrue(folder.showInTimeline)
         assertTrue(folder.backupEnabled)
 
         val row = repo.items.getValue("local_1")
         assertEquals(SyncStatus.LOCAL_ONLY, row.syncStatus)
         assertEquals("camera", row.bucketId)
-        assertTrue(row.isVisibleInTimeline)
         assertEquals(1_730_000_000_000L, row.sortTimestamp)
+        assertEquals(listOf("local_1"), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
-    fun `screenshot folder is registered but hidden from the timeline`() = runTest(testDispatcher) {
+    fun `screenshot folder is registered with backup off and stays out of timeline`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
-        val folders = FakeDeviceFolderRepository()
+        val folders = FakeDeviceFolderRepository(onBackupChanged = repo::setFolderBackupEnabled)
         val store = FakeLocalMediaStore().apply {
             setImageFiles(listOf(file(2, relativePath = "DCIM/Screenshots/", bucketId = "shots")))
         }
 
         useCase(store, repo, folders)(fullAccess()).getOrThrow()
 
-        assertFalse(folders.folders.getValue("shots").showInTimeline)
-        assertFalse(repo.items.getValue("local_2").isVisibleInTimeline)
+        assertFalse(folders.folders.getValue("shots").backupEnabled)
+        assertTrue(repo.getTimelineStage2().first().isEmpty())
     }
 
     @Test
     fun `existing folder flags are not overwritten by rediscovery`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
-        val folders = FakeDeviceFolderRepository().apply {
+        val folders = FakeDeviceFolderRepository(onBackupChanged = repo::setFolderBackupEnabled).apply {
             folders["camera"] = DeviceFolderEntity(
                 bucketId = "camera",
                 displayName = "Camera",
                 relativePath = "DCIM/Camera/",
-                showInTimeline = false,
                 backupEnabled = false,
             )
+            repo.setFolderBackupEnabled("camera", false)
         }
         val store = FakeLocalMediaStore().apply { setImageFiles(listOf(file(3))) }
 
         useCase(store, repo, folders)(fullAccess()).getOrThrow()
 
-        assertFalse(folders.folders.getValue("camera").showInTimeline)
-        assertFalse(repo.items.getValue("local_3").isVisibleInTimeline)
+        assertFalse(folders.folders.getValue("camera").backupEnabled)
+        assertTrue(repo.getTimelineStage2().first().isEmpty())
     }
 
     @Test
@@ -242,11 +244,11 @@ class ScanLocalMediaUseCaseTest {
         assertEquals(SyncStatus.SYNCED, synced.syncStatus)
         assertEquals("content://media/external/media/1", synced.localContentUri)
         assertEquals("camera", synced.bucketId)
-        assertTrue(synced.isVisibleInTimeline)
+        assertEquals(listOf(synced.id), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
-    fun `pass 1 prefers visible camera copy over hidden duplicate folder`() = runTest(testDispatcher) {
+    fun `pass 1 prefers camera copy over non-camera duplicate folder`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
         repo.upsert(cloudOnly("c1", sizeBytes = 1_001L))
         val hiddenCopy = file(1, relativePath = "Download/", bucketId = "downloads")
@@ -266,11 +268,9 @@ class ScanLocalMediaUseCaseTest {
         assertEquals(SyncStatus.SYNCED, synced.syncStatus)
         assertEquals("content://media/external/media/2", synced.localContentUri)
         assertEquals("camera", synced.bucketId)
-        assertTrue(synced.isVisibleInTimeline)
 
         val hiddenRow = repo.getById("local_1")!!
         assertEquals(SyncStatus.LOCAL_ONLY, hiddenRow.syncStatus)
-        assertFalse(hiddenRow.isVisibleInTimeline)
     }
 
     @Test
@@ -301,7 +301,7 @@ class ScanLocalMediaUseCaseTest {
     }
 
     @Test
-    fun `rescanning a synced copy keeps server metadata and cloud visibility`() = runTest(testDispatcher) {
+    fun `rescanning a synced copy keeps server metadata and stays visible in timeline`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
         repo.upsert(
             MediaEntity(
@@ -314,7 +314,6 @@ class ScanLocalMediaUseCaseTest {
                 durationMs = 12_345,
                 sortTimestamp = 1_600_000_000_000L,
                 yearMonth = 202009,
-                isVisibleInTimeline = true,
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
@@ -341,8 +340,8 @@ class ScanLocalMediaUseCaseTest {
         assertEquals(12_345, row.durationMs)
         assertEquals(1_600_000_000_000L, row.sortTimestamp)
         assertEquals(202009, row.yearMonth)
-        assertTrue(row.isVisibleInTimeline)
         assertEquals(SyncStatus.SYNCED, row.syncStatus)
+        assertEquals(listOf("local_1"), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
@@ -358,7 +357,6 @@ class ScanLocalMediaUseCaseTest {
                 ratio = 4000f / 3000f,
                 sortTimestamp = 1_730_000_000_000L,
                 yearMonth = 202410,
-                isVisibleInTimeline = true,
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
@@ -375,11 +373,10 @@ class ScanLocalMediaUseCaseTest {
         val synced = repo.getByCloudId("c1")!!
         assertEquals("content://media/external/media/2", synced.localContentUri)
         assertEquals(SyncStatus.SYNCED, synced.syncStatus)
-        assertTrue(synced.isVisibleInTimeline)
     }
 
     @Test
-    fun `removing a visible sibling while rescanning keeps the promoted copy visible`() = runTest(testDispatcher) {
+    fun `removing a sibling copy while rescanning updates the remaining copy`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
         repo.upsert(
             MediaEntity(
@@ -387,7 +384,6 @@ class ScanLocalMediaUseCaseTest {
                 cloudId = "c1",
                 localContentUri = "content://media/external/media/99",
                 bucketId = "camera",
-                isVisibleInTimeline = true,
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
@@ -397,7 +393,6 @@ class ScanLocalMediaUseCaseTest {
                 cloudId = "c1",
                 localContentUri = "content://media/external/media/1",
                 bucketId = "old_bucket",
-                isVisibleInTimeline = false,
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
@@ -409,8 +404,9 @@ class ScanLocalMediaUseCaseTest {
 
         assertNull(repo.getById("local_gone"))
         val kept = repo.getById("local_keep")!!
-        assertTrue(kept.isVisibleInTimeline)
+        assertEquals(SyncStatus.SYNCED, kept.syncStatus)
         assertEquals("new_bucket", kept.bucketId)
+        assertEquals(listOf("local_keep"), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
@@ -594,11 +590,11 @@ class ScanLocalMediaUseCaseTest {
         val row = repo.getByCloudId("c1")!!
         assertEquals(SyncStatus.CLOUD_ONLY, row.syncStatus)
         assertNull(row.localContentUri)
-        assertTrue(row.isVisibleInTimeline)
+        assertEquals(listOf(row.id), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
-    fun `full access promotes a sibling copy when the visible one is gone`() = runTest(testDispatcher) {
+    fun `full access removes one sibling copy while keeping the remaining synced copy`() = runTest(testDispatcher) {
         val repo = FakeMediaRepository()
         repo.upsert(
             MediaEntity(
@@ -606,7 +602,6 @@ class ScanLocalMediaUseCaseTest {
                 cloudId = "c1",
                 localContentUri = "content://media/external/media/99",
                 syncStatus = SyncStatus.SYNCED,
-                isVisibleInTimeline = true,
             ),
         )
         repo.upsert(
@@ -615,7 +610,6 @@ class ScanLocalMediaUseCaseTest {
                 cloudId = "c1",
                 localContentUri = "content://media/external/media/1",
                 syncStatus = SyncStatus.SYNCED,
-                isVisibleInTimeline = false,
             ),
         )
         val store = FakeLocalMediaStore().apply { setImageFiles(listOf(file(1))) }
@@ -623,8 +617,8 @@ class ScanLocalMediaUseCaseTest {
         useCase(store, repo, FakeDeviceFolderRepository())(fullAccess()).getOrThrow()
 
         assertNull(repo.getById("local_gone"))
-        assertTrue(repo.getById("local_keep")!!.isVisibleInTimeline)
         assertEquals(SyncStatus.SYNCED, repo.getById("local_keep")!!.syncStatus)
+        assertEquals(listOf("local_keep"), repo.getTimelineStage2().first().map { it.id })
     }
 
     @Test
@@ -720,7 +714,7 @@ class ScanLocalMediaUseCaseTest {
         assertEquals(listOf(null, 1L, 2L), store.lastModifiedAfterRequests)
         val added = repo.getById("local_2")
         assertNotNull(added)
-        assertTrue(added!!.isVisibleInTimeline)
+        assertEquals(SyncStatus.LOCAL_ONLY, added!!.syncStatus)
         assertEquals("${AppDatabase.VERSION}|v1|FULL|FULL|UTC|3", scanState.signature)
     }
 

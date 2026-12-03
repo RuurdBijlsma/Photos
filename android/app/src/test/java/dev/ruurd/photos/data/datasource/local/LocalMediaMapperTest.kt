@@ -59,7 +59,7 @@ class LocalMediaMapperTest {
 
     @Test
     fun `local rows are never cloud rows`() {
-        val entity = LocalMediaMapper.toEntity(file(), isVisibleInTimeline = true, zone = zone)
+        val entity = LocalMediaMapper.toEntity(file(), zone = zone)
 
         assertEquals("local_42", entity.id)
         assertNull(entity.cloudId)
@@ -67,13 +67,12 @@ class LocalMediaMapperTest {
         assertEquals(SyncStatus.LOCAL_ONLY, entity.syncStatus)
         assertEquals("content://media/external/images/media/42", entity.localContentUri)
         assertEquals(2_048L, entity.sizeBytes)
-        assertEquals(true, entity.isVisibleInTimeline)
         assertEquals(202410, entity.yearMonth)
     }
 
     @Test
     fun `video duration is stored only for videos`() {
-        assertNull(LocalMediaMapper.toEntity(file(), true, zone).durationMs)
-        assertEquals(14_000, LocalMediaMapper.toEntity(file(isVideo = true, durationMs = 14_000), true, zone).durationMs)
+        assertNull(LocalMediaMapper.toEntity(file(), zone).durationMs)
+        assertEquals(14_000, LocalMediaMapper.toEntity(file(isVideo = true, durationMs = 14_000), zone).durationMs)
     }
 }

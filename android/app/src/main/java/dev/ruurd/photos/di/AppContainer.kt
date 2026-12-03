@@ -295,7 +295,6 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         DeviceFolderRepositoryImpl(
             database = database,
             deviceFolderDao = deviceFolderDao,
-            mediaDao = mediaDao,
             uploadQueueDao = uploadQueueDao,
         )
     }

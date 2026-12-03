@@ -42,23 +42,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.FolderCoverItem
@@ -68,7 +60,7 @@ import kotlinx.collections.immutable.ImmutableList
 
 /**
  * Device-folder backup selector: 2-column grid of 2×2 folder collages, a "Back up all device
- * folders" toggle, clickable "Timeline visibility" sheet trigger, and floating "Save and back up".
+ * folders" toggle, and floating "Save and back up".
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,30 +70,7 @@ fun BackupDeviceFoldersScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    var showVisibilitySheet by rememberSaveable { mutableStateOf(false) }
-
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val linkColor = MaterialTheme.colorScheme.primary
-    val subtitleText = remember(linkColor) {
-        buildAnnotatedString {
-            append("These folders will be automatically included in backup. Show or hide content in ")
-            withLink(
-                LinkAnnotation.Clickable(
-                    tag = "timeline_visibility",
-                    styles = TextLinkStyles(
-                        style = SpanStyle(
-                            color = linkColor,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    ),
-                    linkInteractionListener = { showVisibilitySheet = true },
-                ),
-            ) {
-                append("Timeline visibility")
-            }
-            append(".")
-        }
-    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -128,7 +97,7 @@ fun BackupDeviceFoldersScreen(
             ) {
                 item(key = "subtitle", span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        text = subtitleText,
+                        text = "These folders will be automatically included in backup and shown in your timeline.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
@@ -219,15 +188,6 @@ fun BackupDeviceFoldersScreen(
                 }
             }
         }
-    }
-
-    if (showVisibilitySheet) {
-        TimelineVisibilitySheet(
-            folders = uiState.allFolders,
-            baseUrl = uiState.serverUrl,
-            onToggleFolder = viewModel::setFolderShowInTimeline,
-            onDismissRequest = { showVisibilitySheet = false },
-        )
     }
 }
 
