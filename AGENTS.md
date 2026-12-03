@@ -136,6 +136,17 @@ A terminal `IngestMetadata` failure (a corrupt file) records the path in `failed
 thumbnail and analysis jobs; scans skip those paths, and `IngestAnalysis` returns `Cancelled` when no metadata job is
 queued or running. A later successful ingest, watcher create event, or removal deletes the row.
 
+### Mobile uploads are invisible until `IngestMetadata` commits
+
+The Android app (`android/`) can only confirm an upload by calling `POST /api/upload/check-hashes`, which matches on
+`media_item.hash`. That column is written by `IngestMetadata` (`hash_file` over the file in the media folder), so a
+finished TUS upload is not visible to that endpoint yet: `HandleWebUpload` first moves the file in, the watcher picks it
+up (1s batch window), then metadata runs (~5s end to end on the dev setup). There is no push channel and the client has
+no periodic sync — it delta-syncs on launch, network regain, pull-to-refresh, status-pill tap, and after an upload
+batch. Any "has the server got it yet" check therefore has to retry with backoff (see `UploadQueueRunner`'s ~30s
+post-upload poll); a single sync right after the upload always misses. The same hash is the cross-device dedupe key, so
+it also gates `PassTwoReconciler` merging a `LOCAL_ONLY` row into the server item.
+
 Production deployment is not built here: the `compose-services` repo (`stacks/photos/compose.yml`) runs the published
 `ghcr.io/ruurdbijlsma/photos-server` and `photos-web` images and joins the external `proxy-net`. The root `compose.yml`
 builds from source and is used to test Podman/Docker-specific behavior; typical development runs the backend and web
