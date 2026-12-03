@@ -167,7 +167,7 @@ capability and instant local-to-cloud reconciliation without UI placeholders.
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                 Room Database: Single Source of Truth (SSOT)                 │
 │  • Houses local-only, cloud-only, and merged/synced items                    │
-│  • Denormalized `is_visible_in_timeline` + composite index (zero temp sort)  │
+│  • Joined with `device_folder.backup_enabled` + `(year_month, sort_ts, id)`  │
 │  • Stage 1 launch query: top 2 months (~20ms to LCP); Stage 2: full library  │
 │  • Deduplication via zero-hash fast pass: size_bytes + ratio + tz-aligned ts │
 │  • 100% offline-ready: entire timeline renders instantly from SQLite        │
@@ -228,78 +228,79 @@ ingests.
         * **Local-only items (`LOCAL_ONLY`):** Derive `year_month` from `MediaStore.DATE_TAKEN` using
           `ZoneId.systemDefault()`. Once backed up and synced, the server's authoritative `year_month` and
           `timezone_offset_minutes` take over.
-3. **Fast Timeline Room Query (Denormalized Visibility + Slim Projection + Composite Index):**
-    * Avoid `OR` across `media_item LEFT JOIN device_folder` in the hot timeline query—at 50k rows, SQLite falls back to
-      a full-table scan and a temporary B-tree sort (`USE TEMP B-TREE FOR ORDER BY`), and `SELECT m.*` pulls unused
-      strings (`relative_path`, `bucket_name`, `blake3_hash`, etc.) across the `CursorWindow`.
-    * **Fix:**
-        1. Store `is_visible_in_timeline: Boolean` (0/1) directly on `media_item`: `1` for all `CLOUD_ONLY` items and
-           the **canonical** `SYNCED` row per `cloudId` (`0` for secondary local duplicates of the same `cloudId`);
-           copied from `device_folder.show_in_timeline` for `LOCAL_ONLY` items and updated in a single SQL `UPDATE` (
-           restricted to `sync_status = 'LOCAL_ONLY'`) when a folder toggle changes.
-        2. Create a composite index on `media_item`:
-           `(is_visible_in_timeline, year_month DESC, sort_timestamp DESC, id DESC)` so SQLite reads in exact timeline
-           order with zero temp B-tree sort step (note: SQLite does not support PostgreSQL's `INCLUDE (...)` syntax;
-           avoid bloating the index key with wide string columns like `local_content_uri`).
-        3. Query a slim `TimelineMediaProjection`:
-           ```sql
-           -- Stage 1 (Viewport fast path on cold start: top 2 months)
-           SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms,
-                  has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
-           FROM media_item
-           WHERE is_visible_in_timeline = 1
-             AND year_month >= COALESCE(
-               (
-                 SELECT MIN(year_month) FROM (
-                   SELECT DISTINCT year_month FROM media_item
-                   WHERE is_visible_in_timeline = 1
-                   ORDER BY year_month DESC
-                   LIMIT 2
-                 )
-               ),
-               0
-             )
-           ORDER BY year_month DESC, sort_timestamp DESC, id DESC;
+3. **Fast Timeline Room Query (Unified Backup Visibility, Slim Projection & Composite Index):**
+    * In `AppDatabase` v5 (`MIGRATION_4_5`), per-folder visibility (`show_in_timeline`) and `is_visible_in_timeline`
+      were unified directly into `device_folder.backup_enabled` so folders the user backs up are shown in the main
+      timeline (alongside all `CLOUD_ONLY` and `SYNCED` items), while unbacked-up folders stay isolated in
+      `DeviceFoldersScreen`.
+    * **Design choice on `SELECT m.*` vs slim projection:** Query a slim `TimelineMediaProjection` rather than
+      `SELECT m.*` so unused strings (`relative_path`, `bucket_name`, `blake3_hash`, etc.) stay out of the
+      `CursorWindow`. Create a composite index `(year_month DESC, sort_timestamp DESC, id DESC)` on `media_item` and an
+      index on `bucket_id` so SQLite scans `media_item` in timeline order with zero temp B-tree sort while probing
+      `device_folder` by primary key:
+      ```sql
+      -- Stage 1 (Viewport fast path on cold start: top 2 months)
+      SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video,
+             m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp,
+             m.timezone_offset_minutes
+      FROM media_item m
+      LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+      WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+        AND m.year_month >= COALESCE(
+          (
+            SELECT MIN(year_month) FROM (
+              SELECT DISTINCT m2.year_month FROM media_item m2
+              LEFT JOIN device_folder f2 ON f2.bucket_id = m2.bucket_id
+              WHERE (m2.bucket_id IS NULL OR f2.backup_enabled = 1 OR m2.sync_status = 'SYNCED')
+              ORDER BY m2.year_month DESC
+              LIMIT 2
+            )
+          ),
+          0
+        )
+      ORDER BY m.year_month DESC, m.sort_timestamp DESC, m.id DESC;
 
-           -- Stage 2 (Full library layout)
-           SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms,
-                  has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
-           FROM media_item
-           WHERE is_visible_in_timeline = 1
-           ORDER BY year_month DESC, sort_timestamp DESC, id DESC;
-           ```
-        4. Sorting by `year_month DESC` before `sort_timestamp DESC` guarantees contiguous month groups matching the
-           backend—so cross-timezone travel around midnight on the 1st of a month never splits a month header into two
-           sections.
+      -- Stage 2 (Full library layout)
+      SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video,
+             m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp,
+             m.timezone_offset_minutes
+      FROM media_item m
+      LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+      WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+      ORDER BY m.year_month DESC, m.sort_timestamp DESC, m.id DESC;
+      ```
+    * Sorting by `year_month DESC` before `sort_timestamp DESC` guarantees contiguous month groups matching the
+      backend—so cross-timezone travel around midnight on the 1st of a month never splits a month header into two
+      sections.
 4. **Local Folder Scope & Google Photos-Style "On This Device" Filtering:**
-    * **Scan everything, filter via `is_visible_in_timeline`:** `ScanLocalMediaUseCase` queries **all** non-pending,
-      non-trashed `MediaStore` images and videos (`IS_PENDING = 0 AND IS_TRASHED = 0 AND SIZE > 0`) and records
-      `bucketId`, `bucketName`, and `relativePath` on `MediaEntity`. On subsequent scans, `ScanWatermark` (keyed by
-      `(dbVersion, mediaStoreVersion, access, zoneId, generation)`) skips unchanged scans completely or queries only
-      rows with `GENERATION_MODIFIED > lastGeneration` plus a slim URI set diff for deletions. A lightweight
-      `device_folder` Room table (`bucket_id`, `display_name`, `relative_path`, `show_in_timeline`, `backup_enabled`)
-      stores folder preferences.
+    * **Scan everything, filter via `device_folder.backup_enabled`:** `ScanLocalMediaUseCase` queries **all**
+      non-pending, non-trashed `MediaStore` images and videos (`IS_PENDING = 0 AND IS_TRASHED = 0 AND SIZE > 0`) and
+      records `bucketId`, `bucketName`, and `relativePath` on `MediaEntity`. On subsequent scans, `ScanWatermark`
+      (keyed by `(dbVersion, mediaStoreVersion, access, zoneId, generation)`) skips unchanged scans completely or
+      queries only rows with `GENERATION_MODIFIED > lastGeneration` plus a slim URI set diff for deletions. A
+      lightweight `device_folder` Room table (`bucket_id`, `display_name`, `relative_path`, `backup_enabled`) stores
+      folder preferences.
     * **Default folder rules (on first discovery of a `bucketId`):**
-        * **Camera folders (`showInTimeline = true`, `backupEnabled = true`):**
+        * **Camera folders (`backupEnabled = true`):**
           `relativePath.startsWith("DCIM/", ignoreCase = true)` **excluding** screenshot/screen-recording folders
           (e.g., `!relativePath.startsWith("DCIM/Screenshots", ignoreCase = true)` and
           `!relativePath.startsWith("DCIM/Screen", ignoreCase = true)`). This automatically includes `DCIM/Camera/`
           and 3rd-party cameras under `DCIM/` (e.g. `DCIM/OpenCamera/`) while avoiding the Samsung/Xiaomi bug where
           `DCIM/Screenshots/` pollutes the camera roll.
-        * **Other device folders (`showInTimeline = false`, `backupEnabled = false`):** Everything else (
-          `Pictures/Screenshots/`, `DCIM/Screenshots/`, `Download/`, `Pictures/WhatsApp/`, or 3rd-party cameras saving
-          outside `DCIM/`). These stay out of the main timeline and are never uploaded unless the user opts in.
+        * **Other device folders (`backupEnabled = false`, unless "Back up all device folders" is enabled):**
+          Everything else (`Pictures/Screenshots/`, `DCIM/Screenshots/`, `Download/`, `Pictures/WhatsApp/`, or
+          3rd-party cameras saving outside `DCIM/`). These stay out of the main timeline and are never uploaded unless
+          the user opts in.
     * **Web vs. Mobile parity:** Only backed-up/uploaded items ever reach the server, so non-backed-up screenshots and
       downloads never clutter the web timeline.
     * **Device Folders ("On this device") & Deduplication:** Drive the Device Folders overview from `device_folder` (
       joined with `media_item` where `bucket_id = device_folder.bucket_id`, so `CLOUD_ONLY` rows with
-      `bucket_id IS NULL` never create a phantom folder), where users can toggle **Back up** (enabling `showInTimeline`
-      and `is_visible_in_timeline = 1` for `LOCAL_ONLY` items in that bucket; disabling clears non-manual `QUEUED`
-      rows for that bucket in `upload_queue`) or **Show in timeline** per folder (`LOCAL_ONLY` items only). Folder
-      detail queries (`getTimelineByBucket(bucketId)`) must not filter on `is_visible_in_timeline = 1`, so hidden
-      folders and duplicate copies remain visible inside their folder view. Crucially, **deduplication still runs
-      across all scanned folders**, so if a user manually uploads a single screenshot via Share or Device Folders, it
-      links cleanly as `SYNCED` instead of duplicating.
+      `bucket_id IS NULL` never create a phantom folder), where users can toggle **Back up** per folder (enabling
+      also shows `LOCAL_ONLY` items from that folder in the main timeline; disabling clears non-manual `QUEUED` rows for
+      that bucket in `upload_queue`). Folder detail queries (`getTimelineByBucket(bucketId)`) must not filter on
+      `backup_enabled = 1`, so hidden folders remain browsable inside their folder view. Crucially, **deduplication
+      still runs across all scanned folders**, so if a user manually uploads a single screenshot via the viewer's
+      "Back up" action, it links cleanly as `SYNCED`.
 5. **Delta Syncing (`since` parameter):**
     * **Initial / Full Snapshot (`is_full_snapshot = true`):** Query `GET /api/timeline/sync` without `since`
       (or receive `is_full_snapshot = true` if `since` predates tombstone retention). Backend streams all non-deleted
@@ -368,8 +369,7 @@ To prevent cold-start battery drain and disk thrashing, **the mobile app never h
     * Before streaming bytes, a pre-upload check (`POST /api/upload/check-hashes`, chunked in batches of ~500 hashes)
       queries the backend with the BLAKE3 hash and receives all non-deleted matching `cloud_id`s (`cloud_ids`). If
       non-empty, the upload is skipped, and Room prefers merging into an unlinked `CLOUD_ONLY` row matching one of the
-      returned `cloud_ids` or otherwise links the local row to the first `cloud_id` as `SYNCED` (respecting the
-      canonical visibility rule below).
+      returned `cloud_ids` or otherwise links the local row to the first `cloud_id` as `SYNCED`.
 
 ##### TIPS
 
@@ -379,7 +379,7 @@ To prevent cold-start battery drain and disk thrashing, **the mobile app never h
 
 ##### How `MediaEntity` handles primary keys, duplicate local copies, and state transitions
 
-Keep a **single `media_item` table** (preserving the fast composite-index query with zero joins/unions) with:
+Keep a **single `media_item` table** (preserving the sorted index query with zero union overhead) with:
 
 * An immutable surrogate primary key `id` (e.g., `"local_<mediaStoreId>"` for local rows, `"cloud_<cloudId>"` for
   `CLOUD_ONLY` rows) so Compose keys and `ORDER BY year_month DESC, sort_timestamp DESC, id DESC` tie-breakers never
@@ -392,8 +392,10 @@ Keep a **single `media_item` table** (preserving the fast composite-index query 
 * `autoBackupSuppressed: Boolean` (default `false`) — prevents items deleted from the server from being immediately
   re-uploaded when auto-backup is active for their folder.
 
-> **Canonical Timeline Visibility Invariant:** For any `cloudId != null`, **at most one row** in `media_item` has
-> `is_visible_in_timeline = 1`.
+> **Duplicate Local Copies Policy:** If a user keeps duplicate local files in two folders that are both backed up (both
+> rows linked as `SYNCED` to the same `cloud_id`), showing both in the main timeline is **intentional**. Rather than
+> hiding secondary local copies per `cloud_id` in Room, a future generic duplicate-photo removal tool will scan and
+> clean up duplicates across the user's entire library.
 
 Handle all state transitions inside Room `@Transaction`s:
 
@@ -426,27 +428,22 @@ Handle all state transitions inside Room `@Transaction`s:
       commit—with rollback cleanup if the transaction throws—so an open `MediaViewerScreen` stays anchored without
       racing `TimelineProjectionStore` or leaving `mergedRow.id` locked in `mutatingMediaIds`).
     * **Otherwise (all matching `cloudIds` are already `SYNCED`, or not yet synced into Room):** Pick
-      `cloudId = cloudIds.first()`
-      and check `SELECT EXISTS(SELECT 1 FROM media_item WHERE cloud_id = :cloudId AND is_visible_in_timeline = 1)`:
-        * If `true`, link `cloudId` and set `syncStatus = SYNCED` with `is_visible_in_timeline = 0` (secondary duplicate
-          hidden from main timeline, still visible in its `DeviceFolder` and eligible for `"Free up space"`).
-        * If `false`, link `cloudId`, set `syncStatus = SYNCED`, and set `is_visible_in_timeline = 1`.
+      `cloudId = cloudIds.first()`, link `cloudId`, clear `autoBackupSuppressed = false`, store `blake3Hash`, and set
+      `syncStatus = SYNCED` (intentionally remaining visible in the main timeline and eligible for `"Free up space"`).
 3. **Server updates a cloud item (`SyncTimelineUseCase`):**
    Update `has_thumbnails`, `sort_timestamp`, `timezone_offset_minutes`, `year_month`, `ratio`, `is_video`,
-   `duration_ms`,
-   and `size_bytes` across all rows matching `cloud_id = :cloudId` (updates the canonical row and any linked secondary
-   copies).
+   `duration_ms`, and `size_bytes` across all rows matching `cloud_id = :cloudId` (updates the primary row and any
+   linked sibling copies).
 4. **Cloud item deleted (`deleted_ids` or full-snapshot `staleCloudIds` contains `a1B2c3D4e5`, or user selects "Delete
    from Server"):**
    Do **not** blindly `DELETE FROM media_item WHERE cloud_id IN (:deletedIds)`! For every row
    `WHERE cloud_id = :cloudId`:
     * If `local_content_uri == null` → `DELETE` the row.
-    * If `local_content_uri != null` → flip `syncStatus = LOCAL_ONLY`, `cloudId = null`, **`autoBackupSuppressed = true`
-      **,
-      and recompute `is_visible_in_timeline` from `device_folder.show_in_timeline`. Without `autoBackupSuppressed`,
-      `EnqueueBackupUseCase` would immediately treat the item as an unbacked-up `LOCAL_ONLY` file and re-upload it on
-      the next pass. Clear `autoBackupSuppressed = false` only if the user explicitly triggers a manual upload/back up
-      for that item.
+    * If `local_content_uri != null` → flip `syncStatus = LOCAL_ONLY`, `cloudId = null`, and
+      **`autoBackupSuppressed = true`** (its main-timeline visibility now follows `device_folder.backup_enabled`).
+      Without `autoBackupSuppressed`, `EnqueueBackupUseCase` would immediately treat the item as an unbacked-up
+      `LOCAL_ONLY` file and re-upload it on the next pass. Clear `autoBackupSuppressed = false` only if the user
+      explicitly triggers a manual upload/back up for that item.
 5. **Local file deleted from device (`ScanLocalMediaUseCase` or "Free up space"):**
    **Permission & empty-cursor guard:** `ScanLocalMediaUseCase` must only treat omission from the `MediaStore` cursor as
    device deletion for a media type when full access is granted (`READ_MEDIA_IMAGES` for images, `READ_MEDIA_VIDEO` for
@@ -455,11 +452,9 @@ Handle all state transitions inside Room `@Transaction`s:
    explicit app deletion (`MediaStore.createDeleteRequest`) or when probing a URI throws `FileNotFoundException` (never
    `SecurityException`, which only indicates temporary grant revocation). For each confirmed removed local row:
     * If `cloud_id == null` → `DELETE` the row.
-    * If `cloud_id != null` and **another row** with the same `cloud_id` exists → `DELETE` this row; if it was the
-      canonical visible row (`is_visible_in_timeline == 1`), promote one remaining sibling row to
-      `is_visible_in_timeline = 1`.
+    * If `cloud_id != null` and **another row** with the same `cloud_id` exists → `DELETE` only this row.
     * If `cloud_id != null` and **no other row** with the same `cloud_id` exists → flip to `syncStatus = CLOUD_ONLY`,
-      `localContentUri = null`, and `is_visible_in_timeline = 1`.
+      `localContentUri = null`, `bucketId = null`, `bucketName = null`, `relativePath = null`.
 
 ##### Auth, Network & Connectivity Tips
 
@@ -496,10 +491,10 @@ Handle all state transitions inside Room `@Transaction`s:
 
 ##### Non-Initial App Launch Flow (Optimized for LCP):
 
-* **T = 0ms (Stage 1 — Fast Viewport LCP):** Query only the top 2 `year_month`s from Room using the composite index
-  (`is_visible_in_timeline = 1`), compute their rows on `Dispatchers.Default`, and emit immediately (~15–30ms).
-  `LazyColumn` renders the first screenful and Coil starts decoding visible thumbnails right away—never block launch on
-  `/api/auth/me` or network sync.
+* **T = 0ms (Stage 1 — Fast Viewport LCP):** Query only the top 2 `year_month`s from Room using the timeline query,
+  compute their rows on `Dispatchers.Default`, and emit immediately (~15–30ms). `LazyColumn` renders the first
+  screenful and Coil starts decoding visible thumbnails right away—never block launch on `/api/auth/me` or network
+  sync.
 * **T + ~20ms (Stage 2 — Full Timeline):** Read the slim projection for the full library from Room, partition all rows +
   build `TimelineLayoutIndex` on `Dispatchers.Default`, and emit (debounced after Stage 1). Because Stage 1 ended on a
   clean `year_month` boundary, the visible rows remain identical with zero layout jump.

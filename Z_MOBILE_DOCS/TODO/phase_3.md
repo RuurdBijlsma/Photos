@@ -1,6 +1,7 @@
+
 ✅✅✅ All done
 
-## Phase 3A: Upload Queue Schema (`AppDatabase` v3), BLAKE3, Preferences & Mutation Guards
+## Phase 3A: Upload Queue Schema (`AppDatabase` v3–v5), BLAKE3, Preferences & Mutation Guards
 
 **Goal:** Build the persistence, hashing, folder-toggle, and safety-guard foundations with unit tests—no network or
 `WorkManager` wiring yet.
@@ -14,46 +15,42 @@
       relative to `media_item.hash` on the server.
     * Stream in fixed chunks, check `currentCoroutineContext().ensureActive()` between chunks, and return both the
       lowercase 64-char hex digest and the exact byte length read from the stream.
-* **Upload Queue Room Table & `AppDatabase` v3 (`core/database/`):**
+* **Upload Queue Room Table & `AppDatabase` Migrations (`core/database/`):**
     * Add `UploadStatus` (`QUEUED`, `HASHING`, `UPLOADING`, `UPLOADED_PENDING_SYNC`, `FAILED`) and `UploadQueueEntity` (
       `upload_queue` table):
         * `mediaId` (`@PrimaryKey`, matching `MediaEntity.id`), `localContentUri`, `blake3Hash`, `totalBytes`,
           `bytesUploaded`, `status`, `tusUploadUrl`, `isManual`, `attempts`, `syncPassesSinceUpload`, `lastError`,
-          `createdAtMs`, `updatedAtMs`.
+          `createdAtMs`, `updatedAtMs`, `fileName`.
         * Index on `(status, isManual, createdAtMs)`.
     * Keep `upload_queue` separate from `media_item` so per-chunk progress writes never trigger
       `ObserveTimelineUseCase` / `CalculateTimelineLayoutUseCase`.
-    * Add `UploadQueueDao` (`observeAll()`, `observeActiveTransferMediaIds()`, `observeQueuedOrActiveMediaIds()`,
-      `getNextQueued()`, `getByStatus(...)`, `upsert(...)`, `upsertAll(...)`, `updateProgress(...)`,
-      `deleteByMediaIds(...)`, `deleteQueuedAutoByBucket(...)`, `pruneOrphaned(localOnlyStatus = SyncStatus.LOCAL_ONLY)`,
-      `clearAll()`). `pruneOrphaned` deletes rows where
+    * Add `UploadQueueDao` (`observeAll()`, `observeQueueDetails()`, `observeActiveTransferMediaIds()`,
+      `observeQueuedOrActiveMediaIds()`, `getNextQueued()`, `getByStatus(...)`, `upsert(...)`, `upsertAll(...)`,
+      `deleteByMediaIds(...)`, `deleteQueuedAutoByBucket(...)`,
+      `pruneOrphaned(localOnlyStatus = SyncStatus.LOCAL_ONLY)`, `clearAll()`). `pruneOrphaned` deletes rows where
       `NOT EXISTS (SELECT 1 FROM media_item m WHERE m.id = upload_queue.media_id AND m.sync_status = :localOnlyStatus)`
       so missing, Pass-1-synced, and reverted `CLOUD_ONLY` items are all cleaned up.
     * Wrap `UploadQueueDao` behind a `domain/repository/UploadQueueStore` interface (alongside `BackupPreferencesSource`)
       so `SyncTimelineUseCaseTest`, `MediaViewerViewModelTest`, and new 3A–3C tests remain pure JVM tests with fakes.
-    * Bump `AppDatabase.VERSION` to `3`, enable `exportSchema = true` (configuring KSP `room.schemaLocation`), and add an
-      explicit `MIGRATION_2_3` (`CREATE TABLE IF NOT EXISTS upload_queue ...` + index) alongside
-      `.addMigrations(MIGRATION_2_3)` rather than relying on `fallbackToDestructiveMigration(dropAllTables = true)`,
-      which would wipe `media_item` and `device_folder` while `SessionManager.latestSyncTimestamp` stayed non-zero.
-      Verify `MIGRATION_2_3` against the exported v3 schema / KSP-generated `AppDatabase_Impl` DDL (omitting `DEFAULT`
-      clauses in SQL unless `@ColumnInfo(defaultValue = ...)` is set on the entity) so column types, nullability, and
-      index names match Room's schema validator identically. (`ScanWatermark` already includes `AppDatabase.VERSION`, so
-      upgrading triggers one clean local rescan.)
+    * Enable `exportSchema = true` (configuring KSP `room.schemaLocation`), and add explicit Room migrations
+      (`MIGRATION_2_3` for `upload_queue`, `MIGRATION_3_4` for `upload_history`, and `MIGRATION_4_5` unifying
+      `show_in_timeline`/`is_visible_in_timeline` into `device_folder.backup_enabled`) alongside
+      `.addMigrations(...)` rather than relying on `fallbackToDestructiveMigration(dropAllTables = true)`, which would
+      wipe `media_item` and `device_folder` while `SessionManager.latestSyncTimestamp` stayed non-zero. Verify
+      migrations against the exported schemas / KSP-generated `AppDatabase_Impl` DDL. (`ScanWatermark` already includes
+      `AppDatabase.VERSION`, so upgrading triggers one clean local rescan.)
 * **Backup Preferences (`core/network/BackupPreferencesStore.kt`):**
     * DataStore (`backup_prefs`) backing `BackupPreferencesSource`:
-      `BackupPreferences(isAutoBackupEnabled = true, wifiOnly = true, whileChargingOnly = false, allowRoaming = false)`.
+      `BackupPreferences(isAutoBackupEnabled = true, wifiOnly = true, whileChargingOnly = false, allowRoaming = false, backUpAllFolders = false)`.
 * **Repository & Reconciler Extensions:**
     * Extend `DeviceFolderRepository` / `DeviceFolderDao` to observe all discovered folders (`observeAllFolders()`),
       folder summaries (item count, backed-up count, latest cover URI/cloudId queried from `device_folder` joined with
       `media_item` where `bucket_id = device_folder.bucket_id`, never generating phantom folders from `CLOUD_ONLY` rows
       with `bucket_id IS NULL`), and atomic toggles inside `@Transaction`:
-        * `setBackupEnabled(bucketId, enabled)`: when `enabled == true`, auto-enable `show_in_timeline = 1` and flip
-          `media_item.is_visible_in_timeline = 1` **only** for `sync_status = 'LOCAL_ONLY'` items in that `bucket_id`.
-          When `enabled == false`, delete non-manual `QUEUED` rows (`is_manual = 0 AND status = 'QUEUED'`) in
-          `upload_queue` for that `bucket_id` so disabling backup on a folder stops already-queued auto uploads.
-        * `setShowInTimeline(bucketId, show)`: atomically updates `device_folder.show_in_timeline` and
-          `media_item.is_visible_in_timeline` **only** where `sync_status = 'LOCAL_ONLY'` in that `bucket_id` (leaving
-          canonical `SYNCED` rows visible and secondary `SYNCED` duplicates hidden).
+        * `setBackupEnabled(bucketId, enabled)`: updates `device_folder.backup_enabled` (which also governs
+          main-timeline visibility for `LOCAL_ONLY` items in that `bucket_id`). When `enabled == false`, delete
+          non-manual `QUEUED` rows (`is_manual = 0 AND status = 'QUEUED'`) in `upload_queue` for that `bucket_id` so
+          disabling backup on a folder stops already-queued auto uploads.
     * Extend `MediaDao` / `MediaRepository` with:
         * `getAutoBackupCandidates()` (`sync_status = 'LOCAL_ONLY' AND auto_backup_suppressed = 0` joined with
           `device_folder.backup_enabled = 1`).
@@ -61,8 +58,8 @@
           and `EnqueueBackupUseCase` never clobber concurrent `ScanLocalMediaUseCase` or `SyncTimelineUseCase` writes
           via full-row `upsert`.
         * `getTimelineByBucket(bucketId)` returning `Flow<List<TimelineMediaProjection>>` for `DeviceFoldersScreen` and
-          `ViewerSource.DeviceFolder` (must **not** filter on `is_visible_in_timeline = 1`, since unbacked-up
-          non-camera folders and duplicate local copies have `is_visible_in_timeline = 0`).
+          `ViewerSource.DeviceFolder` (must **not** filter on `backup_enabled = 1`, so unbacked-up folders remain
+          browsable inside their folder view).
     * Update `LocalMediaReconciler`: when a rescanned `LOCAL_ONLY` row's `sizeBytes`, `sortTimestamp`, or `ratio`
       changed, reset `blake3Hash = null` so stale hashes aren't reused.
 * **Bidirectional Upload & Edit Guards:**
@@ -77,8 +74,8 @@
       queued item begins transferring while `DateTimeEditDialog` is open), and `MediaInfoPanel` while `item.id` is
       actively transferring or awaiting sync (`HASHING`, `UPLOADING`, `UPLOADED_PENDING_SYNC` — allowing edits while
       `QUEUED` offline/on cellular or `FAILED` since no bytes or TUS upload session have been created yet, and having
-      `UploadWorker` revalidate `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash &&
-      entry.totalBytes == media.sizeBytes` before resuming).
+      `UploadWorker` revalidate `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash` and verifying the
+      on-disk stream length against `entry.totalBytes` before resuming).
 * **Verification (3A):**
     * JVM unit tests: `Blake3HasherTest` (official test vectors: empty, short, multi-chunk), `MediaMutationPolicyTest` (
       blocked during `HASHING`/`UPLOADING`/`UPLOADED_PENDING_SYNC`, allowed when `QUEUED`/`FAILED`),
@@ -143,14 +140,13 @@ reconciliation in `SyncTimelineUseCase`—all testable with `OkHttpClient` inter
       `@Transaction`:
         1. Re-read `localRow` inside the transaction (post-Pass-1) and skip if `syncStatus != SyncStatus.LOCAL_ONLY`.
         2. Query `media_item` for an unlinked `CLOUD_ONLY` row matching `cloudIds`; if found, merge `localRow` into it (
-           `syncStatus = SYNCED`, `isVisibleInTimeline = 1`, `autoBackupSuppressed = false`, `blake3Hash = hash`),
-           delete the old `LOCAL_ONLY` row, and call
-           `mediaRefreshCoordinator.onItemIdRedirected(localRow.id, mergedRow.id)` right before transaction commit (with
-           rollback cleanup if `withTransaction` throws) so an open `MediaViewerScreen` follows the merge without
-           locking `mutatingMediaIds` or racing `observeProjectionUpdates()`.
-        3. Otherwise pick `cloudId = cloudIds.first()`, check whether a visible row for `cloudId` already exists (
-           `is_visible_in_timeline = 1`), and update `localRow` (`cloudId`, `syncStatus = SYNCED`,
-           `isVisibleInTimeline = !hasVisible`, `autoBackupSuppressed = false`, `blake3Hash = hash`).
+           `syncStatus = SYNCED`, `autoBackupSuppressed = false`, `blake3Hash = hash`), delete the old `LOCAL_ONLY` row,
+           and call `mediaRefreshCoordinator.onItemIdRedirected(localRow.id, mergedRow.id)` right before transaction
+           commit (with rollback cleanup if `withTransaction` throws) so an open `MediaViewerScreen` follows the merge
+           without locking `mutatingMediaIds` or racing `observeProjectionUpdates()`.
+        3. Otherwise pick `cloudId = cloudIds.first()` and update `localRow` (`cloudId`, `syncStatus = SYNCED`,
+           `autoBackupSuppressed = false`, `blake3Hash = hash`). Duplicate local copies across backed-up folders
+           intentionally both show in the timeline until removed via a future generic duplicate-removal tool.
     * Update `SyncTimelineUseCase`:
         * Fetch `GET /api/timeline/sync?since=...` first, and if any `UPLOADED_PENDING_SYNC` rows exist in
           `upload_queue`, query `POST /api/upload/check-hashes` (chunked, outside the Room transaction) **after**
@@ -176,10 +172,10 @@ reconciliation in `SyncTimelineUseCase`—all testable with `OkHttpClient` inter
       prefixed / relative locations, `HEAD` resume, `HEAD` `offset == totalBytes` completion & `offset > totalBytes`
       reset, `404`/`410` recreate on `HEAD` & `PATCH`, `400`/`401`/`422` ticket refresh, `409`/`412` offset resync,
       multi-chunk 5 MB `PATCH` with `RequestBody` retry safety, 0-byte guard, filename extension resolution),
-      `PassTwoReconcilerTest` (merge into `CLOUD_ONLY` + `onItemIdRedirected` vs. secondary duplicate
-      `is_visible_in_timeline = 0`, skipping Pass-1-synced rows), and `SyncTimelineUseCaseTest` (`UPLOADED_PENDING_SYNC`
-      check-hashes after empty deltas, `check-hashes` transient error isolation, full-snapshot exclusion of newly
-      reconciled `cloudId`s, orphan/Pass-1 cleanup, and age+pass `FAILED` transition).
+      `PassTwoReconcilerTest` (merge into `CLOUD_ONLY` + `onItemIdRedirected` vs. linking duplicate local copy as
+      `SYNCED`, skipping Pass-1-synced rows), and `SyncTimelineUseCaseTest` (`UPLOADED_PENDING_SYNC` check-hashes after
+      empty deltas, `check-hashes` transient error isolation, full-snapshot exclusion of newly reconciled `cloudId`s,
+      orphan/Pass-1 cleanup, and age+pass `FAILED` transition).
 
 ---
 
@@ -205,27 +201,28 @@ sign-out cleanup.
       `whileChargingOnly`, and `allowRoaming` (`NOT_ROAMING` when disabled and not already `UNMETERED`).
     * `enqueueManual(mediaIds)`: clears `autoBackupSuppressed = false` via `MediaDao.clearAutoBackupSuppressed(mediaIds)`,
       upserts `QUEUED` rows (`isManual = true`), and checks `workManager.getWorkInfosForUniqueWork(UPLOAD_WORK_NAME)`:
-      if already `RUNNING`, leave it running (`ExistingWorkPolicy.KEEP` so an active chunk isn't aborted—the loop picks
-      up `isManual DESC` rows on its next iteration, or `APPEND_OR_REPLACE` if near completion); otherwise (e.g.
-      `ENQUEUED` waiting on Wi-Fi/charging) use `ExistingWorkPolicy.REPLACE` with `NetworkType.CONNECTED` so manual
-      backups start immediately.
+      if already `RUNNING`, leave it running (`APPEND_OR_REPLACE` when no auto successor is queued, or `REPLACE` when
+      replacing a pending auto successor); otherwise (e.g. `ENQUEUED` waiting on Wi-Fi/charging) use
+      `ExistingWorkPolicy.REPLACE` with `NetworkType.CONNECTED` so manual backups start immediately.
     * `retryFailed()`: resets `FAILED` rows to `QUEUED` and enqueues `UploadWorker` using the same `RUNNING`-safe policy.
 * **`UploadWorker` (`work/UploadWorker.kt`):**
     * Loop draining `upload_queue` (`isManual = true` first, then auto items):
         * Abort cleanly if unauthenticated (`sessionManager.authState.value !is AuthState.Authenticated`).
         * Only call `setForeground(createForegroundInfo(...))` when invoked for a foreground manual backup (guarded with
-          `try { ... } catch (_: ForegroundServiceStartNotAllowedException)` and verified on `targetSdk = 37`); routine
-          auto-backups run as regular constrained `WorkManager` jobs so Android 15–17's 6h/24h `dataSync` FGS budget
-          isn't consumed.
+          `try { ... } catch (_: IllegalStateException)` covering `ForegroundServiceStartNotAllowedException` and
+          `targetSdk = 37` FGS restrictions); routine auto-backups run as regular constrained `WorkManager` jobs so
+          Android 15–17's 6h/24h `dataSync` FGS budget isn't consumed.
         * For `!entry.isManual` items, skip (and delete the queued auto row) if `BackupPreferencesStore` auto-backup is
-          disabled, constraints no longer match (break and let WorkManager reschedule rather than deleting),
-          `deviceFolderDao.getFolder(media.bucketId)?.backupEnabled != true`, or `media.autoBackupSuppressed`.
+          disabled (when `!overrideAutoConstraints`), constraints no longer match (break and let WorkManager reschedule
+          rather than deleting), `deviceFolderDao.getFolder(media.bucketId)?.backupEnabled != true`, or
+          `media.autoBackupSuppressed`.
         * **Reverse edit & stale-hash guard:** Skip (and remember to return `Result.retry()`) any item where
           `mediaRefreshCoordinator.hasPendingOrActiveMutation(mediaId)` is true so `UploadWorker` never hashes/uploads
           bytes while `LocalFileOverwriteHelper` or `ExifInterface` is rewriting the file or debouncing rotation. Before
           resuming an existing `blake3Hash` / `tusUploadUrl`, verify
-          `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash && entry.totalBytes == media.sizeBytes`; if
-          stale (e.g. modified offline while `QUEUED`), reset `tusUploadUrl = null`, `bytesUploaded = 0`, and re-hash.
+          `media.blake3Hash != null && entry.blake3Hash == media.blake3Hash` and confirm the opened descriptor length
+          matches `entry.totalBytes`; if stale (e.g. modified offline while `QUEUED`), reset `tusUploadUrl = null`,
+          `bytesUploaded = 0`, and re-hash.
         * Step 1 (`HASHING`): compute `blake3Hash` + exact `streamLength` via `Blake3Hasher`, persist via targeted
           `mediaDao.updateBlake3Hash(mediaId, hash)` (never full-row `upsert`) and on `upload_queue`.
         * Step 2 (`check-hashes`): call `POST /api/upload/check-hashes`; if non-empty, run `PassTwoReconciler` and
@@ -237,13 +234,14 @@ sign-out cleanup.
               draining the queue.
             * Non-retryable `4xx` (`413`, `415`, invalid metadata): mark that entry `FAILED` with `lastError` and
               **continue** draining.
-            * Transient network / timeout / `5xx` (`IOException`, HTTP `5xx`): increment `attempts` (marking `FAILED`
-              only if `attempts >= MAX_ATTEMPTS`), **break** out of the batch loop, and return `Result.retry()` so
-              WorkManager backs off instead of burning attempts across all queued items while offline.
+            * Transient network / timeout / `5xx` (`IOException`, HTTP `5xx`, `401`, `408`, `429`): increment `attempts`
+              (marking `FAILED` only if `attempts >= MAX_ATTEMPTS`), **break** out of the batch loop, and return
+              `Result.retry()` so WorkManager backs off instead of burning attempts across all queued items while
+              offline.
     * Once the batch finishes with any `UPLOADED_PENDING_SYNC` items, trigger
-      `mediaRefreshCoordinator.syncNowAndAwait()` (and optionally schedule one short delayed follow-up sync while
-      foregrounded if `UPLOADED_PENDING_SYNC` items remain, so items flip to `SYNCED` promptly without prematurely
-      tripping the 60-minute + 5-pass failure threshold).
+      `mediaRefreshCoordinator.syncNowAndAwait()` (with exponential backoff up to ~30s while batch items remain
+      `UPLOADED_PENDING_SYNC`, so items flip to `SYNCED` promptly without prematurely tripping the 60-minute + 5-pass
+      failure threshold).
 * **`LocalScanWorker` & Session Lifecycle:**
     * Implement `LocalScanWorker` scheduled via `TriggerContentUri` (`MediaStore.Images.Media.EXTERNAL_CONTENT_URI` and
       `MediaStore.Video.Media.EXTERNAL_CONTENT_URI` with `setTriggerContentUpdateDelay(3, SECONDS)` and
@@ -257,7 +255,8 @@ sign-out cleanup.
       `EnqueueBackupUseCase.enqueueAutoBackup()` after foreground scans.
     * Update `DefaultAppContainer.clearSessionData()` (invoked by `SessionManager.setUnauthenticated()`) to cancel all
       `WorkManager` jobs (awaiting `cancelAllWork().result` via a lightweight `suspendCancellableCoroutine`
-      `ListenableFuture.await()` helper + `pruneWork()`) and clear `upload_queue` alongside `media_item`.
+      `ListenableFuture.await()` helper + `pruneWork()`), await `uploadQueueRunner.awaitIdle()`, and clear
+      `upload_queue` + `upload_history` alongside `media_item`.
 * **Verification (3C):**
     * Unit tests: `EnqueueBackupUseCaseTest` (constraint mapping, `autoBackupSuppressed` respected vs. cleared on
       manual, `FAILED` not auto-requeued, `RUNNING` vs `ENQUEUED` `enqueueManual` policy), upload-runner state machine
@@ -272,46 +271,46 @@ sign-out cleanup.
 **Goal:** Connect all user-facing screens, navigation routes, folder toggles, manual backup actions, and live tile
 badges.
 
-* **Device Folders & Collections Tab (`features/albums/` or `features/folders/`):**
+* **Device Folders & Collections Tab (`features/folders/`):**
     * Populate the `Collections` tab in `MainScreen` with the **"On this device"** horizontal/card section (plus
-      `"See all"` navigating to `DeviceFoldersRoute()`) alongside placeholders for Albums/People.
-    * Build `DeviceFoldersScreen` + `DeviceFoldersViewModel`:
-        * Overview (`bucketId == null`): list/grid of discovered `DeviceFolderEntity` items with cover thumbnail, item
-          count, backed-up status, and **Back up** / **Show in timeline** toggles (showing a gentle prompt/notice when
-          media permissions are `PARTIAL` or `NONE`).
-        * Folder detail (`bucketId != null`): justified horizontal row grid (`CalculateTimelineLayoutUseCase` over
-          `getTimelineByBucket(bucketId)`, reusing `TimelineRow` & `TimelineTile`), top-bar **Back up** & **Show in
-          timeline** switches, using `WindowInsets.statusBarsIgnoringVisibility` for top bar padding (matching
-          `MainScreen.kt` so hero dismiss lands on the exact tile Y coordinate when system bars are hidden), accepting
-          `hiddenMediaId`, and reporting a `LazyListState` scroll-sync callback so tapping a tile opens
-          `MediaViewerScreen` with `ViewerSource.DeviceFolder(bucketId)` and hero/dismiss transitions work just like
-          the main timeline.
-* **Backup Settings & Avatar Menu (`features/backup/`, `features/main/components/AvatarMenuSheet.kt`):**
-    * Switch `AvatarMenuSheet` to `rememberModalBottomSheetState(skipPartiallyExpanded = true)` and add **Device
-      folders** (`DeviceFoldersRoute()`) and **Backup settings** (`BackupSettingsRoute`) entries (plus a compact backup
-      status summary), wired through `NavController` in `AuthenticatedSession`.
-    * Build `BackupSettingsScreen` + `BackupSettingsViewModel`:
-        * Live upload status card (queued/active/failed counts, active file progress bar, `"Back up now"` and
-          `"Retry failed"` actions).
-        * Global auto-backup switch, constraint toggles (**Wi-Fi only**, **While charging**, **Pause while roaming**),
-          and the discovered device folder checklist with **Back up** toggles.
+      `"View all"` navigating to `DeviceFoldersRoute`) alongside placeholders for Albums/People.
+    * Build `DeviceFoldersOverviewScreen`, `DeviceFolderDetailScreen`, and `DeviceFoldersViewModel` /
+      `DeviceFolderDetailViewModel`:
+        * Overview: 2-column grid of discovered `DeviceFolderSummary` items with cover thumbnail, item count, and
+          off-backup indicator.
+        * Folder detail (`DeviceFolderDetailRoute(bucketId)`): justified horizontal row grid
+          (`CalculateTimelineLayoutUseCase` over `getTimelineByBucket(bucketId)`, reusing `JustifiedMediaGrid`),
+          `FolderControlsCard` **Back up** switch (which also controls main-timeline visibility for `LOCAL_ONLY` items),
+          using `WindowInsets.statusBarsIgnoringVisibility` for top bar padding (matching `MainScreen.kt` so hero
+          dismiss lands on the exact tile Y coordinate when system bars are hidden), accepting `hiddenMediaId`, and
+          reporting a `LazyListState` scroll-sync callback so tapping a tile opens `MediaViewerScreen` with
+          `ViewerSource.DeviceFolder(bucketId)` and hero/dismiss transitions work just like the main timeline.
+* **Backup Settings, Upload Activity & Avatar Menu (`features/backup/`, `features/main/components/AvatarMenuSheet.kt`):**
+    * Switch `AvatarMenuSheet` to `rememberModalBottomSheetState(skipPartiallyExpanded = true)` and add **Backup
+      settings** (`BackupSettingsRoute`) entry (plus a compact backup status summary), wired through `NavController` in
+      `AuthenticatedSession`.
+    * Build `BackupSettingsScreen`, `BackupOptionsScreen`, `BackupDeviceFoldersScreen`, and `UploadActivityScreen`:
+        * Live upload status card (queued/active/failed counts, active progress bar, `"Back up now"` and `"Retry"`
+          actions, plus `UploadActivityRoute` for live transfer/failure/history inspection).
+        * Global auto-backup switch, constraint toggles (`MobileDataMode`, `While charging`), default camera-roll
+          backup toggle, and the 2×2 folder-collage checklist with `"Back up all device folders"` + draft-backed
+          `"Save and back up"`.
 * **`ViewerSource` & Manual "Back up" Action (`AuthenticatedSession.kt`, `MediaViewerViewModel.kt`, `ViewerTopBar.kt`):
   **
     * Extend `ViewerLaunchRequest` + `ViewerLaunchRequestSaver` in `AuthenticatedSession` to persist and restore both
       `mediaId` and `ViewerSource` (`Timeline` vs `DeviceFolder(bucketId)`) across process death, pass `ViewerSource`
       into `mediaViewerViewModelFactory(initialMediaId, source)`, and route `hiddenMediaId` / `onPreSyncScroll` only to
-      the matching `MainRoute` (`ViewerSource.Timeline`) or `DeviceFoldersRoute(bucketId)`
+      the matching `MainRoute` (`ViewerSource.Timeline`) or `DeviceFolderDetailRoute(bucketId)`
       (`ViewerSource.DeviceFolder(bucketId)`) `LazyListState`.
     * Wrap `mediaRepository.getTimelineByBucket(bucketId)` in a `DeviceFolderProjectionSource` implementing
-      `TimelineProjectionSource` scoped to the viewer's `viewModelScope` (or `SharingStarted.WhileSubscribed(5_000)`) so
-      viewing multiple folders never leaks Room `Flow` collectors and `MediaViewerViewModel` handles
-      `ViewerSource.Timeline` and `ViewerSource.DeviceFolder(bucketId)` identically through `seedInitialProjection` and
-      `observeProjectionUpdates` (also reloading `/item` details whenever an `onItemIdRedirected` merge updates an open
-      item).
-    * Expose a **"Back up"** action in `MediaViewerScreen` (overflow menu or pill badge when
-      `item.syncStatus == SyncStatus.LOCAL_ONLY` and not actively transferring in `upload_queue`) calling
-      `EnqueueBackupUseCase.enqueueManual(listOf(item.id))`, and pass `activeUploadIds` into `MediaViewerUiState` to
-      disable Rotate / Date-Time editing while `HASHING` / `UPLOADING` / `UPLOADED_PENDING_SYNC`.
+      `TimelineProjectionSource` scoped to `SharingStarted.WhileSubscribed(5_000)` so viewing multiple folders never
+      leaks Room `Flow` collectors and `MediaViewerViewModel` handles `ViewerSource.Timeline` and
+      `ViewerSource.DeviceFolder(bucketId)` identically through `seedInitialProjection` and `observeProjectionUpdates`
+      (also reloading `/item` details whenever an `onItemIdRedirected` merge updates an open item).
+    * Expose a **"Back up"** action in `MediaViewerScreen`'s overflow menu when `item.syncStatus == SyncStatus.LOCAL_ONLY`
+      and not already queued/transferring in `upload_queue`, calling `EnqueueBackupUseCase.enqueueManual(listOf(item.id))`,
+      and pass `activeTransferIds` into `MediaViewerUiState` to disable Rotate / Date-Time editing while `HASHING` /
+      `UPLOADING` / `UPLOADED_PENDING_SYNC`.
 * **Live Upload Badges on `TimelineTile` (`TimelineViewModel.kt`, `TimelineTile.kt`):**
     * Observe `UploadQueueDao.observeAll()` as a separate `StateFlow<ImmutableMap<String, UploadTileState>>` in
       `TimelineViewModel` (isolated from `TimelineLayoutIndex` so upload progress never triggers a layout pass, passing

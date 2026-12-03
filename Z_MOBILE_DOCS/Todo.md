@@ -57,6 +57,8 @@ Initial thoughts on libraries. not set in stone. Change if something better is a
 ## LATER ON
 
 * "cast" button (note: API 37 requires `ACCESS_LOCAL_NETWORK` permission for local discovery)
+* generic duplicate photo removal tool across all images in a user's library (duplicate files in multiple backed-up
+  folders intentionally stay visible in the timeline until removed with a dedicated tool)
 * semantic search (backend is already there), wouldn't need offline items to be searchable
 * map view (and embedded mini-map in media info sheet)
 * edit media GPS location (`PUT /api/photos/{id}/item`)
