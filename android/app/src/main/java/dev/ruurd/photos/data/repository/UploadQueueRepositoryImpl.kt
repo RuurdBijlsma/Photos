@@ -2,6 +2,7 @@ package dev.ruurd.photos.data.repository
 
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.dao.UploadQueueDao
+import dev.ruurd.photos.core.database.dao.UploadQueueItemProjection
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.domain.repository.UploadQueueStore
@@ -16,6 +17,10 @@ class UploadQueueRepositoryImpl(
 ) : UploadQueueStore {
 
     override fun observeAll(): Flow<List<UploadQueueEntity>> = uploadQueueDao.observeAll().flowOn(dispatchers.io)
+
+    override fun observeQueueDetails(): Flow<List<UploadQueueItemProjection>> = uploadQueueDao.observeQueueDetails()
+        .distinctUntilChanged()
+        .flowOn(dispatchers.io)
 
     override fun observeActiveTransferMediaIds(): Flow<Set<String>> = uploadQueueDao.observeActiveTransferMediaIds()
         // Per-chunk progress writes re-run the query; only a changed id set matters to the UI.

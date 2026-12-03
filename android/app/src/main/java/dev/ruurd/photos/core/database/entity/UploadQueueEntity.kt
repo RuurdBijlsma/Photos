@@ -53,6 +53,9 @@ data class UploadQueueEntity(
 
     @ColumnInfo(name = "updated_at_ms")
     val updatedAtMs: Long = 0L,
+
+    @ColumnInfo(name = "file_name")
+    val fileName: String? = null,
 )
 
 enum class UploadStatus {

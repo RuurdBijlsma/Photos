@@ -81,6 +81,9 @@ interface MediaDao {
     @Query("UPDATE media_item SET auto_backup_suppressed = 0 WHERE id IN (:ids)")
     suspend fun clearAutoBackupSuppressed(ids: List<String>)
 
+    @Query("UPDATE media_item SET auto_backup_suppressed = 1 WHERE id IN (:ids)")
+    suspend fun setAutoBackupSuppressed(ids: List<String>)
+
     @Query(
         """
         UPDATE media_item SET is_visible_in_timeline = :visible

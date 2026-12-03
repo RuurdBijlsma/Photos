@@ -14,6 +14,7 @@ import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.domain.model.backupSummaryOf
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
+import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import kotlinx.collections.immutable.ImmutableList
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -63,6 +65,7 @@ data class BackupSettingsUiState(
     val currentUser: User? = null,
     val serverUrl: String = "",
     val summary: BackupSummary = BackupSummary(),
+    val historyCount: Int = 0,
     val preferences: BackupPreferences = BackupPreferences(),
     val folders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
 ) {
@@ -103,20 +106,29 @@ class BackupSettingsViewModel(
     private val deviceFolderRepository: DeviceFolderRepository,
     uploadQueueStore: UploadQueueStore,
     private val enqueueBackupUseCase: EnqueueBackupUseCase,
+    uploadHistoryStore: UploadHistoryStore? = null,
 ) : ViewModel() {
+
+    private val activityCountsFlow = combine(
+        uploadQueueStore.observeAll().map(::backupSummaryOf).distinctUntilChanged(),
+        (uploadHistoryStore?.observeCount() ?: flowOf(0)).distinctUntilChanged(),
+    ) { summary, historyCount ->
+        summary to historyCount
+    }
 
     val uiState: StateFlow<BackupSettingsUiState> = combine(
         authRepository.authState,
         authRepository.serverUrl,
         backupPreferencesSource.preferences,
-        uploadQueueStore.observeAll().map(::backupSummaryOf).distinctUntilChanged(),
+        activityCountsFlow,
         deviceFolderRepository.observeFolderSummaries(),
-    ) { authState, serverUrl, preferences, summary, folders ->
+    ) { authState, serverUrl, preferences, (summary, historyCount), folders ->
         BackupSettingsUiState(
             isLoading = false,
             currentUser = (authState as? AuthState.Authenticated)?.user,
             serverUrl = serverUrl,
             summary = summary,
+            historyCount = historyCount,
             preferences = preferences,
             folders = folders.toPersistentList(),
         )

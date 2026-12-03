@@ -17,6 +17,7 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.UploadHistoryDao
 import dev.ruurd.photos.core.database.dao.UploadQueueDao
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
@@ -43,6 +44,7 @@ import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
+import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
 import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
@@ -52,6 +54,7 @@ import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
+import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
@@ -64,6 +67,7 @@ import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.auth.AuthViewModel
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.backup.UploadActivityViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
@@ -86,6 +90,7 @@ interface AppContainer {
     val mediaDao: MediaDao
     val deviceFolderDao: DeviceFolderDao
     val uploadQueueDao: UploadQueueDao
+    val uploadHistoryDao: UploadHistoryDao
     val sessionManager: SessionManager
     val cookieJar: PersistentCookieJar
     val okHttpClient: OkHttpClient
@@ -114,6 +119,7 @@ interface AppContainer {
     val videoPreferencesStore: VideoPreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
+    val uploadHistoryStore: UploadHistoryStore
     val blake3Hasher: Blake3Hasher
     val uploadFiles: MediaStoreUploadFiles
     val tusUploadClient: TusUploadClient
@@ -129,6 +135,7 @@ interface AppContainer {
     fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
+    fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
     fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource = ViewerSource.Timeline,
@@ -172,6 +179,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val mediaDao: MediaDao get() = storage.mediaDao
     override val deviceFolderDao: DeviceFolderDao get() = storage.deviceFolderDao
     override val uploadQueueDao: UploadQueueDao get() = storage.uploadQueueDao
+    override val uploadHistoryDao: UploadHistoryDao get() = storage.uploadHistoryDao
     override val sessionManager: SessionManager get() = network.sessionManager
     override val cookieJar: PersistentCookieJar get() = network.cookieJar
     override val okHttpClient: OkHttpClient get() = network.okHttpClient
@@ -235,6 +243,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             uploadFileResolver = uploadFiles,
             tusUploader = tusUploadClient,
             dispatchers = dispatchers,
+            uploadHistoryStore = uploadHistoryStore,
         )
     }
     override val uploadQueueRunner: UploadQueueRunner by uploadQueueRunnerLazy
@@ -252,6 +261,14 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
 
     override val uploadQueueStore: UploadQueueStore by lazy {
         UploadQueueRepositoryImpl(uploadQueueDao = uploadQueueDao, dispatchers = dispatchers)
+    }
+
+    override val uploadHistoryStore: UploadHistoryStore by lazy {
+        UploadHistoryRepositoryImpl(
+            database = database,
+            uploadHistoryDao = uploadHistoryDao,
+            dispatchers = dispatchers,
+        )
     }
 
     override val authRepository: AuthRepository by lazy {
@@ -358,6 +375,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaRefreshCoordinator = mediaRefreshCoordinator,
             uploadQueueStore = uploadQueueStore,
             passTwoReconciler = passTwoReconciler,
+            uploadHistoryStore = uploadHistoryStore,
         )
     }
 
@@ -409,6 +427,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             }
             mediaRepository.clearAll()
             uploadQueueStore.clearAll()
+            uploadHistoryStore.clearAll()
             imageLoader.memoryCache?.clear()
             imageLoader.diskCache?.clear()
             memoryCacheKeyRegistry.clear()
@@ -507,6 +526,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 deviceFolderRepository = deviceFolderRepository,
                 uploadQueueStore = uploadQueueStore,
                 enqueueBackupUseCase = enqueueBackupUseCase,
+                uploadHistoryStore = uploadHistoryStore,
             )
         }
     }
@@ -518,6 +538,19 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 backupPreferencesSource = backupPreferencesStore,
                 deviceFolderRepository = deviceFolderRepository,
                 enqueueBackupUseCase = enqueueBackupUseCase,
+            )
+        }
+    }
+
+    override fun uploadActivityViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            UploadActivityViewModel(
+                authRepository = authRepository,
+                uploadQueueStore = uploadQueueStore,
+                uploadHistoryStore = uploadHistoryStore,
+                localMediaInfoSource = localMediaInfoReader,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                dispatchers = dispatchers,
             )
         }
     }

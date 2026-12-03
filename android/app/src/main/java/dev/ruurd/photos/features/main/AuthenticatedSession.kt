@@ -46,6 +46,7 @@ import dev.ruurd.photos.core.navigation.BackupSettingsRoute
 import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.MainRoute
+import dev.ruurd.photos.core.navigation.UploadActivityRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.User
@@ -54,6 +55,8 @@ import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupOptionsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.backup.UploadActivityScreen
+import dev.ruurd.photos.features.backup.UploadActivityViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
@@ -295,6 +298,7 @@ internal fun AuthenticatedSession(
                             viewModel = backupSettingsViewModel,
                             onBack = { navController.popBackStack() },
                             onOpenBackupOptions = { navController.navigate(BackupOptionsRoute) },
+                            onOpenUploadActivity = { navController.navigate(UploadActivityRoute) },
                         )
                     }
                     composable<BackupOptionsRoute> {
@@ -317,6 +321,16 @@ internal fun AuthenticatedSession(
                         )
                         BackupDeviceFoldersScreen(
                             viewModel = backupDeviceFoldersViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable<UploadActivityRoute> { backStackEntry ->
+                        val uploadActivityViewModel: UploadActivityViewModel = viewModel(
+                            viewModelStoreOwner = backStackEntry,
+                            factory = container.uploadActivityViewModelFactory(),
+                        )
+                        UploadActivityScreen(
+                            viewModel = uploadActivityViewModel,
                             onBack = { navController.popBackStack() },
                         )
                     }

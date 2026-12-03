@@ -33,6 +33,11 @@ class MediaRepositoryImpl(
         ids.chunked(BATCH_SIZE).forEach { chunk -> mediaDao.clearAutoBackupSuppressed(chunk) }
     }
 
+    override suspend fun suppressAutoBackup(ids: List<String>) {
+        if (ids.isEmpty()) return
+        ids.chunked(BATCH_SIZE).forEach { chunk -> mediaDao.setAutoBackupSuppressed(chunk) }
+    }
+
     override suspend fun getById(id: String): MediaEntity? = mediaDao.getById(id)
 
     override suspend fun getByIds(ids: List<String>): List<MediaEntity> {

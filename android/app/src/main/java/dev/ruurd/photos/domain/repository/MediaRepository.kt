@@ -27,6 +27,7 @@ interface MediaRepository {
 
     suspend fun updateBlake3Hash(id: String, hash: String?)
     suspend fun clearAutoBackupSuppressed(ids: List<String>)
+    suspend fun suppressAutoBackup(ids: List<String>) = Unit
 
     suspend fun upsert(media: MediaEntity)
     suspend fun upsertAll(mediaList: List<MediaEntity>)

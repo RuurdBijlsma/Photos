@@ -4,6 +4,8 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadHistoryEntity
+import dev.ruurd.photos.core.database.entity.UploadHistoryOutcome
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.SyncTimestampStore
@@ -15,6 +17,7 @@ import dev.ruurd.photos.domain.model.PassOneDeduplication
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.wallClockLocalDateTime
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +37,7 @@ class SyncTimelineUseCase(
     private val uploadQueueStore: UploadQueueStore,
     private val passTwoReconciler: PassTwoReconciler,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val uploadHistoryStore: UploadHistoryStore? = null,
 ) {
     private val syncMutex = Mutex()
 
@@ -179,6 +183,14 @@ class SyncTimelineUseCase(
                                 )
                             }
 
+                            // Record upload history for uploads reconciled by either Pass 1 (step 2)
+                            // or Pass 2 (step 3) before pruneOrphaned() drops their queue rows.
+                            recordCompletedUploadHistory(
+                                pendingSyncRows = pendingSyncRows,
+                                reconciledMediaIds = reconciledMediaIds,
+                                redirects = redirects,
+                            )
+
                             // 4. Drop reconciled and orphaned queue rows, and age the rest.
                             if (reconciledMediaIds.isNotEmpty()) {
                                 uploadQueueStore.deleteByMediaIds(reconciledMediaIds)
@@ -230,6 +242,47 @@ class SyncTimelineUseCase(
                 _syncState.value = SyncState.ERROR
                 Result.failure(e)
             }
+        }
+    }
+
+    private suspend fun recordCompletedUploadHistory(
+        pendingSyncRows: List<UploadQueueEntity>,
+        reconciledMediaIds: Set<String>,
+        redirects: List<Pair<String, String>>,
+    ) {
+        val historyStore = uploadHistoryStore ?: return
+        if (pendingSyncRows.isEmpty()) return
+
+        val redirectMap = redirects.toMap()
+        val completedAt = nowMs()
+        val entries = mutableListOf<UploadHistoryEntity>()
+
+        for (pending in pendingSyncRows) {
+            val targetId = redirectMap[pending.mediaId] ?: pending.mediaId
+            val syncedRow = mediaRepository.getById(targetId)
+            val isReconciled = pending.mediaId in reconciledMediaIds ||
+                (syncedRow != null && syncedRow.syncStatus == SyncStatus.SYNCED)
+            if (isReconciled) {
+                entries += UploadHistoryEntity(
+                    mediaId = syncedRow?.id ?: targetId,
+                    cloudId = syncedRow?.cloudId,
+                    localContentUri = syncedRow?.localContentUri ?: pending.localContentUri,
+                    fileName = pending.fileName,
+                    bucketName = syncedRow?.bucketName,
+                    isVideo = syncedRow?.isVideo ?: false,
+                    hasThumbnails = syncedRow?.hasThumbnails ?: false,
+                    sizeBytes = pending.totalBytes.takeIf { it > 0L }
+                        ?: syncedRow?.sizeBytes
+                        ?: 0L,
+                    isManual = pending.isManual,
+                    outcome = UploadHistoryOutcome.UPLOADED,
+                    completedAtMs = completedAt,
+                )
+            }
+        }
+
+        if (entries.isNotEmpty()) {
+            historyStore.recordAll(entries)
         }
     }
 

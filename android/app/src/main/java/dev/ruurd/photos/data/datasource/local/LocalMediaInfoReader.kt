@@ -22,6 +22,7 @@ import java.time.format.DateTimeFormatter
  */
 interface LocalMediaInfoSource {
     suspend fun read(contentUri: String, isVideo: Boolean): LocalMediaInfo?
+    suspend fun readDisplayName(contentUri: String): String? = null
 }
 
 class LocalMediaInfoReader(
@@ -40,6 +41,27 @@ class LocalMediaInfoReader(
             (fromStore ?: LocalMediaInfo()).withExif(uri)
         }
         merged?.takeUnless { it.isEmpty }
+    }
+
+    override suspend fun readDisplayName(contentUri: String): String? = withContext(dispatchers.io) {
+        try {
+            resolver.query(
+                contentUri.toUri(),
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getStringOrNull(MediaStore.MediaColumns.DISPLAY_NAME)
+                        ?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun readMediaStore(uri: Uri, isVideo: Boolean): LocalMediaInfo? {

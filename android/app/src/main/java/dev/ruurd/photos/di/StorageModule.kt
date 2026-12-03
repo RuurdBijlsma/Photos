@@ -8,6 +8,7 @@ import dev.ruurd.photos.core.common.ContentResolverBlake3Hasher
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.UploadHistoryDao
 import dev.ruurd.photos.core.database.dao.UploadQueueDao
 import dev.ruurd.photos.core.image.FullResFileCache
 import dev.ruurd.photos.core.image.MediaImageCacheEvictor
@@ -50,6 +51,10 @@ internal class StorageModule(
 
     val uploadQueueDao: UploadQueueDao by lazy {
         database.uploadQueueDao()
+    }
+
+    val uploadHistoryDao: UploadHistoryDao by lazy {
+        database.uploadHistoryDao()
     }
 
     val localMediaStore: LocalMediaStore by lazy {

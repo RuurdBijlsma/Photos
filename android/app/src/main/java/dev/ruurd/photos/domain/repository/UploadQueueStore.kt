@@ -1,14 +1,18 @@
 package dev.ruurd.photos.domain.repository
 
+import dev.ruurd.photos.core.database.dao.UploadQueueItemProjection
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Upload queue access behind an interface so use cases and ViewModels stay pure JVM testable.
  */
 interface UploadQueueStore {
     fun observeAll(): Flow<List<UploadQueueEntity>>
+
+    fun observeQueueDetails(): Flow<List<UploadQueueItemProjection>> = flowOf(emptyList())
 
     /** Ids whose bytes may already exist server-side, so viewer edits must wait. */
     fun observeActiveTransferMediaIds(): Flow<Set<String>>

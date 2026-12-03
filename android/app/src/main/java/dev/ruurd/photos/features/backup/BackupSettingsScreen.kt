@@ -23,7 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Visibility
@@ -57,8 +60,8 @@ import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.ui.theme.PhotosRadii
 
 /**
- * Backup settings hub: master toggle, account + device backup status card, Backup options entry,
- * and segmented Preferences cards.
+ * Backup settings hub: master toggle, account + device backup status card, Upload activity entry,
+ * Backup options entry, and segmented Preferences cards.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,6 +70,7 @@ fun BackupSettingsScreen(
     onBack: () -> Unit,
     onOpenBackupOptions: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenUploadActivity: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val preferences = uiState.preferences
@@ -111,10 +115,12 @@ fun BackupSettingsScreen(
                 AccountBackupCard(
                     user = uiState.currentUser,
                     summary = uiState.summary,
+                    historyCount = uiState.historyCount,
                     backedUpItems = uiState.totalBackedUpItemsCount,
                     totalDeviceItems = uiState.totalDeviceItemsCount,
                     onBackUpNow = viewModel::backUpNow,
                     onRetryFailed = viewModel::retryFailed,
+                    onOpenUploadActivity = onOpenUploadActivity,
                 )
             }
 
@@ -283,10 +289,12 @@ private fun MasterBackupCard(
 private fun AccountBackupCard(
     user: User?,
     summary: BackupSummary,
+    historyCount: Int,
     backedUpItems: Int,
     totalDeviceItems: Int,
     onBackUpNow: () -> Unit,
     onRetryFailed: () -> Unit,
+    onOpenUploadActivity: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val initial = user?.name?.take(1)?.uppercase()
@@ -298,7 +306,7 @@ private fun AccountBackupCard(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Surface(
-            shape = groupedBackupCardShape(index = 0, count = 2),
+            shape = groupedBackupCardShape(index = 0, count = 3),
             color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -342,7 +350,7 @@ private fun AccountBackupCard(
         }
 
         Surface(
-            shape = groupedBackupCardShape(index = 1, count = 2),
+            shape = groupedBackupCardShape(index = 1, count = 3),
             color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -453,6 +461,140 @@ private fun AccountBackupCard(
                     }
                 }
             }
+        }
+
+        UploadActivityEntryCard(
+            shape = groupedBackupCardShape(index = 2, count = 3),
+            summary = summary,
+            historyCount = historyCount,
+            onClick = onOpenUploadActivity,
+        )
+    }
+}
+
+@Composable
+private fun UploadActivityEntryCard(
+    shape: RoundedCornerShape,
+    summary: BackupSummary,
+    historyCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val icon = when {
+        summary.activeCount > 0 -> Icons.Outlined.CloudSync
+        summary.failedCount > 0 -> Icons.Outlined.ErrorOutline
+        else -> Icons.Outlined.History
+    }
+    val iconTint = when {
+        summary.activeCount > 0 -> MaterialTheme.colorScheme.primary
+        summary.failedCount > 0 -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val subtitle = when {
+        summary.hasWork -> buildString {
+            if (summary.activeCount > 0) append("${summary.activeCount} active")
+            if (summary.queuedCount > 0) {
+                if (isNotEmpty()) append(" · ")
+                append("${summary.queuedCount} queued")
+            }
+            if (summary.failedCount > 0) append(" · ${summary.failedCount} failed")
+        }
+
+        summary.failedCount > 0 -> {
+            val plural = if (summary.failedCount == 1) "upload" else "uploads"
+            "${summary.failedCount} $plural failed · Tap to review"
+        }
+
+        historyCount > 0 -> {
+            val plural = if (historyCount == 1) "upload" else "uploads"
+            "$historyCount recent $plural"
+        }
+
+        else -> "Active uploads, failures & history"
+    }
+
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Upload activity",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (summary.failedCount > 0 && !summary.hasWork) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            if (summary.failedCount > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = summary.failedCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+            } else if (summary.hasWork) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = (summary.activeCount + summary.queuedCount).toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

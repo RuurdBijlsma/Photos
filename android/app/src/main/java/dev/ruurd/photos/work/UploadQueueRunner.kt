@@ -4,6 +4,8 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.Blake3Hasher
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadHistoryEntity
+import dev.ruurd.photos.core.database.entity.UploadHistoryOutcome
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.BackupPreferencesSource
@@ -17,6 +19,7 @@ import dev.ruurd.photos.core.network.tus.UploadFile
 import dev.ruurd.photos.data.datasource.local.UploadFileResolver
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import kotlinx.coroutines.CancellationException
@@ -57,6 +60,7 @@ class UploadQueueRunner(
     private val tusUploader: TusUploader,
     private val dispatchers: AppDispatchers,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val uploadHistoryStore: UploadHistoryStore? = null,
 ) {
     private val batchMutex = Mutex()
 
@@ -224,11 +228,40 @@ class UploadQueueRunner(
                             shouldRetry = true
                             continue
                         }
-                        passTwoReconciler.reconcile(
+                        val linkedCloudId = passTwoReconciler.reconcile(
                             mediaId = activeEntry.mediaId,
                             cloudIds = cloudIds,
                             hash = hash,
                         )
+                        if (linkedCloudId != null && uploadHistoryStore != null) {
+                            val fileName = activeEntry.fileName
+                                ?: resolvedUploadFile?.filename
+                                ?: runCatching {
+                                    uploadFileResolver.resolve(
+                                        mediaId = activeEntry.mediaId,
+                                        contentUri = media.localContentUri,
+                                        isVideo = media.isVideo,
+                                    ).filename
+                                }.getOrNull()
+                            val finalRow = mediaRepository.getById(activeEntry.mediaId)
+                                ?: mediaRepository.getById("cloud_$linkedCloudId")
+                            uploadHistoryStore.record(
+                                UploadHistoryEntity(
+                                    mediaId = finalRow?.id ?: activeEntry.mediaId,
+                                    cloudId = linkedCloudId,
+                                    localContentUri = media.localContentUri,
+                                    fileName = fileName,
+                                    bucketName = media.bucketName,
+                                    isVideo = media.isVideo,
+                                    hasThumbnails = finalRow?.hasThumbnails ?: false,
+                                    sizeBytes = activeEntry.totalBytes.takeIf { it > 0L }
+                                        ?: media.sizeBytes,
+                                    isManual = activeEntry.isManual,
+                                    outcome = UploadHistoryOutcome.DEDUPLICATED,
+                                    completedAtMs = nowMs(),
+                                ),
+                            )
+                        }
                         uploadQueueStore.deleteByMediaIds(listOf(activeEntry.mediaId))
                         continue
                     }
@@ -258,6 +291,7 @@ class UploadQueueRunner(
                     }
 
                     activeEntry = activeEntry.copy(
+                        fileName = uploadFile.filename,
                         status = UploadStatus.UPLOADING,
                         lastError = null,
                         updatedAtMs = nowMs(),

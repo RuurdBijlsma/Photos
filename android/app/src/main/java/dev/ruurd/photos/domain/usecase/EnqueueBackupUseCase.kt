@@ -105,6 +105,7 @@ class EnqueueBackupUseCase(
                 lastError = null,
                 createdAtMs = existing?.createdAtMs ?: now,
                 updatedAtMs = now,
+                fileName = existing?.fileName,
             )
         }
 
@@ -129,6 +130,34 @@ class EnqueueBackupUseCase(
         }
         uploadQueueStore.upsertAll(requeued)
         enqueueImmediate(foregroundManual = foregroundManual, overrideAutoConstraints = true)
+    }
+
+    /** Retries a single failed upload immediately as an explicit user action. */
+    suspend fun retryItem(mediaId: String, foregroundManual: Boolean = true) {
+        val entry = uploadQueueStore.getByMediaId(mediaId) ?: return
+        if (entry.status != UploadStatus.FAILED) return
+        mediaRepository.clearAutoBackupSuppressed(listOf(mediaId))
+        uploadQueueStore.upsert(
+            entry.copy(
+                status = UploadStatus.QUEUED,
+                isManual = true,
+                attempts = 0,
+                syncPassesSinceUpload = 0,
+                lastError = null,
+                updatedAtMs = nowMs(),
+            ),
+        )
+        enqueueImmediate(foregroundManual = foregroundManual, overrideAutoConstraints = true)
+    }
+
+    /** Removes a queued or failed upload; suppresses auto-backup if it was automatic. */
+    suspend fun dismissQueueItem(mediaId: String) {
+        val entry = uploadQueueStore.getByMediaId(mediaId) ?: return
+        if (entry.status.isActiveTransfer) return
+        uploadQueueStore.deleteByMediaIds(listOf(mediaId))
+        if (!entry.isManual) {
+            mediaRepository.suppressAutoBackup(listOf(mediaId))
+        }
     }
 
     private suspend fun enqueueImmediate(
