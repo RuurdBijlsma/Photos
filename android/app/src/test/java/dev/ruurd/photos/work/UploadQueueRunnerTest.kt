@@ -301,7 +301,7 @@ class UploadQueueRunnerTest {
             tus = tus,
             coordinator = coordinator,
             uploadHistoryStore = history,
-        ).runBatch(foregroundManual = false)
+        ).runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertTrue(tus.uploadedEntries.isEmpty())
@@ -328,7 +328,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, coordinator = coordinator, tus = tus)
-            .runBatch(foregroundManual = true)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(1, tus.uploadedEntries.size)
@@ -338,6 +338,56 @@ class UploadQueueRunnerTest {
         assertEquals("http://localhost/api/files/local_1", row.tusUploadUrl)
         assertEquals(1024L, row.bytesUploaded)
         assertEquals("hash_content://media/local_1", mediaRepo.getById("local_1")!!.blake3Hash)
+        // One sync right after the upload, then 5 backoff retries before giving up for this batch.
+        assertEquals(6, coordinator.syncCalls)
+    }
+
+    @Test
+    fun `post-upload sync keeps retrying until the uploaded file is reconciled`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
+        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
+        val coordinator = FakeMediaRefreshCoordinator().apply {
+            onSync = {
+                // The server only exposes the file once its metadata ingest commits.
+                if (syncCalls == 2) queue.deleteByMediaIds(listOf("local_1"))
+            }
+        }
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, coordinator = coordinator)
+            .runBatch()
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertNull(queue.rows["local_1"])
+        assertEquals(2, coordinator.syncCalls)
+    }
+
+    @Test
+    fun `post-upload sync retries stop once this batch's uploads reconcile, not other pending rows`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_1"))
+            upsert(localMedia("local_old"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(queuedEntry("local_1"))
+            put(
+                queuedEntry(
+                    "local_old",
+                    blake3Hash = "old_hash",
+                    status = UploadStatus.UPLOADED_PENDING_SYNC,
+                ),
+            )
+        }
+        val coordinator = FakeMediaRefreshCoordinator().apply {
+            onSync = {
+                if (syncCalls == 2) queue.deleteByMediaIds(listOf("local_1"))
+            }
+        }
+
+        val outcome = runner(mediaRepo = mediaRepo, queue = queue, coordinator = coordinator)
+            .runBatch()
+
+        assertEquals(UploadBatchOutcome.SUCCESS, outcome)
+        assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_old").status)
         assertEquals(2, coordinator.syncCalls)
     }
 
@@ -354,7 +404,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
-            .runBatch(foregroundManual = true)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(listOf("local_manual", "local_auto"), tus.uploadedEntries.map { it.mediaId })
@@ -388,7 +438,7 @@ class UploadQueueRunnerTest {
             prefs = prefs,
             constraintsMatch = { false },
             tus = tus,
-        ).runBatch(foregroundManual = true, overrideAutoConstraints = true)
+        ).runBatch(overrideAutoConstraints = true)
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(listOf("local_eligible"), tus.uploadedEntries.map { it.mediaId })
@@ -413,7 +463,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, coordinator = coordinator, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_1").status)
@@ -438,7 +488,7 @@ class UploadQueueRunnerTest {
             coordinator = coordinator,
             hasher = hasher,
             tus = tus,
-        ).runBatch(foregroundManual = false)
+        ).runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         assertTrue(tus.uploadedEntries.isEmpty())
@@ -464,7 +514,7 @@ class UploadQueueRunnerTest {
             coordinator = coordinator,
             api = api,
             tus = tus,
-        ).runBatch(foregroundManual = false)
+        ).runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         assertTrue(tus.uploadedEntries.isEmpty())
@@ -490,7 +540,7 @@ class UploadQueueRunnerTest {
             queue = queue,
             constraintsMatch = { false },
             coordinator = coordinator,
-        ).runBatch(foregroundManual = true)
+        ).runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         assertEquals(UploadStatus.QUEUED, queue.rows.getValue("local_manual").status)
@@ -517,7 +567,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(listOf("content://media/local_1"), hasher.calls)
@@ -548,7 +598,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertTrue(hasher.calls.isEmpty())
@@ -577,7 +627,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertTrue(hasher.calls.isEmpty())
@@ -607,7 +657,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher, files = files, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(listOf("content://media/local_1"), hasher.calls)
@@ -634,7 +684,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader()
 
         val outcome = runner(mediaRepo = mediaRepo, folders = folders, queue = queue, tus = tus)
-            .runBatch(foregroundManual = true)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertNull(queue.rows["local_auto"])
@@ -658,7 +708,7 @@ class UploadQueueRunnerTest {
             queue = queue,
             constraintsMatch = { false },
             tus = tus,
-        ).runBatch(foregroundManual = true)
+        ).runBatch()
 
         assertEquals(UploadBatchOutcome.CONSTRAINTS_UNMET, outcome)
         assertEquals(listOf("local_manual"), tus.uploadedEntries.map { it.mediaId })
@@ -679,7 +729,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader { _, _ -> throw IOException("connection reset") }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         assertEquals(listOf("local_1"), tus.uploadedEntries.map { it.mediaId })
@@ -697,7 +747,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader { _, _ -> throw TusUploadException("TUS create failed: HTTP 401", httpCode = 401) }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         val row = queue.rows.getValue("local_1")
@@ -714,7 +764,7 @@ class UploadQueueRunnerTest {
         val tus = FakeTusUploader { _, _ -> throw TusUploadException("server error", httpCode = 503) }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
         val row = queue.rows.getValue("local_1")
@@ -742,7 +792,7 @@ class UploadQueueRunnerTest {
         }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(UploadStatus.FAILED, queue.rows.getValue("local_bad").status)
@@ -774,7 +824,7 @@ class UploadQueueRunnerTest {
         }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, hasher = hasher)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertNull(queue.rows["local_missing"])
@@ -791,7 +841,7 @@ class UploadQueueRunnerTest {
         }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_1").status)
@@ -814,15 +864,19 @@ class UploadQueueRunnerTest {
                     enqueuedDuringSync = true
                     queue.put(queuedEntry("local_2", createdAtMs = 500L))
                 }
+                // Reconcile like the real sync, so the post-upload retries do not run.
+                queue.deleteByMediaIds(
+                    queue.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC).map { it.mediaId },
+                )
             }
         }
 
         val outcome = runner(mediaRepo = mediaRepo, queue = queue, coordinator = coordinator, tus = tus)
-            .runBatch(foregroundManual = false)
+            .runBatch()
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(listOf("local_1", "local_2"), tus.uploadedEntries.map { it.mediaId })
-        assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, queue.rows.getValue("local_2").status)
+        assertTrue(queue.rows.isEmpty())
         assertEquals(2, coordinator.syncCalls)
     }
 
@@ -839,7 +893,7 @@ class UploadQueueRunnerTest {
 
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                r.runBatch(foregroundManual = false)
+                r.runBatch()
             } catch (_: CancellationException) {
                 // Expected
             }
@@ -872,7 +926,7 @@ class UploadQueueRunnerTest {
 
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                r.runBatch(foregroundManual = false)
+                r.runBatch()
             } catch (_: CancellationException) {
                 // Expected
             }

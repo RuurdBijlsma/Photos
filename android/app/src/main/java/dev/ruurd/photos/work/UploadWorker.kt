@@ -56,7 +56,6 @@ class UploadWorker(
         var currentUploadUrl: String? = null
         var lastNotifyMs = 0L
         val outcome = uploadQueueRunner.runBatch(
-            foregroundManual = foregroundManual,
             overrideAutoConstraints = overrideAutoConstraints,
             onProgress = { progress ->
                 if (foregroundActive) {

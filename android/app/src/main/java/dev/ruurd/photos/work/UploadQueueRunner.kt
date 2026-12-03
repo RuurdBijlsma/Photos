@@ -70,13 +70,11 @@ class UploadQueueRunner(
     }
 
     suspend fun runBatch(
-        foregroundManual: Boolean,
         overrideAutoConstraints: Boolean = false,
         onProgress: suspend (TusProgress) -> Unit = {},
     ): UploadBatchOutcome = withContext(dispatchers.io) {
         batchMutex.withLock {
             runBatchLocked(
-                foregroundManual = foregroundManual,
                 overrideAutoConstraints = overrideAutoConstraints,
                 onProgress = onProgress,
             )
@@ -84,7 +82,6 @@ class UploadQueueRunner(
     }
 
     private suspend fun runBatchLocked(
-        foregroundManual: Boolean,
         overrideAutoConstraints: Boolean,
         onProgress: suspend (TusProgress) -> Unit,
     ): UploadBatchOutcome {
@@ -99,6 +96,7 @@ class UploadQueueRunner(
 
         while (true) {
             var hasCompletedUploadsThisPass = false
+            val completedMediaIds = HashSet<String>()
 
             while (true) {
                 currentCoroutineContext().ensureActive()
@@ -330,6 +328,7 @@ class UploadQueueRunner(
                                 ),
                             )
                             hasCompletedUploadsThisPass = true
+                            completedMediaIds += activeEntry.mediaId
                         }
                     }
                 } catch (e: CancellationException) {
@@ -385,14 +384,18 @@ class UploadQueueRunner(
             if (hasCompletedUploadsThisPass && isAuthenticated()) {
                 try {
                     mediaRefreshCoordinator.syncNowAndAwait()
-                    if (foregroundManual &&
-                        isAuthenticated() &&
-                        uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC).isNotEmpty()
+                    // check-hashes only returns the file once its server-side metadata ingest
+                    // commits, seconds after the upload finished. Keep syncing until then so the
+                    // row resolves instead of showing "Finishing on server" until a manual pull.
+                    var waitMs = INITIAL_RECONCILE_DELAY_MS
+                    while (isAuthenticated() &&
+                        waitMs <= MAX_RECONCILE_WAIT_MS &&
+                        hasPendingUpload(completedMediaIds)
                     ) {
-                        delay(FOLLOW_UP_SYNC_DELAY_MS)
-                        if (isAuthenticated()) {
-                            mediaRefreshCoordinator.syncNowAndAwait()
-                        }
+                        delay(waitMs)
+                        if (!isAuthenticated()) break
+                        mediaRefreshCoordinator.syncNowAndAwait()
+                        waitMs *= 2
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -426,6 +429,11 @@ class UploadQueueRunner(
         uploadQueueStore.upsertAll(
             stuck.map { it.copy(status = UploadStatus.QUEUED, updatedAtMs = now) },
         )
+    }
+
+    /** True while any of [mediaIds] is still waiting for the server to expose its uploaded file. */
+    private suspend fun hasPendingUpload(mediaIds: Set<String>): Boolean = mediaIds.any { mediaId ->
+        uploadQueueStore.getByMediaId(mediaId)?.status == UploadStatus.UPLOADED_PENDING_SYNC
     }
 
     private suspend fun nextQueuedExcluding(skippedMediaIds: Set<String>): UploadQueueEntity? {
@@ -462,6 +470,9 @@ class UploadQueueRunner(
 
     companion object {
         const val MAX_ATTEMPTS = 5
-        private const val FOLLOW_UP_SYNC_DELAY_MS = 2_000L
+        private const val INITIAL_RECONCILE_DELAY_MS = 1_000L
+
+        // About 30s of retries: enough for the upload job + metadata ingest (~5s on this setup).
+        private const val MAX_RECONCILE_WAIT_MS = 30_000L
     }
 }
