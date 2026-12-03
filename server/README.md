@@ -26,7 +26,9 @@ type jobs from a worker. Or heavy thumbnail (ffmpeg / ravif) jobs. See `--help` 
 
 ## Requirements
 
-- Rust.
+- Rust stable with Rust 2024 edition support.
+- `sqlx-cli` for local development. SQLx checks query macros against your database schema at compile time, so run
+  migrations before building the backend.
 - PostgreSQL 18+ with the `pgvector` extension.
 - Media tools and libraries
   - `exiftool`
@@ -37,6 +39,73 @@ type jobs from a worker. Or heavy thumbnail (ffmpeg / ravif) jobs. See `--help` 
 - ONNX Runtime when using the `load-dynamic` feature. Windows runs in this repository use this feature and need
   `ORT_DYLIB_PATH` set to the ONNX Runtime library file. Linux builds can use the default linked runtime.
 - Node.js 20.19+ or 22.12+ and npm to run the web client in `../web`.
+
+### Windows (PowerShell)
+
+Install Rust, NASM, FFmpeg, Protobuf, and `sqlx-cli`:
+
+```powershell
+winget install -e --id Rustlang.Rustup
+winget install -e --id NASM.NASM
+winget install -e --id Gyan.FFmpeg.Shared
+winget install protobuf
+cargo install sqlx-cli
+```
+
+Install Visual Studio Build Tools with the **Desktop development with C++** workload for the MSVC compiler and
+linker. Download the 64-bit Windows executable from [ExifTool's installation page](https://exiftool.org/install.html),
+extract it, rename `exiftool(-k).exe` to `exiftool.exe`, and put both `exiftool.exe` and its `exiftool_files` folder
+in a directory on `PATH`.
+
+Install `libheif` through vcpkg:
+
+```powershell
+New-Item -ItemType Directory -Force C:\src | Out-Null
+Set-Location C:\src
+git clone https://github.com/microsoft/vcpkg.git
+Set-Location C:\src\vcpkg
+.\bootstrap-vcpkg.bat
+[Environment]::SetEnvironmentVariable('VCPKG_ROOT', 'C:\src\vcpkg', 'User')
+$env:VCPKG_ROOT = 'C:\src\vcpkg'
+& "$env:VCPKG_ROOT\vcpkg.exe" install libheif:x64-windows-static-md
+```
+
+Download the Windows x64 ONNX Runtime package from the [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases),
+extract it, and set its DLL path (adjust the folder if you installed it elsewhere):
+
+```powershell
+$env:ORT_DYLIB_PATH = 'C:/Apps/onnxruntime/lib/onnxruntime.dll'
+[Environment]::SetEnvironmentVariable('ORT_DYLIB_PATH', $env:ORT_DYLIB_PATH, 'User')
+```
+
+### Linux (Ubuntu/Debian)
+
+Install the compiler tools and runtime utilities, then Rust and SQLx CLI:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config cmake clang libssl-dev libfontconfig1-dev curl \
+  protobuf-compiler nasm ffmpeg libimage-exiftool-perl libde265-dev libx265-dev libaom-dev libwebp-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustup default stable
+cargo install sqlx-cli
+```
+
+The system `libheif` package can be older than this project needs. Build the same `libheif` version used by the
+Dockerfile (1.23.1) from source:
+
+```bash
+curl -fL https://github.com/strukturag/libheif/releases/download/v1.23.1/libheif-1.23.1.tar.gz | tar xz
+cd libheif-1.23.1
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DWITH_EXAMPLES=OFF \
+  -DWITH_RAV1E=OFF -DWITH_SVT_AV1=OFF
+cmake --build . --parallel
+sudo cmake --install .
+sudo ldconfig
+cd ../..
+```
 
 ## Local backend setup
 
@@ -54,16 +123,29 @@ directory.
    paths; override them for your machine with `RP__INGEST__MEDIA_FOLDER` and `RP__INGEST__APP_DATA_FOLDER` in `.env`.
    The app-data folder stores thumbnails, logs, caches, and downloaded ML models.
 
-2. Start a local PostgreSQL + pgvector database (for example with Podman):
+2. Start a local PostgreSQL + pgvector database. On Windows, the helper script uses Podman:
 
    ```powershell
    ./scripts/start_postgres.ps1
    ```
 
-   The app attempts to apply pending migrations during startup. To run migrations manually, install `sqlx-cli` and
-   run `sqlx migrate run` from this directory.
+   On Linux, start the same development database with Docker or Podman:
 
-3. Run the backend:
+   ```bash
+   docker run -d --name photos-db-dev \
+     -e POSTGRES_DB=photos -e POSTGRES_USER=photos_user -e POSTGRES_PASSWORD=dev-password \
+     -p 5432:5432 -v photos_pgdata_dev:/var/lib/postgresql \
+     docker.io/pgvector/pgvector:pg18
+   ```
+
+3. Before compiling, apply the migrations from this directory. The SQLx query macros need the migrated schema at
+   compile time.
+
+   ```bash
+   sqlx migrate run
+   ```
+
+4. Run the backend:
 
    ```powershell
    # Windows only: set this to the installed onnxruntime.dll path if it differs from justfile's default.
@@ -74,8 +156,7 @@ directory.
    On Linux, run `cargo run --release --bin photos_app` unless your environment is configured to use dynamic ONNX
    Runtime loading. The first model use downloads models into `<app_data>/cache/huggingface`. About 2.5 GB.
 
-The API listens on port `5272` by default. Check `http://127.0.0.1:5272/api/health`; API docs are served at
-`http://127.0.0.1:5272/docs`.
+The API listens on port `5272` by default. Check `http://127.0.0.1:5272/api/health`.
 
 ## Run the web client
 
