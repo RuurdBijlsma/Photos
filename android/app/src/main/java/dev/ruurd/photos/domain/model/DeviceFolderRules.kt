@@ -1,14 +1,9 @@
 package dev.ruurd.photos.domain.model
 
-data class DeviceFolderDefaults(
-    val showInTimeline: Boolean,
-    val backupEnabled: Boolean,
-)
-
 /**
- * First-discovery defaults for a `MediaStore` bucket: camera folders under `DCIM/` are backed up
- * and shown in the timeline, everything else (Screenshots, Download, WhatsApp, ...) is opt-in
- * unless "Back up all device folders" is enabled.
+ * First-discovery defaults for a `MediaStore` bucket: camera folders under `DCIM/` are backed up,
+ * everything else (Screenshots, Download, WhatsApp, ...) is opt-in unless "Back up all device
+ * folders" is enabled. Backed-up folders are the ones that appear in the timeline.
  */
 object DeviceFolderRules {
 
@@ -21,14 +16,8 @@ object DeviceFolderRules {
             !path.startsWith("DCIM/Screen", ignoreCase = true)
     }
 
-    fun defaultsFor(
+    fun defaultBackupEnabled(
         relativePath: String?,
         backUpAllFolders: Boolean = false,
-    ): DeviceFolderDefaults {
-        val isCamera = isCameraFolder(relativePath)
-        return DeviceFolderDefaults(
-            showInTimeline = isCamera || backUpAllFolders,
-            backupEnabled = isCamera || backUpAllFolders,
-        )
-    }
+    ): Boolean = isCameraFolder(relativePath) || backUpAllFolders
 }

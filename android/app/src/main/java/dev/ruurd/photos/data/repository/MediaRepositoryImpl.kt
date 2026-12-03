@@ -76,10 +76,7 @@ class MediaRepositoryImpl(
         return distinctSizes
             .chunked(BATCH_SIZE)
             .flatMap { chunk -> mediaDao.findBySizesAndStatus(chunk, syncStatus) }
-            .sortedWith(
-                compareByDescending<MediaEntity> { it.isVisibleInTimeline }
-                    .thenBy { it.id },
-            )
+            .sortedBy { it.id }
     }
 
     override suspend fun upsert(media: MediaEntity) = mediaDao.upsert(media)

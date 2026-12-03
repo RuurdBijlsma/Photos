@@ -24,7 +24,6 @@ object LocalMediaMapper {
 
     fun toEntity(
         file: LocalMediaFile,
-        isVisibleInTimeline: Boolean,
         zone: ZoneId = ZoneId.systemDefault(),
     ): MediaEntity = MediaEntity(
         id = rowId(file.mediaStoreId),
@@ -33,7 +32,6 @@ object LocalMediaMapper {
         bucketId = file.bucketId,
         bucketName = file.bucketName,
         relativePath = file.relativePath,
-        isVisibleInTimeline = isVisibleInTimeline,
         autoBackupSuppressed = false,
         sizeBytes = file.sizeBytes,
         ratio = ratio(file.width, file.height, file.orientation),

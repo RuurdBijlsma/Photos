@@ -380,7 +380,6 @@ class SyncTimelineUseCase(
             bucketId = null,
             bucketName = null,
             relativePath = null,
-            isVisibleInTimeline = true,
             autoBackupSuppressed = false,
             sizeBytes = item.sizeBytes,
             ratio = item.ratio,

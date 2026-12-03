@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.VerifiedUser
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -77,7 +76,6 @@ fun BackupSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var showMobileDataDialog by rememberSaveable { mutableStateOf(false) }
-    var showVisibilitySheet by rememberSaveable { mutableStateOf(false) }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -140,14 +138,14 @@ fun BackupSettingsScreen(
                     BackupSectionHeader(title = "Preferences")
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         BackupPreferenceCard(
-                            shape = groupedBackupCardShape(index = 0, count = 3),
+                            shape = groupedBackupCardShape(index = 0, count = 2),
                             icon = Icons.Outlined.SignalCellularAlt,
                             title = "Mobile data usage",
                             subtitle = uiState.mobileDataMode.summary,
                             onClick = { showMobileDataDialog = true },
                         )
                         BackupPreferenceCard(
-                            shape = groupedBackupCardShape(index = 1, count = 3),
+                            shape = groupedBackupCardShape(index = 1, count = 2),
                             icon = Icons.Outlined.BatteryChargingFull,
                             title = "While charging",
                             subtitle = if (preferences.whileChargingOnly) {
@@ -164,17 +162,6 @@ fun BackupSettingsScreen(
                                     onCheckedChange = viewModel::setWhileChargingOnly,
                                 )
                             },
-                        )
-                        BackupPreferenceCard(
-                            shape = groupedBackupCardShape(index = 2, count = 3),
-                            icon = Icons.Outlined.Visibility,
-                            title = "Timeline visibility",
-                            subtitle = if (uiState.folders.isEmpty()) {
-                                "Show or hide device folders in your timeline"
-                            } else {
-                                "${uiState.visibleTimelineFoldersCount} of ${uiState.folders.size} folders shown in timeline"
-                            },
-                            onClick = { showVisibilitySheet = true },
                         )
                     }
                 }
@@ -230,15 +217,6 @@ fun BackupSettingsScreen(
                     Text("Close")
                 }
             },
-        )
-    }
-
-    if (showVisibilitySheet) {
-        TimelineVisibilitySheet(
-            folders = uiState.folders,
-            baseUrl = uiState.serverUrl,
-            onToggleFolder = viewModel::setFolderShowInTimeline,
-            onDismissRequest = { showVisibilitySheet = false },
         )
     }
 }

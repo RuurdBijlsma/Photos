@@ -13,8 +13,8 @@ import androidx.room.PrimaryKey
         Index(value = ["size_bytes"]),
         Index(value = ["bucket_id"]),
         Index(
-            value = ["is_visible_in_timeline", "year_month", "sort_timestamp", "id"],
-            orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.DESC, Index.Order.DESC],
+            value = ["year_month", "sort_timestamp", "id"],
+            orders = [Index.Order.DESC, Index.Order.DESC, Index.Order.DESC],
         ),
     ],
 )
@@ -37,9 +37,6 @@ data class MediaEntity(
 
     @ColumnInfo(name = "relative_path")
     val relativePath: String? = null,
-
-    @ColumnInfo(name = "is_visible_in_timeline")
-    val isVisibleInTimeline: Boolean = true,
 
     @ColumnInfo(name = "auto_backup_suppressed")
     val autoBackupSuppressed: Boolean = false,

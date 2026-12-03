@@ -63,7 +63,6 @@ object PassOneDeduplication {
         bucketName = local.bucketName,
         relativePath = local.relativePath,
         blake3Hash = local.blake3Hash,
-        isVisibleInTimeline = true,
         autoBackupSuppressed = false,
         syncStatus = SyncStatus.SYNCED,
     )

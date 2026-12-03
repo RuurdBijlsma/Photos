@@ -33,32 +33,22 @@ internal class LocalMediaReconciler(
 
         val folders = mutableMapOf<String, DeviceFolderEntity>()
         val newFolders = mutableListOf<DeviceFolderEntity>()
-        val visibleFiles = ArrayList<Pair<LocalMediaFile, DeviceFolderEntity>>(files.size)
-        val hiddenFiles = ArrayList<Pair<LocalMediaFile, DeviceFolderEntity>>()
 
-        for (file in files) {
-            val folder = folderFor(file, folders, newFolders, backUpAllNewFolders)
-            if (folder.showInTimeline) {
-                visibleFiles.add(file to folder)
-            } else {
-                hiddenFiles.add(file to folder)
-            }
-        }
-
-        // Process timeline-visible folders before hidden ones so Pass 1 links
-        // e.g. DCIM/Camera copies to CLOUD_ONLY rows ahead of Download duplicates.
-        val orderedFiles = visibleFiles.apply { addAll(hiddenFiles) }
+        // Process camera folders first so Pass 1 links e.g. DCIM/Camera copies to CLOUD_ONLY
+        // rows ahead of Download duplicates.
+        val filesWithFolders = files
+            .map { file -> file to folderFor(file, folders, newFolders, backUpAllNewFolders) }
+            .sortedBy { (_, folder) -> !DeviceFolderRules.isCameraFolder(folder.relativePath) }
 
         val toUpsert = mutableListOf<MediaEntity>()
         val matchedCloudRowIds = HashSet<String>()
         var deduplicated = 0
 
-        for ((file, folder) in orderedFiles) {
+        for ((file, _) in filesWithFolders) {
             val existing = knownByUri[file.contentUri]
             if (collectUpsertForFile(
                     file = file,
                     existing = existing,
-                    folder = folder,
                     zone = zone,
                     matchedCloudRowIds = matchedCloudRowIds,
                     toUpsert = toUpsert,
@@ -91,10 +81,6 @@ internal class LocalMediaReconciler(
 
             otherCopy != null -> {
                 mediaRepository.deleteById(row.id)
-                // The canonical visible row moved; keep exactly one visible row per cloudId.
-                if (row.isVisibleInTimeline && !otherCopy.isVisibleInTimeline) {
-                    mediaRepository.upsert(otherCopy.copy(isVisibleInTimeline = true))
-                }
             }
 
             else -> mediaRepository.upsert(
@@ -104,7 +90,6 @@ internal class LocalMediaReconciler(
                     bucketName = null,
                     relativePath = null,
                     syncStatus = SyncStatus.CLOUD_ONLY,
-                    isVisibleInTimeline = true,
                 ),
             )
         }
@@ -119,7 +104,7 @@ internal class LocalMediaReconciler(
         cache[file.bucketId]?.let { return it }
 
         val folder = deviceFolderRepository.getFolder(file.bucketId) ?: run {
-            val defaults = DeviceFolderRules.defaultsFor(
+            val defaults = DeviceFolderRules.defaultBackupEnabled(
                 relativePath = file.relativePath,
                 backUpAllFolders = backUpAllNewFolders,
             )
@@ -131,8 +116,7 @@ internal class LocalMediaReconciler(
                 bucketId = file.bucketId,
                 displayName = displayName,
                 relativePath = file.relativePath ?: "",
-                showInTimeline = defaults.showInTimeline,
-                backupEnabled = defaults.backupEnabled,
+                backupEnabled = defaults,
             ).also { newFolders.add(it) }
         }
 
@@ -144,24 +128,22 @@ internal class LocalMediaReconciler(
     private suspend fun collectUpsertForFile(
         file: LocalMediaFile,
         existing: MediaEntity?,
-        folder: DeviceFolderEntity,
         zone: ZoneId,
         matchedCloudRowIds: MutableSet<String>,
         toUpsert: MutableList<MediaEntity>,
     ): Boolean {
-        val local = LocalMediaMapper.toEntity(file, folder.showInTimeline, zone)
+        val local = LocalMediaMapper.toEntity(file, zone)
         if (existing == null) {
             return linkToCloudOrQueueInsert(local, matchedCloudRowIds, toUpsert)
         }
 
-        // A cloud-linked row keeps the server's authoritative media metadata and visibility;
+        // A cloud-linked row keeps the server's authoritative media metadata;
         // the local scan only refreshes folder details.
         val linked = existing.cloudId != null
         val updated = existing.copy(
             bucketId = local.bucketId,
             bucketName = local.bucketName,
             relativePath = local.relativePath,
-            isVisibleInTimeline = if (linked) existing.isVisibleInTimeline else folder.showInTimeline,
             sizeBytes = if (linked) existing.sizeBytes else local.sizeBytes,
             ratio = if (linked) existing.ratio else local.ratio,
             sortTimestamp = if (linked) existing.sortTimestamp else local.sortTimestamp,

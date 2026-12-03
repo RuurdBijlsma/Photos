@@ -21,9 +21,6 @@ data class DeviceFolderSummary(
     @ColumnInfo(name = "relative_path")
     val relativePath: String,
 
-    @ColumnInfo(name = "show_in_timeline")
-    val showInTimeline: Boolean,
-
     @ColumnInfo(name = "backup_enabled")
     val backupEnabled: Boolean,
 
@@ -80,7 +77,6 @@ interface DeviceFolderDao {
         SELECT f.bucket_id,
                f.display_name,
                f.relative_path,
-               f.show_in_timeline,
                f.backup_enabled,
                (SELECT COUNT(*) FROM media_item m WHERE m.bucket_id = f.bucket_id) AS item_count,
                (SELECT COUNT(*) FROM media_item m WHERE m.bucket_id = f.bucket_id AND m.sync_status = 'SYNCED') AS backed_up_count,
@@ -121,9 +117,6 @@ interface DeviceFolderDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(folders: List<DeviceFolderEntity>)
-
-    @Query("UPDATE device_folder SET show_in_timeline = :show WHERE bucket_id = :bucketId")
-    suspend fun updateShowInTimeline(bucketId: String, show: Boolean)
 
     @Query("UPDATE device_folder SET backup_enabled = :enabled WHERE bucket_id = :bucketId")
     suspend fun updateBackupEnabled(bucketId: String, enabled: Boolean)

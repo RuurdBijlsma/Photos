@@ -87,9 +87,6 @@ class PassTwoReconciler(
                 local.copy(
                     cloudId = cloudId,
                     syncStatus = SyncStatus.SYNCED,
-                    // A second local copy of an already visible item stays hidden.
-                    isVisibleInTimeline = mediaRepository.getAllByCloudId(cloudId)
-                        .none { it.isVisibleInTimeline },
                     autoBackupSuppressed = false,
                     blake3Hash = hash,
                 ),

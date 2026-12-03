@@ -15,13 +15,11 @@ interface DeviceFolderRepository {
 
     suspend fun upsertAll(folders: List<DeviceFolderEntity>)
 
-    /** Enabling also shows the folder; disabling drops the auto uploads it queued. */
+    /** Enabling also includes the folder in the timeline; disabling drops the auto uploads it queued. */
     suspend fun setBackupEnabled(bucketId: String, enabled: Boolean)
 
     /** Applies multiple backup toggles inside a single Room transaction. */
     suspend fun updateFolderBackups(updates: Map<String, Boolean>) {
         updates.forEach { (bucketId, enabled) -> setBackupEnabled(bucketId, enabled) }
     }
-
-    suspend fun setShowInTimeline(bucketId: String, show: Boolean)
 }

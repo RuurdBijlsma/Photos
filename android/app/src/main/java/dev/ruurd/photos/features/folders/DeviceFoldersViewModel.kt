@@ -75,7 +75,6 @@ data class DeviceFolderDetailUiState(
     val layout: TimelineLayoutIndex = TimelineLayoutIndex(),
     val displayName: String? = null,
     val backupEnabled: Boolean = false,
-    val showInTimeline: Boolean = false,
     val isGlobalAutoBackupEnabled: Boolean = true,
     val itemCount: Int = 0,
     val backedUpCount: Int = 0,
@@ -83,7 +82,7 @@ data class DeviceFolderDetailUiState(
 
 /**
  * One folder's justified grid. Unlike the main timeline this includes rows hidden from it (duplicate
- * local copies and `show_in_timeline = false` folders), so the folder always shows its contents.
+ * local copies and unbacked-up folders), so the folder always shows its contents.
  */
 class DeviceFolderDetailViewModel(
     private val bucketId: String,
@@ -148,7 +147,6 @@ class DeviceFolderDetailViewModel(
                 ),
                 displayName = folder?.displayName,
                 backupEnabled = folder?.backupEnabled == true,
-                showInTimeline = folder?.showInTimeline == true,
                 isGlobalAutoBackupEnabled = isGlobalAutoBackup,
                 itemCount = media.size,
                 backedUpCount = backedUpCount,
@@ -179,10 +177,6 @@ class DeviceFolderDetailViewModel(
                 enqueueBackupUseCase?.enqueueAutoBackup()
             }
         }
-    }
-
-    fun setShowInTimeline(show: Boolean) {
-        viewModelScope.launch { deviceFolderRepository.setShowInTimeline(bucketId, show) }
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)

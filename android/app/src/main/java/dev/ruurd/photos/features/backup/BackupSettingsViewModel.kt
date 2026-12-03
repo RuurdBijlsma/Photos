@@ -89,9 +89,6 @@ data class BackupSettingsUiState(
     val totalOtherFoldersCount: Int
         get() = folders.count { !DeviceFolderRules.isCameraFolder(it.relativePath) }
 
-    val visibleTimelineFoldersCount: Int
-        get() = folders.count { it.showInTimeline }
-
     val totalDeviceItemsCount: Int
         get() = folders.sumOf { it.itemCount }
 
@@ -99,7 +96,7 @@ data class BackupSettingsUiState(
         get() = folders.sumOf { it.backedUpCount }
 }
 
-/** Backup status, account overview, constraints and timeline visibility, live off Room/DataStore. */
+/** Backup status, account overview and constraints, live off Room/DataStore. */
 class BackupSettingsViewModel(
     authRepository: AuthRepository,
     private val backupPreferencesSource: BackupPreferencesSource,
@@ -180,10 +177,6 @@ class BackupSettingsViewModel(
                 }
             }
         }
-    }
-
-    fun setFolderShowInTimeline(bucketId: String, show: Boolean) {
-        viewModelScope.launch { deviceFolderRepository.setShowInTimeline(bucketId, show) }
     }
 
     fun backUpNow() {
@@ -304,10 +297,6 @@ class BackupDeviceFoldersViewModel(
         if (isSaving.value) return
         draftBackUpAll.value = enabled
         draftSelections.value = uiState.value.folders.associate { it.bucketId to enabled }
-    }
-
-    fun setFolderShowInTimeline(bucketId: String, show: Boolean) {
-        viewModelScope.launch { deviceFolderRepository.setShowInTimeline(bucketId, show) }
     }
 
     fun saveAndBackUp(onSaved: () -> Unit) {

@@ -33,8 +33,6 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -300,11 +298,9 @@ fun DeviceFolderDetailScreen(
             FolderDetailTopBar(
                 title = uiState.displayName ?: "Folder",
                 backupEnabled = uiState.backupEnabled,
-                showInTimeline = uiState.showInTimeline,
                 scrollBehavior = scrollBehavior,
                 onBack = onBack,
                 onToggleBackup = { viewModel.setBackupEnabled(!uiState.backupEnabled) },
-                onToggleShowInTimeline = { viewModel.setShowInTimeline(!uiState.showInTimeline) },
             )
         },
     ) { innerPadding ->
@@ -327,7 +323,6 @@ fun DeviceFolderDetailScreen(
                 FolderControlsCard(
                     uiState = uiState,
                     onToggleBackup = viewModel::setBackupEnabled,
-                    onToggleShowInTimeline = viewModel::setShowInTimeline,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                 )
             },
@@ -348,11 +343,9 @@ fun DeviceFolderDetailScreen(
 private fun FolderDetailTopBar(
     title: String,
     backupEnabled: Boolean,
-    showInTimeline: Boolean,
     scrollBehavior: TopAppBarScrollBehavior,
     onBack: () -> Unit,
     onToggleBackup: () -> Unit,
-    onToggleShowInTimeline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -414,34 +407,6 @@ private fun FolderDetailTopBar(
                             onToggleBackup()
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text("Show in timeline") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (showInTimeline) {
-                                    Icons.Outlined.Visibility
-                                } else {
-                                    Icons.Outlined.VisibilityOff
-                                },
-                                contentDescription = null,
-                            )
-                        },
-                        trailingIcon = if (showInTimeline) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Enabled",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleShowInTimeline()
-                        },
-                    )
                 }
             }
         },
@@ -462,7 +427,6 @@ private fun FolderDetailTopBar(
 private fun FolderControlsCard(
     uiState: DeviceFolderDetailUiState,
     onToggleBackup: (Boolean) -> Unit,
-    onToggleShowInTimeline: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val allBackedUp = uiState.itemCount > 0 && uiState.backedUpCount >= uiState.itemCount
@@ -497,33 +461,11 @@ private fun FolderControlsCard(
         )
     }
 
-    val timelineIcon = if (uiState.showInTimeline) {
-        Icons.Outlined.Visibility
-    } else {
-        Icons.Outlined.VisibilityOff
-    }
-    val timelineIconContainer = if (uiState.showInTimeline) {
-        MaterialTheme.colorScheme.secondaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val timelineIconTint = if (uiState.showInTimeline) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val timelineSubtitle = when {
-        uiState.showInTimeline -> "Items in this folder appear in Photos"
-        uiState.backedUpCount > 0 -> "Only backed-up items appear in Photos"
-        else -> "Hidden from Photos · Browse here only"
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         FolderControlRow(
-            shape = groupedControlShape(isFirst = true),
+            shape = RoundedCornerShape(PhotosRadii.Card),
             icon = backupIcon,
             iconContainerColor = backupIconContainer,
             iconContentColor = backupIconTint,
@@ -531,16 +473,6 @@ private fun FolderControlsCard(
             subtitle = backupSubtitle,
             checked = uiState.backupEnabled,
             onCheckedChange = onToggleBackup,
-        )
-        FolderControlRow(
-            shape = groupedControlShape(isFirst = false),
-            icon = timelineIcon,
-            iconContainerColor = timelineIconContainer,
-            iconContentColor = timelineIconTint,
-            title = "Show in timeline",
-            subtitle = timelineSubtitle,
-            checked = uiState.showInTimeline,
-            onCheckedChange = onToggleShowInTimeline,
         )
     }
 }
@@ -651,17 +583,6 @@ private fun FoldersTopBar(
             overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-private fun groupedControlShape(isFirst: Boolean): RoundedCornerShape {
-    val outer = PhotosRadii.Card
-    val inner = 6.dp
-    return RoundedCornerShape(
-        topStart = if (isFirst) outer else inner,
-        topEnd = if (isFirst) outer else inner,
-        bottomStart = if (isFirst) inner else outer,
-        bottomEnd = if (isFirst) inner else outer,
-    )
 }
 
 private fun buildBackupSubtitle(

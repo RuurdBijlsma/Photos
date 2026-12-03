@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
- * Two-stage timeline stream over the `(is_visible_in_timeline, year_month, sort_timestamp, id)` index:
+ * Two-stage timeline stream over the `(year_month, sort_timestamp, id)` index:
  * the newest two months first (fast cold-start paint), then the full library. Later Room
  * invalidations are coalesced, so a sync or MediaStore scan re-lays out once per batch instead of
  * once per row.

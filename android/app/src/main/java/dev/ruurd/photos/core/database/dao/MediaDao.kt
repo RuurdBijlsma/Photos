@@ -22,36 +22,39 @@ interface MediaDao {
 
     @Query(
         """
-        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
-        FROM media_item
-        WHERE is_visible_in_timeline = 1
-          AND year_month >= COALESCE(
+        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes
+        FROM media_item m
+        LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+          AND m.year_month >= COALESCE(
             (
               SELECT MIN(year_month) FROM (
-                SELECT DISTINCT year_month FROM media_item
-                WHERE is_visible_in_timeline = 1
-                ORDER BY year_month DESC
+                SELECT DISTINCT m2.year_month FROM media_item m2
+                LEFT JOIN device_folder f2 ON f2.bucket_id = m2.bucket_id
+                WHERE (m2.bucket_id IS NULL OR f2.backup_enabled = 1 OR m2.sync_status = 'SYNCED')
+                ORDER BY m2.year_month DESC
                 LIMIT :limitMonths
               )
             ),
             0
           )
-        ORDER BY year_month DESC, sort_timestamp DESC, id DESC
+        ORDER BY m.year_month DESC, m.sort_timestamp DESC, m.id DESC
         """,
     )
     fun getTimelineStage1(limitMonths: Int = 2): Flow<List<TimelineMediaProjection>>
 
     @Query(
         """
-        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
-        FROM media_item
-        WHERE is_visible_in_timeline = 1
-        ORDER BY year_month DESC, sort_timestamp DESC, id DESC
+        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes
+        FROM media_item m
+        LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+        ORDER BY m.year_month DESC, m.sort_timestamp DESC, m.id DESC
         """,
     )
     fun getTimelineStage2(): Flow<List<TimelineMediaProjection>>
 
-    /** Device-folder view: unfiltered by `is_visible_in_timeline` so unbacked-up copies show up. */
+    /** Device-folder view: unfiltered by backup state so unbacked-up copies show up. */
     @Query(
         """
         SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
@@ -83,14 +86,6 @@ interface MediaDao {
 
     @Query("UPDATE media_item SET auto_backup_suppressed = 1 WHERE id IN (:ids)")
     suspend fun setAutoBackupSuppressed(ids: List<String>)
-
-    @Query(
-        """
-        UPDATE media_item SET is_visible_in_timeline = :visible
-        WHERE bucket_id = :bucketId AND sync_status = 'LOCAL_ONLY'
-        """,
-    )
-    suspend fun setLocalVisibilityForBucket(bucketId: String, visible: Boolean)
 
     @Query("SELECT * FROM media_item WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaEntity?
@@ -126,7 +121,7 @@ interface MediaDao {
         """
         SELECT * FROM media_item
         WHERE size_bytes IN (:sizeBytes) AND sync_status = :syncStatus
-        ORDER BY is_visible_in_timeline DESC, id ASC
+        ORDER BY id ASC
         """,
     )
     suspend fun findBySizesAndStatus(
@@ -148,11 +143,7 @@ interface MediaDao {
         UPDATE media_item
         SET cloud_id = NULL,
             sync_status = :localOnlyStatus,
-            auto_backup_suppressed = 1,
-            is_visible_in_timeline = COALESCE(
-                (SELECT f.show_in_timeline FROM device_folder f WHERE f.bucket_id = media_item.bucket_id),
-                1
-            )
+            auto_backup_suppressed = 1
         WHERE cloud_id IN (:cloudIds) AND local_content_uri IS NOT NULL
         """,
     )
