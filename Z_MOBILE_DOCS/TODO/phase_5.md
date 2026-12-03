@@ -18,16 +18,24 @@
     month grouping, date scrubbing, and the viewer top bar without extra `/api/photos/{id}/item` round-trips.
 * **Client projection hydration & reusable grid:**
   * Hydrate server-returned `SimpleTimelineItem` lists against Room's `media_item` table (chunked `getAllByCloudIds`,
-    preferring `SYNCED` / `isVisibleInTimeline` rows so `localContentUri` and `syncStatus` stay intact for local
-    playback and full-res zoom), falling back to ephemeral `TimelineMediaProjection` instances built from the proto
-    fields for unowned/unsynced items.
-  * Build `AlbumsScreen` (grid of album cards) and `AlbumDetailScreen` (reusing `JustifiedMediaGrid` +
-    `rememberTimelineLazyListState()` + `scrollToMediaIfNeeded(...)`, passing the album header as `leadingContent`—which
-    stays mounted during `isSyncing` refreshes of empty albums—and choosing `TimelineGroupingMode.BY_MONTH` for
-    `date_desc`/`date_asc` albums vs. `TimelineGroupingMode.FLAT` with a thumb-only scrubber for
-    `added_desc`/`added_asc`/`none` manual-order albums, and opening `MediaViewerScreen` via `ViewerSource.Album`).
-* Support creating new albums and wire the **Add to** button in `MediaViewerScreen`'s bottom pill as well as Phase 4's
-  multi-select action bar.
+    preferring `SYNCED` / `backupEnabled` rows so `localContentUri` and `syncStatus` stay intact for local playback and
+    full-res zoom), falling back to ephemeral `TimelineMediaProjection` instances built from the proto fields for
+    unowned/unsynced items.
+  * Build `AlbumsScreen` (grid of album cards, wired into `CollectionsTabContent`) and `AlbumDetailScreen` (reusing
+    `JustifiedMediaGrid` + `rememberTimelineLazyListState()` + `scrollToMediaIfNeeded(...)` + Phase 4B's multi-select
+    mode, passing the album header as `leadingContent`—which stays mounted during `isSyncing` refreshes of empty
+    albums—and choosing `TimelineGroupingMode.BY_MONTH` for `date_desc`/`date_asc` albums vs.
+    `TimelineGroupingMode.FLAT` with a thumb-only scrubber for `added_desc`/`added_asc`/`none` manual-order albums, and
+    opening `MediaViewerScreen` via `ViewerSource.Album`).
+* **Shared Generic Album Selector & Multi-Select / Viewer Integration:**
+  * Build a reusable **`AlbumPickerBottomSheet`** (`Search all albums` input, filter chips e.g. `All` / `Shared with me`
+    / `My albums`, `New album` creation row, and scrollable album list with thumbnails + item counts).
+  * Replace the Phase 4 placeholders in the multi-select bottom sheet:
+    * Populate the horizontally scrollable **"Add to album"** album carousel with real albums.
+    * Wire both the **"Add to album"** action button and **"View all"** in the selection bottom sheet to open the
+      generic `AlbumPickerBottomSheet`.
+  * Wire the **Add to** button in `MediaViewerScreen`'s bottom pill (`ViewerBottomBar`) to open the same generic
+    `AlbumPickerBottomSheet` (and support creating new albums inline).
 
 ### Phase 5+: Search, Map, People, Camera & Explore Grids
 

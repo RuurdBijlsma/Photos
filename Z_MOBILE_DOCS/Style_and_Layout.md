@@ -74,7 +74,7 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 | Token / Component                 | Corner Radius                       | Notes                                                                                                                           |
 |-----------------------------------|-------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
 | **Pills & Circular Buttons**      | `CircleShape` (`50%`)               | Floating bottom nav bar, active tab indicator, detached Search button, connectivity pill, viewer action pills, scrubber tooltip |
-| **Modal Bottom Sheets & Dialogs** | `28.dp`–`32.dp`                     | Top corners on bottom sheets (Avatar menu, Info/EXIF sheet, Delete confirmation); all corners on dialogs                        |
+| **Modal Bottom Sheets & Dialogs** | `28.dp`–`32.dp`                     | Top corners on bottom sheets (Avatar menu, Selection sheet, Info/EXIF sheet, Delete confirmation); all corners on dialogs       |
 | **Content Cards & Month Blocks**  | `24.dp`                             | Month photo grid outer corners, Daily Cards, Album cards, Device Folder cards                                                   |
 | **Nested Thumbnails / Sub-cards** | `16.dp`                             | E.g. `24.dp` card with `8.dp` padding, or `28.dp` sheet with `12.dp` padding                                                    |
 | **Grouped Settings / List Rows**  | `20.dp` outer / `4.dp`–`8.dp` inner | Expressive segmented card groups (first/last items rounded `20.dp`, middle gaps `2.dp`–`4.dp`)                                  |
@@ -151,7 +151,7 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 * **Visibility:** Always anchored at the bottom above `WindowInsets.navigationBars` (with ~`12.dp`–`16.dp` margin).
   **Does not hide on scroll down.** List content scrolls behind it (add bottom `contentPadding` to lists so the final
-  row can scroll above the bar).
+  row can scroll above the bar). Hidden and replaced by the selection bottom sheet when multi-selection mode is active.
 * **Main Nav Pill:**
     * Shape: `CircleShape` (stadium pill), opaque `surfaceContainerHigh` with subtle tonal elevation/shadow (`6.dp`–
       `8.dp`).
@@ -228,10 +228,31 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 ### 6.6 Multi-Selection Mode
 
-* Triggered by long-press (plus drag-across-items) on any timeline tile.
-* Top bar swaps cleanly to a contextual selection header (`×` close, selected count in Montserrat, `Select all`).
-* Bottom exposes a floating `CircleShape` contextual action pill (Share, Add to Album, Free up space / Delete) with
-  `primaryContainer` / `surfaceContainerHigh` tonal contrast.
+* Triggered by long-press (`HapticFeedbackType.LongPress`, plus drag-to-select across rows with viewport edge
+  auto-scroll) on any tile in `JustifiedMediaGrid` (shared by `TimelineScreen`, `DeviceFolderDetailScreen`, and future
+  `AlbumDetailScreen`).
+* **Top Chrome:** Hides the regular top bar (`PhotosTopBar` / `FolderDetailTopBar`) and displays floating `CircleShape`
+  overlays matching the viewer/timeline pill aesthetic:
+    * **Top-Left:** Floating `CircleShape` pill containing `×` (clear selection) + selected count in Montserrat (`12`).
+    * **Top-Center:** Existing floating date pill (`Today`, etc., when `supportsDateLabels`).
+    * **Top-Right:** Floating `CircleShape` `⋮` button (overflow options such as `Select all` / `Clear`).
+    * Do **not** render a bottom-right zoom/magnifying-glass FAB (grid pinch-to-zoom/scaling is out of scope).
+* **Bottom Sheet (Replaces `FloatingBottomNav`):** A peekable / expandable bottom sheet (`30.dp` top corners,
+  `surfaceContainerHigh`, centered drag handle pill at top, with **no** direct-share app row and **no** location/map
+  section):
+    1. **Horizontally Scrollable Action Row (top of sheet, visible in peek state):** Vertical icon-above-label items:
+        * **Share** (`Intent.ACTION_SEND` / `ACTION_SEND_MULTIPLE`)
+        * **Add to album** *(placeholder button in Phase 4; wired to the album picker sheet in Phase 5)*
+        * **Bin** (opens the unified deletion dialog/sheet)
+        * **Back up** *(conditionally shown when selection contains at least one `LOCAL_ONLY` / non-backed-up item)*
+        * **Delete from device** (shown when selection contains local items)
+        * **Reprocess** *(placeholder button in Phase 4)*
+    2. **"Add to album" Section (below actions when expanded):** Section header `"Add to album"` + `"View all"` action
+       and a horizontally scrollable row of square-rounded album cards (`16.dp` radius).
+        * *Phase 4 status:* Both the horizontal album carousel and `"View all"` are **placeholders** (no-op) until
+          Phase 5 introduces albums and wires `"View all"` + the `"Add to album"` action button to a generic
+          **`AlbumPickerBottomSheet`** (search input, filter chips, `New album`, and album list—reused by
+          `MediaViewerScreen`'s `Add to` button).
 
 ### 6.7 Media Viewer (`MediaViewerScreen`)
 
@@ -242,7 +263,7 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
   Mode and in `DisposableEffect` on exit). While the viewer overlay is open above `NavHost`, suppress accessibility and
   focus (`hideFromAccessibility()` / non-focusable) on the underlying `NavHost` container so TalkBack and keyboard
   focus stay inside the viewer. Ensure `BackHandler` precedence layers cleanly (`DateTimeEditDialog` /
-  `MediaInfoBottomSheet` > `MediaViewerScreen` > `MainScreen` Search).
+  `MediaInfoBottomSheet` > `MediaViewerScreen` > `MainScreen` selection / Search).
 * **Top Floating Bar & Overflow Menu:**
     * Compact `CircleShape` `Back` pill, title/date/counter pill (update counter/title text directly without
       `animateContentSize()` during pager drags so changing label widths never trigger spring relayouts mid-swipe), and
@@ -250,7 +271,8 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
     * **Top-right overflow menu items:** `About` (fallback trigger for the info sheet), `Copy` (photos only; hidden on
       videos and missing items), `Rotate clockwise` (JPEG/PNG/WebP photos only; hidden on videos, panoramas, missing
       items, offline `SYNCED` items, and unsupported MIME types), `Reprocess` (hidden when `missing_since != null`),
-      plus video-only `Playback speed` (opens speed selector UI) and `Loop video` toggle.
+      `Back up` (when `LOCAL_ONLY` and not queued/active), plus video-only `Playback speed` (opens speed selector UI) and
+      `Loop video` toggle.
 * **Bottom Floating Pill:**
     * Compact `CircleShape` pill hosting **Share**, **Add to** (album), and **Bin**—no Info button in the bottom pill
       (Info is accessed via swipe-up or `About` in the top-right menu).
