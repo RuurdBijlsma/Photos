@@ -369,4 +369,95 @@ class EnqueueBackupUseCaseTest {
         assertEquals(UploadWorkPolicy.REPLACE, scheduler.enqueuedCalls.single().policy)
         assertTrue(scheduler.enqueuedCalls.single().overrideAutoConstraints)
     }
+
+    @Test
+    fun `retryItem requeues a single failed entry as manual and clears suppression`() = runTest {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("local_1", autoBackupSuppressed = true))
+            upsert(localMedia("local_2"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(
+                UploadQueueEntity(
+                    mediaId = "local_1",
+                    localContentUri = "content://media/local_1",
+                    status = UploadStatus.FAILED,
+                    isManual = false,
+                    attempts = 3,
+                    lastError = "timeout",
+                ),
+            )
+            put(
+                UploadQueueEntity(
+                    mediaId = "local_2",
+                    localContentUri = "content://media/local_2",
+                    status = UploadStatus.FAILED,
+                    lastError = "HTTP 415",
+                ),
+            )
+        }
+        val scheduler = FakeBackupWorkScheduler()
+
+        EnqueueBackupUseCase(mediaRepo, queue, FakeBackupPreferencesSource(), scheduler, nowMs = { 7000L })
+            .retryItem("local_1")
+
+        assertFalse(mediaRepo.getById("local_1")!!.autoBackupSuppressed)
+        val retried = queue.rows.getValue("local_1")
+        assertEquals(UploadStatus.QUEUED, retried.status)
+        assertTrue(retried.isManual)
+        assertEquals(0, retried.attempts)
+        assertNull(retried.lastError)
+        assertEquals(7000L, retried.updatedAtMs)
+        // Other failed items stay untouched.
+        assertEquals(UploadStatus.FAILED, queue.rows.getValue("local_2").status)
+        assertEquals(1, scheduler.enqueuedCalls.size)
+    }
+
+    @Test
+    fun `dismissQueueItem deletes failed or queued rows, suppresses auto items, and spares active transfers`() = runTest {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(localMedia("auto_failed"))
+            upsert(localMedia("manual_failed"))
+            upsert(localMedia("active_uploading"))
+        }
+        val queue = FakeUploadQueueStore().apply {
+            put(
+                UploadQueueEntity(
+                    mediaId = "auto_failed",
+                    localContentUri = "content://media/auto_failed",
+                    status = UploadStatus.FAILED,
+                    isManual = false,
+                ),
+            )
+            put(
+                UploadQueueEntity(
+                    mediaId = "manual_failed",
+                    localContentUri = "content://media/manual_failed",
+                    status = UploadStatus.FAILED,
+                    isManual = true,
+                ),
+            )
+            put(
+                UploadQueueEntity(
+                    mediaId = "active_uploading",
+                    localContentUri = "content://media/active_uploading",
+                    status = UploadStatus.UPLOADING,
+                    isManual = false,
+                ),
+            )
+        }
+        val useCase = EnqueueBackupUseCase(mediaRepo, queue, FakeBackupPreferencesSource(), FakeBackupWorkScheduler())
+
+        useCase.dismissQueueItem("auto_failed")
+        useCase.dismissQueueItem("manual_failed")
+        useCase.dismissQueueItem("active_uploading")
+
+        assertNull(queue.rows["auto_failed"])
+        assertTrue(mediaRepo.getById("auto_failed")!!.autoBackupSuppressed)
+
+        assertNull(queue.rows["manual_failed"])
+        assertFalse(mediaRepo.getById("manual_failed")!!.autoBackupSuppressed)
+
+        assertEquals(UploadStatus.UPLOADING, queue.rows.getValue("active_uploading").status)
+    }
 }

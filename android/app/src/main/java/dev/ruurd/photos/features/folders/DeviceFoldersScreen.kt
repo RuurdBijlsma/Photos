@@ -680,6 +680,7 @@ private fun buildBackupSubtitle(
 
     backupEnabled -> when {
         itemCount == 0 -> "New items will back up automatically"
+
         backedUpCount >= itemCount -> {
             if (itemCount == 1) "1 item backed up" else "All $itemCount items backed up"
         }

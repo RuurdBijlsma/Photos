@@ -8,6 +8,7 @@ import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadHistoryOutcome
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.BackupPreferences
@@ -27,8 +28,10 @@ import dev.ruurd.photos.core.network.tus.UploadFile
 import dev.ruurd.photos.core.network.tus.UploadSource
 import dev.ruurd.photos.data.datasource.local.UploadFileResolver
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
+import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakeUploadHistoryStore
 import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.CancellationException
@@ -214,6 +217,7 @@ class UploadQueueRunnerTest {
         id = id,
         localContentUri = "content://media/$id",
         bucketId = bucketId,
+        bucketName = "Camera",
         sizeBytes = sizeBytes,
         blake3Hash = blake3Hash,
         autoBackupSuppressed = autoBackupSuppressed,
@@ -257,6 +261,7 @@ class UploadQueueRunnerTest {
         api: FakePhotosApiService = FakePhotosApiService(),
         files: FakeUploadFileResolver = FakeUploadFileResolver(),
         tus: FakeTusUploader = FakeTusUploader(),
+        uploadHistoryStore: UploadHistoryStore? = null,
     ): UploadQueueRunner = UploadQueueRunner(
         isAuthenticated = isAuthenticated,
         mediaRepository = mediaRepo,
@@ -272,23 +277,31 @@ class UploadQueueRunnerTest {
         tusUploader = tus,
         dispatchers = dispatchers,
         nowMs = { 10_000L },
+        uploadHistoryStore = uploadHistoryStore,
     )
 
     @Test
-    fun `hashing then check-hashes hit reconciles via pass two without TUS upload`() = runTest(testDispatcher) {
+    fun `hashing then check-hashes hit reconciles via pass two and records DEDUPLICATED history`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
             upsert(localMedia("local_1"))
             upsert(MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.CLOUD_ONLY))
         }
-        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1")) }
+        val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1", isManual = true)) }
+        val history = FakeUploadHistoryStore()
         val api = FakePhotosApiService { hashes ->
             Response.success(CheckHashesResponseDto(hashes = mapOf(hashes.single() to listOf("c1"))))
         }
         val tus = FakeTusUploader()
         val coordinator = FakeMediaRefreshCoordinator()
 
-        val outcome = runner(mediaRepo = mediaRepo, queue = queue, api = api, tus = tus, coordinator = coordinator)
-            .runBatch(foregroundManual = false)
+        val outcome = runner(
+            mediaRepo = mediaRepo,
+            queue = queue,
+            api = api,
+            tus = tus,
+            coordinator = coordinator,
+            uploadHistoryStore = history,
+        ).runBatch(foregroundManual = false)
 
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertTrue(tus.uploadedEntries.isEmpty())
@@ -296,10 +309,19 @@ class UploadQueueRunnerTest {
         assertEquals(SyncStatus.SYNCED, mediaRepo.getById("cloud_c1")!!.syncStatus)
         assertNull(mediaRepo.getById("local_1"))
         assertEquals(0, coordinator.syncCalls)
+
+        assertEquals(1, history.entries.size)
+        val entry = history.entries.single()
+        assertEquals("cloud_c1", entry.mediaId)
+        assertEquals("c1", entry.cloudId)
+        assertEquals("local_1.jpg", entry.fileName)
+        assertEquals("Camera", entry.bucketName)
+        assertEquals(UploadHistoryOutcome.DEDUPLICATED, entry.outcome)
+        assertTrue(entry.isManual)
     }
 
     @Test
-    fun `hashing then check-hashes miss runs TUS upload, marks UPLOADED_PENDING_SYNC, and syncs`() = runTest(testDispatcher) {
+    fun `hashing then check-hashes miss runs TUS upload, persists fileName, marks UPLOADED_PENDING_SYNC, and syncs`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply { upsert(localMedia("local_1")) }
         val queue = FakeUploadQueueStore().apply { put(queuedEntry("local_1", isManual = true)) }
         val coordinator = FakeMediaRefreshCoordinator()
@@ -311,11 +333,11 @@ class UploadQueueRunnerTest {
         assertEquals(UploadBatchOutcome.SUCCESS, outcome)
         assertEquals(1, tus.uploadedEntries.size)
         val row = queue.rows.getValue("local_1")
+        assertEquals("local_1.jpg", row.fileName)
         assertEquals(UploadStatus.UPLOADED_PENDING_SYNC, row.status)
         assertEquals("http://localhost/api/files/local_1", row.tusUploadUrl)
         assertEquals(1024L, row.bytesUploaded)
         assertEquals("hash_content://media/local_1", mediaRepo.getById("local_1")!!.blake3Hash)
-        // Follow-up sync runs because UPLOADED_PENDING_SYNC remained after the first sync.
         assertEquals(2, coordinator.syncCalls)
     }
 
@@ -478,7 +500,6 @@ class UploadQueueRunnerTest {
     @Test
     fun `stale hash or size mismatch resets tusUploadUrl and bytesUploaded and re-hashes`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
-            // Media was edited offline (blake3Hash reset to null).
             upsert(localMedia("local_1", sizeBytes = 2048L, blake3Hash = null))
         }
         val queue = FakeUploadQueueStore().apply {
@@ -539,7 +560,6 @@ class UploadQueueRunnerTest {
     @Test
     fun `matching hash resumes TUS even when MediaStore size differs from stream length`() = runTest(testDispatcher) {
         val mediaRepo = FakeMediaRepository().apply {
-            // MediaStore.SIZE reported 1000 while the original EXIF-intact stream is 1024 bytes.
             upsert(localMedia("local_1", sizeBytes = 1000L, blake3Hash = "existing_hash"))
         }
         val queue = FakeUploadQueueStore().apply {
@@ -662,7 +682,6 @@ class UploadQueueRunnerTest {
             .runBatch(foregroundManual = false)
 
         assertEquals(UploadBatchOutcome.RETRY, outcome)
-        // Batch broke after local_1 so local_2 did not burn attempts offline.
         assertEquals(listOf("local_1"), tus.uploadedEntries.map { it.mediaId })
         val first = queue.rows.getValue("local_1")
         assertEquals(UploadStatus.QUEUED, first.status)

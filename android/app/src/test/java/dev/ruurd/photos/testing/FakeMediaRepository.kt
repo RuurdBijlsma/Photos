@@ -108,6 +108,14 @@ class FakeMediaRepository : MediaRepository {
         emitTimeline()
     }
 
+    override suspend fun suppressAutoBackup(ids: List<String>) {
+        val targetIds = ids.toHashSet()
+        items.values
+            .filter { it.id in targetIds && !it.autoBackupSuppressed }
+            .forEach { items[it.id] = it.copy(autoBackupSuppressed = true) }
+        emitTimeline()
+    }
+
     override suspend fun upsert(media: MediaEntity) {
         enforceUniqueLocalContentUri(media)
         items[media.id] = media

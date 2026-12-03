@@ -143,11 +143,8 @@ object UploadActivityFormatting {
         val date = zoned.toLocalDate()
         return when {
             date == today -> "Today, ${zoned.format(TIME_FORMATTER)}"
-
             date == today.minusDays(1) -> "Yesterday, ${zoned.format(TIME_FORMATTER)}"
-
             date.year == today.year -> zoned.format(SAME_YEAR_FORMATTER.withLocale(locale))
-
             else -> zoned.format(OTHER_YEAR_FORMATTER.withLocale(locale))
         }
     }
