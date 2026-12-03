@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.main
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -112,6 +113,7 @@ fun MainScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         isPermissionDialogPending = false
+        MediaPermissions.markLocationAccessPrompted(context)
         val currentAccess = MediaPermissions.read(context)
         mediaAccess = currentAccess
         if (currentAccess.hasAnyAccess) {
@@ -137,6 +139,14 @@ fun MainScreen(
             hasRequestedPermissions = true
             isPermissionDialogPending = true
             permissionLauncher.launch(MediaPermissions.requestedPermissions)
+        } else if (mediaAccess.hasAnyAccess &&
+            !MediaPermissions.hasLocationAccess(context) &&
+            !MediaPermissions.hasPromptedLocationAccess(context) &&
+            !hasRequestedPermissions
+        ) {
+            hasRequestedPermissions = true
+            isPermissionDialogPending = true
+            permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION))
         }
     }
 

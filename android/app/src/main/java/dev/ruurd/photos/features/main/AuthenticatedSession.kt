@@ -90,7 +90,13 @@ internal fun AuthenticatedSession(
     }
     val writeConsentRequest by container.mediaWriteConsent.requests.collectAsState()
     LaunchedEffect(writeConsentRequest) {
-        writeConsentRequest?.let(writeConsentLauncher::launch)
+        val request = writeConsentRequest ?: return@LaunchedEffect
+        container.mediaWriteConsent.consumeRequest(request)
+        try {
+            writeConsentLauncher.launch(request)
+        } catch (_: Exception) {
+            container.mediaWriteConsent.onResult(false)
+        }
     }
 
     CompositionLocalProvider(

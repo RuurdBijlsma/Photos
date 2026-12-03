@@ -221,6 +221,7 @@ class BackupDeviceFoldersViewModel(
 
     private val draftBackUpAll = MutableStateFlow<Boolean?>(null)
     private val draftSelections = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private var preBackUpAllSelections: Map<String, Boolean>? = null
     private val isSaving = MutableStateFlow(false)
 
     private val persistedFlow = combine(
@@ -288,13 +289,25 @@ class BackupDeviceFoldersViewModel(
         draftSelections.value = draftSelections.value + (bucketId to nextSelected)
         if (!nextSelected && current.backUpAllFolders) {
             draftBackUpAll.value = false
+            preBackUpAllSelections = null
         }
     }
 
     fun setBackUpAll(enabled: Boolean) {
         if (isSaving.value) return
-        draftBackUpAll.value = enabled
-        draftSelections.value = uiState.value.folders.associate { it.bucketId to enabled }
+        val current = uiState.value
+        if (enabled) {
+            if (!current.backUpAllFolders && preBackUpAllSelections == null) {
+                preBackUpAllSelections = draftSelections.value
+            }
+            draftBackUpAll.value = true
+            draftSelections.value = current.folders.associate { it.bucketId to true }
+        } else {
+            draftBackUpAll.value = false
+            val restored = preBackUpAllSelections
+            preBackUpAllSelections = null
+            draftSelections.value = restored ?: current.folders.associate { it.bucketId to false }
+        }
     }
 
     fun saveAndBackUp(onSaved: () -> Unit) {

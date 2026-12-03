@@ -14,8 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * `MediaStore.createWriteRequest` for a photo the app wants to rewrite in place. The session root
- * observes [requests] with an `IntentSenderRequest` launcher and reports the outcome through
- * [onResult].
+ * observes [requests] with an `IntentSenderRequest` launcher, calls [consumeRequest] when
+ * launching, and reports the outcome through [onResult].
  */
 class MediaWriteConsent(private val context: Context) {
 
@@ -52,9 +52,14 @@ class MediaWriteConsent(private val context: Context) {
         } finally {
             if (pending === deferred) {
                 pending = null
-                _requests.value = null
+                _requests.compareAndSet(request, null)
             }
         }
+    }
+
+    /** Clears [request] once the Activity launcher starts it so rotations won't re-launch it. */
+    fun consumeRequest(request: IntentSenderRequest) {
+        _requests.compareAndSet(request, null)
     }
 
     fun onResult(granted: Boolean) {
