@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,6 +74,7 @@ import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.DeleteOfflineException
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Height of the collapsed sheet; grids pad their bottom with it while selecting. */
@@ -80,6 +82,7 @@ val SelectionBottomSheetPeekHeight = 132.dp
 
 private val SelectionBottomSheetExpandedHeight = 264.dp
 private val SelectionSheetCorner = 30.dp
+private const val SHEET_FLING_VELOCITY_DP_PER_SEC = 500f
 
 /**
  * Selection chrome shared by the timeline and device-folder grids: floating count pill, overflow
@@ -92,6 +95,7 @@ fun SelectionChrome(
     selection: State<MediaSelectionState>,
     summary: () -> SelectionSummary,
     snackbarHostState: SnackbarHostState,
+    snackbarScope: CoroutineScope,
     onShare: suspend () -> Intent?,
     onBackUp: () -> Unit,
     onDelete: suspend (DeleteMode) -> Result<DeleteMediaUseCase.Outcome>?,
@@ -105,14 +109,14 @@ fun SelectionChrome(
     val selectionSummary = summary()
 
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val shareScope = rememberCoroutineScope()
     var isPreparingShare by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<ConfirmKind?>(null) }
 
     fun startShare() {
         if (isPreparingShare) return
         isPreparingShare = true
-        scope.launch {
+        shareScope.launch {
             val intent = try {
                 onShare()
             } catch (e: CancellationException) {
@@ -123,7 +127,9 @@ fun SelectionChrome(
                 isPreparingShare = false
             }
             if (intent == null) {
-                snackbarHostState.showSnackbar("Couldn't prepare these files for sharing.")
+                snackbarScope.launch {
+                    snackbarHostState.showSnackbar("Couldn't prepare these files for sharing.")
+                }
             } else {
                 context.startActivity(Intent.createChooser(intent, null))
             }
@@ -131,7 +137,7 @@ fun SelectionChrome(
     }
 
     fun runDelete(mode: DeleteMode) {
-        scope.launch {
+        snackbarScope.launch {
             val message = try {
                 val result = onDelete(mode) ?: return@launch
                 if (result.isFailure) {
@@ -170,13 +176,12 @@ fun SelectionChrome(
             modifier = Modifier.align(Alignment.TopCenter),
         )
         SelectionActionSheet(
-            selectedCount = state.selectedIds.size,
             summary = selectionSummary,
             isPreparingShare = isPreparingShare,
             onShare = ::startShare,
             onBackUp = {
                 onBackUp()
-                scope.launch { snackbarHostState.showSnackbar("Backup queued.") }
+                snackbarScope.launch { snackbarHostState.showSnackbar("Backup queued.") }
             },
             onBin = {
                 pendingConfirm = if (!selectionSummary.hasCloud && selectionSummary.hasLocalOnly) {
@@ -197,7 +202,7 @@ fun SelectionChrome(
             text = {
                 Text(
                     "These items will be removed from the server. Photos that were never backed " +
-                        "up stay on this device.",
+                            "up stay on this device.",
                 )
             },
             confirmButton = {
@@ -220,7 +225,7 @@ fun SelectionChrome(
                 Text(
                     if (selectionSummary.hasLocalOnly) {
                         "Some of these items are not backed up. Deleting them from this device " +
-                            "permanently removes them."
+                                "permanently removes them."
                     } else {
                         "The originals stay in your cloud library."
                     },
@@ -346,7 +351,6 @@ private fun SelectionTopChrome(
 
 @Composable
 private fun SelectionActionSheet(
-    selectedCount: Int,
     summary: SelectionSummary,
     isPreparingShare: Boolean,
     onShare: () -> Unit,
@@ -358,6 +362,7 @@ private fun SelectionActionSheet(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
     val thresholdPx = with(density) { 32.dp.toPx() }
+    val flingVelocityPx = with(density) { SHEET_FLING_VELOCITY_DP_PER_SEC.dp.toPx() }
     val dragAccum = remember { floatArrayOf(0f) }
     var expanded by remember { mutableStateOf(false) }
     val sheetHeight by animateDpAsState(
@@ -377,14 +382,20 @@ private fun SelectionActionSheet(
         modifier = modifier
             .fillMaxWidth()
             .height(sheetHeight)
+            // Absorb taps on blank areas so they never toggle tiles behind the sheet.
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .draggable(
                 orientation = Orientation.Vertical,
                 state = rememberDraggableState { delta -> dragAccum[0] += delta },
-                onDragStopped = {
-                    if (dragAccum[0] < -thresholdPx) {
-                        expanded = true
-                    } else if (dragAccum[0] > thresholdPx) {
-                        expanded = false
+                onDragStarted = { dragAccum[0] = 0f },
+                onDragStopped = { velocity ->
+                    when {
+                        dragAccum[0] < -thresholdPx || velocity < -flingVelocityPx -> expanded = true
+                        dragAccum[0] > thresholdPx || velocity > flingVelocityPx -> expanded = false
                     }
                     dragAccum[0] = 0f
                 },

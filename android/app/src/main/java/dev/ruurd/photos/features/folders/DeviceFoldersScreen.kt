@@ -62,6 +62,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +75,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
@@ -288,6 +290,7 @@ fun DeviceFolderDetailScreen(
         .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
+    val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     // Only the boolean is observed here, so a toggle recomposes the chrome, not the grid.
@@ -356,6 +359,11 @@ fun DeviceFolderDetailScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        FolderStatusBarScrim(
+            statusBarHeight = statusBarHeight,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
         AnimatedVisibility(
             visible = !isSelectionMode,
             enter = slideInVertically { -it } + fadeIn(),
@@ -375,6 +383,7 @@ fun DeviceFolderDetailScreen(
                 selection = selectionState,
                 summary = viewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
+                snackbarScope = coroutineScope,
                 onShare = viewModel::shareSelection,
                 onBackUp = viewModel::backUpSelection,
                 onDelete = viewModel::deleteSelection,
@@ -395,6 +404,27 @@ fun DeviceFolderDetailScreen(
                 ),
         )
     }
+}
+
+@Composable
+private fun FolderStatusBarScrim(
+    statusBarHeight: Dp,
+    modifier: Modifier = Modifier,
+) {
+    if (statusBarHeight <= 0.dp) return
+    val scrimColor = MaterialTheme.colorScheme.background
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(statusBarHeight + FOLDER_STATUS_BAR_SCRIM_TAIL)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to scrimColor.copy(alpha = 0.95f),
+                    0.65f to scrimColor.copy(alpha = 0.55f),
+                    1.0f to Color.Transparent,
+                ),
+            ),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -675,4 +705,5 @@ private fun buildBackupSubtitle(
 }
 
 private val FolderDetailTopBarHeight = 64.dp
+private val FOLDER_STATUS_BAR_SCRIM_TAIL = 24.dp
 private const val DETAIL_HEADER_ITEM_COUNT = 1

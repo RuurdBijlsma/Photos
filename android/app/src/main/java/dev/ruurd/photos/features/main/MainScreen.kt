@@ -347,6 +347,7 @@ fun MainScreen(
                 selection = selectionState,
                 summary = timelineViewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
+                snackbarScope = coroutineScope,
                 onShare = timelineViewModel::shareSelection,
                 onBackUp = timelineViewModel::backUpSelection,
                 onDelete = timelineViewModel::deleteSelection,

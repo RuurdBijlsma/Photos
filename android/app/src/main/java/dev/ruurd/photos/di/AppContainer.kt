@@ -9,6 +9,7 @@ import androidx.work.WorkerFactory
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.Blake3Hasher
+import dev.ruurd.photos.core.common.ContentResolverBlake3Hasher
 import dev.ruurd.photos.core.common.DefaultAppDispatchers
 import dev.ruurd.photos.core.common.DefaultMediaFileSharer
 import dev.ruurd.photos.core.common.DefaultMediaRefreshCoordinator
@@ -274,6 +275,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             enqueueBackupUseCase = enqueueBackupUseCase,
             deleteMediaUseCase = deleteMediaUseCase,
             dispatchers = dispatchers,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
         )
     }
 

@@ -3,6 +3,7 @@ package dev.ruurd.photos.domain.usecase
 import android.content.Intent
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaFileSharer
+import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaShareItem
 import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -23,21 +24,25 @@ class MediaSelectionUseCase(
     private val enqueueBackupUseCase: EnqueueBackupUseCase,
     private val deleteMediaUseCase: DeleteMediaUseCase,
     private val dispatchers: AppDispatchers,
+    private val mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
 ) {
     suspend fun share(mediaIds: List<String>): Intent? = withContext(dispatchers.io) {
         val rows = mediaRepository.getByIds(mediaIds)
         if (rows.isEmpty()) return@withContext null
+        val staleLocalIds = mediaRefreshCoordinator?.staleLocalOverwriteIds?.value.orEmpty()
         val items = coroutineScope {
             rows.map { row ->
                 async {
+                    val preferCloud = row.id in staleLocalIds
                     MediaShareItem(
                         item = row.toTimelineProjection(),
                         // Details only matter for cloud staging: they carry the real filename and MIME.
-                        details = if (row.localContentUri == null) {
+                        details = if (row.localContentUri == null || preferCloud) {
                             row.cloudId?.let { mediaDetailsRepository.get(it) }
                         } else {
                             null
                         },
+                        preferCloud = preferCloud,
                     )
                 }
             }.awaitAll()

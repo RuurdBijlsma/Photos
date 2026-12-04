@@ -86,8 +86,8 @@ suspend fun LazyListState.scrollToMediaIfNeeded(
     val clearBottom = currentLayoutInfo.viewportEndOffset - currentLayoutInfo.afterContentPadding
     val itemInfo = currentLayoutInfo.visibleItemsInfo.firstOrNull { it.index == listIndex }
     val isFullyInClearViewport = itemInfo != null &&
-            itemInfo.offset >= clearTop &&
-            itemInfo.offset + itemInfo.size <= clearBottom
+        itemInfo.offset >= clearTop &&
+        itemInfo.offset + itemInfo.size <= clearBottom
     if (!isFullyInClearViewport) {
         scrollToItem(listIndex)
     }
@@ -172,7 +172,7 @@ fun JustifiedMediaGrid(
         with(density) { contentPadding.calculateBottomPadding().toPx() },
     )
 
-    // Root position of this grid, so the drag gesture can map pointer positions onto the tile
+    // Root position of the LazyColumn, so the drag gesture maps pointer positions onto the tile
     // bounds the timeline registered. A plain holder: it is read from the gesture, never composed.
     val gridOrigin = remember { arrayOfNulls<Offset>(1) }
 
@@ -183,6 +183,111 @@ fun JustifiedMediaGrid(
                 density.density,
             )
         }
+    }
+
+    val dragSelectModifier = if (selection != null) {
+        Modifier.pointerInput(listState, boundsRegistry) {
+            val minEdgePx = AUTO_SCROLL_EDGE_DP.dp.toPx()
+            val insetMarginPx = AUTO_SCROLL_INSET_MARGIN_DP.dp.toPx()
+            val stepPx = AUTO_SCROLL_STEP_DP.dp.toPx()
+            coroutineScope {
+                val gestureScope = this
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (currentIsScrubbing) return@awaitEachGesture
+                    val origin = gridOrigin[0] ?: return@awaitEachGesture
+                    val startId = boundsRegistry.mediaIdAt(down.position + origin)
+                        ?: return@awaitEachGesture
+
+                    // Let taps, scrolls, and multi-touch through: only a still single
+                    // finger past longPressTimeoutMillis enters drag-to-select.
+                    val cancelledEarly = withTimeoutOrNull(
+                        viewConfiguration.longPressTimeoutMillis,
+                    ) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } > 1) {
+                                return@withTimeoutOrNull Unit
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: return@withTimeoutOrNull Unit
+                            if (!change.pressed) return@withTimeoutOrNull Unit
+                            if (currentIsScrubbing) return@withTimeoutOrNull Unit
+                            if ((change.position - down.position).getDistance() >
+                                viewConfiguration.touchSlop
+                            ) {
+                                return@withTimeoutOrNull Unit
+                            }
+                        }
+                    }
+                    if (cancelledEarly != null) return@awaitEachGesture
+
+                    isDragSelecting = true
+                    try {
+                        down.consume()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnSelectionStart(startId)
+
+                        var activeId = startId
+                        var pointer = down.position
+                        var autoScrollPx = 0f
+                        // The restricted pointer scope cannot call scrollBy/withFrameNanos,
+                        // so the edge auto-scroll runs beside it.
+                        val scroller = gestureScope.launch {
+                            while (isActive) {
+                                withFrameNanos { }
+                                if (autoScrollPx == 0f) continue
+                                listState.scrollBy(autoScrollPx)
+                                val currentOrigin = gridOrigin[0] ?: continue
+                                val id = boundsRegistry.mediaIdAt(pointer + currentOrigin)
+                                if (id != null && id != activeId) {
+                                    activeId = id
+                                    currentOnSelectionExtend(id)
+                                }
+                            }
+                        }
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes
+                                    .firstOrNull { it.id == down.id }
+                                    ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                                pointer = change.position
+                                val height = size.height.toFloat()
+                                val topTriggerY = (currentTopInsetPx + insetMarginPx)
+                                    .coerceAtLeast(minEdgePx)
+                                    .coerceAtMost(height * 0.28f)
+                                val bottomTriggerY = (height - currentBottomInsetPx - insetMarginPx)
+                                    .coerceAtMost(height - minEdgePx)
+                                    .coerceAtLeast(height * 0.65f)
+                                autoScrollPx = when {
+                                    pointer.y < topTriggerY -> -stepPx
+                                    pointer.y > bottomTriggerY -> stepPx
+                                    else -> 0f
+                                }
+                                val currentOrigin = gridOrigin[0] ?: break
+                                val id = boundsRegistry.mediaIdAt(pointer + currentOrigin)
+                                if (id != null && id != activeId) {
+                                    activeId = id
+                                    currentOnSelectionExtend(id)
+                                }
+                            }
+                        } finally {
+                            scroller.cancel()
+                        }
+                    } finally {
+                        isDragSelecting = false
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
     }
 
     Box(
@@ -204,113 +309,6 @@ fun JustifiedMediaGrid(
             .then(
                 if (listTestTag != null || scrubberTestTag != null) {
                     Modifier.semantics { testTagsAsResourceId = true }
-                } else {
-                    Modifier
-                },
-            )
-            .onGloballyPositioned { gridOrigin[0] = it.positionInRoot() }
-            .then(
-                if (selection != null) {
-                    Modifier.pointerInput(Unit) {
-                        val minEdgePx = AUTO_SCROLL_EDGE_DP.dp.toPx()
-                        val insetMarginPx = AUTO_SCROLL_INSET_MARGIN_DP.dp.toPx()
-                        val stepPx = AUTO_SCROLL_STEP_DP.dp.toPx()
-                        coroutineScope {
-                            val gestureScope = this
-                            awaitEachGesture {
-                                val down = awaitFirstDown(
-                                    requireUnconsumed = false,
-                                    pass = PointerEventPass.Initial,
-                                )
-                                if (currentIsScrubbing) return@awaitEachGesture
-                                val origin = gridOrigin[0] ?: return@awaitEachGesture
-                                val startId = boundsRegistry.mediaIdAt(down.position + origin)
-                                    ?: return@awaitEachGesture
-
-                                // Let taps, scrolls, and multi-touch through: only a still single
-                                // finger past longPressTimeoutMillis enters drag-to-select.
-                                val cancelledEarly = withTimeoutOrNull(
-                                    viewConfiguration.longPressTimeoutMillis,
-                                ) {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        if (event.changes.count { it.pressed } > 1) {
-                                            return@withTimeoutOrNull Unit
-                                        }
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: return@withTimeoutOrNull Unit
-                                        if (!change.pressed) return@withTimeoutOrNull Unit
-                                        if (currentIsScrubbing) return@withTimeoutOrNull Unit
-                                        if ((change.position - down.position).getDistance() >
-                                            viewConfiguration.touchSlop
-                                        ) {
-                                            return@withTimeoutOrNull Unit
-                                        }
-                                    }
-                                }
-                                if (cancelledEarly != null) return@awaitEachGesture
-
-                                isDragSelecting = true
-                                try {
-                                    down.consume()
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    currentOnSelectionStart(startId)
-
-                                    var activeId = startId
-                                    var pointer = down.position
-                                    var autoScrollPx = 0f
-                                    // The restricted pointer scope cannot call scrollBy/withFrameNanos,
-                                    // so the edge auto-scroll runs beside it.
-                                    val scroller = gestureScope.launch {
-                                        while (isActive) {
-                                            withFrameNanos { }
-                                            if (autoScrollPx == 0f) continue
-                                            listState.scrollBy(autoScrollPx)
-                                            val currentOrigin = gridOrigin[0] ?: continue
-                                            val id = boundsRegistry.mediaIdAt(pointer + currentOrigin)
-                                            if (id != null && id != activeId) {
-                                                activeId = id
-                                                currentOnSelectionExtend(id)
-                                            }
-                                        }
-                                    }
-                                    try {
-                                        while (true) {
-                                            val change = awaitPointerEvent(PointerEventPass.Initial)
-                                                .changes
-                                                .firstOrNull { it.id == down.id }
-                                                ?: break
-                                            change.consume()
-                                            if (!change.pressed) break
-                                            pointer = change.position
-                                            val height = size.height.toFloat()
-                                            val topTriggerY = (currentTopInsetPx + insetMarginPx)
-                                                .coerceAtLeast(minEdgePx)
-                                                .coerceAtMost(height * 0.28f)
-                                            val bottomTriggerY = (height - currentBottomInsetPx - insetMarginPx)
-                                                .coerceAtMost(height - minEdgePx)
-                                                .coerceAtLeast(height * 0.65f)
-                                            autoScrollPx = when {
-                                                pointer.y < topTriggerY -> -stepPx
-                                                pointer.y > bottomTriggerY -> stepPx
-                                                else -> 0f
-                                            }
-                                            val currentOrigin = gridOrigin[0] ?: break
-                                            val id = boundsRegistry.mediaIdAt(pointer + currentOrigin)
-                                            if (id != null && id != activeId) {
-                                                activeId = id
-                                                currentOnSelectionExtend(id)
-                                            }
-                                        }
-                                    } finally {
-                                        scroller.cancel()
-                                    }
-                                } finally {
-                                    isDragSelecting = false
-                                }
-                            }
-                        }
-                    }
                 } else {
                     Modifier
                 },
@@ -346,6 +344,10 @@ fun JustifiedMediaGrid(
                             Modifier
                         },
                     )
+                    // Placed on LazyColumn (sibling to TimelineScrubber) so holding the scrubber
+                    // thumb cannot enter drag-to-select on tiles beneath the scrubber.
+                    .onGloballyPositioned { gridOrigin[0] = it.positionInRoot() }
+                    .then(dragSelectModifier)
                     .then(
                         if (listTestTag != null) Modifier.testTag(listTestTag) else Modifier,
                     ),
@@ -375,14 +377,14 @@ fun JustifiedMediaGrid(
                     ) {
                         Box(
                             modifier = (
-                                    if (leadingContent == null) {
-                                        Modifier.fillParentMaxSize()
-                                    } else {
-                                        Modifier
-                                            .fillParentMaxHeight(0.6f)
-                                            .fillMaxWidth()
-                                    }
-                                    ).padding(32.dp),
+                                if (leadingContent == null) {
+                                    Modifier.fillParentMaxSize()
+                                } else {
+                                    Modifier
+                                        .fillParentMaxHeight(0.6f)
+                                        .fillMaxWidth()
+                                }
+                                ).padding(32.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (isSyncing) {
@@ -453,7 +455,7 @@ fun JustifiedMediaGrid(
 
                 val hasOverflow =
                     leadingContentHeightDp + layout.totalHeightDp + topPaddingDp + bottomPaddingDp >
-                            viewportHeightDp
+                        viewportHeightDp
                 if (showScrubber && hasOverflow && !isDragSelecting) {
                     TimelineScrubber(
                         layout = layout,

@@ -253,7 +253,13 @@ class DefaultMediaFileSharer(
     }
 
     private fun buildMultipleShareIntent(staged: List<StagedShare>): Intent {
-        val mimeType = staged.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+        val mimeTypes = staged.map { it.mimeType }.distinct()
+        val mimeType = when {
+            mimeTypes.size == 1 -> mimeTypes.single()
+            mimeTypes.all { it.startsWith("image/") } -> "image/*"
+            mimeTypes.all { it.startsWith("video/") } -> "video/*"
+            else -> "*/*"
+        }
         return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = mimeType
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(staged.map { it.uri }))
