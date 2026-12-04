@@ -55,7 +55,7 @@ fun DeleteMediaSheet(
     }
     val deviceOnlyDescription = when {
         localOnly -> permanentWarning
-        summary.hasLocalOnly -> "Items that are not backed up will be permanently deleted from this device."
+        summary.hasLocalOnly -> "Items that are not backed up will be permanently deleted."
         isSingle -> "Delete phone copy. The server library keeps its original."
         else -> "Delete phone copies. The server library keeps its originals."
     }

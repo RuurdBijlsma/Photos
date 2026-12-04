@@ -405,11 +405,13 @@ private fun SelectionActionSheet(
                     label = "Add to album",
                     onClick = {},
                 )
-                SelectionAction(
-                    icon = Icons.Default.Delete,
-                    label = "Bin",
-                    onClick = onBin,
-                )
+                if (summary.hasCloud) {
+                    SelectionAction(
+                        icon = Icons.Default.Delete,
+                        label = "Bin",
+                        onClick = onBin,
+                    )
+                }
                 if (summary.hasLocalOnly) {
                     SelectionAction(
                         icon = Icons.Default.CloudUpload,
