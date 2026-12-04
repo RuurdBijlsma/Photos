@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.FileNotFoundException
 
 /**
  * `MediaStore.createDeleteRequest` for a batch of photos and videos. The session root observes
@@ -43,33 +44,38 @@ class MediaDeleteConsent(
         contentUris: List<String>,
         onChunkConfirmed: suspend (List<String>) -> Unit,
     ): List<String> = flowLock.withLock {
+        val distinctUris = contentUris.distinct()
+        if (distinctUris.isEmpty()) return@withLock emptyList()
+
+        // A dead URI makes the system prompt fail for the whole chunk, so settle those first and
+        // never let them consume slots in MediaStore.createDeleteRequest batches.
+        val (gone, present) = withContext(dispatchers.io) { distinctUris.partition(::isGone) }
         val confirmed = mutableListOf<String>()
-        for (chunk in contentUris.distinct().chunked(CHUNK_SIZE)) {
-            // A dead URI makes the system prompt fail for the whole chunk, so settle those first.
-            val (gone, present) = withContext(dispatchers.io) { chunk.partition(::isGone) }
-            val chunkConfirmed = gone.toMutableList()
-            if (present.isNotEmpty()) {
-                if (!requestChunk(present.map { it.toUri() })) break
-                chunkConfirmed += present
+        if (gone.isNotEmpty()) {
+            confirmed += gone
+            for (goneChunk in gone.chunked(CHUNK_SIZE)) {
+                onChunkConfirmed(goneChunk)
             }
-            confirmed += chunkConfirmed
-            onChunkConfirmed(chunkConfirmed)
+        }
+        for (chunk in present.chunked(CHUNK_SIZE)) {
+            if (!requestChunk(chunk.map { it.toUri() })) break
+            confirmed += chunk
+            onChunkConfirmed(chunk)
         }
         confirmed
     }
 
     /**
-     * A missing row is already gone; a revoked or partial grant is not, and must never be reported
-     * as deleted on disk.
+     * Only [FileNotFoundException] proves the item is already missing from MediaStore or disk.
+     * Under Android 14+ partial access (`READ_MEDIA_VISUAL_USER_SELECTED`), `ContentResolver.query`
+     * silently returns 0 rows for ungranted items instead of throwing, so we open a descriptor to
+     * distinguish a missing file from a revoked/partial grant (`SecurityException`).
      */
     private fun isGone(contentUri: String): Boolean = try {
-        resolver.query(
-            contentUri.toUri(),
-            arrayOf(MediaStore.MediaColumns._ID),
-            null,
-            null,
-            null,
-        )?.use { it.count == 0 } == true
+        resolver.openAssetFileDescriptor(contentUri.toUri(), "r")?.use { }
+        false
+    } catch (_: FileNotFoundException) {
+        true
     } catch (_: SecurityException) {
         false
     } catch (_: Exception) {

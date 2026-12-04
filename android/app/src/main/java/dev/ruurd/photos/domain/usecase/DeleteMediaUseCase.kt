@@ -15,7 +15,9 @@ import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 
 enum class DeleteMode {
     /** Drops the phone's copies only; backed-up items stay in the timeline as cloud-only. */
@@ -111,15 +113,22 @@ class DeleteMediaUseCase(
             if (needsServer && !isOnline()) throw DeleteOfflineException()
 
             val acc = Accumulator()
-            if (mode == DeleteMode.SERVER_ONLY) {
-                if (cloudIds.isNotEmpty()) deleteFromServer(cloudIds, acc)
-            } else {
-                deleteFromDevice(selected, acc)
-                if (mode == DeleteMode.EVERYWHERE && needsServer && !acc.cancelled) {
-                    deleteFromServer(cloudIds, acc)
+            try {
+                if (mode == DeleteMode.SERVER_ONLY) {
+                    if (cloudIds.isNotEmpty()) deleteFromServer(cloudIds, acc)
+                } else {
+                    deleteFromDevice(selected, acc)
+                    if (mode == DeleteMode.EVERYWHERE && needsServer && !acc.cancelled) {
+                        deleteFromServer(cloudIds, acc)
+                    }
+                }
+            } finally {
+                if (acc.affectedMediaIds.isNotEmpty()) {
+                    withContext(NonCancellable) {
+                        cleanup(acc)
+                    }
                 }
             }
-            cleanup(acc)
             return Outcome(
                 deletedCloudIds = acc.deletedCloudIds.toList(),
                 removedMediaIds = acc.removedMediaIds.toList(),
@@ -226,37 +235,41 @@ class DeleteMediaUseCase(
     }
 
     private suspend fun deleteFromServer(cloudIds: List<String>, acc: Accumulator) {
-        mediaMutationRepository.softDelete(cloudIds).getOrThrow()
+        // Commit Room and evict caches per confirmed chunk so a failure on a later chunk never
+        // leaves items already binned on the server out of sync locally.
+        for (chunk in cloudIds.chunked(SERVER_BATCH_SIZE)) {
+            mediaMutationRepository.softDelete(chunk).getOrThrow()
 
-        val rows = mediaRepository.getAllByCloudIds(cloudIds)
-        val reverted = rows.filter { it.localContentUri != null }
-        val removedCloudOnly = rows.filter { it.localContentUri == null }
+            val rows = mediaRepository.getAllByCloudIds(chunk)
+            val reverted = rows.filter { it.localContentUri != null }
+            val removedCloudOnly = rows.filter { it.localContentUri == null }
 
-        mediaRepository.withTransaction {
-            mediaRepository.deleteCloudOnlyByCloudIds(cloudIds)
-            mediaRepository.transitionToLocalOnlyByCloudIds(cloudIds)
-        }
+            mediaRepository.withTransaction {
+                mediaRepository.deleteCloudOnlyByCloudIds(chunk)
+                mediaRepository.transitionToLocalOnlyByCloudIds(chunk)
+            }
 
-        mediaDetailsRepository.evict(cloudIds)
-        cloudIds.forEach { cloudId ->
-            fullResFileCache.evict(cloudId)
-            shareCache.evict(cloudId)
-        }
-        mediaRefreshCoordinator.onCloudItemsChanged(upserted = emptyList(), deleted = cloudIds)
+            mediaDetailsRepository.evict(chunk)
+            chunk.forEach { cloudId ->
+                fullResFileCache.evict(cloudId)
+                shareCache.evict(cloudId)
+            }
+            mediaRefreshCoordinator.onCloudItemsChanged(upserted = emptyList(), deleted = chunk)
 
-        for (row in rows) {
-            acc.affectedMediaIds += row.id
+            for (row in rows) {
+                acc.affectedMediaIds += row.id
+            }
+            for (row in removedCloudOnly) {
+                acc.removedMediaIds += row.id
+                memoryCacheKeyRegistry.remove(row.id)
+                shareCache.evict(row.id)
+            }
+            for (row in reverted) {
+                // Kept so Undo can re-link items whose timestamp drifted while they were re-added.
+                row.cloudId?.let { acc.revertedLinks[row.id] = it }
+            }
+            acc.deletedCloudIds += chunk
         }
-        for (row in removedCloudOnly) {
-            acc.removedMediaIds += row.id
-            memoryCacheKeyRegistry.remove(row.id)
-            shareCache.evict(row.id)
-        }
-        for (row in reverted) {
-            // Kept so Undo can re-link items whose timestamp drifted while they were re-added.
-            row.cloudId?.let { acc.revertedLinks[row.id] = it }
-        }
-        acc.deletedCloudIds += cloudIds
     }
 
     private suspend fun cleanup(acc: Accumulator) {
@@ -280,5 +293,9 @@ class DeleteMediaUseCase(
         val affectedMediaIds = LinkedHashSet<String>()
         val revertedLinks = LinkedHashMap<String, String>()
         var cancelled = false
+    }
+
+    private companion object {
+        const val SERVER_BATCH_SIZE = 500
     }
 }

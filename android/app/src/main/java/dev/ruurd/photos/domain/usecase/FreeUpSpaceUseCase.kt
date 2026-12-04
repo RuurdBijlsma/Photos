@@ -3,6 +3,7 @@ package dev.ruurd.photos.domain.usecase
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.UploadStatus
+import dev.ruurd.photos.domain.model.MediaAccess
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaRepository
@@ -52,14 +53,19 @@ class FreeUpSpaceUseCase(
         for (isVideo in listOf(false, true)) {
             val group = eligible.filter { it.isVideo == isVideo }
             if (group.isEmpty()) continue
-            if (access.isFull(images = !isVideo)) {
-                existing += if (isVideo) {
+            val typeAccess = if (isVideo) access.videos else access.images
+            when (typeAccess) {
+                MediaAccess.FULL -> existing += if (isVideo) {
                     localMediaStore.queryVideoUris()
                 } else {
                     localMediaStore.queryImageUris()
                 }
-            } else {
-                existing += localMediaStore.existingUris(group.mapNotNull { it.localContentUri })
+
+                MediaAccess.PARTIAL -> existing += localMediaStore.existingUris(
+                    group.mapNotNull { it.localContentUri },
+                )
+
+                MediaAccess.NONE -> Unit
             }
         }
 

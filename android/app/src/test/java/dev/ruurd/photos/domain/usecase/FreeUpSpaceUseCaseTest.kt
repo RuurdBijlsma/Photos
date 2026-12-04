@@ -116,6 +116,21 @@ class FreeUpSpaceUseCaseTest {
     }
 
     @Test
+    fun `none access skips mediastore queries and returns empty scan`() = runTest(testDispatcher) {
+        access = MediaAccessState(images = MediaAccess.NONE, videos = MediaAccess.NONE)
+        repository.upsert(media("local_a"))
+        repository.upsert(media("local_v", isVideo = true))
+        localStore.existing = setOf("content://local_a", "content://local_v")
+
+        val scan = useCase().scan()
+
+        assertTrue(scan.items.isEmpty())
+        assertEquals(0L, scan.reclaimableBytes)
+        assertEquals(0, localStore.bulkQueries)
+        assertEquals(0, localStore.perUriQueries)
+    }
+
+    @Test
     fun `only backed up rows with a phone copy are candidates`() = runTest(testDispatcher) {
         repository.upsert(media("local_synced"))
         repository.upsert(media("local_only", syncStatus = SyncStatus.LOCAL_ONLY, cloudId = null))
