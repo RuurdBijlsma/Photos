@@ -158,25 +158,24 @@ class DeleteMediaUseCaseTest {
     }
 
     @Test
-    fun `device only across chunks keeps surviving sibling synced when second chunk is denied`() =
-        runTest(testDispatcher) {
-            repository.upsert(media("cloud_abc", SyncStatus.SYNCED, cloudId = "abc", uri = "content://a"))
-            repository.upsert(media("local_b", SyncStatus.SYNCED, cloudId = "abc", uri = "content://b"))
-            deleter.existing += setOf("content://a", "content://b")
-            deleter.chunkSize = 1
-            deleter.approvedChunks = 1
+    fun `device only across chunks keeps surviving sibling synced when second chunk is denied`() = runTest(testDispatcher) {
+        repository.upsert(media("cloud_abc", SyncStatus.SYNCED, cloudId = "abc", uri = "content://a"))
+        repository.upsert(media("local_b", SyncStatus.SYNCED, cloudId = "abc", uri = "content://b"))
+        deleter.existing += setOf("content://a", "content://b")
+        deleter.chunkSize = 1
+        deleter.approvedChunks = 1
 
-            val outcome = useCase().delete(listOf("cloud_abc", "local_b"), DeleteMode.DEVICE_ONLY).getOrThrow()
+        val outcome = useCase().delete(listOf("cloud_abc", "local_b"), DeleteMode.DEVICE_ONLY).getOrThrow()
 
-            assertTrue(outcome.cancelled)
-            assertEquals(listOf("cloud_abc"), outcome.removedMediaIds)
-            assertNull(repository.getById("cloud_abc"))
-            val remaining = repository.items.values.filter { it.cloudId == "abc" }
-            assertEquals(1, remaining.size)
-            assertEquals("local_b", remaining.single().id)
-            assertEquals(SyncStatus.SYNCED, remaining.single().syncStatus)
-            assertEquals("content://b", remaining.single().localContentUri)
-        }
+        assertTrue(outcome.cancelled)
+        assertEquals(listOf("cloud_abc"), outcome.removedMediaIds)
+        assertNull(repository.getById("cloud_abc"))
+        val remaining = repository.items.values.filter { it.cloudId == "abc" }
+        assertEquals(1, remaining.size)
+        assertEquals("local_b", remaining.single().id)
+        assertEquals(SyncStatus.SYNCED, remaining.single().syncStatus)
+        assertEquals("content://b", remaining.single().localContentUri)
+    }
 
     @Test
     fun `device only reuses an existing cloud only row instead of adding another`() = runTest(testDispatcher) {
@@ -307,28 +306,27 @@ class DeleteMediaUseCaseTest {
     }
 
     @Test
-    fun `a denied prompt keeps the rows, queue entries, and stale flags that were not confirmed`() =
-        runTest(testDispatcher) {
-            repository.upsert(media("local_1", SyncStatus.LOCAL_ONLY, uri = "content://1"))
-            repository.upsert(media("local_2", SyncStatus.LOCAL_ONLY, uri = "content://2"))
-            uploadQueue.put(queueRow("local_1", UploadStatus.QUEUED))
-            uploadQueue.put(queueRow("local_2", UploadStatus.QUEUED))
-            coordinator.markLocalOverwriteStale("local_1")
-            coordinator.markLocalOverwriteStale("local_2")
-            deleter.existing += setOf("content://1", "content://2")
-            deleter.chunkSize = 1
-            deleter.approvedChunks = 1
+    fun `a denied prompt keeps the rows, queue entries, and stale flags that were not confirmed`() = runTest(testDispatcher) {
+        repository.upsert(media("local_1", SyncStatus.LOCAL_ONLY, uri = "content://1"))
+        repository.upsert(media("local_2", SyncStatus.LOCAL_ONLY, uri = "content://2"))
+        uploadQueue.put(queueRow("local_1", UploadStatus.QUEUED))
+        uploadQueue.put(queueRow("local_2", UploadStatus.QUEUED))
+        coordinator.markLocalOverwriteStale("local_1")
+        coordinator.markLocalOverwriteStale("local_2")
+        deleter.existing += setOf("content://1", "content://2")
+        deleter.chunkSize = 1
+        deleter.approvedChunks = 1
 
-            val outcome = useCase().delete(listOf("local_1", "local_2"), DeleteMode.DEVICE_ONLY).getOrThrow()
+        val outcome = useCase().delete(listOf("local_1", "local_2"), DeleteMode.DEVICE_ONLY).getOrThrow()
 
-            assertTrue(outcome.cancelled)
-            assertEquals(listOf("local_1"), outcome.removedMediaIds)
-            assertNull(repository.getById("local_1"))
-            assertNull(uploadQueue.getByMediaId("local_1"))
-            assertNotNull(repository.getById("local_2"))
-            assertNotNull(uploadQueue.getByMediaId("local_2"))
-            assertEquals(setOf("local_2"), coordinator.staleLocalOverwriteIds.value)
-        }
+        assertTrue(outcome.cancelled)
+        assertEquals(listOf("local_1"), outcome.removedMediaIds)
+        assertNull(repository.getById("local_1"))
+        assertNull(uploadQueue.getByMediaId("local_1"))
+        assertNotNull(repository.getById("local_2"))
+        assertNotNull(uploadQueue.getByMediaId("local_2"))
+        assertEquals(setOf("local_2"), coordinator.staleLocalOverwriteIds.value)
+    }
 
     @Test
     fun `items mid transfer are skipped and their temporary mutation lock is released`() = runTest(testDispatcher) {

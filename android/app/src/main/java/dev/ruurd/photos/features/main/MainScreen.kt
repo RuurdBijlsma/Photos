@@ -112,6 +112,7 @@ fun MainScreen(
     val isSelectionMode by remember(selectionState) {
         derivedStateOf { selectionState.value.isSelectionMode }
     }
+    val isPhotosSelectionMode = uiState.destination == MainDestination.PHOTOS && isSelectionMode
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -143,7 +144,7 @@ fun MainScreen(
         viewModel.onBackFromSearch()
     }
 
-    BackHandler(enabled = isSelectionMode) {
+    BackHandler(enabled = isPhotosSelectionMode) {
         timelineViewModel.clearSelection()
     }
 
@@ -213,7 +214,7 @@ fun MainScreen(
     val topInset = statusBarHeight + PhotosTopBarHeight
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomInset = navBarBottom +
-        if (isSelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
+        if (isPhotosSelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
 
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
     val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
@@ -232,13 +233,13 @@ fun MainScreen(
                     listState = timelineListState,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
                     topBarHeight = PhotosTopBarHeight,
-                    topBarVisible = !hideTopBar && !isSelectionMode,
+                    topBarVisible = !hideTopBar && !isPhotosSelectionMode,
                     isSyncing = uiState.syncState == SyncState.SYNCING,
                     pullToRefreshState = pullToRefreshState,
                     hiddenMediaId = hiddenTimelineMediaId,
                     onMediaClick = onMediaClick,
                     selection = selectionState,
-                    isSelectionMode = isSelectionMode,
+                    isSelectionMode = isPhotosSelectionMode,
                     onSelectionStart = timelineViewModel::startSelection,
                     onSelectionExtend = timelineViewModel::extendSelectionTo,
                     onToggleSelection = timelineViewModel::toggleSelection,
@@ -285,7 +286,7 @@ fun MainScreen(
         }
 
         AnimatedVisibility(
-            visible = !hideTopBar && !isSelectionMode,
+            visible = !hideTopBar && !isPhotosSelectionMode,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -312,7 +313,7 @@ fun MainScreen(
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(
-                    bottom = if (isSelectionMode) {
+                    bottom = if (isPhotosSelectionMode) {
                         SelectionBottomSheetPeekHeight + 4.dp
                     } else {
                         FloatingBottomNavHeight + 4.dp
@@ -322,7 +323,7 @@ fun MainScreen(
                 ),
         )
 
-        if (!isSelectionMode) {
+        if (!isPhotosSelectionMode) {
             FloatingBottomNav(
                 selectedTab = uiState.destination.asNavTabOrNull(),
                 showSearchButton = uiState.destination != MainDestination.SEARCH,
@@ -341,10 +342,10 @@ fun MainScreen(
             )
         }
 
-        if (isSelectionMode) {
+        if (isPhotosSelectionMode) {
             SelectionChrome(
                 selection = selectionState,
-                summary = timelineViewModel.selectionSummary,
+                summary = timelineViewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
                 onShare = timelineViewModel::shareSelection,
                 onBackUp = timelineViewModel::backUpSelection,

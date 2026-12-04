@@ -167,7 +167,7 @@ class DeviceFolderDetailViewModel(
     }
         .flowOn(dispatchers.default)
         .onEach { state ->
-            if (!state.isLoading && !state.layout.isEmpty) {
+            if (!state.isLoading) {
                 selection.pruneTo(state.layout.orderedMediaIds)
             }
         }
@@ -179,8 +179,7 @@ class DeviceFolderDetailViewModel(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
 
-    suspend fun shareSelection(): Intent? =
-        selectionUseCase?.share(selection.state.value.selectedIds.toList())
+    suspend fun shareSelection(): Intent? = selectionUseCase?.share(selection.state.value.selectedIds.toList())
 
     /** Grid callbacks; the layout lives here so the composables never handle it for selection. */
     fun startSelection(mediaId: String) = selection.start(mediaId)
@@ -193,8 +192,7 @@ class DeviceFolderDetailViewModel(
 
     fun clearSelection() = selection.clear()
 
-    fun selectionSummary(): SelectionSummary =
-        selectionSummaryOf(uiState.value.layout, selection.state.value.selectedIds)
+    fun selectionSummary(): SelectionSummary = selectionSummaryOf(uiState.value.layout, selection.state.value.selectedIds)
 
     fun backUpSelection() {
         val ids = selection.state.value.selectedIds.toList()

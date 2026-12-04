@@ -1,7 +1,10 @@
 package dev.ruurd.photos.features.timeline.components
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -60,6 +63,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.common.SelectionSummary
@@ -71,9 +76,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Height of the collapsed sheet; grids pad their bottom with it while selecting. */
-val SelectionBottomSheetPeekHeight = 158.dp
+val SelectionBottomSheetPeekHeight = 132.dp
 
-private val SelectionBottomSheetExpandedHeight = 272.dp
+private val SelectionBottomSheetExpandedHeight = 264.dp
 private val SelectionSheetCorner = 30.dp
 
 /**
@@ -139,10 +144,12 @@ fun SelectionChrome(
                     val outcome = result.getOrThrow()
                     when {
                         outcome.cancelled -> "Deletion was cancelled."
+
                         outcome.deletedCloudIds.isEmpty() && outcome.removedMediaIds.isEmpty() ->
                             "Nothing was deleted."
 
                         mode == DeleteMode.DEVICE_ONLY -> "Deleted from this device."
+
                         else -> "Moved to bin."
                     }
                 }
@@ -171,7 +178,13 @@ fun SelectionChrome(
                 onBackUp()
                 scope.launch { snackbarHostState.showSnackbar("Backup queued.") }
             },
-            onBin = { pendingConfirm = ConfirmKind.BIN },
+            onBin = {
+                pendingConfirm = if (!selectionSummary.hasCloud && selectionSummary.hasLocalOnly) {
+                    ConfirmKind.DEVICE
+                } else {
+                    ConfirmKind.BIN
+                }
+            },
             onDeleteFromDevice = { pendingConfirm = ConfirmKind.DEVICE },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
@@ -381,6 +394,7 @@ private fun SelectionActionSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { expanded = !expanded }
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -439,7 +453,11 @@ private fun SelectionActionSheet(
                 )
             }
 
-            if (expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
                 AlbumPlaceholderSection()
             }
         }
@@ -459,7 +477,7 @@ private fun SelectionAction(
             .width(84.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = !isBusy, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 6.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -488,7 +506,9 @@ private fun SelectionAction(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
             maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

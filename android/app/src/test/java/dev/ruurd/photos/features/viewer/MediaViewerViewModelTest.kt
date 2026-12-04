@@ -1926,6 +1926,8 @@ private class FakeMediaFileSharer : MediaFileSharer {
         return null
     }
 
+    override suspend fun shareMultipleIntent(items: List<dev.ruurd.photos.core.common.MediaShareItem>): Intent? = null
+
     override suspend fun copyToClipboard(
         item: TimelineMediaProjection,
         details: MediaDetails?,

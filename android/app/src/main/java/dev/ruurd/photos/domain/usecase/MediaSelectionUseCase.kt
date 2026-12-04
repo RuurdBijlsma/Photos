@@ -7,6 +7,9 @@ import dev.ruurd.photos.core.common.MediaShareItem
 import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /**
@@ -24,22 +27,25 @@ class MediaSelectionUseCase(
     suspend fun share(mediaIds: List<String>): Intent? = withContext(dispatchers.io) {
         val rows = mediaRepository.getByIds(mediaIds)
         if (rows.isEmpty()) return@withContext null
-        val items = rows.map { row ->
-            MediaShareItem(
-                item = row.toTimelineProjection(),
-                // Details only matter for cloud staging: they carry the real filename and MIME.
-                details = if (row.localContentUri == null) {
-                    row.cloudId?.let { mediaDetailsRepository.get(it) }
-                } else {
-                    null
-                },
-            )
+        val items = coroutineScope {
+            rows.map { row ->
+                async {
+                    MediaShareItem(
+                        item = row.toTimelineProjection(),
+                        // Details only matter for cloud staging: they carry the real filename and MIME.
+                        details = if (row.localContentUri == null) {
+                            row.cloudId?.let { mediaDetailsRepository.get(it) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }.awaitAll()
         }.filter { it.item.localContentUri != null || it.details?.isMissing != true }
         mediaFileSharer.shareMultipleIntent(items)
     }
 
     suspend fun backUp(mediaIds: List<String>) = enqueueBackupUseCase.enqueueManual(mediaIds)
 
-    suspend fun delete(mediaIds: List<String>, mode: DeleteMode) =
-        deleteMediaUseCase.delete(mediaIds, mode)
+    suspend fun delete(mediaIds: List<String>, mode: DeleteMode) = deleteMediaUseCase.delete(mediaIds, mode)
 }

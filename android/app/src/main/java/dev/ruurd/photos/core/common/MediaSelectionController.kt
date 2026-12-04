@@ -42,6 +42,9 @@ fun selectionSummaryOf(
             if (tile.localContentUri != null) hasLocal = true
             if (tile.syncStatus == SyncStatus.LOCAL_ONLY) hasLocalOnly = true
             if (tile.cloudId != null) hasCloud = true
+            if (hasLocal && hasLocalOnly && hasCloud) {
+                return SelectionSummary(hasLocal = true, hasLocalOnly = true, hasCloud = true)
+            }
         }
     }
     return SelectionSummary(hasLocal = hasLocal, hasLocalOnly = hasLocalOnly, hasCloud = hasCloud)
@@ -119,7 +122,8 @@ class MediaSelectionController {
     fun pruneTo(validIds: Collection<String>) {
         val current = _state.value
         if (current.selectedIds.isEmpty()) return
-        val kept = current.selectedIds.filter { it in validIds }.toImmutableSet()
+        val validSet = validIds as? Set<String> ?: validIds.toHashSet()
+        val kept = current.selectedIds.filter { it in validSet }.toImmutableSet()
         if (kept.size == current.selectedIds.size) return
         dragBase = dragBase.filter { it in kept }.toImmutableSet()
         if (anchorId !in kept) anchorId = null

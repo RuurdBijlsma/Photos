@@ -83,25 +83,27 @@ class DefaultMediaFileSharer(
         }
     }
 
-    override suspend fun shareMultipleIntent(items: List<MediaShareItem>): Intent? =
-        withContext(dispatchers.io) {
-            if (items.isEmpty()) return@withContext null
-            val single = items.singleOrNull()
-            if (single != null) {
-                return@withContext shareIntent(
-                    item = single.item,
-                    details = single.details,
-                    localInfo = single.localInfo,
-                    preferCloud = single.preferCloud,
-                )
-            }
-            shareCache.prune()
-            val staged = items.mapNotNull { item ->
-                resolveShareUri(item.item, item.details, item.localInfo, item.preferCloud)
-            }
-            if (staged.isEmpty()) return@withContext null
-            buildMultipleShareIntent(staged)
+    override suspend fun shareMultipleIntent(items: List<MediaShareItem>): Intent? = withContext(dispatchers.io) {
+        if (items.isEmpty()) return@withContext null
+        val single = items.singleOrNull()
+        if (single != null) {
+            return@withContext shareIntent(
+                item = single.item,
+                details = single.details,
+                localInfo = single.localInfo,
+                preferCloud = single.preferCloud,
+            )
         }
+        shareCache.prune()
+        val staged = items.mapNotNull { item ->
+            resolveShareUri(item.item, item.details, item.localInfo, item.preferCloud)
+        }
+        when (staged.size) {
+            0 -> null
+            1 -> buildShareIntent(staged[0].uri, staged[0].mimeType)
+            else -> buildMultipleShareIntent(staged)
+        }
+    }
 
     /** Resolves one item to a shareable URI, staging cloud originals into [ShareCache]. */
     private suspend fun resolveShareUri(

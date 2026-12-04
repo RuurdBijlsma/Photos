@@ -68,16 +68,15 @@ class DeleteMediaUseCase(
      * finishes the Room/cache transitions, and holds the mutation lock for the whole flow so
      * `UploadWorker` never starts hashing or uploading a file this delete is about to remove.
      */
-    suspend fun delete(mediaIds: List<String>, mode: DeleteMode): Result<Outcome> =
-        appScope.async(dispatchers.io) {
-            try {
-                Result.success(perform(mediaIds.distinct(), mode))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }.await()
+    suspend fun delete(mediaIds: List<String>, mode: DeleteMode): Result<Outcome> = appScope.async(dispatchers.io) {
+        try {
+            Result.success(perform(mediaIds.distinct(), mode))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }.await()
 
     private suspend fun perform(mediaIds: List<String>, mode: DeleteMode): Outcome {
         if (mediaIds.isEmpty()) return Outcome()

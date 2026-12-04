@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -166,6 +165,10 @@ fun JustifiedMediaGrid(
     val currentOnSelectionExtend by rememberUpdatedState(onSelectionExtend)
     val topPaddingDp = contentPadding.calculateTopPadding().value
     val bottomPaddingDp = contentPadding.calculateBottomPadding().value + EXTRA_BOTTOM_PADDING_DP
+    val currentTopInsetPx by rememberUpdatedState(with(density) { topPaddingDp.dp.toPx() })
+    val currentBottomInsetPx by rememberUpdatedState(
+        with(density) { contentPadding.calculateBottomPadding().toPx() },
+    )
 
     // Root position of this grid, so the drag gesture can map pointer positions onto the tile
     // bounds the timeline registered. A plain holder: it is read from the gesture, never composed.
@@ -207,7 +210,8 @@ fun JustifiedMediaGrid(
             .then(
                 if (selection != null) {
                     Modifier.pointerInput(Unit) {
-                        val edgePx = AUTO_SCROLL_EDGE_DP.dp.toPx()
+                        val minEdgePx = AUTO_SCROLL_EDGE_DP.dp.toPx()
+                        val insetMarginPx = AUTO_SCROLL_INSET_MARGIN_DP.dp.toPx()
                         val stepPx = AUTO_SCROLL_STEP_DP.dp.toPx()
                         coroutineScope {
                             val gestureScope = this
@@ -220,25 +224,25 @@ fun JustifiedMediaGrid(
                                 val startId = boundsRegistry.mediaIdAt(down.position + origin)
                                     ?: return@awaitEachGesture
 
-                                // Let taps and scrolls through: only a still finger past the
-                                // long-press timeout becomes a selection drag. `null` = timeout.
+                                // Let taps, scrolls, and multi-touch through: only a still single
+                                // finger past longPressTimeoutMillis enters drag-to-select.
                                 val cancelledEarly = withTimeoutOrNull(
                                     viewConfiguration.longPressTimeoutMillis,
                                 ) {
                                     while (true) {
-                                        val change = awaitPointerEvent(PointerEventPass.Initial)
-                                            .changes
-                                            .firstOrNull { it.id == down.id }
-                                            ?: return@withTimeoutOrNull true
-                                        if (!change.pressed) return@withTimeoutOrNull true
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.changes.count { it.pressed } > 1) {
+                                            return@withTimeoutOrNull Unit
+                                        }
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: return@withTimeoutOrNull Unit
+                                        if (!change.pressed) return@withTimeoutOrNull Unit
                                         if ((change.position - down.position).getDistance() >
                                             viewConfiguration.touchSlop
                                         ) {
-                                            return@withTimeoutOrNull true
+                                            return@withTimeoutOrNull Unit
                                         }
                                     }
-                                    @Suppress("UNREACHABLE_CODE")
-                                    true
                                 }
                                 if (cancelledEarly != null) return@awaitEachGesture
 
@@ -273,9 +277,16 @@ fun JustifiedMediaGrid(
                                         change.consume()
                                         if (!change.pressed) break
                                         pointer = change.position
+                                        val height = size.height.toFloat()
+                                        val topTriggerY = (currentTopInsetPx + insetMarginPx)
+                                            .coerceAtLeast(minEdgePx)
+                                            .coerceAtMost(height * 0.28f)
+                                        val bottomTriggerY = (height - currentBottomInsetPx - insetMarginPx)
+                                            .coerceAtMost(height - minEdgePx)
+                                            .coerceAtLeast(height * 0.65f)
                                         autoScrollPx = when {
-                                            pointer.y < edgePx -> -stepPx
-                                            pointer.y > size.height - edgePx -> stepPx
+                                            pointer.y < topTriggerY -> -stepPx
+                                            pointer.y > bottomTriggerY -> stepPx
                                             else -> 0f
                                         }
                                         val currentOrigin = gridOrigin[0] ?: break
@@ -486,6 +497,7 @@ private const val EXTRA_BOTTOM_PADDING_DP = 24f
 private const val CASCADE_ROW_LIMIT = 8
 private const val CASCADE_STEP_DP = 3f
 
-/** Drag-to-select: start auto-scrolling when the finger is this close to a viewport edge. */
-private const val AUTO_SCROLL_EDGE_DP = 72f
+/** Drag-to-select: start auto-scrolling when the finger approaches the visible viewport edge. */
+private const val AUTO_SCROLL_EDGE_DP = 64f
+private const val AUTO_SCROLL_INSET_MARGIN_DP = 24f
 private const val AUTO_SCROLL_STEP_DP = 10f
