@@ -1,11 +1,13 @@
 package dev.ruurd.photos.domain.usecase
 
+import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
+import kotlinx.coroutines.withContext
 
 /**
  * "Free up space": drops the phone's copies of items the server already has. Backed-up items stay
@@ -18,6 +20,7 @@ class FreeUpSpaceUseCase(
     private val mediaAccess: () -> MediaAccessState,
     private val mediaRefreshCoordinator: MediaRefreshCoordinator,
     private val deleteMediaUseCase: DeleteMediaUseCase,
+    private val dispatchers: AppDispatchers,
 ) {
     data class Candidate(
         val mediaId: String,
@@ -34,15 +37,15 @@ class FreeUpSpaceUseCase(
      * `MediaStore` queries cover full access; partial access falls back to per-URI checks because a
      * bulk cursor would silently hide the unselected items.
      */
-    suspend fun scan(): Scan {
+    suspend fun scan(): Scan = withContext(dispatchers.io) {
         val rows = mediaRepository.getSyncedWithLocalUri()
-        if (rows.isEmpty()) return Scan(emptyList())
+        if (rows.isEmpty()) return@withContext Scan(emptyList())
 
         val busy = activeTransferIds()
         val eligible = rows.filter {
             it.id !in busy && !mediaRefreshCoordinator.hasPendingOrActiveMutation(it.id)
         }
-        if (eligible.isEmpty()) return Scan(emptyList())
+        if (eligible.isEmpty()) return@withContext Scan(emptyList())
 
         val access = mediaAccess()
         val existing = HashSet<String>()
@@ -50,20 +53,25 @@ class FreeUpSpaceUseCase(
             val group = eligible.filter { it.isVideo == isVideo }
             if (group.isEmpty()) continue
             if (access.isFull(images = !isVideo)) {
-                existing += if (isVideo) localMediaStore.queryVideoUris() else localMediaStore.queryImageUris()
+                existing += if (isVideo) {
+                    localMediaStore.queryVideoUris()
+                } else {
+                    localMediaStore.queryImageUris()
+                }
             } else {
                 existing += localMediaStore.existingUris(group.mapNotNull { it.localContentUri })
             }
         }
 
-        return Scan(
+        Scan(
             eligible
                 .filter { it.localContentUri in existing }
                 .map { Candidate(mediaId = it.id, sizeBytes = it.sizeBytes, isVideo = it.isVideo) },
         )
     }
 
-    suspend fun freeUpSpace(mediaIds: List<String>): Result<DeleteMediaUseCase.Outcome> = deleteMediaUseCase.delete(mediaIds, DeleteMode.DEVICE_ONLY)
+    suspend fun freeUpSpace(mediaIds: List<String>): Result<DeleteMediaUseCase.Outcome> =
+        deleteMediaUseCase.delete(mediaIds, DeleteMode.DEVICE_ONLY)
 
     private suspend fun activeTransferIds(): Set<String> = (
         uploadQueueStore.getByStatus(UploadStatus.HASHING) +

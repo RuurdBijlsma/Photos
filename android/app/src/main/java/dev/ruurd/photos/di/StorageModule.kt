@@ -109,7 +109,7 @@ internal class StorageModule(
     }
 
     val mediaDeleteConsent: MediaDeleteConsent by lazy {
-        MediaDeleteConsent(appContext)
+        MediaDeleteConsent(context = appContext, dispatchers = dispatchers)
     }
 
     val mediaImageRevisions: MediaImageRevisions by lazy {

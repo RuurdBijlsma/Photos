@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.activity.result.IntentSenderRequest
 import androidx.core.net.toUri
+import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.DefaultAppDispatchers
 import dev.ruurd.photos.domain.repository.DeviceMediaDeleter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * `MediaStore.createDeleteRequest` for a batch of photos and videos. The session root observes
@@ -20,7 +23,10 @@ import kotlinx.coroutines.sync.withLock
  *
  * `minSdk = 35`, so the batch request always exists and no pre-API-30 fallback is needed.
  */
-class MediaDeleteConsent(context: Context) : DeviceMediaDeleter {
+class MediaDeleteConsent(
+    context: Context,
+    private val dispatchers: AppDispatchers = DefaultAppDispatchers(),
+) : DeviceMediaDeleter {
 
     private val resolver = context.applicationContext.contentResolver
 
@@ -29,6 +35,7 @@ class MediaDeleteConsent(context: Context) : DeviceMediaDeleter {
 
     /** Serializes whole delete flows so a second one cannot cancel an active chunk. */
     private val flowLock = Mutex()
+    private val pendingLock = Any()
 
     private var pending: CompletableDeferred<Boolean>? = null
 
@@ -39,7 +46,7 @@ class MediaDeleteConsent(context: Context) : DeviceMediaDeleter {
         val confirmed = mutableListOf<String>()
         for (chunk in contentUris.distinct().chunked(CHUNK_SIZE)) {
             // A dead URI makes the system prompt fail for the whole chunk, so settle those first.
-            val (gone, present) = chunk.partition(::isGone)
+            val (gone, present) = withContext(dispatchers.io) { chunk.partition(::isGone) }
             val chunkConfirmed = gone.toMutableList()
             if (present.isNotEmpty()) {
                 if (!requestChunk(present.map { it.toUri() })) break
@@ -70,24 +77,32 @@ class MediaDeleteConsent(context: Context) : DeviceMediaDeleter {
     }
 
     private suspend fun requestChunk(uris: List<Uri>): Boolean {
-        val request = try {
-            IntentSenderRequest.Builder(
-                MediaStore.createDeleteRequest(resolver, uris).intentSender,
-            ).build()
-        } catch (_: Exception) {
-            return false
-        }
+        val request = withContext(dispatchers.io) {
+            try {
+                IntentSenderRequest.Builder(
+                    MediaStore.createDeleteRequest(resolver, uris).intentSender,
+                ).build()
+            } catch (_: Exception) {
+                null
+            }
+        } ?: return false
 
-        pending?.complete(false)
         val deferred = CompletableDeferred<Boolean>()
-        pending = deferred
-        _requests.value = request
+        val previous = synchronized(pendingLock) {
+            val old = pending
+            pending = deferred
+            _requests.value = request
+            old
+        }
+        previous?.complete(false)
         return try {
             deferred.await()
         } finally {
-            if (pending === deferred) {
-                pending = null
-                _requests.compareAndSet(request, null)
+            synchronized(pendingLock) {
+                if (pending === deferred) {
+                    pending = null
+                    _requests.compareAndSet(request, null)
+                }
             }
         }
     }
@@ -98,9 +113,11 @@ class MediaDeleteConsent(context: Context) : DeviceMediaDeleter {
     }
 
     fun onResult(granted: Boolean) {
-        _requests.value = null
-        pending?.complete(granted)
-        pending = null
+        val toComplete = synchronized(pendingLock) {
+            _requests.value = null
+            pending.also { pending = null }
+        }
+        toComplete?.complete(granted)
     }
 
     private companion object {

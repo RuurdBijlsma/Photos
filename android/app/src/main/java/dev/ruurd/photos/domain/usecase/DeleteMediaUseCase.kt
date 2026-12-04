@@ -1,8 +1,10 @@
 package dev.ruurd.photos.domain.usecase
 
+import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareFileStore
@@ -44,6 +46,7 @@ class DeleteMediaUseCase(
     private val shareCache: ShareFileStore,
     private val memoryCacheKeyRegistry: MemoryCacheKeyRegistry,
     private val mediaRefreshCoordinator: MediaRefreshCoordinator,
+    private val dispatchers: AppDispatchers,
     private val isOnline: () -> Boolean,
     private val appScope: CoroutineScope,
 ) {
@@ -59,39 +62,59 @@ class DeleteMediaUseCase(
     )
 
     /**
-     * Runs in [appScope] so dismissing the sheet or closing the viewer mid-prompt still finishes
-     * the Room/cache transitions, and holds the mutation lock for the whole flow so `UploadWorker`
-     * never starts hashing or uploading a file this delete is about to remove.
+     * Runs in [appScope] on IO so dismissing the sheet or closing the viewer mid-prompt still
+     * finishes the Room/cache transitions, and holds the mutation lock for the whole flow so
+     * `UploadWorker` never starts hashing or uploading a file this delete is about to remove.
      */
-    suspend fun delete(mediaIds: List<String>, mode: DeleteMode): Result<Outcome> = appScope.async {
-        try {
-            Result.success(perform(mediaIds.distinct(), mode))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }.await()
+    suspend fun delete(mediaIds: List<String>, mode: DeleteMode): Result<Outcome> =
+        appScope.async(dispatchers.io) {
+            try {
+                Result.success(perform(mediaIds.distinct(), mode))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }.await()
 
     private suspend fun perform(mediaIds: List<String>, mode: DeleteMode): Outcome {
         if (mediaIds.isEmpty()) return Outcome()
-        val (skipped, selected) = mediaRepository.getByIds(mediaIds).partition { isBusy(it.id) }
-        if (selected.isEmpty()) return Outcome(skippedMediaIds = skipped.map { it.id })
+        val rows = mediaRepository.getByIds(mediaIds)
+        if (rows.isEmpty()) return Outcome()
 
-        val skippedIds = skipped.map { it.id }
-        val cloudIds = selected.mapNotNull { it.cloudId }.distinct()
-        val needsServer = mode != DeleteMode.DEVICE_ONLY && cloudIds.isNotEmpty()
-        // Deleting the phone's copy first would strand the item when the server call then fails.
-        if (needsServer && !isOnline()) throw DeleteOfflineException()
+        val (alreadyMutating, candidates) = rows.partition {
+            mediaRefreshCoordinator.hasPendingOrActiveMutation(it.id)
+        }
+        if (candidates.isEmpty()) {
+            return Outcome(skippedMediaIds = alreadyMutating.map { it.id })
+        }
 
-        val selectedIds = selected.mapTo(HashSet()) { it.id }
-        selected.forEach { mediaRefreshCoordinator.startMutation(it.id) }
+        // Acquire mutation locks before reading upload_queue so UploadQueueRunner cannot begin
+        // hashing or uploading any candidate between the check and the lock.
+        val lockedIds = candidates.mapTo(LinkedHashSet()) { it.id }
+        lockedIds.forEach(mediaRefreshCoordinator::startMutation)
         try {
-            val acc = Accumulator().apply { affectedMediaIds += selectedIds }
+            val activeTransfers = activeTransferIds()
+            val (transferring, selected) = candidates.partition { it.id in activeTransfers }
+            if (transferring.isNotEmpty()) {
+                val transferringIds = transferring.map { it.id }
+                lockedIds.removeAll(transferringIds.toSet())
+                mediaRefreshCoordinator.finishMutation(*transferringIds.toTypedArray())
+            }
+
+            val skippedIds = (alreadyMutating + transferring).map { it.id }
+            if (selected.isEmpty()) return Outcome(skippedMediaIds = skippedIds)
+
+            val cloudIds = selected.mapNotNull { it.cloudId }.distinct()
+            val needsServer = mode != DeleteMode.DEVICE_ONLY && cloudIds.isNotEmpty()
+            // Deleting the phone's copy first would strand the item when the server call then fails.
+            if (needsServer && !isOnline()) throw DeleteOfflineException()
+
+            val acc = Accumulator()
             if (mode == DeleteMode.SERVER_ONLY) {
                 if (cloudIds.isNotEmpty()) deleteFromServer(cloudIds, acc)
             } else {
-                deleteFromDevice(selected, selectedIds, acc)
+                deleteFromDevice(selected, acc)
                 if (mode == DeleteMode.EVERYWHERE && needsServer && !acc.cancelled) {
                     deleteFromServer(cloudIds, acc)
                 }
@@ -105,7 +128,9 @@ class DeleteMediaUseCase(
                 cancelled = acc.cancelled,
             )
         } finally {
-            mediaRefreshCoordinator.finishMutation(*selected.map { it.id }.toTypedArray())
+            if (lockedIds.isNotEmpty()) {
+                mediaRefreshCoordinator.finishMutation(*lockedIds.toTypedArray())
+            }
         }
     }
 
@@ -115,58 +140,54 @@ class DeleteMediaUseCase(
      */
     private suspend fun deleteFromDevice(
         selected: List<MediaEntity>,
-        batchIds: Set<String>,
         acc: Accumulator,
     ) {
         val localRows = selected.mapNotNull { row -> row.localContentUri?.let { it to row } }
         if (localRows.isEmpty()) return
         val rowByUri = localRows.associate { (uri, row) -> uri to row }
-        // One row per cloudId survives as CLOUD_ONLY; picking it up front keeps a batch that spans
-        // two chunks from leaving two cloud-only duplicates behind.
-        val representatives = cloudOnlyRepresentatives(selected, batchIds)
 
         val confirmed = deviceMediaDeleter.requestDelete(localRows.map { it.first }) { chunkUris ->
             val chunkRows = chunkUris.mapNotNull(rowByUri::get)
             if (chunkRows.isEmpty()) return@requestDelete
             val removed = mediaRepository.withTransaction {
-                applyDeviceDeletion(chunkRows, representatives)
+                applyDeviceDeletion(chunkRows)
+            }
+            for (row in chunkRows) {
+                acc.affectedMediaIds += row.id
+                shareCache.evict(row.id)
             }
             for (row in removed) {
                 acc.removedMediaIds += row.id
-                acc.affectedMediaIds += row.id
                 memoryCacheKeyRegistry.remove(row.id)
-                shareCache.evict(row.id)
                 row.cloudId?.let { shareCache.evict(it) }
             }
         }
         acc.cancelled = confirmed.size < localRows.size
     }
 
-    /** The `SYNCED` rows that turn into `CLOUD_ONLY` instead of being deleted. */
-    private suspend fun cloudOnlyRepresentatives(
-        selected: List<MediaEntity>,
-        batchIds: Set<String>,
-    ): Set<String> {
-        val representatives = HashSet<String>()
-        val synced = selected.filter { it.syncStatus == SyncStatus.SYNCED && it.localContentUri != null }
-        for ((cloudId, rows) in synced.groupBy { it.cloudId }) {
-            if (cloudId == null) continue
-            val siblings = mediaRepository.getAllByCloudId(cloudId).filter { it.id !in batchIds }
-            // Another copy stays visible, or the timeline already has a cloud-only row for it.
-            if (siblings.any { it.localContentUri != null }) continue
-            if (siblings.any { it.id == "cloud_$cloudId" }) continue
-            representatives += (rows.firstOrNull { it.id == "cloud_$cloudId" } ?: rows.minBy { it.id }).id
+    /**
+     * Resolves sibling copies against what is actually still in Room inside this transaction so a
+     * denied chunk later in the batch never leaves a duplicate `CLOUD_ONLY` + `SYNCED` pair.
+     */
+    private suspend fun applyDeviceDeletion(chunkRows: List<MediaEntity>): List<MediaEntity> {
+        // Process `"cloud_$cloudId"` last so deleting an entire duplicate group in one chunk keeps
+        // the canonical cloud row id when converting the final copy to CLOUD_ONLY.
+        val ordered = chunkRows.sortedBy { row ->
+            row.cloudId != null && row.id == "cloud_${row.cloudId}"
         }
-        return representatives
-    }
+        val syncedCloudIds = ordered
+            .mapNotNull { row -> if (row.syncStatus == SyncStatus.SYNCED) row.cloudId else null }
+            .distinct()
+        val rowsByCloudId = if (syncedCloudIds.isEmpty()) {
+            emptyMap()
+        } else {
+            mediaRepository.getAllByCloudIds(syncedCloudIds)
+                .groupBy { it.cloudId }
+                .mapValues { (_, list) -> list.toMutableList() }
+        }
 
-    /** Returns the rows that were removed outright; converted rows keep their id as `CLOUD_ONLY`. */
-    private suspend fun applyDeviceDeletion(
-        rows: List<MediaEntity>,
-        representatives: Set<String>,
-    ): List<MediaEntity> {
         val removed = mutableListOf<MediaEntity>()
-        for (row in rows) {
+        for (row in ordered) {
             when (row.syncStatus) {
                 SyncStatus.LOCAL_ONLY -> {
                     mediaRepository.deleteById(row.id)
@@ -175,20 +196,29 @@ class DeleteMediaUseCase(
 
                 SyncStatus.CLOUD_ONLY -> Unit
 
-                SyncStatus.SYNCED -> if (row.id in representatives) {
-                    // Last local copy: the item stays in the timeline as a cloud-only row.
-                    mediaRepository.upsert(
-                        row.copy(
+                SyncStatus.SYNCED -> {
+                    val cloudId = row.cloudId
+                    val group = cloudId?.let(rowsByCloudId::get)
+                    val hasOtherCopy = group?.any { other ->
+                        other.id != row.id &&
+                            (other.localContentUri != null || other.syncStatus == SyncStatus.CLOUD_ONLY)
+                    } == true
+                    if (cloudId == null || hasOtherCopy) {
+                        mediaRepository.deleteById(row.id)
+                        group?.removeAll { it.id == row.id }
+                        removed += row
+                    } else {
+                        // Last local copy: the item stays in the timeline as a cloud-only row.
+                        val cloudOnly = row.copy(
                             localContentUri = null,
                             bucketId = null,
                             bucketName = null,
                             relativePath = null,
                             syncStatus = SyncStatus.CLOUD_ONLY,
-                        ),
-                    )
-                } else {
-                    mediaRepository.deleteById(row.id)
-                    removed += row
+                        )
+                        mediaRepository.upsert(cloudOnly)
+                        group?.replaceAll { if (it.id == row.id) cloudOnly else it }
+                    }
                 }
             }
         }
@@ -214,9 +244,11 @@ class DeleteMediaUseCase(
         }
         mediaRefreshCoordinator.onCloudItemsChanged(upserted = emptyList(), deleted = cloudIds)
 
+        for (row in rows) {
+            acc.affectedMediaIds += row.id
+        }
         for (row in removedCloudOnly) {
             acc.removedMediaIds += row.id
-            acc.affectedMediaIds += row.id
             memoryCacheKeyRegistry.remove(row.id)
             shareCache.evict(row.id)
         }
@@ -236,8 +268,11 @@ class DeleteMediaUseCase(
         uploadQueueStore.pruneOrphaned()
     }
 
-    private suspend fun isBusy(mediaId: String): Boolean = mediaRefreshCoordinator.hasPendingOrActiveMutation(mediaId) ||
-        uploadQueueStore.getByMediaId(mediaId)?.status?.isActiveTransfer == true
+    private suspend fun activeTransferIds(): Set<String> = (
+        uploadQueueStore.getByStatus(UploadStatus.HASHING) +
+            uploadQueueStore.getByStatus(UploadStatus.UPLOADING) +
+            uploadQueueStore.getByStatus(UploadStatus.UPLOADED_PENDING_SYNC)
+        ).mapTo(HashSet()) { it.mediaId }
 
     private class Accumulator {
         val deletedCloudIds = LinkedHashSet<String>()

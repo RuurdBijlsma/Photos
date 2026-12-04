@@ -247,6 +247,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             shareCache = shareCache,
             memoryCacheKeyRegistry = memoryCacheKeyRegistry,
             mediaRefreshCoordinator = mediaRefreshCoordinator,
+            dispatchers = dispatchers,
             isOnline = { networkMonitor.isOnline.value },
             appScope = applicationScope,
         )
@@ -260,6 +261,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaAccess = { MediaPermissions.read(context) },
             mediaRefreshCoordinator = mediaRefreshCoordinator,
             deleteMediaUseCase = deleteMediaUseCase,
+            dispatchers = dispatchers,
         )
     }
 

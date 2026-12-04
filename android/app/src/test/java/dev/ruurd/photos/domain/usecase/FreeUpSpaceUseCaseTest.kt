@@ -17,7 +17,9 @@ import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.FakeShareFileStore
 import dev.ruurd.photos.testing.FakeUploadQueueStore
+import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -28,6 +30,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FreeUpSpaceUseCaseTest {
 
+    private val testDispatcher = StandardTestDispatcher()
+    private val dispatchers = TestAppDispatchers(testDispatcher)
     private val repository = FakeMediaRepository()
     private val uploadQueue = FakeUploadQueueStore()
     private val localStore = FakeLocalMediaStore()
@@ -48,6 +52,7 @@ class FreeUpSpaceUseCaseTest {
             shareCache = FakeShareFileStore(),
             memoryCacheKeyRegistry = MemoryCacheKeyRegistry(),
             mediaRefreshCoordinator = coordinator,
+            dispatchers = dispatchers,
             isOnline = { true },
             appScope = this,
         )
@@ -58,6 +63,7 @@ class FreeUpSpaceUseCaseTest {
             mediaAccess = { access },
             mediaRefreshCoordinator = coordinator,
             deleteMediaUseCase = deleteMediaUseCase,
+            dispatchers = dispatchers,
         )
     }
 
@@ -81,7 +87,7 @@ class FreeUpSpaceUseCaseTest {
     )
 
     @Test
-    fun `full access uses the bulk queries and only keeps existing uris`() = runTest {
+    fun `full access uses the bulk queries and only keeps existing uris`() = runTest(testDispatcher) {
         repository.upsert(media("local_a", sizeBytes = 10))
         repository.upsert(media("local_b", sizeBytes = 20))
         repository.upsert(media("local_c", sizeBytes = 40))
@@ -96,7 +102,7 @@ class FreeUpSpaceUseCaseTest {
     }
 
     @Test
-    fun `partial access falls back to per uri existence checks`() = runTest {
+    fun `partial access falls back to per uri existence checks`() = runTest(testDispatcher) {
         access = MediaAccessState(images = MediaAccess.PARTIAL, videos = MediaAccess.PARTIAL)
         repository.upsert(media("local_a"))
         repository.upsert(media("local_b"))
@@ -110,7 +116,7 @@ class FreeUpSpaceUseCaseTest {
     }
 
     @Test
-    fun `only backed up rows with a phone copy are candidates`() = runTest {
+    fun `only backed up rows with a phone copy are candidates`() = runTest(testDispatcher) {
         repository.upsert(media("local_synced"))
         repository.upsert(media("local_only", syncStatus = SyncStatus.LOCAL_ONLY, cloudId = null))
         repository.upsert(media("cloud_only", uri = null, syncStatus = SyncStatus.CLOUD_ONLY))
@@ -122,7 +128,7 @@ class FreeUpSpaceUseCaseTest {
     }
 
     @Test
-    fun `items mid transfer or being edited are not candidates`() = runTest {
+    fun `items mid transfer or being edited are not candidates`() = runTest(testDispatcher) {
         repository.upsert(media("local_uploading"))
         repository.upsert(media("local_queued"))
         repository.upsert(media("local_editing"))
@@ -138,7 +144,7 @@ class FreeUpSpaceUseCaseTest {
     }
 
     @Test
-    fun `an empty library scans to nothing without querying mediastore`() = runTest {
+    fun `an empty library scans to nothing without querying mediastore`() = runTest(testDispatcher) {
         val scan = useCase().scan()
 
         assertTrue(scan.items.isEmpty())
@@ -147,7 +153,7 @@ class FreeUpSpaceUseCaseTest {
     }
 
     @Test
-    fun `free up space deletes the phone copies and keeps the cloud items`() = runTest {
+    fun `free up space deletes the phone copies and keeps the cloud items`() = runTest(testDispatcher) {
         repository.upsert(media("local_a"))
         deleter.existing += "content://local_a"
 
