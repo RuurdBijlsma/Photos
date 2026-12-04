@@ -15,7 +15,7 @@ import java.io.File
 
 /**
  * Approves the first [approvedChunks] chunks and stops there, like a user denying the system prompt
- * half-way through a large batch. URIs in [gone] are already missing on disk.
+ * half-way through a large batch. URIs not in [existing] are treated as already missing on disk.
  */
 class FakeDeviceMediaDeleter(
     val existing: MutableSet<String> = mutableSetOf(),
@@ -87,11 +87,15 @@ class FakeShareFileStore : ShareFileStore {
     }
 }
 
-/** Only the mutation guard and stale-overwrite tracking, which the deletion paths touch. */
+/** Only the mutation guard, sync triggers, and stale-overwrite tracking used by deletion flows. */
 class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
     private val mutating = MutableStateFlow<Set<String>>(emptySet())
     private val stale = MutableStateFlow<Set<String>>(emptySet())
     val cloudChanges = mutableListOf<Pair<Collection<String>, Collection<String>>>()
+    var syncNowCalls = 0
+        private set
+    var syncNowAndAwaitCalls = 0
+        private set
 
     override val mutatingMediaIds = mutating
     override val staleLocalOverwriteIds = stale
@@ -116,6 +120,14 @@ class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
 
     override fun clearLocalOverwriteStale(mediaId: String) {
         stale.value = stale.value - mediaId
+    }
+
+    override fun syncNow() {
+        syncNowCalls++
+    }
+
+    override suspend fun syncNowAndAwait() {
+        syncNowAndAwaitCalls++
     }
 }
 

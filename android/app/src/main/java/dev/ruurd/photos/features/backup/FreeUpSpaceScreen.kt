@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteForever
@@ -94,6 +96,7 @@ fun FreeUpSpaceScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(
                     PaddingValues(
                         start = 16.dp,
@@ -196,27 +199,36 @@ fun FreeUpSpaceScreen(
 
             if (state.hasCompleted) {
                 StatusCard {
+                    val nothingRemovedOnCancel = state.completedItems == 0 && state.wasCancelled
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Default.DeleteForever,
+                            imageVector = if (nothingRemovedOnCancel) {
+                                Icons.Default.Info
+                            } else {
+                                Icons.Default.DeleteForever
+                            },
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp),
                         )
                         Text(
-                            text = "Space freed",
+                            text = if (nothingRemovedOnCancel) "Nothing removed" else "Space freed",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(start = 10.dp),
                         )
                     }
                     Text(
-                        text = "${Formatter.formatShortFileSize(context, state.freedBytes)} freed from " +
-                            "${state.completedItems} ${if (state.completedItems == 1) "item" else "items"}.",
+                        text = if (nothingRemovedOnCancel) {
+                            "No items were removed from this device."
+                        } else {
+                            "${Formatter.formatShortFileSize(context, state.freedBytes)} freed from " +
+                                "${state.completedItems} ${if (state.completedItems == 1) "item" else "items"}."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (state.wasCancelled) {
+                    if (state.wasCancelled && state.completedItems > 0) {
                         Text(
                             text = "The remaining items were left on this device.",
                             style = MaterialTheme.typography.bodySmall,

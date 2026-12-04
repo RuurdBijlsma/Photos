@@ -3,8 +3,6 @@ package dev.ruurd.photos.features.viewer
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -54,6 +52,7 @@ import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -77,11 +76,14 @@ fun MediaViewerScreen(
     isOnline: Boolean = true,
     onActiveMediaChanged: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    deleteScope: CoroutineScope? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val actionScope = rememberCoroutineScope()
+    val effectiveDeleteScope = deleteScope ?: actionScope
     val systemBars = rememberViewerSystemBars()
     val hdrCoordinator = remember(systemBars) { ViewerHdrCoordinator(systemBars) }
     val currentItems by rememberUpdatedState(items)
@@ -116,7 +118,7 @@ fun MediaViewerScreen(
     }
 
     fun deleteActiveItem(mode: DeleteMode) {
-        actionScope.launch {
+        effectiveDeleteScope.launch {
             val result = viewModel.deleteActiveItem(mode) ?: return@launch
             val outcome = result.getOrNull()
             if (outcome != null && mode == DeleteMode.SERVER_ONLY && outcome.deletedCloudIds.isNotEmpty()) {
@@ -130,7 +132,8 @@ fun MediaViewerScreen(
 
                 outcome == null || (
                     outcome.deletedCloudIds.isEmpty() &&
-                        outcome.removedMediaIds.isEmpty() && outcome.deviceDeletedMediaIds.isEmpty()
+                        outcome.removedMediaIds.isEmpty() &&
+                        outcome.deviceDeletedMediaIds.isEmpty()
                     ) ->
                     "Nothing was deleted."
 
@@ -142,13 +145,13 @@ fun MediaViewerScreen(
 
                 else -> "Moved to bin."
             }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
     }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
     }
 

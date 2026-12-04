@@ -30,7 +30,12 @@ internal fun ViewerTransitionEffects(
     val currentOnHiddenChanged by rememberUpdatedState(onHiddenTimelineMediaChanged)
     val currentOnActiveMediaChanged by rememberUpdatedState(onActiveMediaChanged)
 
-    LaunchedEffect(activeMediaId) {
+    LaunchedEffect(activeMediaId, videoController) {
+        // Handles in-place list shifts (e.g. deleting a playing video at index N so a photo
+        // shifts into index N without changing pagerState.currentPage).
+        if (videoController.activeMediaId != null && videoController.activeMediaId != activeMediaId) {
+            videoController.stopAndClear()
+        }
         currentOnActiveMediaChanged(activeMediaId)
     }
     LaunchedEffect(transition.hasValidOpenSource) {

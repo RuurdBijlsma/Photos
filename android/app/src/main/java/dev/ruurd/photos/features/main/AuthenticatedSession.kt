@@ -78,6 +78,7 @@ import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListSta
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
@@ -426,6 +427,7 @@ internal fun AuthenticatedSession(
                     openSourceRect = launch.sourceRect,
                     openSourceCorners = launch.sourceCorners,
                     containerSize = rootContainerSize,
+                    deleteScope = coroutineScope,
                     onHiddenMediaChanged = { hiddenMediaId = it },
                     onPreSyncScroll = { mediaId ->
                         if (launch.source is ViewerSource.DeviceFolder) {
@@ -503,6 +505,7 @@ private fun SessionMediaViewer(
     openSourceRect: Rect?,
     openSourceCorners: TileCornerRadii,
     containerSize: IntSize,
+    deleteScope: CoroutineScope,
     onHiddenMediaChanged: (String?) -> Unit,
     onPreSyncScroll: (mediaId: String) -> Unit,
     onActiveMediaChanged: (String) -> Unit,
@@ -534,5 +537,6 @@ private fun SessionMediaViewer(
         onDismissFinished = onDismissFinished,
         onActiveMediaChanged = onActiveMediaChanged,
         onUndoAvailable = onUndoAvailable,
+        deleteScope = deleteScope,
     )
 }

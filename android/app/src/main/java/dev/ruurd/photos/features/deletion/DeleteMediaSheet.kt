@@ -2,9 +2,11 @@ package dev.ruurd.photos.features.deletion
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +25,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +47,30 @@ fun DeleteMediaSheet(
 ) {
     val cloudOnly = summary.hasCloud && !summary.hasLocal
     val localOnly = summary.hasLocal && !summary.hasCloud && summary.hasLocalOnly
+    val isSingle = selectedCount == 1
+    val permanentWarning = if (isSingle) {
+        "This item is not backed up. Deleting it permanently removes its only copy."
+    } else {
+        "These items are not backed up. Deleting them permanently removes their only copies."
+    }
+    val deviceOnlyDescription = when {
+        localOnly -> permanentWarning
+        summary.hasLocalOnly -> "Items that are not backed up will be permanently deleted from this device."
+        isSingle -> "Delete phone copy. The server library keeps its original."
+        else -> "Delete phone copies. The server library keeps its originals."
+    }
+    val serverOnlyDescription = when {
+        !isOnline -> "Connect to the internet to delete server items."
+        summary.hasLocalOnly -> "Move backed-up items to the server bin. Unbacked items stay on this phone."
+        isSingle -> "Move this item to the server bin. You can undo this shortly after."
+        else -> "Move backed-up items to the server bin. You can undo this shortly after."
+    }
+    val everywhereDescription = when {
+        !isOnline -> "Connect to the internet before deleting phone and server copies."
+        summary.hasLocalOnly -> "Delete phone copies, including unbacked items, and move server items to the bin."
+        isSingle -> "Delete phone copy and move server item to the bin."
+        else -> "Delete phone copies and move server items to the bin."
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -56,123 +83,97 @@ fun DeleteMediaSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Delete ${if (selectedCount == 1) "item" else "$selectedCount items"}",
+                text = "Delete ${if (isSingle) "item" else "$selectedCount items"}",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
             )
 
-            if (onlyMode == DeleteMode.DEVICE_ONLY) {
-                DeleteOption(
-                    title = "Delete from device",
-                    description = if (summary.hasLocalOnly) {
-                        "Items that are not backed up will be permanently deleted from this device."
-                    } else {
-                        "Delete phone copies. The server library keeps its originals."
-                    },
-                    icon = Icons.Default.Delete,
-                    onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
-                )
-            } else if (onlyMode == DeleteMode.SERVER_ONLY) {
-                DeleteOption(
-                    title = "Delete from server",
-                    description = if (!isOnline) {
-                        "Connect to the internet to delete server items."
-                    } else if (summary.hasLocalOnly) {
-                        "Move backed-up items to the server bin. Unbacked items stay on this phone."
-                    } else {
-                        "Move backed-up items to the server bin. You can undo this shortly after."
-                    },
-                    icon = Icons.Default.CloudOff,
-                    enabled = isOnline,
-                    onClick = { onDelete(DeleteMode.SERVER_ONLY) },
-                )
-            } else if (onlyMode == DeleteMode.EVERYWHERE) {
-                DeleteOption(
-                    title = "Delete everywhere",
-                    description = if (!isOnline) {
-                        "Connect to the internet before deleting phone and server copies."
-                    } else if (summary.hasLocalOnly) {
-                        "Delete phone copies, including unbacked items, and move server items to the bin."
-                    } else {
-                        "Delete phone copies and move server items to the bin."
-                    },
-                    icon = Icons.Default.DeleteForever,
-                    enabled = isOnline,
-                    onClick = { onDelete(DeleteMode.EVERYWHERE) },
-                )
-            } else if (cloudOnly) {
-                DeleteOption(
-                    title = "Delete from server",
-                    description = if (isOnline) {
-                        "Move this item to the server bin. You can undo this shortly after."
-                    } else {
-                        "Connect to the internet to delete this server item."
-                    },
-                    icon = Icons.Default.CloudOff,
-                    enabled = isOnline,
-                    onClick = { onDelete(DeleteMode.SERVER_ONLY) },
-                )
-            } else if (localOnly) {
-                val permanentWarning = "This item is not backed up. Deleting it permanently removes its only copy."
-                DeleteOption(
-                    title = "Bin",
-                    description = permanentWarning,
-                    icon = Icons.Default.DeleteForever,
-                    onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
-                )
-                DeleteOption(
-                    title = "Delete from device",
-                    description = permanentWarning,
-                    icon = Icons.Default.Delete,
-                    onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
-                )
-            } else {
-                if (summary.hasLocal) {
+            when (onlyMode) {
+                DeleteMode.DEVICE_ONLY -> {
                     DeleteOption(
                         title = "Delete from device",
-                        description = if (summary.hasLocalOnly) {
-                            "Items that are not backed up will be permanently deleted from this device."
-                        } else {
-                            "Delete phone copies. The server library keeps its originals."
-                        },
-                        icon = Icons.Default.Delete,
+                        description = deviceOnlyDescription,
+                        icon = if (summary.hasLocalOnly) Icons.Default.DeleteForever else Icons.Default.Delete,
                         onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
                     )
                 }
-                if (summary.hasCloud) {
+
+                DeleteMode.SERVER_ONLY -> {
                     DeleteOption(
                         title = "Delete from server",
-                        description = if (!isOnline) {
-                            "Connect to the internet to delete server items."
-                        } else if (summary.hasLocalOnly) {
-                            "Move backed-up items to the server bin. Unbacked items stay on this phone."
-                        } else {
-                            "Move backed-up items to the server bin. You can undo this shortly after."
-                        },
+                        description = serverOnlyDescription,
                         icon = Icons.Default.CloudOff,
                         enabled = isOnline,
                         onClick = { onDelete(DeleteMode.SERVER_ONLY) },
                     )
                 }
-                if (summary.hasCloud && summary.hasLocal) {
+
+                DeleteMode.EVERYWHERE -> {
                     DeleteOption(
                         title = "Delete everywhere",
-                        description = if (!isOnline) {
-                            "Connect to the internet before deleting phone and server copies."
-                        } else if (summary.hasLocalOnly) {
-                            "Delete phone copies, including unbacked items, and move server items to the bin."
-                        } else {
-                            "Delete phone copies and move server items to the bin."
-                        },
+                        description = everywhereDescription,
                         icon = Icons.Default.DeleteForever,
                         enabled = isOnline,
                         onClick = { onDelete(DeleteMode.EVERYWHERE) },
                     )
+                }
+
+                null -> {
+                    when {
+                        cloudOnly -> {
+                            DeleteOption(
+                                title = "Delete from server",
+                                description = serverOnlyDescription,
+                                icon = Icons.Default.CloudOff,
+                                enabled = isOnline,
+                                onClick = { onDelete(DeleteMode.SERVER_ONLY) },
+                            )
+                        }
+
+                        localOnly -> {
+                            DeleteOption(
+                                title = "Delete from device",
+                                description = permanentWarning,
+                                icon = Icons.Default.DeleteForever,
+                                onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
+                            )
+                        }
+
+                        else -> {
+                            if (summary.hasLocal) {
+                                DeleteOption(
+                                    title = "Delete from device",
+                                    description = deviceOnlyDescription,
+                                    icon = Icons.Default.Delete,
+                                    onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
+                                )
+                            }
+                            if (summary.hasCloud) {
+                                DeleteOption(
+                                    title = "Delete from server",
+                                    description = serverOnlyDescription,
+                                    icon = Icons.Default.CloudOff,
+                                    enabled = isOnline,
+                                    onClick = { onDelete(DeleteMode.SERVER_ONLY) },
+                                )
+                            }
+                            if (summary.hasCloud && summary.hasLocal) {
+                                DeleteOption(
+                                    title = "Delete everywhere",
+                                    description = everywhereDescription,
+                                    icon = Icons.Default.DeleteForever,
+                                    enabled = isOnline,
+                                    onClick = { onDelete(DeleteMode.EVERYWHERE) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -193,11 +194,13 @@ private fun DeleteOption(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.62f)
     }
+    val shape = RoundedCornerShape(PhotosRadii.Card)
     Surface(
-        shape = RoundedCornerShape(PhotosRadii.Card),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
+            .clip(shape)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Row(
@@ -209,7 +212,7 @@ private fun DeleteOption(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier = Modifier.size(42.dp),
             ) {
-                androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,

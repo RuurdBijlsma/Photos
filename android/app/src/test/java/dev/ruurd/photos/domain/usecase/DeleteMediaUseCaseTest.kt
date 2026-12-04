@@ -363,9 +363,67 @@ class DeleteMediaUseCaseTest {
         assertTrue(mutations.softDeleted.isEmpty())
     }
 
+    @Test
+    fun `undo restores server items, reconnects reverted links, and drops duplicate cloud rows`() = runTest(testDispatcher) {
+        repository.upsert(media("cloud_abc", SyncStatus.CLOUD_ONLY, cloudId = "abc"))
+        repository.upsert(media("local_def", SyncStatus.SYNCED, cloudId = "def", uri = "content://def"))
+
+        val useCase = useCase()
+        val outcome = useCase.delete(listOf("cloud_abc", "local_def"), DeleteMode.SERVER_ONLY).getOrThrow()
+
+        // Simulate a sync inserting a stray CLOUD_ONLY row for def before undo re-links local_def.
+        repository.upsert(media("cloud_def", SyncStatus.CLOUD_ONLY, cloudId = "def"))
+
+        useCase.undo(outcome).getOrThrow()
+
+        assertEquals(listOf(listOf("abc", "def")), mutations.restored)
+        assertNull(repository.getById("cloud_def"))
+        val relinked = repository.getById("local_def")
+        assertNotNull(relinked)
+        assertEquals(SyncStatus.SYNCED, relinked?.syncStatus)
+        assertEquals("def", relinked?.cloudId)
+        assertFalse(relinked?.autoBackupSuppressed ?: true)
+        assertEquals(1, coordinator.syncNowAndAwaitCalls)
+        assertTrue(coordinator.cloudChanges.any { (upserted, _) -> upserted.toList() == listOf("abc", "def") })
+    }
+
+    @Test
+    fun `undo refuses when offline and leaves Room untouched`() = runTest(testDispatcher) {
+        repository.upsert(media("local_def", SyncStatus.SYNCED, cloudId = "def", uri = "content://def"))
+        val useCase = useCase()
+        val outcome = useCase.delete(listOf("local_def"), DeleteMode.SERVER_ONLY).getOrThrow()
+
+        online = false
+        val result = useCase.undo(outcome)
+
+        assertTrue(result.exceptionOrNull() is DeleteOfflineException)
+        assertTrue(mutations.restored.isEmpty())
+        val row = repository.getById("local_def")
+        assertEquals(SyncStatus.LOCAL_ONLY, row?.syncStatus)
+        assertTrue(row?.autoBackupSuppressed == true)
+    }
+
+    @Test
+    fun `undo leaves Room untouched when server restore fails`() = runTest(testDispatcher) {
+        repository.upsert(media("local_def", SyncStatus.SYNCED, cloudId = "def", uri = "content://def"))
+        val useCase = useCase()
+        val outcome = useCase.delete(listOf("local_def"), DeleteMode.SERVER_ONLY).getOrThrow()
+
+        mutations.restoreFailure = IOException("server error")
+        val result = useCase.undo(outcome)
+
+        assertTrue(result.isFailure)
+        val row = repository.getById("local_def")
+        assertEquals(SyncStatus.LOCAL_ONLY, row?.syncStatus)
+        assertTrue(row?.autoBackupSuppressed == true)
+        assertEquals(0, coordinator.syncNowAndAwaitCalls)
+    }
+
     private class FakeMediaMutationRepository : MediaMutationRepository {
         val softDeleted = mutableListOf<List<String>>()
+        val restored = mutableListOf<List<String>>()
         var softDeleteFailure: Exception? = null
+        var restoreFailure: Exception? = null
 
         override suspend fun updateItem(
             cloudId: String,
@@ -379,6 +437,9 @@ class DeleteMediaUseCaseTest {
             return softDeleteFailure?.let { Result.failure(it) } ?: Result.success(Unit)
         }
 
-        override suspend fun restore(cloudIds: List<String>): Result<Unit> = Result.success(Unit)
+        override suspend fun restore(cloudIds: List<String>): Result<Unit> {
+            restored += cloudIds
+            return restoreFailure?.let { Result.failure(it) } ?: Result.success(Unit)
+        }
     }
 }

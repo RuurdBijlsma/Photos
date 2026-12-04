@@ -85,9 +85,7 @@ private const val SHEET_FLING_VELOCITY_DP_PER_SEC = 500f
 
 /**
  * Selection chrome shared by the timeline and device-folder grids: floating count pill, overflow
- * menu, and the peekable action sheet that replaces `FloatingBottomNav`. Owner composes it on top of
- * its grid and supplies the actions; the temporary single-choice Bin/device dialogs here are
- * replaced by 4C's `DeleteMediaSheet`.
+ * menu, and the peekable action sheet that replaces `FloatingBottomNav`.
  */
 @Composable
 fun SelectionChrome(
@@ -157,7 +155,9 @@ fun SelectionChrome(
                     when {
                         outcome.cancelled -> "Deletion was cancelled."
 
-                        outcome.deletedCloudIds.isEmpty() && outcome.removedMediaIds.isEmpty() ->
+                        outcome.deletedCloudIds.isEmpty() &&
+                            outcome.removedMediaIds.isEmpty() &&
+                            outcome.deviceDeletedMediaIds.isEmpty() ->
                             "Nothing was deleted."
 
                         mode == DeleteMode.DEVICE_ONLY -> "Deleted from this device."

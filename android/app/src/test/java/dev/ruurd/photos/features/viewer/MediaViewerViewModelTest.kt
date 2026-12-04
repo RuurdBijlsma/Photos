@@ -12,6 +12,7 @@ import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
+import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
@@ -24,10 +25,14 @@ import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
+import dev.ruurd.photos.testing.FakeDeviceMediaDeleter
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakeShareFileStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -752,6 +757,102 @@ class MediaViewerViewModelTest {
 
         assertEquals(0, mutations.updateCalls)
         assertTrue(viewModel.uiState.value.pendingRotationById.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `cancelPendingRotation discards debounce and releases upload lock without calling PUT`() = testScope.runTest {
+        val repo = rotationRepository()
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            scope = backgroundScope,
+        )
+        val mutations = FakeRotationMutationRepository("c1b")
+        val viewModel = createRotationViewModel(
+            repo = repo,
+            store = store,
+            mutations = mutations,
+            coordinator = coordinator,
+        )
+        runCurrent()
+
+        viewModel.rotateActiveItem()
+        assertEquals(90, viewModel.uiState.value.pendingRotationById["cloud_c1"])
+        assertTrue(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+
+        viewModel.cancelPendingRotation("cloud_c1")
+        advanceTimeBy(3_000L)
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.pendingRotationById.isEmpty())
+        assertFalse(coordinator.hasPendingOrActiveMutation("cloud_c1"))
+        assertEquals(0, mutations.updateCalls)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `deleteActiveItem removes last item and marks viewer missing`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            scope = backgroundScope,
+        )
+        val deleteUseCase = DeleteMediaUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = FakeRotationMutationRepository("c1"),
+            uploadQueueStore = FakeUploadQueueStore(),
+            deviceMediaDeleter = FakeDeviceMediaDeleter(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            shareCache = FakeShareFileStore(),
+            memoryCacheKeyRegistry = MemoryCacheKeyRegistry(),
+            mediaRefreshCoordinator = coordinator,
+            dispatchers = dispatchers,
+            isOnline = { true },
+            appScope = backgroundScope,
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            deleteMediaUseCase = deleteUseCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        val outcome = viewModel.deleteActiveItem(DeleteMode.SERVER_ONLY)!!.getOrThrow()
+        runCurrent()
+
+        assertEquals(listOf("c1"), outcome.deletedCloudIds)
+        assertTrue(viewModel.uiState.value.items.isEmpty())
+        assertTrue(viewModel.uiState.value.isActiveItemMissing)
 
         viewModel.viewModelScope.cancel()
         store.stop()
