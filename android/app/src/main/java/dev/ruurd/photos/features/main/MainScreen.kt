@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,8 @@ import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
 import dev.ruurd.photos.features.timeline.TimelineScreen
 import dev.ruurd.photos.features.timeline.TimelineViewModel
+import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
+import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
 
@@ -103,6 +106,12 @@ fun MainScreen(
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Only the boolean is observed here, so a selection toggle recomposes the chrome, not the grid.
+    val selectionState = timelineViewModel.selection.state.collectAsState()
+    val isSelectionMode by remember(selectionState) {
+        derivedStateOf { selectionState.value.isSelectionMode }
+    }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -132,6 +141,10 @@ fun MainScreen(
 
     BackHandler(enabled = uiState.destination == MainDestination.SEARCH) {
         viewModel.onBackFromSearch()
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        timelineViewModel.clearSelection()
     }
 
     LaunchedEffect(Unit) {
@@ -198,8 +211,9 @@ fun MainScreen(
         .asPaddingValues()
         .calculateTopPadding()
     val topInset = statusBarHeight + PhotosTopBarHeight
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-        FloatingBottomNavHeight
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInset = navBarBottom +
+        if (isSelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
 
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
     val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
@@ -218,11 +232,16 @@ fun MainScreen(
                     listState = timelineListState,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
                     topBarHeight = PhotosTopBarHeight,
-                    topBarVisible = !hideTopBar,
+                    topBarVisible = !hideTopBar && !isSelectionMode,
                     isSyncing = uiState.syncState == SyncState.SYNCING,
                     pullToRefreshState = pullToRefreshState,
                     hiddenMediaId = hiddenTimelineMediaId,
                     onMediaClick = onMediaClick,
+                    selection = selectionState,
+                    isSelectionMode = isSelectionMode,
+                    onSelectionStart = timelineViewModel::startSelection,
+                    onSelectionExtend = timelineViewModel::extendSelectionTo,
+                    onToggleSelection = timelineViewModel::toggleSelection,
                 )
             }
 
@@ -266,7 +285,7 @@ fun MainScreen(
         }
 
         AnimatedVisibility(
-            visible = !hideTopBar,
+            visible = !hideTopBar && !isSelectionMode,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -292,25 +311,48 @@ fun MainScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = FloatingBottomNavHeight + 4.dp, start = 16.dp, end = 16.dp),
+                .padding(
+                    bottom = if (isSelectionMode) {
+                        SelectionBottomSheetPeekHeight + 4.dp
+                    } else {
+                        FloatingBottomNavHeight + 4.dp
+                    },
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
         )
 
-        FloatingBottomNav(
-            selectedTab = uiState.destination.asNavTabOrNull(),
-            showSearchButton = uiState.destination != MainDestination.SEARCH,
-            onTabSelected = { tab ->
-                if (tab == MainNavTab.PHOTOS && uiState.destination == MainDestination.PHOTOS) {
-                    topBarVisibility.reveal()
-                    coroutineScope.launch {
-                        timelineListState.animateScrollToItem(0)
+        if (!isSelectionMode) {
+            FloatingBottomNav(
+                selectedTab = uiState.destination.asNavTabOrNull(),
+                showSearchButton = uiState.destination != MainDestination.SEARCH,
+                onTabSelected = { tab ->
+                    if (tab == MainNavTab.PHOTOS && uiState.destination == MainDestination.PHOTOS) {
+                        topBarVisibility.reveal()
+                        coroutineScope.launch {
+                            timelineListState.animateScrollToItem(0)
+                        }
+                    } else {
+                        viewModel.onTabSelected(tab)
                     }
-                } else {
-                    viewModel.onTabSelected(tab)
-                }
-            },
-            onSearchClick = viewModel::onSearchSelected,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+                },
+                onSearchClick = viewModel::onSearchSelected,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        if (isSelectionMode) {
+            SelectionChrome(
+                selection = selectionState,
+                summary = timelineViewModel.selectionSummary,
+                snackbarHostState = snackbarHostState,
+                onShare = timelineViewModel::shareSelection,
+                onBackUp = timelineViewModel::backUpSelection,
+                onDelete = timelineViewModel::deleteSelection,
+                onSelectAll = timelineViewModel::selectAll,
+                onClear = timelineViewModel::clearSelection,
+            )
+        }
 
         // Avatar Menu Bottom Sheet
         if (uiState.isAvatarMenuOpen) {

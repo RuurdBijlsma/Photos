@@ -63,6 +63,7 @@ import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.FreeUpSpaceUseCase
+import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
@@ -260,6 +261,17 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             localMediaStore = localMediaStore,
             mediaAccess = { MediaPermissions.read(context) },
             mediaRefreshCoordinator = mediaRefreshCoordinator,
+            deleteMediaUseCase = deleteMediaUseCase,
+            dispatchers = dispatchers,
+        )
+    }
+
+    private val mediaSelectionUseCase: MediaSelectionUseCase by lazy {
+        MediaSelectionUseCase(
+            mediaRepository = mediaRepository,
+            mediaDetailsRepository = mediaDetailsRepository,
+            mediaFileSharer = mediaFileSharer,
+            enqueueBackupUseCase = enqueueBackupUseCase,
             deleteMediaUseCase = deleteMediaUseCase,
             dispatchers = dispatchers,
         )
@@ -523,6 +535,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 imageRevisions = mediaImageRevisions.revisions,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+                selectionUseCase = mediaSelectionUseCase,
             )
         }
     }
@@ -551,6 +564,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialDensity = metrics.density,
                 backupPreferencesSource = backupPreferencesStore,
                 enqueueBackupUseCase = enqueueBackupUseCase,
+                selectionUseCase = mediaSelectionUseCase,
             )
         }
     }

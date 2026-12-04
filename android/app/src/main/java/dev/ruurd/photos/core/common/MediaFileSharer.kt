@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Immutable
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.ShareCache
@@ -29,6 +30,12 @@ interface MediaFileSharer {
         preferCloud: Boolean = false,
     ): Intent?
 
+    /**
+     * Batch share: `ACTION_SEND` for one item, `ACTION_SEND_MULTIPLE` with every staged URI in the
+     * `ClipData` for two or more, so the read grant covers the whole batch.
+     */
+    suspend fun shareMultipleIntent(items: List<MediaShareItem>): Intent?
+
     /** Copies a photo's URI, staging local and cloud photos alike so paste targets can always read it. */
     suspend fun copyToClipboard(
         item: TimelineMediaProjection,
@@ -37,6 +44,14 @@ interface MediaFileSharer {
         preferCloud: Boolean = false,
     ): Boolean
 }
+
+@Immutable
+data class MediaShareItem(
+    val item: TimelineMediaProjection,
+    val details: MediaDetails? = null,
+    val localInfo: LocalMediaInfo? = null,
+    val preferCloud: Boolean = false,
+)
 
 /**
  * Share and Copy both hand the receiving app a real file. Local items pass their readable
@@ -63,23 +78,54 @@ class DefaultMediaFileSharer(
         preferCloud: Boolean,
     ): Intent? = withContext(dispatchers.io) {
         shareCache.prune()
+        resolveShareUri(item, details, localInfo, preferCloud)?.let { staged ->
+            buildShareIntent(staged.uri, staged.mimeType)
+        }
+    }
 
+    override suspend fun shareMultipleIntent(items: List<MediaShareItem>): Intent? =
+        withContext(dispatchers.io) {
+            if (items.isEmpty()) return@withContext null
+            val single = items.singleOrNull()
+            if (single != null) {
+                return@withContext shareIntent(
+                    item = single.item,
+                    details = single.details,
+                    localInfo = single.localInfo,
+                    preferCloud = single.preferCloud,
+                )
+            }
+            shareCache.prune()
+            val staged = items.mapNotNull { item ->
+                resolveShareUri(item.item, item.details, item.localInfo, item.preferCloud)
+            }
+            if (staged.isEmpty()) return@withContext null
+            buildMultipleShareIntent(staged)
+        }
+
+    /** Resolves one item to a shareable URI, staging cloud originals into [ShareCache]. */
+    private suspend fun resolveShareUri(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        preferCloud: Boolean,
+    ): StagedShare? {
         val localUri = if (preferCloud) null else item.localContentUri?.let(Uri::parse)
         if (localUri != null && isReadable(localUri)) {
             val mimeType = details?.mimeType
                 ?: localInfo?.mimeType
                 ?: resolver.getType(localUri)
                 ?: defaultMime(item.isVideo)
-            return@withContext buildShareIntent(localUri, mimeType)
+            return StagedShare(localUri, mimeType)
         }
 
-        if (details?.isMissing == true) return@withContext null
-        val cloudId = item.cloudId ?: return@withContext null
+        if (details?.isMissing == true) return null
+        val cloudId = item.cloudId ?: return null
         val staged = stageCloudFile(cloudId, folderKey(item), details, item.isVideo)
-            ?: return@withContext null
+            ?: return null
         val shareMime = details?.mimeType
             ?: mimeFromFilename(staged.name, item.isVideo)
-        buildShareIntent(shareCache.uriFor(staged), shareMime)
+        return StagedShare(shareCache.uriFor(staged), shareMime)
     }
 
     /** Copies a photo's URI, staging local and cloud photos alike so paste targets can always read it. */
@@ -203,6 +249,20 @@ class DefaultMediaFileSharer(
         clipData = ClipData.newRawUri(null, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
+
+    private fun buildMultipleShareIntent(staged: List<StagedShare>): Intent {
+        val mimeType = staged.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+        return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = mimeType
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(staged.map { it.uri }))
+            clipData = ClipData.newRawUri(null, staged.first().uri).apply {
+                staged.drop(1).forEach { addItem(ClipData.Item(it.uri)) }
+            }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private data class StagedShare(val uri: Uri, val mimeType: String)
 
     private fun folderKey(item: TimelineMediaProjection): String = item.cloudId ?: item.id
 

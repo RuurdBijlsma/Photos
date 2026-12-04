@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
@@ -15,6 +16,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.features.main.components.PullToRefreshState
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
@@ -41,6 +43,11 @@ fun TimelineScreen(
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
+    selection: State<MediaSelectionState>? = null,
+    isSelectionMode: Boolean = false,
+    onSelectionStart: (mediaId: String) -> Unit = {},
+    onSelectionExtend: (mediaId: String) -> Unit = {},
+    onToggleSelection: (mediaId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
@@ -79,6 +86,11 @@ fun TimelineScreen(
         enablePullCascade = true,
         listTestTag = "timeline_list",
         scrubberTestTag = "timeline_scrubber",
+        selection = selection,
+        isSelectionMode = isSelectionMode,
+        onSelectionStart = onSelectionStart,
+        onSelectionExtend = onSelectionExtend,
+        onToggleSelection = onToggleSelection,
         emptyContent = {
             Text(
                 text = "No photos yet.\nBacked-up photos and camera folders will appear here.",

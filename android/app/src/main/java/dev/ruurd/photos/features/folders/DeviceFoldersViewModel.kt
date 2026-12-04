@@ -1,9 +1,13 @@
 package dev.ruurd.photos.features.folders
 
+import android.content.Intent
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.MediaSelectionController
+import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.network.BackupPreferencesSource
@@ -14,7 +18,10 @@ import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
@@ -33,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -96,6 +104,7 @@ class DeviceFolderDetailViewModel(
     initialDensity: Float = 1f,
     backupPreferencesSource: BackupPreferencesSource? = null,
     private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
+    private val selectionUseCase: MediaSelectionUseCase? = null,
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -105,6 +114,9 @@ class DeviceFolderDetailViewModel(
             Viewport()
         },
     )
+
+    /** Multi-selection lives beside [uiState] so toggling it never re-runs the layout pass. */
+    val selection = MediaSelectionController()
 
     private val folder = deviceFolderRepository.observeAllFolders()
         .map { folders -> folders.firstOrNull { it.bucketId == bucketId } }
@@ -154,6 +166,11 @@ class DeviceFolderDetailViewModel(
         }
     }
         .flowOn(dispatchers.default)
+        .onEach { state ->
+            if (!state.isLoading && !state.layout.isEmpty) {
+                selection.pruneTo(state.layout.orderedMediaIds)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFolderDetailUiState())
 
     /** Same split as the timeline: progress updates never re-run the layout pass. */
@@ -161,6 +178,37 @@ class DeviceFolderDetailViewModel(
         .map(::uploadTileStates)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
+
+    suspend fun shareSelection(): Intent? =
+        selectionUseCase?.share(selection.state.value.selectedIds.toList())
+
+    /** Grid callbacks; the layout lives here so the composables never handle it for selection. */
+    fun startSelection(mediaId: String) = selection.start(mediaId)
+
+    fun extendSelectionTo(mediaId: String) = selection.extendTo(mediaId, uiState.value.layout)
+
+    fun toggleSelection(mediaId: String) = selection.toggle(mediaId)
+
+    fun selectAll() = selection.selectAll(uiState.value.layout)
+
+    fun clearSelection() = selection.clear()
+
+    fun selectionSummary(): SelectionSummary =
+        selectionSummaryOf(uiState.value.layout, selection.state.value.selectedIds)
+
+    fun backUpSelection() {
+        val ids = selection.state.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch { selectionUseCase?.backUp(ids) }
+    }
+
+    suspend fun deleteSelection(mode: DeleteMode): Result<DeleteMediaUseCase.Outcome>? {
+        val ids = selection.state.value.selectedIds.toList()
+        if (ids.isEmpty()) return null
+        val result = selectionUseCase?.delete(ids, mode)
+        selection.clear()
+        return result
+    }
 
     fun onViewportChanged(widthPx: Int, density: Float) {
         if (widthPx <= 0 || density <= 0f) return

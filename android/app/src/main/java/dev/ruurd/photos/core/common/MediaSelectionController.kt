@@ -1,0 +1,128 @@
+package dev.ruurd.photos.core.common
+
+import androidx.compose.runtime.Immutable
+import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.domain.model.TimelineLayoutIndex
+import dev.ruurd.photos.domain.model.TimelineRowUiItem
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+@Immutable
+data class MediaSelectionState(
+    val selectedIds: ImmutableSet<String> = persistentSetOf(),
+) {
+    /** Selection mode is exactly "something is selected"; clearing the last item exits it. */
+    val isSelectionMode: Boolean get() = selectedIds.isNotEmpty()
+}
+
+/** Which selection-sheet actions apply to the selected tiles. */
+@Immutable
+data class SelectionSummary(
+    val hasLocal: Boolean = false,
+    val hasLocalOnly: Boolean = false,
+    val hasCloud: Boolean = false,
+)
+
+fun selectionSummaryOf(
+    layout: TimelineLayoutIndex,
+    selectedIds: Set<String>,
+): SelectionSummary {
+    if (selectedIds.isEmpty()) return SelectionSummary()
+    var hasLocal = false
+    var hasLocalOnly = false
+    var hasCloud = false
+    for (row in layout.rows) {
+        if (row !is TimelineRowUiItem) continue
+        for (tile in row.items) {
+            if (tile.id !in selectedIds) continue
+            if (tile.localContentUri != null) hasLocal = true
+            if (tile.syncStatus == SyncStatus.LOCAL_ONLY) hasLocalOnly = true
+            if (tile.cloudId != null) hasCloud = true
+        }
+    }
+    return SelectionSummary(hasLocal = hasLocal, hasLocalOnly = hasLocalOnly, hasCloud = hasCloud)
+}
+
+/**
+ * The contiguous media range between two items in visual order. Month headers have no ids, so the
+ * range never includes them and never depends on raw `LazyList` indices.
+ */
+fun selectionRange(
+    layout: TimelineLayoutIndex,
+    anchorId: String,
+    targetId: String,
+): Set<String> {
+    val ids = layout.orderedMediaIds
+    val from = ids.indexOf(anchorId)
+    val to = ids.indexOf(targetId)
+    if (from < 0 || to < 0) return emptySet()
+    return ids.subList(minOf(from, to), maxOf(from, to) + 1).toSet()
+}
+
+/**
+ * Multi-selection state shared by the timeline and device folder grids. Toggling an id never
+ * touches the grid layout, so it cannot re-run `CalculateTimelineLayoutUseCase`.
+ */
+class MediaSelectionController {
+
+    private val _state = MutableStateFlow(MediaSelectionState())
+    val state: StateFlow<MediaSelectionState> = _state.asStateFlow()
+
+    private var anchorId: String? = null
+    private var dragBase: ImmutableSet<String> = persistentSetOf()
+
+    fun toggle(mediaId: String) {
+        val current = _state.value.selectedIds
+        val next = if (mediaId in current) current.remove(mediaId) else current.add(mediaId)
+        anchorId = if (next.isEmpty()) null else mediaId
+        dragBase = next
+        _state.value = MediaSelectionState(next)
+    }
+
+    /**
+     * Long press: anchors a drag at [mediaId], keeping any previous selection as the base so the
+     * range can be re-drawn (extended and shrunk) without accumulating old drag positions.
+     */
+    fun start(mediaId: String) {
+        anchorId = mediaId
+        dragBase = _state.value.selectedIds
+        _state.value = MediaSelectionState(dragBase.add(mediaId))
+    }
+
+    /** Drag continuation: exactly the anchor..[mediaId] range on top of the pre-drag selection. */
+    fun extendTo(mediaId: String, layout: TimelineLayoutIndex) {
+        val anchor = anchorId ?: return
+        val range = selectionRange(layout, anchor, mediaId)
+        if (range.isEmpty()) return
+        _state.value = MediaSelectionState(dragBase.addAll(range))
+    }
+
+    fun selectAll(layout: TimelineLayoutIndex) {
+        val ids = layout.orderedMediaIds
+        if (ids.isEmpty()) return
+        anchorId = ids.first()
+        dragBase = ids.toImmutableSet()
+        _state.value = MediaSelectionState(dragBase)
+    }
+
+    fun clear() {
+        anchorId = null
+        dragBase = persistentSetOf()
+        _state.value = MediaSelectionState()
+    }
+
+    /** Drops ids that left the grid (deleted, filtered, or synced away). */
+    fun pruneTo(validIds: Collection<String>) {
+        val current = _state.value
+        if (current.selectedIds.isEmpty()) return
+        val kept = current.selectedIds.filter { it in validIds }.toImmutableSet()
+        if (kept.size == current.selectedIds.size) return
+        dragBase = dragBase.filter { it in kept }.toImmutableSet()
+        if (anchorId !in kept) anchorId = null
+        _state.value = MediaSelectionState(kept)
+    }
+}

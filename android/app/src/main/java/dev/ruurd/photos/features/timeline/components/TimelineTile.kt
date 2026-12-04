@@ -1,6 +1,7 @@
 package dev.ruurd.photos.features.timeline.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
@@ -25,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -32,8 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -73,6 +78,8 @@ internal fun TimelineTile(
     onClick: (sourceRect: Rect?) -> Unit,
     imageRevision: Int = 0,
     uploadState: UploadTileState? = null,
+    isSelected: State<Boolean> = remember { mutableStateOf(false) },
+    isSelectionMode: Boolean = false,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -80,6 +87,7 @@ internal fun TimelineTile(
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
     val widthPx = (item.widthDp * density).roundToInt().coerceAtLeast(1)
     val heightPx = (heightDp * density).roundToInt().coerceAtLeast(1)
+    val selected = isSelected.value
 
     // Plain holders, not state: updating these must not recompose the tile during scroll.
     val loadState = remember(item, thumbnailTargetHeightPx, baseUrl, widthPx, heightPx, imageRevision) {
@@ -148,7 +156,13 @@ internal fun TimelineTile(
         modifier = Modifier
             .width(item.widthDp.dp)
             .height(heightDp.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            )
             .onPlaced { coords ->
                 coordsHolder[0] = coords
                 boundsRegistry.register(item.id, coords, cornerRadii)
@@ -158,60 +172,119 @@ internal fun TimelineTile(
                 onClick(rect)
             },
     ) {
-        // Coil 3's default model equality ignores CachePolicy changes, and local mutations keep
-        // the same URI, so re-mount on scrub stop or image revision bumps.
-        key(gateLoads, imageRevision) {
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onSuccess = { result ->
-                    loadState.succeeded = true
-                    result.result.memoryCacheKey?.let { key ->
-                        memoryCacheKeyRegistry.put(item.id, key)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = if (isHidden) 0f else 1f },
-            )
-        }
-
-        if (item.isVideo && !isHidden) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .background(
-                        color = Color.Black.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(PhotosRadii.TileOverlay),
-                    )
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(12.dp),
-                )
-                if (item.durationLabel != null) {
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text(
-                        text = item.durationLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                    )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val scale = if (selected) SELECTED_SCALE else 1f
+                    scaleX = scale
+                    scaleY = scale
                 }
+                .clip(
+                    if (selected) RoundedCornerShape(PhotosRadii.NestedCard) else RectangleShape,
+                ),
+        ) {
+            // Coil 3's default model equality ignores CachePolicy changes, and local mutations keep
+            // the same URI, so re-mount on scrub stop or image revision bumps.
+            key(gateLoads, imageRevision) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { result ->
+                        loadState.succeeded = true
+                        result.result.memoryCacheKey?.let { key ->
+                            memoryCacheKeyRegistry.put(item.id, key)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (isHidden) 0f else 1f },
+                )
+            }
+
+            if (item.isVideo && !isHidden) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .background(
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(PhotosRadii.TileOverlay),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    if (item.durationLabel != null) {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = item.durationLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                }
+            }
+
+            if (!isHidden && item.syncStatus == SyncStatus.LOCAL_ONLY) {
+                UploadStateBadge(
+                    uploadState = uploadState,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp),
+                )
             }
         }
 
-        if (!isHidden && item.syncStatus == SyncStatus.LOCAL_ONLY) {
-            UploadStateBadge(
-                uploadState = uploadState,
+        if (isSelectionMode && !isHidden) {
+            SelectionBadge(
+                selected = selected,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp),
+                    .align(Alignment.TopStart)
+                    .padding(SELECTION_BADGE_INSET_DP.dp),
+            )
+        }
+    }
+}
+
+/** Empty outline while unselected, filled checkmark once picked (Style & Layout §6.4). */
+@Composable
+private fun SelectionBadge(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(SELECTION_BADGE_DP.dp)
+            .clip(CircleShape)
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color.Black.copy(alpha = 0.28f)
+                },
+            )
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(1.5.dp, Color.White, CircleShape)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(14.dp),
             )
         }
     }
@@ -276,3 +349,7 @@ private fun UploadStateBadge(
 private class TileLoadState {
     var succeeded = false
 }
+
+private const val SELECTED_SCALE = 0.92f
+private const val SELECTION_BADGE_DP = 22f
+private const val SELECTION_BADGE_INSET_DP = 6f

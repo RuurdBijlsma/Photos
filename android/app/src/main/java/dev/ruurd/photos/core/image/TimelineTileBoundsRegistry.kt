@@ -2,6 +2,7 @@ package dev.ruurd.photos.core.image
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -69,6 +70,18 @@ class TimelineTileBoundsRegistry {
     }
 
     fun cornerRadii(id: String): TileCornerRadii = corners[id] ?: TileCornerRadii.Zero
+
+    /**
+     * Id of the placed tile containing [pointInRoot], for drag-to-select hit-testing. Only composed
+     * (visible + cached) tiles are registered, so this never walks the whole layout.
+     */
+    fun mediaIdAt(pointInRoot: Offset): String? {
+        for ((id, coords) in coordinates) {
+            if (!coords.isAttached) continue
+            if (coords.boundsInRoot().contains(pointInRoot)) return id
+        }
+        return null
+    }
 }
 
 /** Provided once by the app root; the viewer reads the tile bounds the timeline registered. */

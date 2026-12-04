@@ -81,6 +81,11 @@ class TimelineLayoutIndex(
 
     val supportsDateLabels: Boolean get() = groupingMode == TimelineGroupingMode.BY_MONTH
 
+    /** Every media id in visual order (month headers skipped), used for drag-to-select ranges. */
+    val orderedMediaIds: List<String> by lazy {
+        rows.filterIsInstance<TimelineRowUiItem>().flatMap { row -> row.items.map { it.id } }
+    }
+
     /** Row/header index whose top is nearest above [offsetDp] from the top of the grid. */
     fun findRowIndexAtOffsetDp(offsetDp: Float): Int {
         if (rows.isEmpty()) return 0

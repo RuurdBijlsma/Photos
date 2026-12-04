@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.MonthHeaderUiItem
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
@@ -150,6 +152,9 @@ internal fun TimelineRow(
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
     modifier: Modifier = Modifier,
     uploadStates: ImmutableMap<String, UploadTileState> = persistentMapOf(),
+    selection: State<MediaSelectionState>? = null,
+    isSelectionMode: Boolean = false,
+    onToggleSelection: (String) -> Unit = {},
 ) {
     val shape = RoundedCornerShape(
         topStart = if (item.isFirstOfSection) PhotosRadii.Card else 0.dp,
@@ -187,6 +192,12 @@ internal fun TimelineRow(
                         bottomStartDp = if (item.isLastOfSection && isFirstInRow) cornerRadiusDp else 0f,
                     )
                 }
+                // Per-id derived state: a toggle only recomposes the tile whose flag changed.
+                val isSelected = remember(selection, gridItem.id) {
+                    derivedStateOf {
+                        selection?.value?.selectedIds?.contains(gridItem.id) == true
+                    }
+                }
                 TimelineTile(
                     item = gridItem,
                     heightDp = item.heightDp,
@@ -197,7 +208,15 @@ internal fun TimelineRow(
                     cornerRadii = cornerRadii,
                     imageRevision = imageRevisions[gridItem.id] ?: 0,
                     uploadState = uploadStates[gridItem.id],
-                    onClick = { rect -> onMediaClick(gridItem.id, rect, cornerRadii) },
+                    isSelected = isSelected,
+                    isSelectionMode = isSelectionMode,
+                    onClick = { rect ->
+                        if (isSelectionMode) {
+                            onToggleSelection(gridItem.id)
+                        } else {
+                            onMediaClick(gridItem.id, rect, cornerRadii)
+                        }
+                    },
                 )
             }
         }

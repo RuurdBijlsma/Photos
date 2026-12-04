@@ -254,9 +254,9 @@ private fun DeviceFolderOverviewCard(
 /**
  * One folder's contents rendered through [JustifiedMediaGrid], keeping the tile bounds registry,
  * hero transition, hidden-tile behaviour, floating date pill, and right-edge scrubber unified with
- * the main timeline.
+ * the main timeline. The top bar is an overlay over a constant top content padding, so entering
+ * selection mode never shifts the grid under the finger.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeviceFolderDetailScreen(
     viewModel: DeviceFolderDetailViewModel,
@@ -273,9 +273,22 @@ fun DeviceFolderDetailScreen(
     val uploadStates by viewModel.uploadStates.collectAsState()
     val layout = uiState.layout
     val listState = rememberTimelineLazyListState()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
+        .asPaddingValues()
+        .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Only the boolean is observed here, so a toggle recomposes the chrome, not the grid.
+    val selectionState = viewModel.selection.state.collectAsState()
+    val isSelectionMode by remember(selectionState) {
+        derivedStateOf { selectionState.value.isSelectionMode }
+    }
+
+    BackHandler(enabled = isSelectionMode) {
+        viewModel.clearSelection()
+    }
 
     LaunchedEffect(pendingScrollMediaId, layout) {
         val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
@@ -289,21 +302,11 @@ fun DeviceFolderDetailScreen(
         }
     }
 
-    Scaffold(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            FolderDetailTopBar(
-                title = uiState.displayName ?: "Folder",
-                backupEnabled = uiState.backupEnabled,
-                scrollBehavior = scrollBehavior,
-                onBack = onBack,
-                onToggleBackup = { viewModel.setBackupEnabled(!uiState.backupEnabled) },
-            )
-        },
-    ) { innerPadding ->
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         JustifiedMediaGrid(
             layout = layout,
             listState = listState,
@@ -314,10 +317,12 @@ fun DeviceFolderDetailScreen(
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
             contentPadding = PaddingValues(
-                top = innerPadding.calculateTopPadding() + 4.dp,
-                bottom = navBarBottom,
+                top = statusBarHeight + FolderDetailTopBarHeight + 4.dp,
+                bottom = navBarBottom +
+                    if (isSelectionMode) SelectionBottomSheetPeekHeight else 0.dp,
             ),
-            topBarVisible = true,
+            topBarHeight = FolderDetailTopBarHeight,
+            topBarVisible = !isSelectionMode,
             hiddenMediaId = hiddenMediaId,
             leadingContent = {
                 FolderControlsCard(
@@ -333,7 +338,51 @@ fun DeviceFolderDetailScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             },
+            selection = selectionState,
+            isSelectionMode = isSelectionMode,
+            onSelectionStart = viewModel::startSelection,
+            onSelectionExtend = viewModel::extendSelectionTo,
+            onToggleSelection = viewModel::toggleSelection,
             modifier = Modifier.fillMaxSize(),
+        )
+
+        AnimatedVisibility(
+            visible = !isSelectionMode,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            FolderDetailTopBar(
+                title = uiState.displayName ?: "Folder",
+                backupEnabled = uiState.backupEnabled,
+                onBack = onBack,
+                onToggleBackup = { viewModel.setBackupEnabled(!uiState.backupEnabled) },
+            )
+        }
+
+        if (isSelectionMode) {
+            SelectionChrome(
+                selection = selectionState,
+                summary = viewModel::selectionSummary,
+                snackbarHostState = snackbarHostState,
+                onShare = viewModel::shareSelection,
+                onBackUp = viewModel::backUpSelection,
+                onDelete = viewModel::deleteSelection,
+                onSelectAll = viewModel::selectAll,
+                onClear = viewModel::clearSelection,
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    bottom = if (isSelectionMode) SelectionBottomSheetPeekHeight + 4.dp else 4.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
         )
     }
 }
@@ -343,7 +392,6 @@ fun DeviceFolderDetailScreen(
 private fun FolderDetailTopBar(
     title: String,
     backupEnabled: Boolean,
-    scrollBehavior: TopAppBarScrollBehavior,
     onBack: () -> Unit,
     onToggleBackup: () -> Unit,
     modifier: Modifier = Modifier,
@@ -418,7 +466,6 @@ private fun FolderDetailTopBar(
             titleContentColor = MaterialTheme.colorScheme.onBackground,
             actionIconContentColor = MaterialTheme.colorScheme.onBackground,
         ),
-        scrollBehavior = scrollBehavior,
         modifier = modifier,
     )
 }
