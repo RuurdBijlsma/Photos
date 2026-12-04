@@ -30,8 +30,7 @@ object MediaPermissions {
      * never shown to them. Asked once on launch when missing so `setRequireOriginal` retains GPS
      * EXIF for BLAKE3 hashing and local EXIF info.
      */
-    fun hasLocationAccess(context: Context): Boolean =
-        isGranted(context, Manifest.permission.ACCESS_MEDIA_LOCATION)
+    fun hasLocationAccess(context: Context): Boolean = isGranted(context, Manifest.permission.ACCESS_MEDIA_LOCATION)
 
     fun hasPromptedLocationAccess(context: Context): Boolean = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -56,6 +55,5 @@ object MediaPermissions {
         else -> MediaAccess.NONE
     }
 
-    private fun isGranted(context: Context, permission: String): Boolean =
-        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    private fun isGranted(context: Context, permission: String): Boolean = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }

@@ -3,6 +3,7 @@ package dev.ruurd.photos.core.network.api
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
@@ -11,6 +12,7 @@ import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.Headers
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -54,6 +56,19 @@ interface PhotosApiService {
     @POST("api/photos/{cloudId}/reprocess")
     suspend fun reprocessMediaItem(
         @Path("cloudId") cloudId: String,
+    ): Response<Unit>
+
+    /** Retrofit's `@DELETE` forbids a body, so the delete goes through `@HTTP`. */
+    @Headers("Content-Type: application/json")
+    @HTTP(method = "DELETE", path = "api/trash/soft-delete", hasBody = true)
+    suspend fun softDeleteMedia(
+        @Body request: TrashBatchRequestDto,
+    ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/trash/restore")
+    suspend fun restoreMedia(
+        @Body request: TrashBatchRequestDto,
     ): Response<Unit>
 
     @Headers("Content-Type: application/json")

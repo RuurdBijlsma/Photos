@@ -1955,6 +1955,10 @@ private class FakeRotationMutationRepository(
     }
 
     override suspend fun reprocess(cloudId: String): Result<Unit> = Result.success(Unit)
+
+    override suspend fun softDelete(cloudIds: List<String>): Result<Unit> = Result.success(Unit)
+
+    override suspend fun restore(cloudIds: List<String>): Result<Unit> = Result.success(Unit)
 }
 
 private class FakeRotationOverwriteHelper(

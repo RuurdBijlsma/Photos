@@ -33,6 +33,8 @@ import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
 import dev.ruurd.photos.core.network.tus.TusUploadClient
+import dev.ruurd.photos.core.permissions.MediaDeleteConsent
+import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
@@ -57,8 +59,10 @@ import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.FreeUpSpaceUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
@@ -109,6 +113,7 @@ interface AppContainer {
     val memoryCacheKeyRegistry: MemoryCacheKeyRegistry
     val mediaImageRevisions: MediaImageRevisions
     val mediaWriteConsent: MediaWriteConsent
+    val mediaDeleteConsent: MediaDeleteConsent
     val timelineProjectionStore: TimelineProjectionSource
     val bootstrapState: BootstrapState
     val mediaDetailsRepository: MediaDetailsRepository
@@ -125,6 +130,8 @@ interface AppContainer {
     val tusUploadClient: TusUploadClient
     val backupWorkScheduler: BackupWorkScheduler
     val enqueueBackupUseCase: EnqueueBackupUseCase
+    val deleteMediaUseCase: DeleteMediaUseCase
+    val freeUpSpaceUseCase: FreeUpSpaceUseCase
     val uploadQueueRunner: UploadQueueRunner
     val workerFactory: WorkerFactory
 
@@ -191,6 +198,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val memoryCacheKeyRegistry: MemoryCacheKeyRegistry get() = storage.memoryCacheKeyRegistry
     override val mediaImageRevisions: MediaImageRevisions get() = storage.mediaImageRevisions
     override val mediaWriteConsent: MediaWriteConsent get() = storage.mediaWriteConsent
+    override val mediaDeleteConsent: MediaDeleteConsent get() = storage.mediaDeleteConsent
     override val fullResFileCache: FullResFileStore get() = storage.fullResFileCache
     override val shareCache: ShareCache get() = storage.shareCache
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
@@ -225,6 +233,33 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             uploadQueueStore = uploadQueueStore,
             backupPreferencesSource = backupPreferencesStore,
             backupWorkScheduler = backupWorkScheduler,
+        )
+    }
+
+    override val deleteMediaUseCase: DeleteMediaUseCase by lazy {
+        DeleteMediaUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            uploadQueueStore = uploadQueueStore,
+            deviceMediaDeleter = mediaDeleteConsent,
+            mediaDetailsRepository = mediaDetailsRepository,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            memoryCacheKeyRegistry = memoryCacheKeyRegistry,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            isOnline = { networkMonitor.isOnline.value },
+            appScope = applicationScope,
+        )
+    }
+
+    override val freeUpSpaceUseCase: FreeUpSpaceUseCase by lazy {
+        FreeUpSpaceUseCase(
+            mediaRepository = mediaRepository,
+            uploadQueueStore = uploadQueueStore,
+            localMediaStore = localMediaStore,
+            mediaAccess = { MediaPermissions.read(context) },
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            deleteMediaUseCase = deleteMediaUseCase,
         )
     }
 
@@ -412,6 +447,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     private suspend fun clearSessionData() {
         bootstrapState.reset()
         mediaWriteConsent.onResult(false)
+        mediaDeleteConsent.onResult(false)
         mediaImageRevisions.clear()
         mediaRefreshCoordinator.clearSessionState()
         if (uploadTicketProviderLazy.isInitialized()) {

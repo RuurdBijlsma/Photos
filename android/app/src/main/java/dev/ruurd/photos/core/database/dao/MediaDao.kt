@@ -78,6 +78,16 @@ interface MediaDao {
     )
     suspend fun getAutoBackupCandidates(): List<MediaEntity>
 
+    /** Backed-up rows whose phone copy can be dropped: the server already holds the bytes. */
+    @Query(
+        """
+        SELECT * FROM media_item
+        WHERE sync_status = 'SYNCED' AND local_content_uri IS NOT NULL
+        ORDER BY sort_timestamp ASC
+        """,
+    )
+    suspend fun getSyncedWithLocalUri(): List<MediaEntity>
+
     @Query("UPDATE media_item SET blake3_hash = :hash WHERE id = :id")
     suspend fun updateBlake3Hash(id: String, hash: String?)
 

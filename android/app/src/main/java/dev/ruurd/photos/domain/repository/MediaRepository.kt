@@ -25,6 +25,9 @@ interface MediaRepository {
     /** `LOCAL_ONLY` rows in a `backup_enabled` folder that are not suppressed. */
     suspend fun getAutoBackupCandidates(): List<MediaEntity>
 
+    /** `SYNCED` rows that still have a phone copy, for `FreeUpSpaceUseCase`. */
+    suspend fun getSyncedWithLocalUri(): List<MediaEntity>
+
     suspend fun updateBlake3Hash(id: String, hash: String?)
     suspend fun clearAutoBackupSuppressed(ids: List<String>)
     suspend fun suppressAutoBackup(ids: List<String>) = Unit

@@ -20,6 +20,7 @@ import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.BackupPreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesStore
+import dev.ruurd.photos.core.permissions.MediaDeleteConsent
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoReader
@@ -105,6 +106,10 @@ internal class StorageModule(
 
     val mediaWriteConsent: MediaWriteConsent by lazy {
         MediaWriteConsent(appContext)
+    }
+
+    val mediaDeleteConsent: MediaDeleteConsent by lazy {
+        MediaDeleteConsent(appContext)
     }
 
     val mediaImageRevisions: MediaImageRevisions by lazy {

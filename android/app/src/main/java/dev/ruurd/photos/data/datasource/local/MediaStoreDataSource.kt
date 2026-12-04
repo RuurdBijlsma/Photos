@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import dev.ruurd.photos.domain.model.LocalMediaFile
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import kotlinx.coroutines.FlowPreview
@@ -36,6 +37,17 @@ class MediaStoreDataSource(private val context: Context) : LocalMediaStore {
     override suspend fun queryImageUris(): Set<String> = queryUris(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
 
     override suspend fun queryVideoUris(): Set<String> = queryUris(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+
+    override suspend fun existingUris(contentUris: List<String>): Set<String> = contentUris.filterTo(HashSet()) { contentUri ->
+        try {
+            contentResolver.query(contentUri.toUri(), arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                ?.use { it.count > 0 } == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     override suspend fun generation(): Long = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL)
 

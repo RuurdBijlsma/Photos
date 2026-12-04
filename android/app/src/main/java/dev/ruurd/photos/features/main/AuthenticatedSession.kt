@@ -99,6 +99,22 @@ internal fun AuthenticatedSession(
         }
     }
 
+    val deleteConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        container.mediaDeleteConsent.onResult(result.resultCode == Activity.RESULT_OK)
+    }
+    val deleteConsentRequest by container.mediaDeleteConsent.requests.collectAsState()
+    LaunchedEffect(deleteConsentRequest) {
+        val request = deleteConsentRequest ?: return@LaunchedEffect
+        container.mediaDeleteConsent.consumeRequest(request)
+        try {
+            deleteConsentLauncher.launch(request)
+        } catch (_: Exception) {
+            container.mediaDeleteConsent.onResult(false)
+        }
+    }
+
     CompositionLocalProvider(
         LocalViewModelStoreOwner provides sessionOwner,
         LocalMemoryCacheKeyRegistry provides container.memoryCacheKeyRegistry,

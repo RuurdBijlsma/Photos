@@ -15,4 +15,10 @@ interface MediaMutationRepository {
 
     /** `POST /api/photos/{cloudId}/reprocess`; the `cloudId` is unchanged. */
     suspend fun reprocess(cloudId: String): Result<Unit>
+
+    /** `DELETE /api/trash/soft-delete`: moves the items to the server's bin. */
+    suspend fun softDelete(cloudIds: List<String>): Result<Unit>
+
+    /** `POST /api/trash/restore`: undoes [softDelete]. */
+    suspend fun restore(cloudIds: List<String>): Result<Unit>
 }

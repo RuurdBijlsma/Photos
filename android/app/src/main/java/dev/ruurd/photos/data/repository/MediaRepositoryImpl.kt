@@ -26,6 +26,8 @@ class MediaRepositoryImpl(
 
     override suspend fun getAutoBackupCandidates(): List<MediaEntity> = mediaDao.getAutoBackupCandidates()
 
+    override suspend fun getSyncedWithLocalUri(): List<MediaEntity> = mediaDao.getSyncedWithLocalUri()
+
     override suspend fun updateBlake3Hash(id: String, hash: String?) = mediaDao.updateBlake3Hash(id, hash)
 
     override suspend fun clearAutoBackupSuppressed(ids: List<String>) {

@@ -77,6 +77,11 @@ class ScanLocalMediaUseCaseTest {
 
         override suspend fun queryVideoUris(): Set<String> = videos.mapTo(HashSet()) { it.second.contentUri }
 
+        override suspend fun existingUris(contentUris: List<String>): Set<String> {
+            val known = (images.map { it.second.contentUri } + videos.map { it.second.contentUri }).toHashSet()
+            return contentUris.filterTo(HashSet()) { it in known }
+        }
+
         override suspend fun generation(): Long = generation
 
         override suspend fun version(): String = version

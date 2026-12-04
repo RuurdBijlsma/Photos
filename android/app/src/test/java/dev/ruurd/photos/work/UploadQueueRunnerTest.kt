@@ -17,6 +17,7 @@ import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
@@ -159,6 +160,10 @@ class UploadQueueRunnerTest {
         ): Response<UpdateMediaItemResponseDto> = Response.success(UpdateMediaItemResponseDto())
 
         override suspend fun reprocessMediaItem(cloudId: String): Response<Unit> = Response.success(Unit)
+
+        override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+
+        override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
 
         override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> {
             checkedHashes += request.hashes

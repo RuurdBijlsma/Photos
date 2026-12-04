@@ -12,6 +12,12 @@ interface LocalMediaStore {
     suspend fun queryImageUris(): Set<String>
     suspend fun queryVideoUris(): Set<String>
 
+    /**
+     * Per-URI existence check, for partial access where a bulk cursor query silently hides the
+     * unselected items. A revoked grant counts as "not known to exist", never as "deleted".
+     */
+    suspend fun existingUris(contentUris: List<String>): Set<String>
+
     /** `MediaStore` bumps this whenever the volume's contents change. */
     suspend fun generation(): Long
 
