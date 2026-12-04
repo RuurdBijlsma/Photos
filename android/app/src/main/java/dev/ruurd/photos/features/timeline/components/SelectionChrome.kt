@@ -416,7 +416,7 @@ private fun SelectionActionSheet(
             ) {
                 SelectionAction(
                     icon = Icons.Default.Share,
-                    label = "Share ($selectedCount)",
+                    label = "Share",
                     isBusy = isPreparingShare,
                     onClick = onShare,
                 )
