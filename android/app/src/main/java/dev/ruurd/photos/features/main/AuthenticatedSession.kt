@@ -8,6 +8,12 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +26,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Rect
@@ -27,6 +34,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -45,16 +53,20 @@ import dev.ruurd.photos.core.navigation.BackupOptionsRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
 import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
+import dev.ruurd.photos.core.navigation.FreeUpSpaceRoute
 import dev.ruurd.photos.core.navigation.MainRoute
 import dev.ruurd.photos.core.navigation.UploadActivityRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersScreen
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupOptionsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsScreen
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.backup.FreeUpSpaceScreen
+import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityScreen
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
@@ -141,6 +153,31 @@ internal fun AuthenticatedSession(
         val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
         val currentLayout by rememberUpdatedState(timelineUiState.layout)
         val coroutineScope = rememberCoroutineScope()
+        val undoSnackbarHostState = remember { SnackbarHostState() }
+
+        fun offerUndo(outcome: DeleteMediaUseCase.Outcome) {
+            if (outcome.deletedCloudIds.isEmpty()) return
+            coroutineScope.launch {
+                val count = outcome.deletedCloudIds.size
+                val result = undoSnackbarHostState.showSnackbar(
+                    message = "$count ${if (count == 1) "item" else "items"} moved to bin",
+                    actionLabel = "Undo",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    val undoResult = container.deleteMediaUseCase.undo(outcome)
+                    undoSnackbarHostState.showSnackbar(
+                        message = if (undoResult.isSuccess) {
+                            "Items restored to your library."
+                        } else {
+                            "Couldn't undo deletion. Connect to the server and try again."
+                        },
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        }
 
         var rootContainerSize by remember { mutableStateOf(IntSize.Zero) }
         var viewerLaunch by rememberSaveable(user.id, stateSaver = ViewerLaunchRequestSaver) {
@@ -268,6 +305,8 @@ internal fun AuthenticatedSession(
                                 navController.navigate(DeviceFoldersRoute)
                             },
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
+                            onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
+                            onUndoAvailable = ::offerUndo,
                         )
                     }
                     composable<DeviceFoldersRoute> {
@@ -297,6 +336,8 @@ internal fun AuthenticatedSession(
                             },
                             pendingScrollMediaId = pendingFolderScrollMediaId,
                             onPendingScrollHandled = { pendingFolderScrollMediaId = null },
+                            isOnline = mainUiState.isOnline,
+                            onUndoAvailable = ::offerUndo,
                             onBack = { navController.popBackStack() },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
@@ -321,6 +362,7 @@ internal fun AuthenticatedSession(
                             onBack = { navController.popBackStack() },
                             onOpenBackupOptions = { navController.navigate(BackupOptionsRoute) },
                             onOpenUploadActivity = { navController.navigate(UploadActivityRoute) },
+                            onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
                         )
                     }
                     composable<BackupOptionsRoute> {
@@ -353,6 +395,16 @@ internal fun AuthenticatedSession(
                         )
                         UploadActivityScreen(
                             viewModel = uploadActivityViewModel,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable<FreeUpSpaceRoute> { backStackEntry ->
+                        val freeUpSpaceViewModel: FreeUpSpaceViewModel = viewModel(
+                            viewModelStoreOwner = backStackEntry,
+                            factory = container.freeUpSpaceViewModelFactory(),
+                        )
+                        FreeUpSpaceScreen(
+                            viewModel = freeUpSpaceViewModel,
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -391,8 +443,17 @@ internal fun AuthenticatedSession(
                         viewerLaunch = null
                         sessionHolder.clearViewerStore()
                     },
+                    onUndoAvailable = ::offerUndo,
                 )
             }
+
+            SnackbarHost(
+                hostState = undoSnackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 140.dp, start = 16.dp, end = 16.dp),
+            )
         }
     }
 }
@@ -446,6 +507,7 @@ private fun SessionMediaViewer(
     onPreSyncScroll: (mediaId: String) -> Unit,
     onActiveMediaChanged: (String) -> Unit,
     onDismissFinished: () -> Unit,
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
 ) {
     val viewerOwner = remember(userId, sessionHolder) {
         object : ViewModelStoreOwner {
@@ -471,5 +533,6 @@ private fun SessionMediaViewer(
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
         onActiveMediaChanged = onActiveMediaChanged,
+        onUndoAvailable = onUndoAvailable,
     )
 }

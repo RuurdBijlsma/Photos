@@ -55,6 +55,8 @@ class DeleteMediaUseCase(
     data class Outcome(
         val deletedCloudIds: List<String> = emptyList(),
         val removedMediaIds: List<String> = emptyList(),
+        /** Local copies approved by MediaStore, including synced rows retained as cloud-only. */
+        val deviceDeletedMediaIds: List<String> = emptyList(),
         /** `SYNCED` rows reverted to `LOCAL_ONLY` by a server delete, as `mediaId -> cloudId`. */
         val revertedLinks: Map<String, String> = emptyMap(),
         /** Items left alone because they are mid-transfer or being edited. */
@@ -68,9 +70,13 @@ class DeleteMediaUseCase(
      * finishes the Room/cache transitions, and holds the mutation lock for the whole flow so
      * `UploadWorker` never starts hashing or uploading a file this delete is about to remove.
      */
-    suspend fun delete(mediaIds: List<String>, mode: DeleteMode): Result<Outcome> = appScope.async(dispatchers.io) {
+    suspend fun delete(
+        mediaIds: List<String>,
+        mode: DeleteMode,
+        onDeviceProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ): Result<Outcome> = appScope.async(dispatchers.io) {
         try {
-            Result.success(perform(mediaIds.distinct(), mode))
+            Result.success(perform(mediaIds.distinct(), mode, onDeviceProgress))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -78,7 +84,11 @@ class DeleteMediaUseCase(
         }
     }.await()
 
-    private suspend fun perform(mediaIds: List<String>, mode: DeleteMode): Outcome {
+    private suspend fun perform(
+        mediaIds: List<String>,
+        mode: DeleteMode,
+        onDeviceProgress: (completed: Int, total: Int) -> Unit,
+    ): Outcome {
         if (mediaIds.isEmpty()) return Outcome()
         val rows = mediaRepository.getByIds(mediaIds)
         if (rows.isEmpty()) return Outcome()
@@ -116,7 +126,7 @@ class DeleteMediaUseCase(
                 if (mode == DeleteMode.SERVER_ONLY) {
                     if (cloudIds.isNotEmpty()) deleteFromServer(cloudIds, acc)
                 } else {
-                    deleteFromDevice(selected, acc)
+                    deleteFromDevice(selected, acc, onDeviceProgress)
                     if (mode == DeleteMode.EVERYWHERE && needsServer && !acc.cancelled) {
                         deleteFromServer(cloudIds, acc)
                     }
@@ -131,6 +141,7 @@ class DeleteMediaUseCase(
             return Outcome(
                 deletedCloudIds = acc.deletedCloudIds.toList(),
                 removedMediaIds = acc.removedMediaIds.toList(),
+                deviceDeletedMediaIds = acc.deviceDeletedMediaIds.toList(),
                 revertedLinks = acc.revertedLinks.toMap(),
                 skippedMediaIds = skippedIds,
                 cancelled = acc.cancelled,
@@ -149,6 +160,7 @@ class DeleteMediaUseCase(
     private suspend fun deleteFromDevice(
         selected: List<MediaEntity>,
         acc: Accumulator,
+        onDeviceProgress: (completed: Int, total: Int) -> Unit,
     ) {
         val localRows = selected.mapNotNull { row -> row.localContentUri?.let { it to row } }
         if (localRows.isEmpty()) return
@@ -162,6 +174,7 @@ class DeleteMediaUseCase(
             }
             for (row in chunkRows) {
                 acc.affectedMediaIds += row.id
+                acc.deviceDeletedMediaIds += row.id
                 shareCache.evict(row.id)
             }
             for (row in removed) {
@@ -169,9 +182,56 @@ class DeleteMediaUseCase(
                 memoryCacheKeyRegistry.remove(row.id)
                 row.cloudId?.let { shareCache.evict(it) }
             }
+            onDeviceProgress(acc.deviceDeletedMediaIds.size, localRows.size)
         }
         acc.cancelled = confirmed.size < localRows.size
     }
+
+    /** Restores the server bin entry and reconnects local rows that were reverted by the delete. */
+    suspend fun undo(outcome: Outcome): Result<Unit> = appScope.async(dispatchers.io) {
+        try {
+            val cloudIds = outcome.deletedCloudIds.distinct()
+            if (cloudIds.isEmpty()) return@async Result.success(Unit)
+            if (!isOnline()) throw DeleteOfflineException()
+
+            mediaMutationRepository.restore(cloudIds).getOrThrow()
+            val links = outcome.revertedLinks
+            if (links.isNotEmpty()) {
+                mediaRepository.withTransaction {
+                    for ((mediaId, cloudId) in links) {
+                        val localRow = mediaRepository.getById(mediaId) ?: continue
+                        if (localRow.localContentUri == null) continue
+
+                        mediaRepository.getAllByCloudId(cloudId)
+                            .filter { it.id != localRow.id && it.localContentUri == null }
+                            .forEach { mediaRepository.deleteById(it.id) }
+                        mediaRepository.upsert(
+                            localRow.copy(
+                                cloudId = cloudId,
+                                syncStatus = SyncStatus.SYNCED,
+                                autoBackupSuppressed = false,
+                            ),
+                        )
+                    }
+                }
+            }
+            mediaRefreshCoordinator.invalidateCloudItems(cloudIds)
+            // Re-link before the delta so even items whose timestamp drifted by more than a day
+            // are already associated with their cloud id when the restored snapshot is applied.
+            try {
+                mediaRefreshCoordinator.syncNowAndAwait()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                mediaRefreshCoordinator.syncNow()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }.await()
 
     /**
      * Resolves sibling copies against what is actually still in Room inside this transaction so a
@@ -289,6 +349,7 @@ class DeleteMediaUseCase(
     private class Accumulator {
         val deletedCloudIds = LinkedHashSet<String>()
         val removedMediaIds = LinkedHashSet<String>()
+        val deviceDeletedMediaIds = LinkedHashSet<String>()
         val affectedMediaIds = LinkedHashSet<String>()
         val revertedLinks = LinkedHashMap<String, String>()
         var cancelled = false

@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -70,6 +71,7 @@ fun BackupSettingsScreen(
     onOpenBackupOptions: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenUploadActivity: () -> Unit = {},
+    onOpenFreeUpSpace: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val preferences = uiState.preferences
@@ -131,6 +133,16 @@ fun BackupSettingsScreen(
                         onClick = onOpenBackupOptions,
                     )
                 }
+            }
+
+            item(key = "free_up_space") {
+                BackupPreferenceCard(
+                    shape = RoundedCornerShape(PhotosRadii.Card),
+                    icon = Icons.Default.DeleteForever,
+                    title = "Free up space",
+                    subtitle = "Remove phone copies of items already backed up to your server",
+                    onClick = onOpenFreeUpSpace,
+                )
             }
 
             item(key = "preferences") {

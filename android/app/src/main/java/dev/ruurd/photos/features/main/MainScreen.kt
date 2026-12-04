@@ -68,6 +68,7 @@ import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.folders.CollectionsTabContent
 import dev.ruurd.photos.features.main.components.AvatarMenuSheet
 import dev.ruurd.photos.features.main.components.FloatingBottomNav
@@ -102,6 +103,8 @@ fun MainScreen(
     onOpenFolder: (bucketId: String) -> Unit = {},
     onViewAllFoldersClick: () -> Unit = {},
     onOpenBackupSettings: () -> Unit = {},
+    onOpenFreeUpSpace: () -> Unit = {},
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -351,6 +354,8 @@ fun MainScreen(
                 onShare = timelineViewModel::shareSelection,
                 onBackUp = timelineViewModel::backUpSelection,
                 onDelete = timelineViewModel::deleteSelection,
+                isOnline = uiState.isOnline,
+                onUndoAvailable = onUndoAvailable,
                 onSelectAll = timelineViewModel::selectAll,
                 onClear = timelineViewModel::clearSelection,
             )
@@ -369,6 +374,7 @@ fun MainScreen(
                 onLogoutClick = viewModel::logout,
                 onDismissRequest = { viewModel.setAvatarMenuOpen(false) },
                 onBackupSettingsClick = onOpenBackupSettings,
+                onFreeUpSpaceClick = onOpenFreeUpSpace,
             )
         }
     }

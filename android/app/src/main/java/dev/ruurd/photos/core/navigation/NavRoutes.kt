@@ -26,6 +26,9 @@ data object BackupDeviceFoldersRoute
 @Serializable
 data object UploadActivityRoute
 
+@Serializable
+data object FreeUpSpaceRoute
+
 /**
  * Generic source contract for the media viewer, starting with Timeline in Phase 2
  * and extensible to DeviceFolder in Phase 3 and Album in Phase 5.

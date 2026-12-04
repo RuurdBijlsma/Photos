@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Settings
@@ -61,6 +62,7 @@ fun AvatarMenuSheet(
     syncErrorMessage: String? = null,
     backupSummary: BackupSummary = BackupSummary(),
     onBackupSettingsClick: () -> Unit = {},
+    onFreeUpSpaceClick: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -209,6 +211,15 @@ fun AvatarMenuSheet(
                     }
                 }
             }
+
+            MenuEntry(
+                label = "Free up space",
+                icon = Icons.Default.DeleteForever,
+                onClick = {
+                    onFreeUpSpaceClick()
+                    onDismissRequest()
+                },
+            )
 
             MenuEntry(
                 label = "Backup settings",

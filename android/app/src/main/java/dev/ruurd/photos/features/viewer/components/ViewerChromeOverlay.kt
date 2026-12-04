@@ -47,11 +47,13 @@ fun ViewerChromeOverlay(
     isReprocessEnabled: Boolean = false,
     isLocalOverwriteFailed: Boolean = false,
     isRetryingLocalOverwrite: Boolean = false,
+    isDeleteEnabled: Boolean = false,
     isBackUpVisible: Boolean = false,
     onRotate: () -> Unit = {},
     onReprocess: () -> Unit = {},
     onBackUp: () -> Unit = {},
     onRetryLocalOverwrite: () -> Unit = {},
+    onDelete: () -> Unit = {},
     videoChromeState: ViewerVideoChromeState? = null,
 ) {
     // Ignoring visibility keeps the top bar anchored when statusBars() animates back in on tap.
@@ -119,8 +121,10 @@ fun ViewerChromeOverlay(
                 isRetryingLocalOverwrite = isRetryingLocalOverwrite,
                 isShareEnabled = isShareEnabled,
                 isSharing = isSharing,
+                isDeleteEnabled = isDeleteEnabled,
                 onRetryLocalOverwrite = onRetryLocalOverwrite,
                 onShare = onShare,
+                onDelete = onDelete,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarPadding + 14.dp)

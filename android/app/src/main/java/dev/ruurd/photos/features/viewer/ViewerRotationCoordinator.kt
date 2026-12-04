@@ -119,6 +119,12 @@ internal class ViewerRotationCoordinator(
         }
     }
 
+    /** Discards a debounced edit before the user commits a deletion from the viewer. */
+    fun cancelPendingRotation(mediaId: String) {
+        pendingRotationJobs.remove(mediaId)?.cancel()
+        clearPendingRotation(mediaId)
+    }
+
     fun retryLocalOverwriteIfPermitted(item: TimelineMediaProjection) {
         val uri = item.localContentUri?.toUri() ?: return
         if (mediaWriteConsent?.hasPermission(uri) == true) {

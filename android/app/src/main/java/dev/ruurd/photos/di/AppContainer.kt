@@ -73,6 +73,7 @@ import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.auth.AuthViewModel
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
@@ -145,6 +146,7 @@ interface AppContainer {
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
+    fun freeUpSpaceViewModelFactory(): ViewModelProvider.Factory
     fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource = ViewerSource.Timeline,
@@ -608,6 +610,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
+    override fun freeUpSpaceViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            FreeUpSpaceViewModel(freeUpSpaceUseCase = freeUpSpaceUseCase)
+        }
+    }
+
     override fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource,
@@ -633,6 +641,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaImageRevisions = mediaImageRevisions,
                 uploadQueueStore = uploadQueueStore,
                 enqueueBackupUseCase = enqueueBackupUseCase,
+                deleteMediaUseCase = deleteMediaUseCase,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
             )

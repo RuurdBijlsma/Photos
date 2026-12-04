@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,8 +31,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
+import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMode
+import dev.ruurd.photos.domain.usecase.DeleteOfflineException
+import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
@@ -69,6 +76,7 @@ fun MediaViewerScreen(
     openSourceCorners: TileCornerRadii = TileCornerRadii.Zero,
     isOnline: Boolean = true,
     onActiveMediaChanged: (String) -> Unit = {},
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
@@ -96,6 +104,47 @@ fun MediaViewerScreen(
         uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
     }
     val activeLocalInfo = activeItem?.let { item -> uiState.localInfoById[item.id] }
+    var showDeleteSheet by remember { mutableStateOf(false) }
+    val deleteSummary = remember(activeItem) {
+        activeItem?.let { item ->
+            SelectionSummary(
+                hasLocal = item.localContentUri != null,
+                hasLocalOnly = item.syncStatus == SyncStatus.LOCAL_ONLY,
+                hasCloud = item.cloudId != null,
+            )
+        } ?: SelectionSummary()
+    }
+
+    fun deleteActiveItem(mode: DeleteMode) {
+        actionScope.launch {
+            val result = viewModel.deleteActiveItem(mode) ?: return@launch
+            val outcome = result.getOrNull()
+            if (outcome != null && mode == DeleteMode.SERVER_ONLY && outcome.deletedCloudIds.isNotEmpty()) {
+                onUndoAvailable(outcome)
+                return@launch
+            }
+            val message = when {
+                result.exceptionOrNull() is DeleteOfflineException -> "You're offline. Nothing was deleted."
+
+                result.isFailure -> "Couldn't delete this item."
+
+                outcome == null || (
+                    outcome.deletedCloudIds.isEmpty() &&
+                        outcome.removedMediaIds.isEmpty() && outcome.deviceDeletedMediaIds.isEmpty()
+                    ) ->
+                    "Nothing was deleted."
+
+                outcome.cancelled -> "Deletion was cancelled."
+
+                mode == DeleteMode.DEVICE_ONLY -> "Deleted from this device."
+
+                mode == DeleteMode.EVERYWHERE -> "Deleted from this device and moved to bin."
+
+                else -> "Moved to bin."
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
@@ -319,6 +368,7 @@ fun MediaViewerScreen(
                 alpha = chromeAlpha,
                 backButtonAlpha = backButtonAlpha,
                 isSharing = uiState.isSharing,
+                isDeleteEnabled = activeItem != null && !isMutating && !isTransferring,
                 isCopying = uiState.isCopying,
                 currentItem = activeItem,
                 currentDetails = activeDetails,
@@ -367,6 +417,14 @@ fun MediaViewerScreen(
                         }
                     }
                 },
+                onDelete = {
+                    activeItem?.let { item ->
+                        if ((uiState.pendingRotationById[item.id] ?: 0) != 0) {
+                            viewModel.cancelPendingRotation(item.id)
+                        }
+                    }
+                    showDeleteSheet = activeItem != null
+                },
             )
         }
 
@@ -375,6 +433,19 @@ fun MediaViewerScreen(
                 state = editState,
                 onDismiss = viewModel::dismissDateTimeEditor,
                 onSave = viewModel::saveDateTimeEdit,
+            )
+        }
+
+        if (showDeleteSheet && activeItem != null) {
+            DeleteMediaSheet(
+                summary = deleteSummary,
+                selectedCount = 1,
+                isOnline = isOnline,
+                onDismiss = { showDeleteSheet = false },
+                onDelete = { mode ->
+                    showDeleteSheet = false
+                    deleteActiveItem(mode)
+                },
             )
         }
     }

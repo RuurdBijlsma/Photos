@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -49,7 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -72,6 +70,7 @@ import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.DeleteOfflineException
+import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +98,8 @@ fun SelectionChrome(
     onShare: suspend () -> Intent?,
     onBackUp: () -> Unit,
     onDelete: suspend (DeleteMode) -> Result<DeleteMediaUseCase.Outcome>?,
+    isOnline: Boolean,
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     onSelectAll: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
@@ -111,7 +112,8 @@ fun SelectionChrome(
     val context = LocalContext.current
     val shareScope = rememberCoroutineScope()
     var isPreparingShare by remember { mutableStateOf(false) }
-    var pendingConfirm by remember { mutableStateOf<ConfirmKind?>(null) }
+    var showDeleteSheet by remember { mutableStateOf(false) }
+    var deleteOnlyMode by remember { mutableStateOf<DeleteMode?>(null) }
 
     fun startShare() {
         if (isPreparingShare) return
@@ -148,6 +150,10 @@ fun SelectionChrome(
                     }
                 } else {
                     val outcome = result.getOrThrow()
+                    if (mode == DeleteMode.SERVER_ONLY && outcome.deletedCloudIds.isNotEmpty()) {
+                        onUndoAvailable(outcome)
+                        return@launch
+                    }
                     when {
                         outcome.cancelled -> "Deletion was cancelled."
 
@@ -184,67 +190,29 @@ fun SelectionChrome(
                 snackbarScope.launch { snackbarHostState.showSnackbar("Backup queued.") }
             },
             onBin = {
-                pendingConfirm = if (!selectionSummary.hasCloud && selectionSummary.hasLocalOnly) {
-                    ConfirmKind.DEVICE
-                } else {
-                    ConfirmKind.BIN
-                }
+                deleteOnlyMode = null
+                showDeleteSheet = true
             },
-            onDeleteFromDevice = { pendingConfirm = ConfirmKind.DEVICE },
+            onDeleteFromDevice = {
+                deleteOnlyMode = DeleteMode.DEVICE_ONLY
+                showDeleteSheet = true
+            },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 
-    when (pendingConfirm) {
-        ConfirmKind.BIN -> AlertDialog(
-            onDismissRequest = { pendingConfirm = null },
-            title = { Text("Move to bin?") },
-            text = {
-                Text(
-                    "These items will be removed from the server. Photos that were never backed " +
-                            "up stay on this device.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingConfirm = null
-                        runDelete(DeleteMode.SERVER_ONLY)
-                    },
-                ) { Text("Move to bin") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingConfirm = null }) { Text("Cancel") }
+    if (showDeleteSheet) {
+        DeleteMediaSheet(
+            summary = selectionSummary,
+            selectedCount = state.selectedIds.size,
+            isOnline = isOnline,
+            onlyMode = deleteOnlyMode,
+            onDismiss = { showDeleteSheet = false },
+            onDelete = { mode ->
+                showDeleteSheet = false
+                runDelete(mode)
             },
         )
-
-        ConfirmKind.DEVICE -> AlertDialog(
-            onDismissRequest = { pendingConfirm = null },
-            title = { Text("Delete from this device?") },
-            text = {
-                Text(
-                    if (selectionSummary.hasLocalOnly) {
-                        "Some of these items are not backed up. Deleting them from this device " +
-                                "permanently removes them."
-                    } else {
-                        "The originals stay in your cloud library."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingConfirm = null
-                        runDelete(DeleteMode.DEVICE_ONLY)
-                    },
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingConfirm = null }) { Text("Cancel") }
-            },
-        )
-
-        null -> Unit
     }
 }
 
@@ -569,5 +537,3 @@ private fun AlbumPlaceholderSection() {
         }
     }
 }
-
-private enum class ConfirmKind { BIN, DEVICE }

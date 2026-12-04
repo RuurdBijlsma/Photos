@@ -77,6 +77,8 @@ internal fun ViewerBottomBar(
     onRetryLocalOverwrite: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    isDeleteEnabled: Boolean = false,
+    onDelete: () -> Unit = {},
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -110,7 +112,7 @@ internal fun ViewerBottomBar(
             shape = CircleShape,
             color = ViewerPillColor,
             border = ViewerPillBorder,
-            // Consume taps until Add to / Bin are wired in Phases 4 & 5.
+            // Consume taps outside the action targets so gestures do not pass through to the image.
             modifier = Modifier.clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -130,7 +132,12 @@ internal fun ViewerBottomBar(
                     onClick = onShare,
                 )
                 ViewerPillAction(imageVector = Icons.Default.Add, label = "Add to", enabled = false)
-                ViewerPillAction(imageVector = Icons.Outlined.Delete, label = "Bin", enabled = false)
+                ViewerPillAction(
+                    imageVector = Icons.Outlined.Delete,
+                    label = "Bin",
+                    enabled = isDeleteEnabled,
+                    onClick = onDelete,
+                )
             }
         }
     }

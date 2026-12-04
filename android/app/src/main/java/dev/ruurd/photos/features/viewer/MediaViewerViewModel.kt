@@ -23,6 +23,8 @@ import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadQueueStore
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
@@ -62,6 +64,7 @@ class MediaViewerViewModel(
     mediaImageRevisions: MediaImageRevisions? = null,
     private val uploadQueueStore: UploadQueueStore? = null,
     private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
+    private val deleteMediaUseCase: DeleteMediaUseCase? = null,
     isOnlineProvider: () -> Boolean = { true },
     /** Application-scoped coroutine scope, so a commit survives the viewer being dismissed. */
     appScope: CoroutineScope? = null,
@@ -517,6 +520,14 @@ class MediaViewerViewModel(
     fun retryVideoPlayback(mediaId: String) = videoStateCoordinator.retryPlayback(mediaId)
 
     fun rotateActiveItem() = rotationCoordinator.rotateActiveItem()
+
+    fun cancelPendingRotation(mediaId: String) = rotationCoordinator.cancelPendingRotation(mediaId)
+
+    suspend fun deleteActiveItem(mode: DeleteMode): Result<DeleteMediaUseCase.Outcome>? {
+        val useCase = deleteMediaUseCase ?: return null
+        val item = _uiState.value.items.firstOrNull { it.id == _uiState.value.activeMediaId } ?: return null
+        return useCase.delete(listOf(item.id), mode)
+    }
 
     fun flushPendingRotation() = rotationCoordinator.flushPendingRotation()
 

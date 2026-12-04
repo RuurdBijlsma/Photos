@@ -81,6 +81,7 @@ import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
@@ -279,6 +280,8 @@ fun DeviceFolderDetailScreen(
     hiddenMediaId: String? = null,
     pendingScrollMediaId: String? = null,
     onPendingScrollHandled: () -> Unit = {},
+    isOnline: Boolean = true,
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
@@ -387,6 +390,8 @@ fun DeviceFolderDetailScreen(
                 onShare = viewModel::shareSelection,
                 onBackUp = viewModel::backUpSelection,
                 onDelete = viewModel::deleteSelection,
+                isOnline = isOnline,
+                onUndoAvailable = onUndoAvailable,
                 onSelectAll = viewModel::selectAll,
                 onClear = viewModel::clearSelection,
             )

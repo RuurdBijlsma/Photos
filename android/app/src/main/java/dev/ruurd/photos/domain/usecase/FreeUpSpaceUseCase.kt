@@ -76,7 +76,14 @@ class FreeUpSpaceUseCase(
         )
     }
 
-    suspend fun freeUpSpace(mediaIds: List<String>): Result<DeleteMediaUseCase.Outcome> = deleteMediaUseCase.delete(mediaIds, DeleteMode.DEVICE_ONLY)
+    suspend fun freeUpSpace(
+        mediaIds: List<String>,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> },
+    ): Result<DeleteMediaUseCase.Outcome> = deleteMediaUseCase.delete(
+        mediaIds = mediaIds,
+        mode = DeleteMode.DEVICE_ONLY,
+        onDeviceProgress = onProgress,
+    )
 
     private suspend fun activeTransferIds(): Set<String> = (
         uploadQueueStore.getByStatus(UploadStatus.HASHING) +
