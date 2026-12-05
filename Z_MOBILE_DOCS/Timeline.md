@@ -49,7 +49,11 @@ integer comparison with zero date parsing during layout.
 
 `CalculateTimelineLayoutUseCase` supports two `TimelineGroupingMode`s:
 * `BY_MONTH` (default for main timeline, device folders, date-sorted albums, People, Camera, Location): partitions
-  consecutive `yearMonth` runs with `MonthHeaderUiItem`s, year marks, and row date labels.
+  consecutive `yearMonth` runs with `MonthHeaderUiItem`s, year marks, and row date labels. Callers (such as
+  `AlbumRepository` for `DateAsc`/`DateDesc` albums, where the server sorts by UTC `sort_timestamp` rather than
+  `year_month`) must ensure `yearMonth` runs are contiguous (e.g., sorting by `(yearMonth, sortTimestamp, id)`) before
+  invoking `CalculateTimelineLayoutUseCase`, because non-contiguous runs of the same `yearMonth` would emit duplicate
+  `header_$yearMonth` `LazyColumn` keys.
 * `FLAT` (for relevance-ranked Search, manual/`added_*`-sorted albums, Storage Review): preserves input order in a
   single continuous section with rounded outer top/bottom corners, zero month headers, and a thumb-only scrubber.
 
