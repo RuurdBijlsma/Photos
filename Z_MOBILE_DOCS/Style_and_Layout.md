@@ -229,31 +229,31 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 ### 6.6 Multi-Selection Mode
 
 * Triggered by long-press (`HapticFeedbackType.LongPress`, plus drag-to-select across rows with viewport edge
-  auto-scroll) on any tile in `JustifiedMediaGrid` (shared by `TimelineScreen`, `DeviceFolderDetailScreen`, and future
+  auto-scroll) on any tile in `JustifiedMediaGrid` (shared by `TimelineScreen`, `DeviceFolderDetailScreen`, and
   `AlbumDetailScreen`).
-* **Top Chrome:** Hides the regular top bar (`PhotosTopBar` / `FolderDetailTopBar` — keeping top grid `contentPadding`
-  constant via an overlay top bar on `DeviceFolderDetailScreen` so long-pressing never shifts tiles under the finger)
-  and displays floating `CircleShape` overlays matching the viewer/timeline pill aesthetic:
+* **Top Chrome:** Hides the regular top bar (`PhotosTopBar` / `FolderDetailTopBar` / `AlbumDetailTopBar` — keeping top
+  grid `contentPadding` constant via an overlay top bar on detail screens so long-pressing never shifts tiles under the
+  finger) and displays floating `CircleShape` overlays matching the viewer/timeline pill aesthetic:
     * **Top-Left:** Floating `CircleShape` pill containing `×` (clear selection) + selected count in Montserrat (`12`).
     * **Top-Center:** Existing floating date pill (`Today`, etc., when `supportsDateLabels`).
     * **Top-Right:** Floating `CircleShape` `⋮` button (overflow options such as `Select all` / `Clear selection`).
     * Do **not** render a bottom-right zoom/magnifying-glass FAB (grid pinch-to-zoom/scaling is out of scope).
-* **Bottom Sheet (Replaces `FloatingBottomNav`):** A peekable / expandable bottom sheet (`30.dp` top corners,
-  `surfaceContainerHigh`, centered drag handle pill at top, with **no** direct-share app row and **no** location/map
-  section):
+* **Bottom Sheet (Replaces `FloatingBottomNav` while selecting):** A peekable / expandable bottom sheet (`30.dp` top
+  corners, `surfaceContainerHigh`, centered drag handle pill at top, with **no** direct-share app row and **no**
+  location/map section):
     1. **Horizontally Scrollable Action Row (top of sheet, visible in peek state):** Vertical icon-above-label items:
         * **Share** (`Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE`)
-        * **Add to album** *(placeholder button in Phase 4; wired to the album picker sheet in Phase 5)*
-        * **Bin** (opens the unified deletion dialog/sheet)
+        * **Add to album** *(wired in Phase 5 to `AlbumPickerBottomSheet`)*
+        * **Remove from album** *(shown on `AlbumDetailScreen` when user is `Owner` or `Contributor`)*
+        * **Bin** (opens the unified deletion dialog/sheet; hidden when selection contains no owned cloud/local items,
+          e.g., unowned shared-album items, and warns on mixed selections that unowned items remain untouched)
         * **Back up** *(conditionally shown when selection contains at least one `LOCAL_ONLY` / non-backed-up item)*
         * **Delete from device** (shown when selection contains local items)
-        * **Reprocess** *(placeholder button in Phase 4)*
+        * **Reprocess** *(placeholder button)*
     2. **"Add to album" Section (below actions when expanded):** Section header `"Add to album"` + `"View all"` action
-       and a horizontally scrollable row of square-rounded album cards (`16.dp` radius).
-        * *Phase 4 status:* Both the horizontal album carousel and `"View all"` are **placeholders** (no-op) until
-          Phase 5 introduces albums and wires `"View all"` + the `"Add to album"` action button to a generic
-          **`AlbumPickerBottomSheet`** (search input, filter chips, `New album`, and album list—reused by
-          `MediaViewerScreen`'s `Add to` button).
+       and a horizontally scrollable row of square-rounded album cards (`16.dp` radius), wired in Phase 5 to editable
+       albums and the shared generic **`AlbumPickerBottomSheet`** (search input, filter chips, `New album`, and album
+       list—reused by `MediaViewerScreen`'s `Add to` button).
 
 ### 6.7 Media Viewer (`MediaViewerScreen`)
 
@@ -270,13 +270,15 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
       `animateContentSize()` during pager drags so changing label widths never trigger spring relayouts mid-swipe), and
       top-right `⋮` overflow menu button using dark translucent scrims (`Color.Black.copy(alpha = 0.45f)`–`0.6f`).
     * **Top-right overflow menu items:** `About` (fallback trigger for the info sheet), `Copy` (photos only; hidden on
-      videos and missing items), `Rotate clockwise` (JPEG/PNG/WebP photos only; hidden on videos, panoramas, missing
-      items, offline `SYNCED` items, and unsupported MIME types), `Reprocess` (hidden when `missing_since != null`),
-      `Back up` (when `LOCAL_ONLY` and not queued/active), plus video-only `Playback speed` (opens speed selector UI) and
-      `Loop video` toggle.
+      videos and missing items), `Rotate clockwise` (JPEG/PNG/WebP owned photos only; hidden on videos, panoramas,
+      missing items, unowned shared-album items, offline `SYNCED` items, and unsupported MIME types), `Reprocess`
+      (hidden when `missing_since != null` or unowned), `Back up` (when `LOCAL_ONLY` and not queued/active), plus
+      video-only `Playback speed` (opens speed selector UI) and `Loop video` toggle.
 * **Bottom Floating Pill:**
-    * Compact `CircleShape` pill hosting **Share**, **Add to** (album), and **Bin**—no Info button in the bottom pill
-      (Info is accessed via swipe-up or `About` in the top-right menu).
+    * Compact `CircleShape` pill hosting **Share**, **Add to** (album — enabled when online and `missing_since == null`,
+      including `LOCAL_ONLY` and unowned shared-album items), and **Bin** (hidden/disabled when unowned, e.g., another
+      user's shared-album item)—no Info button in the bottom pill (Info is accessed via swipe-up or `About` in the
+      top-right menu).
     * For videos, floating playback controls (seek bar driven by isolated position state-reads, play/pause, mute,
       quality selector) sit cleanly above the bottom action pill and fade together on tap. Video rendering uses
       `ContentFrame` + `rememberPresentationState(player, keepContentOnReset = isQualitySwitch)` (resetting the shutter
@@ -294,10 +296,11 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
       falling back to scale-to-center + fade + settle sync if dismissed mid-fling).
     * **Swipe up** (single-pointer, unzoomed `(zoomableState.zoomFraction ?: 0f) <= 0.01f`, `|dy| > |dx|`) to reveal
       the **Media Info Sheet** (`30.dp` top-rounded dark `surfaceContainerHigh` modal sheet showing capture date/time in
-      Roboto/Montserrat with an edit trigger/row, timezone label—tappable on server-backed items to edit `±HH:MM`
-      offset, matching web's `EditDateTimeCard.vue`—weather summary checking `temperature != null` and rendering night
-      icons when `is_daytime == false`, camera/lens/exposure pills, albums list, and a location card with resolved place
-      name + coordinates + `"Open in Maps"` action; embedded mini-map deferred until MapLibre is added).
+      Roboto/Montserrat with an edit trigger/row on owned items, timezone label—tappable on owned server-backed items to
+      edit `±HH:MM` offset, matching web's `EditDateTimeCard.vue`—weather summary checking `temperature != null` and
+      rendering night icons when `is_daytime == false`, camera/lens/exposure pills, clickable albums list navigating to
+      `AlbumDetailRoute` after dismissing the viewer, and a location card with resolved place name + coordinates +
+      `"Open in Maps"` action; embedded mini-map deferred until MapLibre is added).
     * **Date/Time & Timezone Edit Dialog (`28.dp` dialog):** Opens from the Info sheet's date/time or timezone row with
       Material 3 `DatePicker` + `TimePicker` (preserving the item's existing `:ss` seconds) and `±HH:MM` offset controls
       (tracking date/time vs. offset dirtiness independently), showing an inline saving spinner while updating and
