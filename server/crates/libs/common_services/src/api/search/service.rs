@@ -297,8 +297,9 @@ pub async fn search_by_image(
             mi.has_thumbnails as "has_thumbnails!",
             mi.duration_ms as "duration_ms: i32",
             (mi.width::real / mi.height::real) as "ratio!",
-            NULL::BIGINT as "sort_timestamp?",
-            NULL::INT as "timezone_offset_minutes?"
+            ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
+            ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
+                as "timezone_offset_minutes?"
         FROM scored_candidates sc
         JOIN media_item mi ON mi.id = sc.id
         ORDER BY
@@ -385,8 +386,9 @@ pub async fn search_by_image(
                 mi.has_thumbnails as "has_thumbnails!",
                 mi.duration_ms as "duration_ms: i32",
                 (mi.width::real / mi.height::real) as "ratio!",
-                NULL::BIGINT as "sort_timestamp?",
-                NULL::INT as "timezone_offset_minutes?"
+                ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
+                ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
+                    as "timezone_offset_minutes?"
             FROM vec v
             JOIN media_item mi ON mi.id = v.id
             ORDER BY

@@ -680,6 +680,9 @@ impl MediaItemStore {
                 mi.has_thumbnails AS "has_thumbnails!",
                 mi.duration_ms::INT as duration_ms,
                 (mi.width::real / mi.height::real) as "ratio!",
+                ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
+                ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
+                    as "timezone_offset_minutes?",
                 g.latitude,
                 g.longitude
             FROM media_item mi
@@ -707,8 +710,8 @@ impl MediaItemStore {
                     has_thumbnails: r.has_thumbnails,
                     duration_ms: r.duration_ms,
                     ratio: r.ratio,
-                    sort_timestamp: None,
-                    timezone_offset_minutes: None,
+                    sort_timestamp: r.sort_timestamp,
+                    timezone_offset_minutes: r.timezone_offset_minutes,
                 }),
             })
             .collect();
