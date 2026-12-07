@@ -327,7 +327,12 @@ impl AlbumStore {
                     as "user_role: AlbumRole"
             FROM album a
             LEFT JOIN album_collaborator ac ON a.id = ac.album_id AND ac.user_id = $1
-            WHERE a.owner_id = $1 OR ac.user_id = $1
+            WHERE a.owner_id = $1
+               OR EXISTS (
+                   SELECT 1
+                   FROM album_collaborator ac2
+                   WHERE ac2.album_id = a.id AND ac2.user_id = $1
+               )
             ORDER BY
                 CASE WHEN $2 = 'name' AND $3 = 'ASC' THEN a.name END ASC,
                 CASE WHEN $2 = 'name' AND $3 = 'DESC' THEN a.name END DESC,

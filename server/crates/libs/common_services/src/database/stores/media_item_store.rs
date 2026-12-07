@@ -156,6 +156,7 @@ impl MediaItemStore {
                     ORDER BY va.created_at DESC
                 ) AS data
             FROM visual_analysis va
+            WHERE va.media_item_id = $1
             GROUP BY va.media_item_id
         )
 
@@ -671,50 +672,92 @@ impl MediaItemStore {
         user_id: i32,
         start_date: Option<DateTime<Utc>>,
         end_date: Option<DateTime<Utc>>,
+        include_timestamps: bool,
     ) -> Result<Vec<MapPhotoItem>, DbError> {
-        let rows = sqlx::query!(
-            r#"
-            SELECT
-                mi.id,
-                mi.is_video,
-                mi.has_thumbnails AS "has_thumbnails!",
-                mi.duration_ms::INT as duration_ms,
-                (mi.width::real / mi.height::real) as "ratio!",
-                ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
-                ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
-                    as "timezone_offset_minutes?",
-                g.latitude,
-                g.longitude
-            FROM media_item mi
-            JOIN gps g ON mi.id = g.media_item_id
-            WHERE mi.user_id = $1 AND mi.deleted = false
-              AND ($2::TIMESTAMPTZ IS NULL OR mi.sort_timestamp >= $2)
-              AND ($3::TIMESTAMPTZ IS NULL OR mi.sort_timestamp <= $3)
-            ORDER BY mi.sort_timestamp DESC
-            "#,
-            user_id,
-            start_date,
-            end_date
-        )
-        .fetch_all(executor)
-        .await?;
+        let items = if include_timestamps {
+            let rows = sqlx::query!(
+                r#"
+                SELECT
+                    mi.id,
+                    mi.is_video,
+                    mi.has_thumbnails AS "has_thumbnails!",
+                    mi.duration_ms::INT as duration_ms,
+                    (mi.width::real / mi.height::real) as "ratio!",
+                    ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
+                    ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
+                        as "timezone_offset_minutes?",
+                    g.latitude,
+                    g.longitude
+                FROM media_item mi
+                JOIN gps g ON mi.id = g.media_item_id
+                WHERE mi.user_id = $1 AND mi.deleted = false
+                  AND ($2::TIMESTAMPTZ IS NULL OR mi.sort_timestamp >= $2)
+                  AND ($3::TIMESTAMPTZ IS NULL OR mi.sort_timestamp <= $3)
+                ORDER BY mi.sort_timestamp DESC
+                "#,
+                user_id,
+                start_date,
+                end_date
+            )
+                .fetch_all(executor)
+                .await?;
 
-        let items = rows
-            .into_iter()
-            .map(|r| MapPhotoItem {
-                latitude: r.latitude,
-                longitude: r.longitude,
-                item: Some(SimpleTimelineItem {
-                    id: r.id,
-                    is_video: r.is_video,
-                    has_thumbnails: r.has_thumbnails,
-                    duration_ms: r.duration_ms,
-                    ratio: r.ratio,
-                    sort_timestamp: r.sort_timestamp,
-                    timezone_offset_minutes: r.timezone_offset_minutes,
-                }),
-            })
-            .collect();
+            rows.into_iter()
+                .map(|r| MapPhotoItem {
+                    latitude: r.latitude,
+                    longitude: r.longitude,
+                    item: Some(SimpleTimelineItem {
+                        id: r.id,
+                        is_video: r.is_video,
+                        has_thumbnails: r.has_thumbnails,
+                        duration_ms: r.duration_ms,
+                        ratio: r.ratio,
+                        sort_timestamp: r.sort_timestamp,
+                        timezone_offset_minutes: r.timezone_offset_minutes,
+                    }),
+                })
+                .collect()
+        } else {
+            let rows = sqlx::query!(
+                r#"
+                SELECT
+                    mi.id,
+                    mi.is_video,
+                    mi.has_thumbnails AS "has_thumbnails!",
+                    mi.duration_ms::INT as duration_ms,
+                    (mi.width::real / mi.height::real) as "ratio!",
+                    g.latitude,
+                    g.longitude
+                FROM media_item mi
+                JOIN gps g ON mi.id = g.media_item_id
+                WHERE mi.user_id = $1 AND mi.deleted = false
+                  AND ($2::TIMESTAMPTZ IS NULL OR mi.sort_timestamp >= $2)
+                  AND ($3::TIMESTAMPTZ IS NULL OR mi.sort_timestamp <= $3)
+                ORDER BY mi.sort_timestamp DESC
+                "#,
+                user_id,
+                start_date,
+                end_date
+            )
+            .fetch_all(executor)
+            .await?;
+
+            rows.into_iter()
+                .map(|r| MapPhotoItem {
+                    latitude: r.latitude,
+                    longitude: r.longitude,
+                    item: Some(SimpleTimelineItem {
+                        id: r.id,
+                        is_video: r.is_video,
+                        has_thumbnails: r.has_thumbnails,
+                        duration_ms: r.duration_ms,
+                        ratio: r.ratio,
+                        sort_timestamp: None,
+                        timezone_offset_minutes: None,
+                    }),
+                })
+                .collect()
+        };
 
         Ok(items)
     }

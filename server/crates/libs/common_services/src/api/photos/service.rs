@@ -30,9 +30,10 @@ use std::process::{Command, Stdio};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::{fs, task};
-use tokio_util::codec::{BytesCodec, FramedRead};
 use tokio_util::io::ReaderStream;
 use tracing::{debug, warn};
+
+const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Streams a validated media file to the client
 pub async fn download_media_file(
@@ -43,13 +44,8 @@ pub async fn download_media_file(
     path: &str,
 ) -> Result<Response<Body>, AppError> {
     // Path Validation
-    let media_dir_canon = ingestion
-        .media_root
-        .canonicalize()
-        .map_err(|e| Report::new(e).wrap_err("Failed to canonicalize media directory"))?;
-
     let file_path = ingestion.media_root.join(path);
-    let file_canon = match file_path.canonicalize() {
+    let file_canon = match fs::canonicalize(&file_path).await {
         Ok(path) => path,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             debug!("File not found at path: {}", file_path.display());
@@ -62,7 +58,7 @@ pub async fn download_media_file(
         }
     };
 
-    if !file_canon.starts_with(&media_dir_canon) {
+    if !file_canon.starts_with(&ingestion.media_root_canon) {
         warn!("Blocked directory traversal attempt for: {}", path);
         return Err(AppError::BadRequest("Invalid Path".to_owned()));
     }
@@ -107,7 +103,7 @@ pub async fn download_media_file(
     let file_size = metadata.len();
 
     // Streaming Response
-    let stream = FramedRead::new(file, BytesCodec::new());
+    let stream = ReaderStream::with_capacity(file, STREAM_BUFFER_BYTES);
     let body = Body::from_stream(stream);
     let mime_type = mime_guess::from_path(&file_canon).first_or_octet_stream();
     let filename = Path::new(path)
@@ -145,11 +141,10 @@ pub async fn thumbnail_on_demand_cached(
         return Ok(cached_data);
     }
 
-    let Some(rel_path) = MediaItemStore::find_relative_path_by_id(pool, media_item_id).await?
-    else {
-        return Err(AppError::NotFound(media_item_id.to_owned()));
-    };
-    let media_path = ingest_settings.media_root.join(&rel_path);
+    let item = cached_store()
+        .get_rel_path_and_user_id_for_media_item(pool, media_item_id)
+        .await?;
+    let media_path = ingest_settings.media_root.join(&item.relative_path);
     let is_video = ingest_settings.is_video_file(&media_path);
 
     let image_bytes = task::spawn_blocking(move || {
@@ -374,6 +369,12 @@ pub async fn stream_video_file(
         .await
         .map_err(|e| eyre!("Can't get file metadata {e}"))?;
     let file_size = metadata.len();
+    if file_size == 0 {
+        return Err(AppError::RangeNotSatisfiable {
+            message: "The video file is empty.".to_string(),
+            file_size,
+        });
+    }
 
     let mut start = 0;
     let mut end = file_size - 1;
@@ -413,7 +414,7 @@ pub async fn stream_video_file(
 
     // streaming chunks
     let reader = file.take(content_length);
-    let stream = ReaderStream::new(reader);
+    let stream = ReaderStream::with_capacity(reader, STREAM_BUFFER_BYTES);
     let body = Body::from_stream(stream);
 
     let mime_type = mime_guess::from_path(&media_path).first_or_octet_stream();
@@ -539,6 +540,9 @@ async fn apply_orientation_update(
     let mut tx = pool.begin().await?;
     MediaItemStore::change_media_item_id(&mut tx, media_item_id, &new_id).await?;
     tx.commit().await?;
+
+    cached_store().invalidate_media_item(media_item_id).await;
+    cached_store().invalidate_all_album_view_access();
 
     Ok(new_id)
 }

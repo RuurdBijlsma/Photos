@@ -4,6 +4,7 @@ use crate::api::user::service::find_required_by_id;
 use crate::database::album::album::{Album, AlbumRole, AlbumSummary};
 use crate::database::album::album_collaborator::AlbumCollaborator;
 use crate::database::album_store::AlbumStore;
+use crate::database::cached_store::cached_store;
 use crate::database::jobs::JobType;
 use crate::database::key_vector_store::KeyVectorStore;
 use crate::database::media_item_store::MediaItemStore;
@@ -241,6 +242,7 @@ pub async fn add_media_to_album(
     }
 
     tx.commit().await?;
+    cached_store().invalidate_all_album_view_access();
     Ok(())
 }
 
@@ -283,6 +285,7 @@ pub async fn remove_media_from_album(
         }
     }
     tx.commit().await?;
+    cached_store().invalidate_all_album_view_access();
 
     Ok(())
 }
@@ -319,6 +322,7 @@ pub async fn add_collaborator(
     // Insert the new collaborator, or update their role if they already exist.
     let new_collaborator =
         AlbumStore::upsert_collaborator(pool, album_id, user_to_add.id, role).await?;
+    cached_store().invalidate_all_album_view_access();
 
     Ok(new_collaborator)
 }
@@ -353,6 +357,7 @@ pub async fn remove_collaborator(
     }
 
     AlbumStore::remove_collaborator_by_id(pool, collaborator_id_to_remove).await?;
+    cached_store().invalidate_all_album_view_access();
 
     Ok(())
 }
@@ -365,6 +370,7 @@ pub async fn delete_album(pool: &PgPool, album_id: &str, user_id: i32) -> Result
         ));
     }
     AlbumStore::delete(pool, album_id, user_id).await?;
+    cached_store().invalidate_all_album_view_access();
     Ok(())
 }
 
@@ -558,7 +564,9 @@ pub async fn can_view_media_item(
     user_id: i32,
     media_item_id: &str,
 ) -> Result<bool, AppError> {
-    Ok(AlbumStore::can_user_view_media_item(pool, user_id, media_item_id).await?)
+    Ok(cached_store()
+        .can_user_view_media_item(pool, user_id, media_item_id)
+        .await?)
 }
 
 // ====================================== //

@@ -1,4 +1,5 @@
 use crate::database::DbError;
+use crate::database::album_store::AlbumStore;
 use crate::database::user_store::UserStore;
 use moka::future::Cache;
 use sqlx::{Executor, Postgres};
@@ -35,6 +36,7 @@ pub struct CachedMediaMetadata {
 pub struct CachedStore {
     media_items: Cache<String, CachedMediaMetadata>,
     user_folders: Cache<i32, Option<String>>,
+    album_view_access: Cache<(i32, String), bool>,
 }
 
 impl Default for CachedStore {
@@ -54,6 +56,10 @@ impl CachedStore {
             user_folders: Cache::builder()
                 .time_to_live(Duration::from_mins(10))
                 .max_capacity(1_000)
+                .build(),
+            album_view_access: Cache::builder()
+                .time_to_live(Duration::from_secs(60))
+                .max_capacity(10_000)
                 .build(),
         }
     }
@@ -98,11 +104,30 @@ impl CachedStore {
         })
     }
 
+    /// Checks whether a user can view a media item through an album they own or collaborate on,
+    /// caching the result briefly to avoid repeating the 4-table join across video `Range` requests.
+    pub async fn can_user_view_media_item(
+        &self,
+        executor: impl Executor<'_, Database = Postgres>,
+        user_id: i32,
+        media_item_id: &str,
+    ) -> Result<bool, DbError> {
+        let key = (user_id, media_item_id.to_string());
+
+        cache_lookup!(self.album_view_access, key, async {
+            AlbumStore::can_user_view_media_item(executor, user_id, media_item_id).await
+        })
+    }
+
     pub async fn invalidate_media_item(&self, media_item_id: &str) {
         self.media_items.invalidate(media_item_id).await;
     }
 
     pub async fn invalidate_user_folder(&self, user_id: i32) {
         self.user_folders.invalidate(&user_id).await;
+    }
+
+    pub fn invalidate_all_album_view_access(&self) {
+        self.album_view_access.invalidate_all();
     }
 }
