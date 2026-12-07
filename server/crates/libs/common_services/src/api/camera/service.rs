@@ -96,9 +96,8 @@ pub async fn get_camera_photos(
                 mi.has_thumbnails AS "has_thumbnails!",
                 mi.duration_ms::INT AS "duration_ms",
                 (mi.width::real / mi.height::real) AS "ratio!",
-                ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT AS "sort_timestamp?",
-                ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
-                    AS "timezone_offset_minutes?"
+                NULL::BIGINT AS "sort_timestamp?",
+                NULL::INT AS "timezone_offset_minutes?"
             FROM camera_settings c
             INNER JOIN media_item mi ON c.media_item_id = mi.id
             WHERE mi.user_id = $1

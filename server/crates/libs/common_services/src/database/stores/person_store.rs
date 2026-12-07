@@ -249,9 +249,8 @@ impl PersonStore {
                 has_thumbnails AS "has_thumbnails!",
                 duration_ms::INT as duration_ms,
                 ratio as "ratio!",
-                ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
-                ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
-                    as "timezone_offset_minutes?"
+                NULL::BIGINT as "sort_timestamp?",
+                NULL::INT as "timezone_offset_minutes?"
             FROM (
                 SELECT DISTINCT ON (mi.id)
                     mi.id,
@@ -259,8 +258,7 @@ impl PersonStore {
                     mi.has_thumbnails,
                     mi.duration_ms,
                     (mi.width::real / mi.height::real) as ratio,
-                    mi.sort_timestamp,
-                    mi.taken_at_local
+                    mi.sort_timestamp
                 FROM person p
                 JOIN face_cluster fc ON fc.person_id = p.id
                 JOIN face f ON f.face_cluster_id = fc.id

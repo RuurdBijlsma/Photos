@@ -558,11 +558,7 @@ pub async fn can_view_media_item(
     user_id: i32,
     media_item_id: &str,
 ) -> Result<bool, AppError> {
-    Ok(
-        !AlbumStore::list_for_media_item(pool, user_id, media_item_id)
-            .await?
-            .is_empty(),
-    )
+    Ok(AlbumStore::can_user_view_media_item(pool, user_id, media_item_id).await?)
 }
 
 // ====================================== //

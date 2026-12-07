@@ -392,6 +392,31 @@ impl AlbumStore {
         .await?)
     }
 
+    /// Checks whether the user owns or collaborates on at least one album containing `media_item_id`.
+    pub async fn can_user_view_media_item(
+        executor: impl PgExecutor<'_>,
+        user_id: i32,
+        media_item_id: &str,
+    ) -> Result<bool, DbError> {
+        Ok(sqlx::query_scalar!(
+            r#"
+            SELECT EXISTS(
+                SELECT 1
+                FROM album_media_item ami
+                JOIN album a ON a.id = ami.album_id
+                JOIN media_item mi ON ami.media_item_id = mi.id AND mi.deleted = false
+                LEFT JOIN album_collaborator ac ON a.id = ac.album_id AND ac.user_id = $1
+                WHERE ami.media_item_id = $2
+                  AND (a.owner_id = $1 OR ac.user_id IS NOT NULL)
+            ) as "exists!"
+            "#,
+            user_id,
+            media_item_id
+        )
+        .fetch_one(executor)
+        .await?)
+    }
+
     //================================================================================
     // Album Media Item Management
     //================================================================================

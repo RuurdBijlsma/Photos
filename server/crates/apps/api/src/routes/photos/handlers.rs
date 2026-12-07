@@ -33,17 +33,17 @@ pub async fn get_full_item_handler(
     Extension(user): Extension<ApiUser>,
     Path(media_item_id): Path<String>,
 ) -> Result<Json<MediaItemWithAlbums>, AppError> {
-    let item = MediaItemStore::find_by_id(&pool, &media_item_id).await?;
-    if let Some(item) = item
-        && (item.user_id == user.id || can_view_media_item(&pool, user.id, &media_item_id).await?)
-    {
-        Ok(Json(MediaItemWithAlbums {
-            media_item: item,
-            albums: AlbumStore::list_for_media_item(&pool, user.id, &media_item_id).await?,
-        }))
-    } else {
-        Err(AppError::NotFound(media_item_id))
+    let Some(item) = MediaItemStore::find_by_id(&pool, &media_item_id).await? else {
+        return Err(AppError::NotFound(media_item_id));
+    };
+    let albums = AlbumStore::list_for_media_item(&pool, user.id, &media_item_id).await?;
+    if item.user_id != user.id && albums.is_empty() {
+        return Err(AppError::NotFound(media_item_id));
     }
+    Ok(Json(MediaItemWithAlbums {
+        media_item: item,
+        albums,
+    }))
 }
 
 #[instrument(skip(context, user), err(Debug))]
