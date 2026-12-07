@@ -1,6 +1,6 @@
 import type { AxiosResponse } from 'axios'
 import apiClient from './api.ts'
-import { OrderedMediaResponse } from '@/scripts/types/generated/web.ts'
+import { OrderedMediaResponse } from '@/scripts/types/generated/common.ts'
 
 const binService = {
   async getBinTimeline(): Promise<OrderedMediaResponse> {

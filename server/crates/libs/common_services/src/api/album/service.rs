@@ -550,6 +550,21 @@ pub async fn accept_invite(
     Ok(album)
 }
 
+/// Whether the user can reach a media item through an album they own or collaborate on.
+/// Photos of other users are only visible through a shared album, never on their own.
+#[instrument(skip(pool))]
+pub async fn can_view_media_item(
+    pool: &PgPool,
+    user_id: i32,
+    media_item_id: &str,
+) -> Result<bool, AppError> {
+    Ok(
+        !AlbumStore::list_for_media_item(pool, user_id, media_item_id)
+            .await?
+            .is_empty(),
+    )
+}
+
 // ====================================== //
 // === --- === ALBUM TIMELINE === --- === //
 // ====================================== //

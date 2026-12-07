@@ -11,7 +11,7 @@ use app_state::IngestSettings;
 use common_services::api::album::interfaces::{
     AcceptInviteRequest, AddCollaboratorRequest, AddMediaToAlbumRequest, BackupInfo,
     CheckInviteRequest, CreateAlbumRequest, GetSortedAlbumItemsRequest, ListAlbumsParam,
-    ReorderMediaRequest, SharedMediaItem, UpdateAlbumRequest,
+    ReorderMediaRequest, SharedMediaItem, UpdateAlbumRequest, UserAlbum,
 };
 use common_services::api::album::service::{
     accept_invite, add_collaborator, add_media_to_album, create_album, delete_album,
@@ -54,7 +54,7 @@ pub async fn get_user_albums_handler(
     State(context): State<ApiContext>,
     Query(query): Query<ListAlbumsParam>,
     Extension(user): Extension<ApiUser>,
-) -> Result<Json<Vec<Album>>, AppError> {
+) -> Result<Json<Vec<UserAlbum>>, AppError> {
     let albums = AlbumStore::list_with_count_by_user_id(
         &context.pool,
         user.id,

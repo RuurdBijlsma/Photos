@@ -357,8 +357,11 @@ pub async fn stream_video_file(
         .get_rel_path_and_user_id_for_media_item(pool, media_item_id)
         .await?;
 
-    // Confirm ownership or admin privilege
-    if item.user_id != user_id && user_role != UserRole::Admin {
+    // Confirm ownership, admin privilege, or album access for shared items
+    if item.user_id != user_id
+        && user_role != UserRole::Admin
+        && !crate::api::album::service::can_view_media_item(pool, user_id, media_item_id).await?
+    {
         return Err(AppError::Forbidden("Denied".to_owned()));
     }
 

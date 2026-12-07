@@ -1,5 +1,5 @@
 use crate::api::album::interfaces::{
-    AlbumMediaItemSummary, AlbumSort, AlbumSortField, MediaItemAlbumRef,
+    AlbumMediaItemSummary, AlbumSort, AlbumSortField, MediaItemAlbumRef, UserAlbum,
 };
 use crate::api::timeline::interfaces::SortDirection;
 use crate::database::album::album::{Album, AlbumRole};
@@ -301,15 +301,14 @@ impl AlbumStore {
         .await?)
     }
 
-    /// Retrieves all albums a user is a collaborator on with sorting.
+    /// Retrieves all albums a user is a collaborator on with sorting, plus their role on each.
     pub async fn list_with_count_by_user_id(
         executor: impl PgExecutor<'_>,
         user_id: i32,
         sort_field: AlbumSortField,
         sort_dir: SortDirection,
-    ) -> Result<Vec<Album>, DbError> {
-        Ok(sqlx::query_as!(
-        Album,
+    ) -> Result<Vec<UserAlbum>, DbError> {
+        let rows = sqlx::query!(
         r#"
             SELECT
                 a.id,
@@ -323,7 +322,9 @@ impl AlbumStore {
                 a.updated_at,
                 a.media_count,
                 a.latest_media_item_timestamp,
-                a.earliest_media_item_timestamp
+                a.earliest_media_item_timestamp,
+                COALESCE(ac.role, CASE WHEN a.owner_id = $1 THEN 'owner'::album_role END)
+                    as "user_role: AlbumRole"
             FROM album a
             LEFT JOIN album_collaborator ac ON a.id = ac.album_id AND ac.user_id = $1
             WHERE a.owner_id = $1 OR ac.user_id = $1
@@ -341,7 +342,28 @@ impl AlbumStore {
         sort_dir.as_sql()
     )
             .fetch_all(executor)
-            .await?)
+            .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| UserAlbum {
+                album: Album {
+                    id: r.id,
+                    owner_id: r.owner_id,
+                    name: r.name,
+                    description: r.description,
+                    thumbnail_id: r.thumbnail_id,
+                    is_public: r.is_public,
+                    sort_mode: r.sort_mode,
+                    media_count: r.media_count,
+                    latest_media_item_timestamp: r.latest_media_item_timestamp,
+                    earliest_media_item_timestamp: r.earliest_media_item_timestamp,
+                    created_at: r.created_at,
+                    updated_at: r.updated_at,
+                },
+                user_role: r.user_role,
+            })
+            .collect())
     }
 
     /// Albums containing a media item that the user owns or collaborates on.
@@ -459,7 +481,10 @@ impl AlbumStore {
                 is_video,
                 has_thumbnails AS "has_thumbnails!",
                 duration_ms::INT as duration_ms,
-                (width::real / height::real) as "ratio!"
+                (width::real / height::real) as "ratio!",
+                ROUND(EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT as "sort_timestamp?",
+                ROUND(EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
+                    as "timezone_offset_minutes?"
             FROM album_media_item as ami
             JOIN media_item mi ON mi.id = ami.media_item_id
             WHERE ami.album_id = $1 AND mi.deleted = false

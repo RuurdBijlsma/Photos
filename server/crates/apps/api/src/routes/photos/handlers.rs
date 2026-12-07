@@ -2,6 +2,7 @@ use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
 use axum_extra::protobuf::Protobuf;
 use common_services::api::album::interfaces::MediaItemWithAlbums;
+use common_services::api::album::service::can_view_media_item;
 use common_services::api::photos::interfaces::{
     DownloadMediaParams, GeoPhotosParams, UpdateMediaItemRequest, UpdateMediaItemResponse,
 };
@@ -10,6 +11,7 @@ use common_services::api::photos::service::{
     thumbnail_on_demand_cached, update_media_item,
 };
 use common_services::database::album_store::AlbumStore;
+use common_services::database::app_user::UserRole;
 
 use crate::api_state::ApiContext;
 use crate::auth::middlewares::user::ApiUser;
@@ -33,7 +35,7 @@ pub async fn get_full_item_handler(
 ) -> Result<Json<MediaItemWithAlbums>, AppError> {
     let item = MediaItemStore::find_by_id(&pool, &media_item_id).await?;
     if let Some(item) = item
-        && item.user_id == user.id
+        && (item.user_id == user.id || can_view_media_item(&pool, user.id, &media_item_id).await?)
     {
         Ok(Json(MediaItemWithAlbums {
             media_item: item,
@@ -91,7 +93,18 @@ pub async fn download_full_file_by_id(
     let item = store
         .get_rel_path_and_user_id_for_media_item(&context.pool, &media_item_id)
         .await?;
-    let user_media_folder = store.get_user_media_folder(&context.pool, user.id).await?;
+    // Unowned items are only reachable through an album the user owns or collaborates on.
+    let is_owned = item.user_id == user.id;
+    if !is_owned
+        && user.role != UserRole::Admin
+        && !can_view_media_item(&context.pool, user.id, &media_item_id).await?
+    {
+        return Err(AppError::NotFound(media_item_id));
+    }
+    let folder_owner_id = if is_owned { user.id } else { item.user_id };
+    let user_media_folder = store
+        .get_user_media_folder(&context.pool, folder_owner_id)
+        .await?;
     let response = download_media_file(
         &context.settings.ingest,
         user.id,

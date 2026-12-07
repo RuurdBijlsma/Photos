@@ -1,10 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
-import type {
-  SimpleTimelineItem,
-  StorageReviewItem,
-  TimelineItem,
-} from '@/scripts/types/generated/web.ts'
+import type { StorageReviewItem, TimelineItem } from '@/scripts/types/generated/web.ts'
+import type { SimpleTimelineItem } from '@/scripts/types/generated/common.ts'
 import { type LocationQuery, useRouter } from 'vue-router'
 import { useSnackbarsStore } from '@/scripts/stores/snackbarStore.ts'
 import mediaItemService from '@/scripts/services/mediaItemService.ts'

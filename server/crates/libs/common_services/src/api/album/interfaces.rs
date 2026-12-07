@@ -1,6 +1,6 @@
 use crate::api::timeline::interfaces::SortDirection;
 use crate::database::UpdateField;
-use crate::database::album::album::AlbumRole;
+use crate::database::album::album::{Album, AlbumRole};
 use crate::database::media_item::camera_settings::CameraSettings;
 use crate::database::media_item::media_item::FullMediaItem;
 use crate::database::media_item::time_details::TimeDetails;
@@ -151,6 +151,15 @@ pub struct AlbumDetailsResponse {
 pub struct AlbumMediaItemSummary {
     pub media_item: TimelineItem,
     pub added_at: DateTime<Utc>,
+}
+
+/// An album as seen by the requesting user, including their role on it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserAlbum {
+    #[serde(flatten)]
+    pub album: Album,
+    pub user_role: Option<AlbumRole>,
 }
 
 /// Album reference for a media item detail response (info panel).
