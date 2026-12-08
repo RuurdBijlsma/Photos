@@ -8,10 +8,12 @@ import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareFileStore
+import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.DeviceMediaDeleter
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +53,8 @@ class DeleteMediaUseCase(
     private val dispatchers: AppDispatchers,
     private val isOnline: () -> Boolean,
     private val appScope: CoroutineScope,
+    private val pendingAlbumStore: PendingAlbumStore? = null,
+    private val albumRepository: AlbumRepository? = null,
 ) {
     data class Outcome(
         val deletedCloudIds: List<String> = emptyList(),
@@ -225,6 +229,13 @@ class DeleteMediaUseCase(
             } catch (_: Exception) {
                 mediaRefreshCoordinator.syncNow()
             }
+            try {
+                albumRepository?.refreshCachedAlbums()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Best-effort refresh so restored items reappear in cached albums.
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -267,11 +278,17 @@ class DeleteMediaUseCase(
                 SyncStatus.SYNCED -> {
                     val cloudId = row.cloudId
                     val group = cloudId?.let(rowsByCloudId::get)
-                    val hasOtherCopy = group?.any { other ->
+                    val survivingCopy = group?.firstOrNull { other ->
                         other.id != row.id &&
                             (other.localContentUri != null || other.syncStatus == SyncStatus.CLOUD_ONLY)
-                    } == true
-                    if (cloudId == null || hasOtherCopy) {
+                    }
+                    if (cloudId == null || survivingCopy != null) {
+                        if (survivingCopy != null) {
+                            pendingAlbumStore?.reassignMediaId(
+                                oldMediaId = row.id,
+                                newMediaId = survivingCopy.id,
+                            )
+                        }
                         mediaRepository.deleteById(row.id)
                         group?.removeAll { it.id == row.id }
                         removed += row
@@ -306,6 +323,7 @@ class DeleteMediaUseCase(
             mediaRepository.withTransaction {
                 mediaRepository.deleteCloudOnlyByCloudIds(chunk)
                 mediaRepository.transitionToLocalOnlyByCloudIds(chunk)
+                albumRepository?.onCloudMediaDeleted(chunk)
             }
 
             mediaDetailsRepository.evict(chunk)
@@ -338,6 +356,7 @@ class DeleteMediaUseCase(
             affected.forEach { mediaRefreshCoordinator.clearLocalOverwriteStale(it) }
         }
         uploadQueueStore.pruneOrphaned()
+        pendingAlbumStore?.pruneOrphaned()
     }
 
     private suspend fun activeTransferIds(): Set<String> = (

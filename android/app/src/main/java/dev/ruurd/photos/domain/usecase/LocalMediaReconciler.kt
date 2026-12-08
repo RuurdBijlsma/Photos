@@ -9,6 +9,7 @@ import dev.ruurd.photos.domain.model.LocalMediaFile
 import dev.ruurd.photos.domain.model.PassOneDeduplication
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import java.time.ZoneId
 
 /**
@@ -19,6 +20,7 @@ import java.time.ZoneId
 internal class LocalMediaReconciler(
     private val mediaRepository: MediaRepository,
     private val deviceFolderRepository: DeviceFolderRepository,
+    private val pendingAlbumStore: PendingAlbumStore? = null,
 ) {
     suspend fun applyFiles(
         files: List<LocalMediaFile>,
@@ -80,6 +82,7 @@ internal class LocalMediaReconciler(
             row.cloudId == null -> mediaRepository.deleteById(row.id)
 
             otherCopy != null -> {
+                pendingAlbumStore?.reassignMediaId(oldMediaId = row.id, newMediaId = otherCopy.id)
                 mediaRepository.deleteById(row.id)
             }
 

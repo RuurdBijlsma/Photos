@@ -77,10 +77,9 @@ class AlbumRepositoryImpl(
         }
         .flowOn(dispatchers.io)
 
-    override fun observeAlbum(albumId: String): Flow<AlbumSummary?> =
-        albumDao.observeAlbumSummary(albumId)
-            .map { it?.toDomain() }
-            .flowOn(dispatchers.io)
+    override fun observeAlbum(albumId: String): Flow<AlbumSummary?> = albumDao.observeAlbumSummary(albumId)
+        .map { it?.toDomain() }
+        .flowOn(dispatchers.io)
 
     override fun observeAlbumMedia(albumId: String): Flow<AlbumHydratedMedia> = combine(
         albumDao.observeAlbum(albumId).map { it?.sortMode ?: AlbumSort.DateAsc },
@@ -239,7 +238,7 @@ class AlbumRepositoryImpl(
             }
             if (resolved.cloudIds.isNotEmpty()) {
                 mediaRefreshCoordinator.invalidateCloudItems(resolved.cloudIds)
-                runCatching { refreshAlbum(entity.id) }
+                bestEffort { refreshAlbum(entity.id) }
             }
 
             Result.success(
@@ -348,7 +347,7 @@ class AlbumRepositoryImpl(
             }
 
             if (resolved.cloudIds.isNotEmpty()) {
-                runCatching { refreshAlbum(albumId) }
+                bestEffort { refreshAlbum(albumId) }
             }
 
             Result.success(
@@ -408,7 +407,7 @@ class AlbumRepositoryImpl(
                         onCloudMediaDeletedInAlbum(albumId, cloudList)
                     }
                     mediaRefreshCoordinator.invalidateCloudItems(cloudList)
-                    runCatching { refreshAlbum(albumId) }
+                    bestEffort { refreshAlbum(albumId) }
                 }
 
                 Result.success(Unit)
@@ -420,31 +419,30 @@ class AlbumRepositoryImpl(
         }
     }
 
-    override suspend fun changeSortMode(albumId: String, sortMode: AlbumSort): Result<Unit> =
-        withContext(dispatchers.io) {
-            try {
-                val mediaItemIds = if (sortMode == AlbumSort.None) {
-                    albumDao.getAlbumMediaCloudIds(albumId)
-                } else {
-                    emptyList()
-                }
-                val response = apiService.reorderAlbumMedia(
-                    albumId = albumId,
-                    request = ReorderMediaRequestDto(
-                        mediaItemIds = mediaItemIds,
-                        sortMode = sortMode,
-                    ),
-                )
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(apiFailure(response))
-                }
-                refreshAlbum(albumId).map { }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
+    override suspend fun changeSortMode(albumId: String, sortMode: AlbumSort): Result<Unit> = withContext(dispatchers.io) {
+        try {
+            val mediaItemIds = if (sortMode == AlbumSort.None) {
+                albumDao.getAlbumMediaCloudIds(albumId)
+            } else {
+                emptyList()
             }
+            val response = apiService.reorderAlbumMedia(
+                albumId = albumId,
+                request = ReorderMediaRequestDto(
+                    mediaItemIds = mediaItemIds,
+                    sortMode = sortMode,
+                ),
+            )
+            if (!response.isSuccessful) {
+                return@withContext Result.failure(apiFailure(response))
+            }
+            refreshAlbum(albumId).map { }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
+    }
 
     override suspend fun reorderMedia(
         albumId: String,
@@ -578,9 +576,9 @@ class AlbumRepositoryImpl(
         val cachedIds = withContext(dispatchers.io) {
             albumDao.getCachedAlbumIds()
         }
-        runCatching { syncAlbums() }
+        bestEffort { syncAlbums() }
         for (albumId in cachedIds) {
-            runCatching { refreshAlbum(albumId) }
+            bestEffort { refreshAlbum(albumId) }
         }
     }
 
@@ -589,6 +587,16 @@ class AlbumRepositoryImpl(
             pendingAlbumStore.clearAll()
             albumDao.clearAllAlbumMedia()
             albumDao.clearAllAlbums()
+        }
+    }
+
+    private suspend inline fun bestEffort(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort secondary refresh; callers inspect primary mutation Result.
         }
     }
 
@@ -629,11 +637,10 @@ class AlbumRepositoryImpl(
         )
     }
 
-    private fun apiFailure(response: Response<*>): MutationException =
-        MutationException(
-            message = "HTTP ${response.code()}",
-            httpCode = response.code(),
-        )
+    private fun apiFailure(response: Response<*>): MutationException = MutationException(
+        message = "HTTP ${response.code()}",
+        httpCode = response.code(),
+    )
 
     private data class ResolvedMediaTargets(
         val cloudIds: List<String>,

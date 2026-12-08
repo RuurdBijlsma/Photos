@@ -6,6 +6,7 @@ import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.ShareFileStore
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.domain.model.MediaDetails
+import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,7 @@ class RotateMediaUseCase(
     private val localFileOverwriteHelper: LocalFileOverwriteHelper,
     private val fullResFileCache: FullResFileStore,
     private val shareCache: ShareFileStore? = null,
+    private val albumRepository: AlbumRepository? = null,
 ) {
     data class Outcome(
         val oldMediaId: String,
@@ -142,6 +144,11 @@ class RotateMediaUseCase(
                     sizeBytes = warmedSize ?: row.sizeBytes,
                 ),
             )
+            albumRepository?.onCloudMediaRotated(
+                oldCloudId = oldCloudId,
+                newCloudId = newCloudId,
+                newRatio = newRatio,
+            )
         }
 
         return Outcome(
@@ -189,6 +196,11 @@ class RotateMediaUseCase(
                     sizeBytes = newSizeBytes ?: row.sizeBytes,
                     blake3Hash = if (newSizeBytes != null) null else row.blake3Hash,
                 ),
+            )
+            albumRepository?.onCloudMediaRotated(
+                oldCloudId = oldCloudId,
+                newCloudId = newCloudId,
+                newRatio = newRatio,
             )
         }
 

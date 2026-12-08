@@ -11,6 +11,7 @@ import dev.ruurd.photos.domain.model.ScanGuards
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import dev.ruurd.photos.domain.repository.ScanStateStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import kotlinx.coroutines.CancellationException
@@ -38,11 +39,16 @@ class ScanLocalMediaUseCase(
     private val scanStateStore: ScanStateStore,
     private val dispatchers: AppDispatchers,
     private val uploadQueueStore: UploadQueueStore? = null,
+    private val pendingAlbumStore: PendingAlbumStore? = null,
     private val zoneProvider: () -> ZoneId = ZoneId::systemDefault,
     private val backUpAllNewFolders: suspend () -> Boolean = { false },
 ) {
     private val scanMutex = Mutex()
-    private val reconciler = LocalMediaReconciler(mediaRepository, deviceFolderRepository)
+    private val reconciler = LocalMediaReconciler(
+        mediaRepository = mediaRepository,
+        deviceFolderRepository = deviceFolderRepository,
+        pendingAlbumStore = pendingAlbumStore,
+    )
 
     suspend operator fun invoke(access: MediaAccessState): Result<ScanResult> = withContext(dispatchers.io) {
         scanMutex.withLock {
@@ -142,6 +148,7 @@ class ScanLocalMediaUseCase(
             )
             if (result.removed > 0 || result.deduplicated > 0) {
                 uploadQueueStore?.pruneOrphaned()
+                pendingAlbumStore?.pruneOrphaned()
             }
             result
         }
@@ -235,6 +242,7 @@ class ScanLocalMediaUseCase(
             )
             if (result.removed > 0 || result.deduplicated > 0) {
                 uploadQueueStore?.pruneOrphaned()
+                pendingAlbumStore?.pruneOrphaned()
             }
             result
         }

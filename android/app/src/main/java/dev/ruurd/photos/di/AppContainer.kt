@@ -16,8 +16,10 @@ import dev.ruurd.photos.core.common.DefaultMediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaFileSharer
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
+import dev.ruurd.photos.core.database.dao.AlbumDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
 import dev.ruurd.photos.core.database.dao.UploadHistoryDao
 import dev.ruurd.photos.core.database.dao.UploadQueueDao
 import dev.ruurd.photos.core.image.FullResFileStore
@@ -40,15 +42,20 @@ import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
 import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
+import dev.ruurd.photos.data.repository.AlbumProjectionSource
+import dev.ruurd.photos.data.repository.AlbumRepositoryImpl
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
+import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
 import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
+import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
@@ -56,6 +63,7 @@ import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
@@ -67,6 +75,7 @@ import dev.ruurd.photos.domain.usecase.FreeUpSpaceUseCase
 import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
+import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
@@ -88,6 +97,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
@@ -98,6 +108,8 @@ interface AppContainer {
     val deviceFolderDao: DeviceFolderDao
     val uploadQueueDao: UploadQueueDao
     val uploadHistoryDao: UploadHistoryDao
+    val albumDao: AlbumDao
+    val pendingAlbumAdditionDao: PendingAlbumAdditionDao
     val sessionManager: SessionManager
     val cookieJar: PersistentCookieJar
     val okHttpClient: OkHttpClient
@@ -105,6 +117,9 @@ interface AppContainer {
     val authRepository: AuthRepository
     val mediaRepository: MediaRepository
     val deviceFolderRepository: DeviceFolderRepository
+    val pendingAlbumStore: PendingAlbumStore
+    val albumRepository: AlbumRepository
+    val pendingAlbumFlusher: PendingAlbumFlusher
     val localMediaStore: LocalMediaStore
     val scanLocalMediaUseCase: ScanLocalMediaUseCase
     val syncTimelineUseCase: SyncTimelineUseCase
@@ -163,6 +178,7 @@ interface AppContainer {
 class DefaultAppContainer(private val context: Context) : AppContainer {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val albumFlushMutex = Mutex()
 
     override val dispatchers: AppDispatchers by lazy {
         DefaultAppDispatchers()
@@ -191,6 +207,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val deviceFolderDao: DeviceFolderDao get() = storage.deviceFolderDao
     override val uploadQueueDao: UploadQueueDao get() = storage.uploadQueueDao
     override val uploadHistoryDao: UploadHistoryDao get() = storage.uploadHistoryDao
+    override val albumDao: AlbumDao get() = storage.albumDao
+    override val pendingAlbumAdditionDao: PendingAlbumAdditionDao
+        get() = storage.pendingAlbumAdditionDao
     override val sessionManager: SessionManager get() = network.sessionManager
     override val cookieJar: PersistentCookieJar get() = network.cookieJar
     override val okHttpClient: OkHttpClient get() = network.okHttpClient
@@ -210,6 +229,41 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
+
+    override val pendingAlbumStore: PendingAlbumStore by lazy {
+        RoomPendingAlbumStore(pendingAlbumAdditionDao)
+    }
+
+    override val albumRepository: AlbumRepository by lazy {
+        AlbumRepositoryImpl(
+            albumDao = albumDao,
+            pendingAlbumStore = pendingAlbumStore,
+            mediaRepository = mediaRepository,
+            apiService = photosApiService,
+            enqueueBackupUseCase = enqueueBackupUseCase,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            dispatchers = dispatchers,
+            currentUserIdProvider = {
+                (sessionManager.authState.value as? AuthState.Authenticated)?.user?.id
+            },
+            flushMutex = albumFlushMutex,
+        )
+    }
+
+    private val pendingAlbumFlusherLazy = lazy {
+        PendingAlbumFlusher(
+            pendingAlbumStore = pendingAlbumStore,
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            isSessionActive = { sessionManager.isSessionActive },
+            isOnline = { networkMonitor.isOnline.value },
+            appScope = applicationScope,
+            dispatchers = dispatchers,
+            flushMutex = albumFlushMutex,
+            onAlbumFlushed = { albumId -> albumRepository.refreshAlbum(albumId) },
+        )
+    }
+    override val pendingAlbumFlusher: PendingAlbumFlusher by pendingAlbumFlusherLazy
 
     private val uploadTicketProviderLazy = lazy {
         UploadTicketProvider(apiService = photosApiService, dispatchers = dispatchers)
@@ -254,6 +308,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             dispatchers = dispatchers,
             isOnline = { networkMonitor.isOnline.value },
             appScope = applicationScope,
+            pendingAlbumStore = pendingAlbumStore,
+            albumRepository = albumRepository,
         )
     }
 
@@ -297,6 +353,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             tusUploader = tusUploadClient,
             dispatchers = dispatchers,
             uploadHistoryStore = uploadHistoryStore,
+            pendingAlbumFlusher = pendingAlbumFlusher,
         )
     }
     override val uploadQueueRunner: UploadQueueRunner by uploadQueueRunnerLazy
@@ -309,6 +366,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         PassTwoReconciler(
             mediaRepository = mediaRepository,
             mediaRefreshCoordinator = mediaRefreshCoordinator,
+            pendingAlbumStore = pendingAlbumStore,
         )
     }
 
@@ -382,6 +440,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             localFileOverwriteHelper = storage.localFileOverwriteHelper,
             fullResFileCache = fullResFileCache,
             shareCache = shareCache,
+            albumRepository = albumRepository,
         )
     }
 
@@ -414,6 +473,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             scanStateStore = sessionManager,
             dispatchers = dispatchers,
             uploadQueueStore = uploadQueueStore,
+            pendingAlbumStore = pendingAlbumStore,
             backUpAllNewFolders = { backupPreferencesStore.current().backUpAllFolders },
         )
     }
@@ -428,6 +488,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             uploadQueueStore = uploadQueueStore,
             passTwoReconciler = passTwoReconciler,
             uploadHistoryStore = uploadHistoryStore,
+            albumRepository = albumRepository,
+            pendingAlbumFlusher = pendingAlbumFlusher,
         )
     }
 
@@ -478,6 +540,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 // Wait for any cancelled worker's NonCancellable cleanup before clearing Room.
                 uploadQueueRunner.awaitIdle()
             }
+            if (pendingAlbumFlusherLazy.isInitialized()) {
+                pendingAlbumFlusher.awaitIdle()
+            }
+            albumRepository.clearAll()
             mediaRepository.clearAll()
             uploadQueueStore.clearAll()
             uploadHistoryStore.clearAll()
@@ -523,6 +589,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 bootstrapState = bootstrapState,
                 networkMonitor = networkMonitor,
                 uploadQueueStore = uploadQueueStore,
+                pendingAlbumFlusher = pendingAlbumFlusher,
             )
         }
     }
@@ -648,7 +715,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
-    /** The timeline store is shared app-wide; a folder gets its own subscription-scoped stream. */
+    /** The timeline store is shared app-wide; folder and album sources are subscription-scoped. */
     private fun projectionSourceFor(source: ViewerSource): TimelineProjectionSource = when (source) {
         ViewerSource.Timeline -> timelineProjectionStore
 
@@ -659,7 +726,11 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             dispatchers = dispatchers,
         )
 
-        // Albums are still a flat placeholder in Phase 5; show the timeline until then.
-        is ViewerSource.Album -> timelineProjectionStore
+        is ViewerSource.Album -> AlbumProjectionSource(
+            albumId = source.albumId,
+            albumRepository = albumRepository,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
     }
 }

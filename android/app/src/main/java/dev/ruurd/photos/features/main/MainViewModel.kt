@@ -15,6 +15,7 @@ import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.main.components.MainNavTab
@@ -67,6 +68,7 @@ class MainViewModel(
     bootstrapState: BootstrapState,
     networkMonitor: NetworkMonitor,
     uploadQueueStore: UploadQueueStore,
+    pendingAlbumFlusher: PendingAlbumFlusher? = null,
 ) : ViewModel() {
 
     private val destinationFlow = MutableStateFlow(MainDestination.PHOTOS)
@@ -84,6 +86,7 @@ class MainViewModel(
         bootstrapState = bootstrapState,
         networkMonitor = networkMonitor,
         onSignedOut = ::resetForSignOut,
+        pendingAlbumFlusher = pendingAlbumFlusher,
     )
 
     private val connectionInfoFlow = combine(

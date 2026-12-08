@@ -98,7 +98,7 @@ class MediaSelectionControllerTest {
     }
 
     @Test
-    fun `selectionSummaryOf reflects mixed sync statuses`() {
+    fun `selectionSummaryOf reflects mixed sync statuses and unowned shared album items`() {
         val layout = buildLayout()
 
         assertEquals(
@@ -110,12 +110,28 @@ class MediaSelectionControllerTest {
             selectionSummaryOf(layout, setOf("m3")),
         )
         assertEquals(
+            SelectionSummary(
+                hasLocal = false,
+                hasLocalOnly = false,
+                hasCloud = true,
+                hasOwnedCloud = false,
+                hasUnownedCloud = true,
+            ),
+            selectionSummaryOf(layout, setOf("m3"), unownedIds = setOf("m3")),
+        )
+        assertEquals(
             SelectionSummary(hasLocal = true, hasLocalOnly = false, hasCloud = true),
             selectionSummaryOf(layout, setOf("m2")),
         )
         assertEquals(
-            SelectionSummary(hasLocal = true, hasLocalOnly = true, hasCloud = true),
-            selectionSummaryOf(layout, setOf("m1", "m2", "m3")),
+            SelectionSummary(
+                hasLocal = true,
+                hasLocalOnly = true,
+                hasCloud = true,
+                hasOwnedCloud = true,
+                hasUnownedCloud = true,
+            ),
+            selectionSummaryOf(layout, setOf("m1", "m2", "m3"), unownedIds = setOf("m3")),
         )
     }
 }

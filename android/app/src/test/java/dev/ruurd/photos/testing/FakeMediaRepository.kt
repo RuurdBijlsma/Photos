@@ -8,6 +8,7 @@ import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.domain.repository.MediaRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 
 /** In-memory repository mirroring the DAO semantics and unique constraints the use cases rely on. */
@@ -24,6 +25,7 @@ class FakeMediaRepository : MediaRepository {
         private set
 
     private val allItemsFlow = MutableStateFlow<List<MediaEntity>>(emptyList())
+    val allItems: StateFlow<List<MediaEntity>> get() = allItemsFlow
     private val timelineFlow = MutableStateFlow<List<TimelineMediaProjection>>(emptyList())
 
     fun setFolderBackupEnabled(bucketId: String, enabled: Boolean) {

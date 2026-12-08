@@ -136,6 +136,18 @@ class MediaMutationPolicyTest {
     }
 
     @Test
+    fun `unowned shared-album items cannot be rotated, reprocessed, or date-edited`() {
+        val shared = item(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.CLOUD_ONLY)
+
+        assertFalse(MediaMutationPolicy.isRotateVisible(shared, photo, null, isOnline = true, isOwned = false))
+        assertFalse(MediaMutationPolicy.canRotate(shared, photo, null, isOnline = true, isOwned = false))
+        assertFalse(MediaMutationPolicy.isReprocessVisible(shared, photo, isOwned = false))
+        assertFalse(MediaMutationPolicy.canReprocess(shared, photo, isOnline = true, isOwned = false))
+        assertFalse(MediaMutationPolicy.canEditDateTime(shared, photo, null, isOnline = true, isOwned = false))
+        assertFalse(MediaMutationPolicy.canEditTimezone(shared, photo, null, isOnline = true, isOwned = false))
+    }
+
+    @Test
     fun `local-only photos rotate offline from their exif orientation`() {
         val local = item(
             id = "local_1",
@@ -153,7 +165,6 @@ class MediaMutationPolicyTest {
     fun `reprocess is visible when non-missing cloud item exists and enabled only when online`() {
         assertTrue(MediaMutationPolicy.isReprocessVisible(item(), photo))
         assertTrue(MediaMutationPolicy.canReprocess(item(), photo, isOnline = true))
-        assertTrue(MediaMutationPolicy.isReprocessVisible(item(), photo))
         assertFalse("offline", MediaMutationPolicy.canReprocess(item(), photo, isOnline = false))
         assertFalse(
             "local only",
@@ -240,7 +251,6 @@ class MediaMutationPolicyTest {
 
     @Test
     fun `an active upload blocks rotate and date-time edits`() {
-        // Everything else is editable for this cloud photo with details and connectivity.
         assertTrue(MediaMutationPolicy.isRotateVisible(item(), photo, localInfo = null, isOnline = true))
         assertFalse(
             MediaMutationPolicy.isRotateVisible(
