@@ -44,6 +44,7 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -82,7 +83,9 @@ class AlbumRepositoryImpl(
         .flowOn(dispatchers.io)
 
     override fun observeAlbumMedia(albumId: String): Flow<AlbumHydratedMedia> = combine(
-        albumDao.observeAlbum(albumId).map { it?.sortMode ?: AlbumSort.DateAsc },
+        albumDao.observeAlbum(albumId)
+            .map { it?.sortMode ?: AlbumSort.DateAsc }
+            .distinctUntilChanged(),
         albumDao.observeHydratedAlbumMedia(albumId),
     ) { sortMode, rows ->
         hydrateAlbumMediaRows(rows = rows, sortMode = sortMode)
@@ -218,34 +221,25 @@ class AlbumRepositoryImpl(
             }
 
             val entity = body.toEntity(userRole = AlbumRole.Owner, fallbackNowMs = nowMs())
-            val pendingEntities = resolved.localOnlyIds.mapIndexed { index, localId ->
-                PendingAlbumAdditionEntity(
-                    mediaId = localId,
-                    albumId = entity.id,
-                    createdAtMs = nowMs() + index,
-                )
-            }
+            val pendingResult = persistPendingAdditions(
+                albumId = entity.id,
+                candidateLocalIds = resolved.localOnlyIds,
+                beforeInsertInTransaction = { albumDao.upsertAlbum(entity) },
+            )
 
-            mediaRepository.withTransaction {
-                albumDao.upsertAlbum(entity)
-                if (pendingEntities.isNotEmpty()) {
-                    pendingAlbumStore.insertAllIgnore(pendingEntities)
-                }
-            }
-
-            if (resolved.localOnlyIds.isNotEmpty()) {
-                enqueueBackupUseCase.enqueueManual(resolved.localOnlyIds)
-            }
+            val totalAddedCloud = resolved.cloudIds.size + pendingResult.addedCloudCount
             if (resolved.cloudIds.isNotEmpty()) {
                 mediaRefreshCoordinator.invalidateCloudItems(resolved.cloudIds)
+            }
+            if (totalAddedCloud > 0) {
                 bestEffort { refreshAlbum(entity.id) }
             }
 
             Result.success(
                 CreateAlbumOutcome(
                     albumId = entity.id,
-                    addedCloudCount = resolved.cloudIds.size,
-                    queuedLocalCount = resolved.localOnlyIds.size,
+                    addedCloudCount = totalAddedCloud,
+                    queuedLocalCount = pendingResult.queuedLocalCount,
                 ),
             )
         } catch (e: CancellationException) {
@@ -333,27 +327,20 @@ class AlbumRepositoryImpl(
                 mediaRefreshCoordinator.invalidateCloudItems(resolved.cloudIds)
             }
 
-            if (resolved.localOnlyIds.isNotEmpty()) {
-                val baseTime = nowMs()
-                val pendingEntries = resolved.localOnlyIds.mapIndexed { index, localId ->
-                    PendingAlbumAdditionEntity(
-                        mediaId = localId,
-                        albumId = albumId,
-                        createdAtMs = baseTime + index,
-                    )
-                }
-                pendingAlbumStore.insertAllIgnore(pendingEntries)
-                enqueueBackupUseCase.enqueueManual(resolved.localOnlyIds)
-            }
+            val pendingResult = persistPendingAdditions(
+                albumId = albumId,
+                candidateLocalIds = resolved.localOnlyIds,
+            )
 
-            if (resolved.cloudIds.isNotEmpty()) {
+            val totalAddedCloud = resolved.cloudIds.size + pendingResult.addedCloudCount
+            if (totalAddedCloud > 0) {
                 bestEffort { refreshAlbum(albumId) }
             }
 
             Result.success(
                 AddMediaToAlbumOutcome(
-                    addedCloudCount = resolved.cloudIds.size,
-                    queuedLocalCount = resolved.localOnlyIds.size,
+                    addedCloudCount = totalAddedCloud,
+                    queuedLocalCount = pendingResult.queuedLocalCount,
                 ),
             )
         } catch (e: CancellationException) {
@@ -590,6 +577,102 @@ class AlbumRepositoryImpl(
         }
     }
 
+    /**
+     * Re-checks [candidateLocalIds] inside a Room transaction so a local row deleted or merged by
+     * `PassTwoReconciler` during the preceding network call never creates an orphaned
+     * `pending_album_addition` row, and any row that gained a `cloudId` mid-flight flushes right
+     * away under [flushMutex].
+     */
+    private suspend fun persistPendingAdditions(
+        albumId: String,
+        candidateLocalIds: List<String>,
+        beforeInsertInTransaction: (suspend () -> Unit)? = null,
+    ): PersistedPendingResult {
+        if (candidateLocalIds.isEmpty()) {
+            if (beforeInsertInTransaction != null) {
+                mediaRepository.withTransaction { beforeInsertInTransaction() }
+            }
+            return PersistedPendingResult()
+        }
+
+        val baseTime = nowMs()
+        val stillLocalIds = LinkedHashSet<String>()
+        val newlyLinked = LinkedHashMap<String, String>()
+
+        mediaRepository.withTransaction {
+            beforeInsertInTransaction?.invoke()
+            val toInsert = mutableListOf<PendingAlbumAdditionEntity>()
+            var index = 0
+            for (localId in candidateLocalIds) {
+                val row = mediaRepository.getById(localId)
+                    ?: mediaRefreshCoordinator.resolveRedirect(localId)
+                        ?.let { mediaRepository.getById(it) }
+                    ?: continue
+
+                val cloudId = row.cloudId
+                when {
+                    cloudId != null -> {
+                        newlyLinked[row.id] = cloudId
+                        toInsert += PendingAlbumAdditionEntity(
+                            mediaId = row.id,
+                            albumId = albumId,
+                            createdAtMs = baseTime + index++,
+                        )
+                    }
+
+                    row.syncStatus == SyncStatus.LOCAL_ONLY -> {
+                        stillLocalIds += row.id
+                        toInsert += PendingAlbumAdditionEntity(
+                            mediaId = row.id,
+                            albumId = albumId,
+                            createdAtMs = baseTime + index++,
+                        )
+                    }
+                }
+            }
+            if (toInsert.isNotEmpty()) {
+                pendingAlbumStore.insertAllIgnore(toInsert)
+            }
+        }
+
+        if (stillLocalIds.isNotEmpty()) {
+            enqueueBackupUseCase.enqueueManual(stillLocalIds.toList())
+        }
+
+        var flushedCloudCount = 0
+        if (newlyLinked.isNotEmpty()) {
+            flushMutex.withLock {
+                val stillPendingIds = pendingAlbumStore.getByAlbumId(albumId)
+                    .mapTo(HashSet()) { it.mediaId }
+                val cloudIdsToFlush = newlyLinked
+                    .filterKeys { it in stillPendingIds }
+                    .values
+                    .distinct()
+                for (chunk in cloudIdsToFlush.chunked(BATCH_SIZE)) {
+                    val response = try {
+                        apiService.addMediaToAlbum(
+                            albumId = albumId,
+                            request = AddMediaToAlbumRequestDto(mediaItemIds = chunk),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        break
+                    }
+                    if (!response.isSuccessful) break
+                    pendingAlbumStore.deleteFlushedByCloudIds(albumId, chunk)
+                    mediaRefreshCoordinator.invalidateCloudItems(chunk)
+                    flushedCloudCount += chunk.size
+                }
+            }
+        }
+
+        return PersistedPendingResult(
+            addedCloudCount = flushedCloudCount,
+            queuedLocalCount = stillLocalIds.size,
+        )
+    }
+
     private suspend inline fun bestEffort(block: () -> Unit) {
         try {
             block()
@@ -647,6 +730,11 @@ class AlbumRepositoryImpl(
     private data class ResolvedMediaTargets(
         val cloudIds: List<String>,
         val localOnlyIds: List<String>,
+    )
+
+    private data class PersistedPendingResult(
+        val addedCloudCount: Int = 0,
+        val queuedLocalCount: Int = 0,
     )
 
     private companion object {
@@ -773,7 +861,7 @@ internal fun sortAlbumSummaries(
 }
 
 private fun computeYearMonth(sortTimestamp: Long, timezoneOffsetMinutes: Int): Int {
-    if (sortTimestamp <= 0L) return 0
+    if (sortTimestamp == 0L) return 0
     val local = wallClockLocalDateTime(sortTimestamp, timezoneOffsetMinutes)
     return local.year * 100 + local.monthValue
 }

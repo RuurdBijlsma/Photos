@@ -42,6 +42,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -54,6 +55,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
 import java.io.IOException
+import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AlbumRepositoryImplTest {
@@ -104,6 +106,7 @@ class AlbumRepositoryImplTest {
                     ),
                 )
             }
+        var onAddMediaToAlbum: ((String, List<String>) -> Unit)? = null
 
         val createdRequests = mutableListOf<CreateAlbumRequestDto>()
         val updatedAlbumCalls = mutableListOf<Pair<String, UpdateAlbumRequestDto>>()
@@ -145,6 +148,7 @@ class AlbumRepositoryImplTest {
             request: AddMediaToAlbumRequestDto,
         ): Response<Unit> {
             addedMediaCalls += albumId to request.mediaItemIds
+            onAddMediaToAlbum?.invoke(albumId, request.mediaItemIds)
             return Response.success(Unit)
         }
 
@@ -185,10 +189,13 @@ class AlbumRepositoryImplTest {
 
     private class FakeCoordinator : MediaRefreshCoordinator {
         val invalidated = mutableListOf<Set<String>>()
+        val redirects = mutableMapOf<String, String>()
 
         override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
             invalidated += upserted.toSet()
         }
+
+        override fun resolveRedirect(mediaId: String): String? = redirects[mediaId]
     }
 
     private class FakeBackupPrefs : BackupPreferencesSource {
@@ -333,6 +340,32 @@ class AlbumRepositoryImplTest {
             h.mediaRepo.upsert(h.mediaRepo.getById("local_1")!!.copy(hasThumbnails = true))
             val updated = repo.observeAlbumMedia("alb1").first()
             assertTrue(updated.items[0].hasThumbnails)
+        }
+
+    @Test
+    fun `observeAlbumMedia computes yearMonth for pre-1970 negative timestamps`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(
+                AlbumEntity(id = "alb1", ownerId = 2, name = "Vintage", sortMode = AlbumSort.DateAsc),
+            )
+            val vintageEpochMs = Instant.parse("1965-06-15T12:00:00Z").toEpochMilli()
+            h.albumDao.upsertAlbumMedia(
+                listOf(
+                    AlbumMediaItemEntity(
+                        albumId = "alb1",
+                        cloudId = "c_vintage",
+                        position = 0,
+                        ratio = 1.5f,
+                        isVideo = false,
+                        sortTimestamp = vintageEpochMs,
+                        timezoneOffsetMinutes = 0,
+                    ),
+                ),
+            )
+
+            val hydrated = repo.observeAlbumMedia("alb1").first()
+            assertEquals(196506, hydrated.items.single().yearMonth)
         }
 
     @Test
@@ -728,6 +761,77 @@ class AlbumRepositoryImplTest {
             )
             assertTrue(h.coordinator.invalidated.any { it == setOf("c_synced", "c_unowned") })
             assertEquals(listOf("local_only"), h.pendingStore.getByAlbumId("alb1").map { it.mediaId })
+            assertEquals(1, h.scheduler.manualEnqueues)
+        }
+
+    @Test
+    fun `addMediaToAlbum skips deleted local item and flushes item merged mid-flight`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album"))
+            h.mediaRepo.upsertAll(
+                listOf(
+                    MediaEntity(
+                        id = "cloud_c1",
+                        cloudId = "c1",
+                        syncStatus = SyncStatus.CLOUD_ONLY,
+                    ),
+                    MediaEntity(
+                        id = "local_deleted",
+                        localContentUri = "content://media/deleted",
+                        syncStatus = SyncStatus.LOCAL_ONLY,
+                    ),
+                    MediaEntity(
+                        id = "local_merged",
+                        localContentUri = "content://media/merged",
+                        syncStatus = SyncStatus.LOCAL_ONLY,
+                    ),
+                    MediaEntity(
+                        id = "local_still",
+                        localContentUri = "content://media/still",
+                        syncStatus = SyncStatus.LOCAL_ONLY,
+                    ),
+                ),
+            )
+
+            // Simulate concurrent deletion and PassTwoReconciler merge while cloud_c1 POST runs.
+            var simulatedRace = false
+            h.api.onAddMediaToAlbum = { _, _ ->
+                if (!simulatedRace) {
+                    simulatedRace = true
+                    runBlocking {
+                        h.mediaRepo.deleteById("local_deleted")
+                        h.mediaRepo.deleteById("local_merged")
+                        h.mediaRepo.upsert(
+                            MediaEntity(
+                                id = "cloud_c_merged",
+                                cloudId = "c_merged",
+                                localContentUri = "content://media/merged",
+                                syncStatus = SyncStatus.SYNCED,
+                            ),
+                        )
+                        h.coordinator.redirects["local_merged"] = "cloud_c_merged"
+                    }
+                }
+            }
+
+            val outcome = repo.addMediaToAlbum(
+                albumId = "alb1",
+                mediaIds = listOf("cloud_c1", "local_deleted", "local_merged", "local_still"),
+            ).getOrThrow()
+
+            assertEquals(2, outcome.addedCloudCount)
+            assertEquals(1, outcome.queuedLocalCount)
+            assertEquals(
+                listOf(
+                    "alb1" to listOf("c1"),
+                    "alb1" to listOf("c_merged"),
+                ),
+                h.api.addedMediaCalls,
+            )
+            // Only local_still remains in pending_album_addition; deleted & merged are not orphaned.
+            assertEquals(listOf("local_still"), h.pendingStore.getByAlbumId("alb1").map { it.mediaId })
+            assertEquals(setOf("local_still"), h.uploadQueue.rows.keys)
             assertEquals(1, h.scheduler.manualEnqueues)
         }
 
