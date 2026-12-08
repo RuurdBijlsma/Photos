@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,8 +85,8 @@ private val SelectionSheetCorner = 30.dp
 private const val SHEET_FLING_VELOCITY_DP_PER_SEC = 500f
 
 /**
- * Selection chrome shared by the timeline and device-folder grids: floating count pill, overflow
- * menu, and the peekable action sheet that replaces `FloatingBottomNav`.
+ * Selection chrome shared by the timeline, device-folder, and album grids: floating count pill,
+ * overflow menu, and the peekable action sheet that replaces `FloatingBottomNav`.
  */
 @Composable
 fun SelectionChrome(
@@ -101,6 +102,8 @@ fun SelectionChrome(
     onSelectAll: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    onRemoveFromAlbum: (() -> Unit)? = null,
+    isRemovingFromAlbum: Boolean = false,
 ) {
     val state = selection.value
     if (!state.isSelectionMode) return
@@ -184,7 +187,9 @@ fun SelectionChrome(
         SelectionActionSheet(
             summary = selectionSummary,
             isPreparingShare = isPreparingShare,
+            isRemovingFromAlbum = isRemovingFromAlbum,
             onShare = ::startShare,
+            onRemoveFromAlbum = onRemoveFromAlbum,
             onBackUp = {
                 onBackUp()
                 snackbarScope.launch { snackbarHostState.showSnackbar("Backup queued.") }
@@ -321,7 +326,9 @@ private fun SelectionTopChrome(
 private fun SelectionActionSheet(
     summary: SelectionSummary,
     isPreparingShare: Boolean,
+    isRemovingFromAlbum: Boolean,
     onShare: () -> Unit,
+    onRemoveFromAlbum: (() -> Unit)?,
     onBackUp: () -> Unit,
     onBin: () -> Unit,
     onDeleteFromDevice: () -> Unit,
@@ -399,12 +406,20 @@ private fun SelectionActionSheet(
                     isBusy = isPreparingShare,
                     onClick = onShare,
                 )
-                // Placeholder until Phase 5 wires the shared album picker sheet.
+                // Placeholder until Phase 5D wires the shared album picker sheet.
                 SelectionAction(
                     icon = Icons.Default.AddPhotoAlternate,
                     label = "Add to album",
                     onClick = {},
                 )
+                if (onRemoveFromAlbum != null) {
+                    SelectionAction(
+                        icon = Icons.Outlined.RemoveCircleOutline,
+                        label = "Remove from album",
+                        isBusy = isRemovingFromAlbum,
+                        onClick = onRemoveFromAlbum,
+                    )
+                }
                 if (summary.hasOwnedCloud) {
                     SelectionAction(
                         icon = Icons.Default.Delete,
@@ -494,7 +509,7 @@ private fun SelectionAction(
     }
 }
 
-/** Phase 4 placeholder for the album strip Phase 5 replaces. */
+/** Phase 4 placeholder for the album strip Phase 5D replaces. */
 @Composable
 private fun AlbumPlaceholderSection() {
     Column(

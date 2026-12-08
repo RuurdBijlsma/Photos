@@ -116,98 +116,95 @@ class PendingAlbumFlusherTest {
     )
 
     @Test
-    fun `batches per album, deletes by cloudId even after concurrent media_id reassignment, and refreshes album`() =
-        runTest(testDispatcher) {
-            val mediaRepo = FakeMediaRepository()
-            mediaRepo.upsertAll(
-                listOf(
-                    MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED),
-                    MediaEntity(id = "local_2", cloudId = "c2", syncStatus = SyncStatus.SYNCED),
-                    MediaEntity(id = "local_only", cloudId = null, syncStatus = SyncStatus.LOCAL_ONLY),
-                ),
-            )
-            val pendingStore = FakePendingAlbumStore(mediaLookup = { mediaRepo.items[it] })
-            pendingStore.insertAllIgnore(
-                listOf(
-                    PendingAlbumAdditionEntity("local_1", "alb1", 10L),
-                    PendingAlbumAdditionEntity("local_2", "alb1", 20L),
-                    PendingAlbumAdditionEntity("local_only", "alb1", 30L),
-                ),
-            )
+    fun `batches per album, deletes by cloudId even after concurrent media_id reassignment, and refreshes album`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository()
+        mediaRepo.upsertAll(
+            listOf(
+                MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED),
+                MediaEntity(id = "local_2", cloudId = "c2", syncStatus = SyncStatus.SYNCED),
+                MediaEntity(id = "local_only", cloudId = null, syncStatus = SyncStatus.LOCAL_ONLY),
+            ),
+        )
+        val pendingStore = FakePendingAlbumStore(mediaLookup = { mediaRepo.items[it] })
+        pendingStore.insertAllIgnore(
+            listOf(
+                PendingAlbumAdditionEntity("local_1", "alb1", 10L),
+                PendingAlbumAdditionEntity("local_2", "alb1", 20L),
+                PendingAlbumAdditionEntity("local_only", "alb1", 30L),
+            ),
+        )
 
-            val postGate = CompletableDeferred<Unit>()
-            val api = FakeApi().apply {
-                addHandler = { _, _ ->
-                    postGate.await()
-                    Response.success(Unit)
-                }
-            }
-            val coordinator = FakeCoordinator()
-            val refreshedAlbums = mutableListOf<String>()
-            val flusher = flusher(pendingStore, api, coordinator) { refreshedAlbums += it }
-
-            val flushJob = async { flusher.flush() }
-            runCurrent()
-
-            // While POST is in flight, PassTwoReconciler reassigns local_1 -> cloud_c1.
-            mediaRepo.deleteById("local_1")
-            mediaRepo.upsert(MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
-            pendingStore.reassignMediaId("local_1", "cloud_c1")
-
-            postGate.complete(Unit)
-            flushJob.await()
-
-            assertEquals(listOf("alb1" to listOf("c1", "c2")), api.addCalls)
-            assertEquals(listOf("local_only"), pendingStore.getByAlbumId("alb1").map { it.mediaId })
-            assertEquals(listOf(setOf("c1", "c2")), coordinator.invalidated)
-            assertEquals(listOf("alb1"), refreshedAlbums)
-        }
-
-    @Test
-    fun `drops non-retryable 404 and 403 pending rows and triggers refresh`() =
-        runTest(testDispatcher) {
-            for (code in listOf(403, 404)) {
-                val mediaRepo = FakeMediaRepository().apply {
-                    upsert(MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
-                }
-                val pendingStore = FakePendingAlbumStore(mediaLookup = { mediaRepo.items[it] }).apply {
-                    insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
-                }
-                val api = FakeApi().apply {
-                    addHandler = { _, _ -> Response.error(code, "".toResponseBody()) }
-                }
-                val refreshed = mutableListOf<String>()
-                flusher(pendingStore, api, FakeCoordinator()) { refreshed += it }.flush()
-
-                assertTrue("HTTP $code should clear pending row", pendingStore.getByAlbumId("alb1").isEmpty())
-                assertEquals(listOf("alb1"), refreshed)
+        val postGate = CompletableDeferred<Unit>()
+        val api = FakeApi().apply {
+            addHandler = { _, _ ->
+                postGate.await()
+                Response.success(Unit)
             }
         }
+        val coordinator = FakeCoordinator()
+        val refreshedAlbums = mutableListOf<String>()
+        val flusher = flusher(pendingStore, api, coordinator) { refreshedAlbums += it }
+
+        val flushJob = async { flusher.flush() }
+        runCurrent()
+
+        // While POST is in flight, PassTwoReconciler reassigns local_1 -> cloud_c1.
+        mediaRepo.deleteById("local_1")
+        mediaRepo.upsert(MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
+        pendingStore.reassignMediaId("local_1", "cloud_c1")
+
+        postGate.complete(Unit)
+        flushJob.await()
+
+        assertEquals(listOf("alb1" to listOf("c1", "c2")), api.addCalls)
+        assertEquals(listOf("local_only"), pendingStore.getByAlbumId("alb1").map { it.mediaId })
+        assertEquals(listOf(setOf("c1", "c2")), coordinator.invalidated)
+        assertEquals(listOf("alb1"), refreshedAlbums)
+    }
 
     @Test
-    fun `isolates transient 500 and IOException errors without throwing and keeps rows for retry`() =
-        runTest(testDispatcher) {
+    fun `drops non-retryable 404 and 403 pending rows and triggers refresh`() = runTest(testDispatcher) {
+        for (code in listOf(403, 404)) {
             val mediaRepo = FakeMediaRepository().apply {
                 upsert(MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
             }
             val pendingStore = FakePendingAlbumStore(mediaLookup = { mediaRepo.items[it] }).apply {
                 insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
             }
-            val api500 = FakeApi().apply {
-                addHandler = { _, _ -> Response.error(500, "".toResponseBody()) }
+            val api = FakeApi().apply {
+                addHandler = { _, _ -> Response.error(code, "".toResponseBody()) }
             }
             val refreshed = mutableListOf<String>()
-            flusher(pendingStore, api500, FakeCoordinator()) { refreshed += it }.flush()
-            assertEquals(1, pendingStore.getByAlbumId("alb1").size)
-            assertTrue(refreshed.isEmpty())
+            flusher(pendingStore, api, FakeCoordinator()) { refreshed += it }.flush()
 
-            val apiIo = FakeApi().apply {
-                addHandler = { _, _ -> throw IOException("timeout") }
-            }
-            flusher(pendingStore, apiIo, FakeCoordinator()) { refreshed += it }.flush()
-            assertEquals(1, pendingStore.getByAlbumId("alb1").size)
-            assertTrue(refreshed.isEmpty())
+            assertTrue("HTTP $code should clear pending row", pendingStore.getByAlbumId("alb1").isEmpty())
+            assertEquals(listOf("alb1"), refreshed)
         }
+    }
+
+    @Test
+    fun `isolates transient 500 and IOException errors without throwing and keeps rows for retry`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
+        }
+        val pendingStore = FakePendingAlbumStore(mediaLookup = { mediaRepo.items[it] }).apply {
+            insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
+        }
+        val api500 = FakeApi().apply {
+            addHandler = { _, _ -> Response.error(500, "".toResponseBody()) }
+        }
+        val refreshed = mutableListOf<String>()
+        flusher(pendingStore, api500, FakeCoordinator()) { refreshed += it }.flush()
+        assertEquals(1, pendingStore.getByAlbumId("alb1").size)
+        assertTrue(refreshed.isEmpty())
+
+        val apiIo = FakeApi().apply {
+            addHandler = { _, _ -> throw IOException("timeout") }
+        }
+        flusher(pendingStore, apiIo, FakeCoordinator()) { refreshed += it }.flush()
+        assertEquals(1, pendingStore.getByAlbumId("alb1").size)
+        assertTrue(refreshed.isEmpty())
+    }
 
     @Test
     fun `skips flushing while offline or unauthenticated`() = runTest(testDispatcher) {
@@ -227,63 +224,62 @@ class PendingAlbumFlusherTest {
     }
 
     @Test
-    fun `concurrent removeMediaFromAlbum waits on shared flushMutex so an in-flight POST cannot re-add it`() =
-        runTest(testDispatcher) {
-            val mediaRepo = FakeMediaRepository().apply {
-                upsert(MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
-            }
-            lateinit var albumDao: FakeAlbumDao
-            val pendingStore = FakePendingAlbumStore(
-                mediaLookup = { mediaRepo.items[it] },
-                albumExists = { it in albumDao.albums },
-            )
-            albumDao = FakeAlbumDao(mediaRepo, pendingStore)
-            albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album"))
-            pendingStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
-
-            val postGate = CompletableDeferred<Unit>()
-            val api = FakeApi().apply {
-                addHandler = { _, _ ->
-                    postGate.await()
-                    Response.success(Unit)
-                }
-            }
-            val coordinator = FakeCoordinator()
-            val sharedMutex = Mutex()
-            val enqueueBackup = EnqueueBackupUseCase(
-                mediaRepository = mediaRepo,
-                uploadQueueStore = FakeUploadQueueStore(),
-                backupPreferencesSource = NoopPrefs(),
-                backupWorkScheduler = NoopScheduler(),
-            )
-            val albumRepo = AlbumRepositoryImpl(
-                albumDao = albumDao,
-                pendingAlbumStore = pendingStore,
-                mediaRepository = mediaRepo,
-                apiService = api,
-                enqueueBackupUseCase = enqueueBackup,
-                mediaRefreshCoordinator = coordinator,
-                dispatchers = dispatchers,
-                flushMutex = sharedMutex,
-            )
-            val flusher = flusher(pendingStore, api, coordinator, mutex = sharedMutex)
-
-            val flushJob = async { flusher.flush() }
-            runCurrent()
-
-            // Remove starts while flush holds sharedMutex: it waits for POST to finish, then sees
-            // the pending row was flushed and issues DELETE /media/c1 to undo the in-flight add.
-            val removeJob = async { albumRepo.removeMediaFromAlbum("alb1", listOf("local_1")) }
-            runCurrent()
-            assertTrue(api.removeCalls.isEmpty())
-
-            postGate.complete(Unit)
-            flushJob.await()
-            val removeResult = removeJob.await()
-
-            assertTrue(removeResult.isSuccess)
-            assertEquals(listOf("alb1" to listOf("c1")), api.addCalls)
-            assertEquals(listOf("alb1" to "c1"), api.removeCalls)
-            assertTrue(pendingStore.getByAlbumId("alb1").isEmpty())
+    fun `concurrent removeMediaFromAlbum waits on shared flushMutex so an in-flight POST cannot re-add it`() = runTest(testDispatcher) {
+        val mediaRepo = FakeMediaRepository().apply {
+            upsert(MediaEntity(id = "local_1", cloudId = "c1", syncStatus = SyncStatus.SYNCED))
         }
+        lateinit var albumDao: FakeAlbumDao
+        val pendingStore = FakePendingAlbumStore(
+            mediaLookup = { mediaRepo.items[it] },
+            albumExists = { it in albumDao.albums },
+        )
+        albumDao = FakeAlbumDao(mediaRepo, pendingStore)
+        albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album"))
+        pendingStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
+
+        val postGate = CompletableDeferred<Unit>()
+        val api = FakeApi().apply {
+            addHandler = { _, _ ->
+                postGate.await()
+                Response.success(Unit)
+            }
+        }
+        val coordinator = FakeCoordinator()
+        val sharedMutex = Mutex()
+        val enqueueBackup = EnqueueBackupUseCase(
+            mediaRepository = mediaRepo,
+            uploadQueueStore = FakeUploadQueueStore(),
+            backupPreferencesSource = NoopPrefs(),
+            backupWorkScheduler = NoopScheduler(),
+        )
+        val albumRepo = AlbumRepositoryImpl(
+            albumDao = albumDao,
+            pendingAlbumStore = pendingStore,
+            mediaRepository = mediaRepo,
+            apiService = api,
+            enqueueBackupUseCase = enqueueBackup,
+            mediaRefreshCoordinator = coordinator,
+            dispatchers = dispatchers,
+            flushMutex = sharedMutex,
+        )
+        val flusher = flusher(pendingStore, api, coordinator, mutex = sharedMutex)
+
+        val flushJob = async { flusher.flush() }
+        runCurrent()
+
+        // Remove starts while flush holds sharedMutex: it waits for POST to finish, then sees
+        // the pending row was flushed and issues DELETE /media/c1 to undo the in-flight add.
+        val removeJob = async { albumRepo.removeMediaFromAlbum("alb1", listOf("local_1")) }
+        runCurrent()
+        assertTrue(api.removeCalls.isEmpty())
+
+        postGate.complete(Unit)
+        flushJob.await()
+        val removeResult = removeJob.await()
+
+        assertTrue(removeResult.isSuccess)
+        assertEquals(listOf("alb1" to listOf("c1")), api.addCalls)
+        assertEquals(listOf("alb1" to "c1"), api.removeCalls)
+        assertTrue(pendingStore.getByAlbumId("alb1").isEmpty())
+    }
 }

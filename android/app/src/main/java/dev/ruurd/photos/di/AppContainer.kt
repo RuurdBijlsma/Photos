@@ -79,6 +79,8 @@ import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
+import dev.ruurd.photos.features.albums.AlbumDetailViewModel
+import dev.ruurd.photos.features.albums.AlbumsViewModel
 import dev.ruurd.photos.features.auth.AuthViewModel
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
@@ -96,6 +98,10 @@ import dev.ruurd.photos.work.WorkManagerBackupScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
@@ -158,6 +164,8 @@ interface AppContainer {
     fun timelineViewModelFactory(): ViewModelProvider.Factory
     fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
+    fun albumsViewModelFactory(): ViewModelProvider.Factory
+    fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -229,6 +237,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
+
+    private val currentUserIdFlow: StateFlow<Int?> by lazy {
+        sessionManager.authState
+            .map { (it as? AuthState.Authenticated)?.user?.id }
+            .stateIn(
+                scope = applicationScope,
+                started = SharingStarted.Eagerly,
+                initialValue = (sessionManager.authState.value as? AuthState.Authenticated)?.user?.id,
+            )
+    }
 
     override val pendingAlbumStore: PendingAlbumStore by lazy {
         RoomPendingAlbumStore(pendingAlbumAdditionDao)
@@ -636,6 +654,37 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 backupPreferencesSource = backupPreferencesStore,
                 enqueueBackupUseCase = enqueueBackupUseCase,
                 selectionUseCase = mediaSelectionUseCase,
+            )
+        }
+    }
+
+    override fun albumsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            AlbumsViewModel(
+                albumRepository = albumRepository,
+                serverUrlFlow = authRepository.serverUrl,
+                isOnlineFlow = networkMonitor.isOnline,
+            )
+        }
+    }
+
+    override fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            AlbumDetailViewModel(
+                albumId = albumId,
+                albumRepository = albumRepository,
+                timelineProjectionStore = timelineProjectionStore,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                currentUserIdFlow = currentUserIdFlow,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
             )
         }
     }

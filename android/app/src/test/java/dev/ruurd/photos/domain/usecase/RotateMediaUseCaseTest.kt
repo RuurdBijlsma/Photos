@@ -28,63 +28,62 @@ class RotateMediaUseCaseTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun `cloud-only rotate warms the new original before swapping the Room row and syncs albums`() =
-        runTest {
-            val repository = FakeMediaRepository()
-            repository.upsert(
-                MediaEntity(
-                    id = "cloud_old",
-                    cloudId = "old",
-                    ratio = 2f,
-                    sizeBytes = 100L,
-                    syncStatus = SyncStatus.CLOUD_ONLY,
-                    hasThumbnails = true,
-                ),
-            )
-            val mutations = FakeMediaMutationRepository(newCloudId = "new")
-            val warmedFile = tempFolder.newFile("rotated.jpg").apply { writeBytes(ByteArray(256)) }
-            val fullRes = FakeFullResFileStore(filesByCloudId = mapOf("new" to warmedFile))
-            val shareCache = FakeShareFileStore()
-            val albumRepo = FakeAlbumRepository()
-            val events = mutableListOf<String>()
-            val useCase = RotateMediaUseCase(
-                mediaRepository = repository,
-                mediaMutationRepository = mutations,
-                localFileOverwriteHelper = FakeLocalFileOverwriteHelper(),
-                fullResFileCache = fullRes,
-                shareCache = shareCache,
-                albumRepository = albumRepo,
-            )
+    fun `cloud-only rotate warms the new original before swapping the Room row and syncs albums`() = runTest {
+        val repository = FakeMediaRepository()
+        repository.upsert(
+            MediaEntity(
+                id = "cloud_old",
+                cloudId = "old",
+                ratio = 2f,
+                sizeBytes = 100L,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+                hasThumbnails = true,
+            ),
+        )
+        val mutations = FakeMediaMutationRepository(newCloudId = "new")
+        val warmedFile = tempFolder.newFile("rotated.jpg").apply { writeBytes(ByteArray(256)) }
+        val fullRes = FakeFullResFileStore(filesByCloudId = mapOf("new" to warmedFile))
+        val shareCache = FakeShareFileStore()
+        val albumRepo = FakeAlbumRepository()
+        val events = mutableListOf<String>()
+        val useCase = RotateMediaUseCase(
+            mediaRepository = repository,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeLocalFileOverwriteHelper(),
+            fullResFileCache = fullRes,
+            shareCache = shareCache,
+            albumRepository = albumRepo,
+        )
 
-            val outcome = useCase.commit(
-                item = repository.getById("cloud_old")!!.toTimelineProjection(),
-                details = MediaDetails(cloudId = "old", fileName = "one.jpg"),
-                targetOrientation = 6,
-                newRatio = 0.5f,
-                onIdRedirect = { oldId, newId, newCloudId, warmed ->
-                    events += "redirect:$oldId->$newId:$newCloudId:${warmed == warmedFile}"
-                },
-            ).getOrThrow()
+        val outcome = useCase.commit(
+            item = repository.getById("cloud_old")!!.toTimelineProjection(),
+            details = MediaDetails(cloudId = "old", fileName = "one.jpg"),
+            targetOrientation = 6,
+            newRatio = 0.5f,
+            onIdRedirect = { oldId, newId, newCloudId, warmed ->
+                events += "redirect:$oldId->$newId:$newCloudId:${warmed == warmedFile}"
+            },
+        ).getOrThrow()
 
-            assertEquals(6, mutations.lastOrientation)
-            assertEquals("cloud_old", outcome.oldMediaId)
-            assertEquals("cloud_new", outcome.newMediaId)
-            assertEquals("new", outcome.newCloudId)
-            assertEquals(warmedFile, outcome.warmedFullResFile)
-            assertEquals(256L, outcome.updatedSizeBytes)
-            assertEquals(listOf("redirect:cloud_old->cloud_new:new:true"), events)
-            assertNull(repository.getById("cloud_old"))
+        assertEquals(6, mutations.lastOrientation)
+        assertEquals("cloud_old", outcome.oldMediaId)
+        assertEquals("cloud_new", outcome.newMediaId)
+        assertEquals("new", outcome.newCloudId)
+        assertEquals(warmedFile, outcome.warmedFullResFile)
+        assertEquals(256L, outcome.updatedSizeBytes)
+        assertEquals(listOf("redirect:cloud_old->cloud_new:new:true"), events)
+        assertNull(repository.getById("cloud_old"))
 
-            val row = repository.getById("cloud_new")!!
-            assertEquals("new", row.cloudId)
-            assertEquals(0.5f, row.ratio)
-            assertEquals(256L, row.sizeBytes)
-            assertFalse(row.hasThumbnails)
-            assertEquals(listOf("old"), fullRes.evictedCloudIds)
-            assertEquals(listOf("old", "cloud_old"), shareCache.evictedIds)
-            assertEquals(listOf("new"), fullRes.requestedCloudIds)
-            assertEquals(listOf(Triple("old", "new", 0.5f)), albumRepo.rotatedEvents)
-        }
+        val row = repository.getById("cloud_new")!!
+        assertEquals("new", row.cloudId)
+        assertEquals(0.5f, row.ratio)
+        assertEquals(256L, row.sizeBytes)
+        assertFalse(row.hasThumbnails)
+        assertEquals(listOf("old"), fullRes.evictedCloudIds)
+        assertEquals(listOf("old", "cloud_old"), shareCache.evictedIds)
+        assertEquals(listOf("new"), fullRes.requestedCloudIds)
+        assertEquals(listOf(Triple("old", "new", 0.5f)), albumRepo.rotatedEvents)
+    }
 
     @Test
     fun `cloud-only rotate still commits the Room swap when warm-up fails`() = runTest {
@@ -118,60 +117,59 @@ class RotateMediaUseCaseTest {
     }
 
     @Test
-    fun `synced rotate adopts the new cloud id, drops duplicate row, syncs albums, and records new size`() =
-        runTest {
-            val repository = FakeMediaRepository()
-            repository.upsert(
-                MediaEntity(
-                    id = "local_1",
-                    cloudId = "old",
-                    localContentUri = "content://media/1",
-                    ratio = 1f,
-                    sizeBytes = 100L,
-                    blake3Hash = "oldhash",
-                    syncStatus = SyncStatus.SYNCED,
-                ),
-            )
-            // A sync racing the PUT already inserted the new cloud row.
-            repository.upsert(
-                MediaEntity(id = "cloud_new", cloudId = "new", syncStatus = SyncStatus.CLOUD_ONLY),
-            )
-            val overwrite = FakeLocalFileOverwriteHelper(overwriteSize = 1500L)
-            val shareCache = FakeShareFileStore()
-            val albumRepo = FakeAlbumRepository()
-            val useCase = RotateMediaUseCase(
-                mediaRepository = repository,
-                mediaMutationRepository = FakeMediaMutationRepository(newCloudId = "new"),
-                localFileOverwriteHelper = overwrite,
-                fullResFileCache = FakeFullResFileStore(),
-                shareCache = shareCache,
-                albumRepository = albumRepo,
-            )
+    fun `synced rotate adopts the new cloud id, drops duplicate row, syncs albums, and records new size`() = runTest {
+        val repository = FakeMediaRepository()
+        repository.upsert(
+            MediaEntity(
+                id = "local_1",
+                cloudId = "old",
+                localContentUri = "content://media/1",
+                ratio = 1f,
+                sizeBytes = 100L,
+                blake3Hash = "oldhash",
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        // A sync racing the PUT already inserted the new cloud row.
+        repository.upsert(
+            MediaEntity(id = "cloud_new", cloudId = "new", syncStatus = SyncStatus.CLOUD_ONLY),
+        )
+        val overwrite = FakeLocalFileOverwriteHelper(overwriteSize = 1500L)
+        val shareCache = FakeShareFileStore()
+        val albumRepo = FakeAlbumRepository()
+        val useCase = RotateMediaUseCase(
+            mediaRepository = repository,
+            mediaMutationRepository = FakeMediaMutationRepository(newCloudId = "new"),
+            localFileOverwriteHelper = overwrite,
+            fullResFileCache = FakeFullResFileStore(),
+            shareCache = shareCache,
+            albumRepository = albumRepo,
+        )
 
-            val outcome = useCase.commit(
-                item = repository.getById("local_1")!!.toTimelineProjection(),
-                details = MediaDetails(cloudId = "old", fileName = "one.jpg", sizeBytes = 999L),
-                targetOrientation = 8,
-                newRatio = 0.5f,
-            ).getOrThrow()
+        val outcome = useCase.commit(
+            item = repository.getById("local_1")!!.toTimelineProjection(),
+            details = MediaDetails(cloudId = "old", fileName = "one.jpg", sizeBytes = 999L),
+            targetOrientation = 8,
+            newRatio = 0.5f,
+        ).getOrThrow()
 
-            assertEquals("local_1", outcome.newMediaId)
-            assertTrue(outcome.localOverwriteSucceeded)
-            assertEquals(1500L, outcome.updatedSizeBytes)
-            assertNull(repository.getById("cloud_new"))
+        assertEquals("local_1", outcome.newMediaId)
+        assertTrue(outcome.localOverwriteSucceeded)
+        assertEquals(1500L, outcome.updatedSizeBytes)
+        assertNull(repository.getById("cloud_new"))
 
-            val row = repository.getById("local_1")!!
-            assertEquals("new", row.cloudId)
-            assertEquals(0.5f, row.ratio)
-            // Must use the overwritten file's actual size rather than stale pre-rotation details.sizeBytes.
-            assertEquals(1500L, row.sizeBytes)
-            assertNull(row.blake3Hash)
-            assertFalse(row.hasThumbnails)
-            assertFalse(row.autoBackupSuppressed)
-            assertEquals("content://media/1", overwrite.overwrittenUri)
-            assertEquals(listOf("old", "local_1"), shareCache.evictedIds)
-            assertEquals(listOf(Triple("old", "new", 0.5f)), albumRepo.rotatedEvents)
-        }
+        val row = repository.getById("local_1")!!
+        assertEquals("new", row.cloudId)
+        assertEquals(0.5f, row.ratio)
+        // Must use the overwritten file's actual size rather than stale pre-rotation details.sizeBytes.
+        assertEquals(1500L, row.sizeBytes)
+        assertNull(row.blake3Hash)
+        assertFalse(row.hasThumbnails)
+        assertFalse(row.autoBackupSuppressed)
+        assertEquals("content://media/1", overwrite.overwrittenUri)
+        assertEquals(listOf("old", "local_1"), shareCache.evictedIds)
+        assertEquals(listOf(Triple("old", "new", 0.5f)), albumRepo.rotatedEvents)
+    }
 
     @Test
     fun `retryLocalOverwrite updates sizeBytes, clears hash, and evicts share cache`() = runTest {

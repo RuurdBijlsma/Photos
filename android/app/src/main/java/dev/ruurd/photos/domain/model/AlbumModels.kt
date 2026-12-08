@@ -84,8 +84,7 @@ data class CreateAlbumOutcome(
     val queuedLocalCount: Int = 0,
 )
 
-class AlbumAccessLostException(val httpCode: Int) :
-    Exception("Album unavailable (HTTP $httpCode)")
+class AlbumAccessLostException(val httpCode: Int) : Exception("Album unavailable (HTTP $httpCode)")
 
 /**
  * Parses both RFC3339 timestamps (from JSON APIs and `AlbumInfo.createdAt`) and Rust

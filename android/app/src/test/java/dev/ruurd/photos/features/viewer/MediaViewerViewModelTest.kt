@@ -202,78 +202,77 @@ class MediaViewerViewModelTest {
     }
 
     @Test
-    fun `loads unowned shared album item details immediately when projection transitions from Loading to Loaded`() =
-        testScope.runTest {
-            val repo = FakeMediaRepository()
-            val projectionFlow =
-                MutableStateFlow<TimelineProjectionState>(TimelineProjectionState.Loading)
-            val unownedFlow = MutableStateFlow<Set<String>>(emptySet())
-            val source = object : TimelineProjectionSource {
-                override val state: StateFlow<TimelineProjectionState> = projectionFlow
-                override val unownedMediaIds: StateFlow<Set<String>> = unownedFlow
-            }
-            val localDetailsRepo = FakeMediaDetailsRepository(
-                mapOf(
-                    "c1" to MediaDetails(
-                        cloudId = "c1",
-                        fileName = "shared.jpg",
-                        mimeType = "image/jpeg",
-                    ),
-                ),
-            )
-
-            val viewModel = MediaViewerViewModel(
-                initialMediaId = "cloud_c1",
-                timelineProjectionStore = source,
-                mediaRepository = repo,
-                mediaDetailsRepository = localDetailsRepo,
-                fullResFileCache = FakeFullResFileStore(),
-                localMediaInfoReader = FakeLocalMediaInfoSource(),
-                mediaFileSharer = FakeMediaFileSharer(),
-                dispatchers = dispatchers,
-            )
-            runCurrent()
-
-            assertTrue(viewModel.uiState.value.isProjectionLoading)
-            assertFalse(viewModel.uiState.value.isActiveItemMissing)
-            assertTrue(localDetailsRepo.requested.isEmpty())
-
-            unownedFlow.value = setOf("cloud_c1")
-            projectionFlow.value = TimelineProjectionState.Loaded(
-                persistentListOf(
-                    TimelineMediaProjection(
-                        id = "cloud_c1",
-                        cloudId = "c1",
-                        localContentUri = null,
-                        yearMonth = 202611,
-                        ratio = 1.5f,
-                        isVideo = false,
-                        durationMs = null,
-                        hasThumbnails = true,
-                        syncStatus = SyncStatus.CLOUD_ONLY,
-                    ),
-                ),
-            )
-            runCurrent()
-
-            val loaded = viewModel.uiState.value
-            assertFalse(loaded.isProjectionLoading)
-            assertFalse(loaded.isActiveItemMissing)
-            assertFalse(loaded.isOwned("cloud_c1"))
-            assertEquals(listOf("c1"), localDetailsRepo.requested)
-            assertEquals("shared.jpg", loaded.activeDetails?.fileName)
-            assertFalse(
-                MediaMutationPolicy.canRotate(
-                    item = loaded.items.single(),
-                    details = loaded.activeDetails,
-                    localInfo = null,
-                    isOnline = true,
-                    isOwned = loaded.isOwned("cloud_c1"),
-                ),
-            )
-
-            viewModel.viewModelScope.cancel()
+    fun `loads unowned shared album item details immediately when projection transitions from Loading to Loaded`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        val projectionFlow =
+            MutableStateFlow<TimelineProjectionState>(TimelineProjectionState.Loading)
+        val unownedFlow = MutableStateFlow<Set<String>>(emptySet())
+        val source = object : TimelineProjectionSource {
+            override val state: StateFlow<TimelineProjectionState> = projectionFlow
+            override val unownedMediaIds: StateFlow<Set<String>> = unownedFlow
         }
+        val localDetailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    fileName = "shared.jpg",
+                    mimeType = "image/jpeg",
+                ),
+            ),
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = repo,
+            mediaDetailsRepository = localDetailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isProjectionLoading)
+        assertFalse(viewModel.uiState.value.isActiveItemMissing)
+        assertTrue(localDetailsRepo.requested.isEmpty())
+
+        unownedFlow.value = setOf("cloud_c1")
+        projectionFlow.value = TimelineProjectionState.Loaded(
+            persistentListOf(
+                TimelineMediaProjection(
+                    id = "cloud_c1",
+                    cloudId = "c1",
+                    localContentUri = null,
+                    yearMonth = 202611,
+                    ratio = 1.5f,
+                    isVideo = false,
+                    durationMs = null,
+                    hasThumbnails = true,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+            ),
+        )
+        runCurrent()
+
+        val loaded = viewModel.uiState.value
+        assertFalse(loaded.isProjectionLoading)
+        assertFalse(loaded.isActiveItemMissing)
+        assertFalse(loaded.isOwned("cloud_c1"))
+        assertEquals(listOf("c1"), localDetailsRepo.requested)
+        assertEquals("shared.jpg", loaded.activeDetails?.fileName)
+        assertFalse(
+            MediaMutationPolicy.canRotate(
+                item = loaded.items.single(),
+                details = loaded.activeDetails,
+                localInfo = null,
+                isOnline = true,
+                isOwned = loaded.isOwned("cloud_c1"),
+            ),
+        )
+
+        viewModel.viewModelScope.cancel()
+    }
 
     @Test
     fun `keeps activeMediaId anchored when newer items are prepended`() = testScope.runTest {

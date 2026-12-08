@@ -66,6 +66,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.core.permissions.MediaPermissions
+import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
@@ -92,6 +94,7 @@ fun MainScreen(
     timelineViewModel: TimelineViewModel,
     timelineListState: LazyListState,
     deviceFolders: ImmutableList<DeviceFolderSummary>,
+    albums: ImmutableList<AlbumSummary>,
     modifier: Modifier = Modifier,
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
@@ -102,6 +105,10 @@ fun MainScreen(
     ) -> Unit = { _, _, _ -> },
     onOpenFolder: (bucketId: String) -> Unit = {},
     onViewAllFoldersClick: () -> Unit = {},
+    onAlbumClick: (albumId: String) -> Unit = {},
+    onViewAllAlbumsClick: () -> Unit = {},
+    onCreateAlbum: suspend (name: String, description: String?, isPublic: Boolean) -> Result<CreateAlbumOutcome> =
+        { _, _, _ -> Result.failure(IllegalStateException("Album creation is unavailable.")) },
     onOpenBackupSettings: () -> Unit = {},
     onOpenFreeUpSpace: () -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
@@ -252,10 +259,15 @@ fun MainScreen(
             MainDestination.COLLECTIONS -> {
                 CollectionsTabContent(
                     folders = deviceFolders,
+                    albums = albums,
                     isAutoBackupEnabled = isAutoBackupEnabled,
                     baseUrl = uiState.serverUrl,
+                    isOnline = uiState.isOnline,
                     onFolderClick = onOpenFolder,
                     onViewAllFoldersClick = onViewAllFoldersClick,
+                    onAlbumClick = onAlbumClick,
+                    onViewAllAlbumsClick = onViewAllAlbumsClick,
+                    onCreateAlbum = onCreateAlbum,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
                 )
             }

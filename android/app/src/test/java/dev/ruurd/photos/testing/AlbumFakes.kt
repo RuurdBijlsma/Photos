@@ -457,7 +457,7 @@ class FakeAlbumDao(
     }
 }
 
-class FakeAlbumRepository : AlbumRepository {
+open class FakeAlbumRepository : AlbumRepository {
     val rotatedEvents = mutableListOf<Triple<String, String, Float>>()
     val deletedCloudIdBatches = mutableListOf<List<String>>()
     var refreshCachedCalls = 0

@@ -89,25 +89,24 @@ class DeleteMediaUseCaseTest {
     )
 
     @Test
-    fun `device only deletes local only row, clears its queue entry, and prunes orphaned pending album rows`() =
-        runTest(testDispatcher) {
-            repository.upsert(media("local_1", SyncStatus.LOCAL_ONLY, uri = "content://local_1"))
-            uploadQueue.put(queueRow("local_1", UploadStatus.QUEUED))
-            pendingAlbumStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
-            deleter.existing += "content://local_1"
-            coordinator.markLocalOverwriteStale("local_1")
+    fun `device only deletes local only row, clears its queue entry, and prunes orphaned pending album rows`() = runTest(testDispatcher) {
+        repository.upsert(media("local_1", SyncStatus.LOCAL_ONLY, uri = "content://local_1"))
+        uploadQueue.put(queueRow("local_1", UploadStatus.QUEUED))
+        pendingAlbumStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
+        deleter.existing += "content://local_1"
+        coordinator.markLocalOverwriteStale("local_1")
 
-            val outcome = useCase().delete(listOf("local_1"), DeleteMode.DEVICE_ONLY).getOrThrow()
+        val outcome = useCase().delete(listOf("local_1"), DeleteMode.DEVICE_ONLY).getOrThrow()
 
-            assertEquals(listOf("local_1"), outcome.removedMediaIds)
-            assertNull(repository.getById("local_1"))
-            assertNull(uploadQueue.getByMediaId("local_1"))
-            assertTrue(pendingAlbumStore.getByAlbumId("alb1").isEmpty())
-            assertEquals(1, pendingAlbumStore.pruneCalls)
-            assertTrue(coordinator.staleLocalOverwriteIds.value.isEmpty())
-            assertTrue(coordinator.mutatingMediaIds.value.isEmpty())
-            assertEquals(listOf(listOf("content://local_1")), deleter.requests)
-        }
+        assertEquals(listOf("local_1"), outcome.removedMediaIds)
+        assertNull(repository.getById("local_1"))
+        assertNull(uploadQueue.getByMediaId("local_1"))
+        assertTrue(pendingAlbumStore.getByAlbumId("alb1").isEmpty())
+        assertEquals(1, pendingAlbumStore.pruneCalls)
+        assertTrue(coordinator.staleLocalOverwriteIds.value.isEmpty())
+        assertTrue(coordinator.mutatingMediaIds.value.isEmpty())
+        assertEquals(listOf(listOf("content://local_1")), deleter.requests)
+    }
 
     @Test
     fun `device only keeps a backed up item as cloud only`() = runTest(testDispatcher) {
@@ -140,20 +139,19 @@ class DeleteMediaUseCaseTest {
     }
 
     @Test
-    fun `device only deletes one duplicate local sibling, reassigns pending album rows, and keeps the other`() =
-        runTest(testDispatcher) {
-            repository.upsert(media("cloud_abc", SyncStatus.SYNCED, cloudId = "abc", uri = "content://a"))
-            repository.upsert(media("local_b", SyncStatus.SYNCED, cloudId = "abc", uri = "content://b"))
-            pendingAlbumStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("cloud_abc", "alb1", 10L)))
-            deleter.existing += "content://a"
+    fun `device only deletes one duplicate local sibling, reassigns pending album rows, and keeps the other`() = runTest(testDispatcher) {
+        repository.upsert(media("cloud_abc", SyncStatus.SYNCED, cloudId = "abc", uri = "content://a"))
+        repository.upsert(media("local_b", SyncStatus.SYNCED, cloudId = "abc", uri = "content://b"))
+        pendingAlbumStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("cloud_abc", "alb1", 10L)))
+        deleter.existing += "content://a"
 
-            val outcome = useCase().delete(listOf("cloud_abc"), DeleteMode.DEVICE_ONLY).getOrThrow()
+        val outcome = useCase().delete(listOf("cloud_abc"), DeleteMode.DEVICE_ONLY).getOrThrow()
 
-            assertEquals(listOf("cloud_abc"), outcome.removedMediaIds)
-            assertNull(repository.getById("cloud_abc"))
-            assertEquals(SyncStatus.SYNCED, repository.getById("local_b")?.syncStatus)
-            assertEquals(listOf("local_b"), pendingAlbumStore.getByAlbumId("alb1").map { it.mediaId })
-        }
+        assertEquals(listOf("cloud_abc"), outcome.removedMediaIds)
+        assertNull(repository.getById("cloud_abc"))
+        assertEquals(SyncStatus.SYNCED, repository.getById("local_b")?.syncStatus)
+        assertEquals(listOf("local_b"), pendingAlbumStore.getByAlbumId("alb1").map { it.mediaId })
+    }
 
     @Test
     fun `device only leaves exactly one cloud only row when all siblings are selected`() = runTest(testDispatcher) {
@@ -378,30 +376,29 @@ class DeleteMediaUseCaseTest {
     }
 
     @Test
-    fun `undo restores server items, reconnects reverted links, drops duplicate cloud rows, and refreshes albums`() =
-        runTest(testDispatcher) {
-            repository.upsert(media("cloud_abc", SyncStatus.CLOUD_ONLY, cloudId = "abc"))
-            repository.upsert(media("local_def", SyncStatus.SYNCED, cloudId = "def", uri = "content://def"))
+    fun `undo restores server items, reconnects reverted links, drops duplicate cloud rows, and refreshes albums`() = runTest(testDispatcher) {
+        repository.upsert(media("cloud_abc", SyncStatus.CLOUD_ONLY, cloudId = "abc"))
+        repository.upsert(media("local_def", SyncStatus.SYNCED, cloudId = "def", uri = "content://def"))
 
-            val useCase = useCase()
-            val outcome = useCase.delete(listOf("cloud_abc", "local_def"), DeleteMode.SERVER_ONLY).getOrThrow()
+        val useCase = useCase()
+        val outcome = useCase.delete(listOf("cloud_abc", "local_def"), DeleteMode.SERVER_ONLY).getOrThrow()
 
-            // Simulate a sync inserting a stray CLOUD_ONLY row for def before undo re-links local_def.
-            repository.upsert(media("cloud_def", SyncStatus.CLOUD_ONLY, cloudId = "def"))
+        // Simulate a sync inserting a stray CLOUD_ONLY row for def before undo re-links local_def.
+        repository.upsert(media("cloud_def", SyncStatus.CLOUD_ONLY, cloudId = "def"))
 
-            useCase.undo(outcome).getOrThrow()
+        useCase.undo(outcome).getOrThrow()
 
-            assertEquals(listOf(listOf("abc", "def")), mutations.restored)
-            assertNull(repository.getById("cloud_def"))
-            val relinked = repository.getById("local_def")
-            assertNotNull(relinked)
-            assertEquals(SyncStatus.SYNCED, relinked?.syncStatus)
-            assertEquals("def", relinked?.cloudId)
-            assertFalse(relinked?.autoBackupSuppressed ?: true)
-            assertEquals(1, coordinator.syncNowAndAwaitCalls)
-            assertEquals(1, albumRepository.refreshCachedCalls)
-            assertTrue(coordinator.cloudChanges.any { (upserted, _) -> upserted.toList() == listOf("abc", "def") })
-        }
+        assertEquals(listOf(listOf("abc", "def")), mutations.restored)
+        assertNull(repository.getById("cloud_def"))
+        val relinked = repository.getById("local_def")
+        assertNotNull(relinked)
+        assertEquals(SyncStatus.SYNCED, relinked?.syncStatus)
+        assertEquals("def", relinked?.cloudId)
+        assertFalse(relinked?.autoBackupSuppressed ?: true)
+        assertEquals(1, coordinator.syncNowAndAwaitCalls)
+        assertEquals(1, albumRepository.refreshCachedCalls)
+        assertTrue(coordinator.cloudChanges.any { (upserted, _) -> upserted.toList() == listOf("abc", "def") })
+    }
 
     @Test
     fun `undo refuses when offline and leaves Room untouched`() = runTest(testDispatcher) {

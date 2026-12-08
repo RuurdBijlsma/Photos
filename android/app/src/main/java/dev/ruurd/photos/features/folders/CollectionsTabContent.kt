@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,16 +20,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,24 +52,35 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.image.MediaImageRequests
+import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.domain.model.CreateAlbumOutcome
+import dev.ruurd.photos.features.albums.AlbumCoverImage
+import dev.ruurd.photos.features.albums.CreateAlbumDialog
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 
 /**
- * Collections tab: the "On this device" folder carousel (sorted by item count descending) plus
- * placeholder sections for Albums and People until Phase 5 / face clustering.
+ * Collections tab: device folders and albums, with People left as a future section.
  */
 @Composable
 fun CollectionsTabContent(
     folders: ImmutableList<DeviceFolderSummary>,
+    albums: ImmutableList<AlbumSummary>,
     isAutoBackupEnabled: Boolean,
     baseUrl: String,
+    isOnline: Boolean,
     onFolderClick: (bucketId: String) -> Unit,
     onViewAllFoldersClick: () -> Unit,
+    onAlbumClick: (albumId: String) -> Unit,
+    onViewAllAlbumsClick: () -> Unit,
+    onCreateAlbum: suspend (name: String, description: String?, isPublic: Boolean) -> Result<CreateAlbumOutcome>,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -99,11 +119,98 @@ fun CollectionsTabContent(
         }
         item(key = "albums_section") {
             Spacer(modifier = Modifier.height(12.dp))
-            SectionHeader(title = "Albums")
-            PlaceholderSectionCard(
-                icon = Icons.Outlined.PhotoLibrary,
-                text = "Albums will appear here in a later update.",
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Albums",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "View all",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onViewAllAlbumsClick)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+                IconButton(
+                    onClick = { showCreateDialog = true },
+                    enabled = isOnline,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Create album",
+                        tint = if (isOnline) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        },
+                    )
+                }
+            }
+            if (albums.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(PhotosRadii.NestedCard))
+                        .clickable(enabled = isOnline) { showCreateDialog = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PhotoLibrary,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Create your first album",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (isOnline) {
+                                    "Collect photos and videos in one place."
+                                } else {
+                                    "Connect to create an album."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(albums, key = { it.id }) { album ->
+                        AlbumCollectionCard(
+                            album = album,
+                            baseUrl = baseUrl,
+                            onClick = { onAlbumClick(album.id) },
+                        )
+                    }
+                }
+            }
         }
         item(key = "people_section") {
             Spacer(modifier = Modifier.height(12.dp))
@@ -114,7 +221,84 @@ fun CollectionsTabContent(
             )
         }
     }
+
+    if (showCreateDialog) {
+        CreateAlbumDialog(
+            isOnline = isOnline,
+            onDismiss = { showCreateDialog = false },
+            onCreate = { name, description, isPublic ->
+                onCreateAlbum(name, description, isPublic).onSuccess { onAlbumClick(it.albumId) }
+            },
+        )
+    }
 }
+
+@Composable
+private fun AlbumCollectionCard(
+    album: AlbumSummary,
+    baseUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(PhotosRadii.NestedCard)
+    val shared = album.userRole != null && album.userRole != AlbumRole.Owner
+
+    Box(
+        modifier = modifier
+            .width(112.dp)
+            .height(154.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick),
+    ) {
+        AlbumCoverImage(
+            album = album,
+            baseUrl = baseUrl,
+            heightPx = ALBUM_COLLECTION_THUMB_HEIGHT_PX,
+            placeholderIconSize = 26.dp,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(70.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.78f),
+                    ),
+                ),
+        )
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+        )
+        if (album.isPublic || shared) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.45f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp),
+            ) {
+                Icon(
+                    imageVector = if (album.isPublic) Icons.Outlined.Public else Icons.Outlined.Group,
+                    contentDescription = if (album.isPublic) "Public album" else "Shared album",
+                    tint = Color.White,
+                    modifier = Modifier.padding(5.dp).size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+private const val ALBUM_COLLECTION_THUMB_HEIGHT_PX = 360
 
 @Composable
 private fun SectionHeader(

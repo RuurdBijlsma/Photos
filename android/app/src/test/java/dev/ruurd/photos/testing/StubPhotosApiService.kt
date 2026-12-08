@@ -33,11 +33,9 @@ open class StubPhotosApiService : PhotosApiService {
 
     override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
 
-    override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> =
-        Response.success(TimelineSyncResponse.getDefaultInstance())
+    override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())
 
-    override suspend fun getMediaItem(cloudId: String): Response<MediaItemWithAlbumsDto> =
-        Response.success(MediaItemWithAlbumsDto())
+    override suspend fun getMediaItem(cloudId: String): Response<MediaItemWithAlbumsDto> = Response.success(MediaItemWithAlbumsDto())
 
     override suspend fun updateMediaItem(
         cloudId: String,
@@ -46,14 +44,11 @@ open class StubPhotosApiService : PhotosApiService {
 
     override suspend fun reprocessMediaItem(cloudId: String): Response<Unit> = Response.success(Unit)
 
-    override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> =
-        Response.success(Unit)
+    override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
 
-    override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> =
-        Response.success(Unit)
+    override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
 
-    override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> =
-        Response.success(CheckHashesResponseDto())
+    override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> = Response.success(CheckHashesResponseDto())
 
     override suspend fun getUploadJwt(): Response<ResponseBody> = Response.success("".toResponseBody())
 
@@ -62,11 +57,9 @@ open class StubPhotosApiService : PhotosApiService {
         sortDirection: SortDirection,
     ): Response<List<UserAlbumDto>> = Response.success(emptyList())
 
-    override suspend fun createAlbum(request: CreateAlbumRequestDto): Response<AlbumDto> =
-        Response.success(AlbumDto())
+    override suspend fun createAlbum(request: CreateAlbumRequestDto): Response<AlbumDto> = Response.success(AlbumDto())
 
-    override suspend fun getAlbumMedia(albumId: String): Response<FullAlbumMediaResponse> =
-        Response.success(FullAlbumMediaResponse.getDefaultInstance())
+    override suspend fun getAlbumMedia(albumId: String): Response<FullAlbumMediaResponse> = Response.success(FullAlbumMediaResponse.getDefaultInstance())
 
     override suspend fun updateAlbum(
         albumId: String,

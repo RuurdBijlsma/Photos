@@ -48,6 +48,7 @@ import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.core.image.TimelineTileBoundsRegistry
 import dev.ruurd.photos.core.navigation.AlbumDetailRoute
+import dev.ruurd.photos.core.navigation.AlbumsRoute
 import dev.ruurd.photos.core.navigation.BackupDeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.BackupOptionsRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
@@ -60,6 +61,10 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.features.albums.AlbumDetailScreen
+import dev.ruurd.photos.features.albums.AlbumDetailViewModel
+import dev.ruurd.photos.features.albums.AlbumsOverviewScreen
+import dev.ruurd.photos.features.albums.AlbumsViewModel
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersScreen
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupOptionsScreen
@@ -146,12 +151,17 @@ internal fun AuthenticatedSession(
             key = "${userKey}_device_folders",
             factory = container.deviceFoldersViewModelFactory(),
         )
+        val albumsViewModel: AlbumsViewModel = viewModel(
+            key = "${userKey}_albums",
+            factory = container.albumsViewModelFactory(),
+        )
 
         val navController = rememberNavController()
         val timelineListState = rememberTimelineLazyListState()
         val timelineUiState by timelineViewModel.uiState.collectAsState()
         val mainUiState by mainViewModel.uiState.collectAsState()
         val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
+        val albumsUiState by albumsViewModel.uiState.collectAsState()
         val currentLayout by rememberUpdatedState(timelineUiState.layout)
         val coroutineScope = rememberCoroutineScope()
         val undoSnackbarHostState = remember { SnackbarHostState() }
@@ -187,6 +197,7 @@ internal fun AuthenticatedSession(
         var hiddenMediaId by remember { mutableStateOf<String?>(null) }
         // The folder grid owns its own list state, so the viewer asks it to scroll instead.
         var pendingFolderScrollMediaId by remember { mutableStateOf<String?>(null) }
+        var pendingAlbumScrollMediaId by remember { mutableStateOf<String?>(null) }
 
         fun syncTimelineToMedia(mediaId: String) {
             coroutineScope.launch {
@@ -290,6 +301,7 @@ internal fun AuthenticatedSession(
                             timelineViewModel = timelineViewModel,
                             timelineListState = timelineListState,
                             deviceFolders = deviceFoldersUiState.folders,
+                            albums = albumsUiState.albums,
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
                             hiddenTimelineMediaId = if (viewerLaunch?.source == ViewerSource.Timeline) {
                                 hiddenMediaId
@@ -305,6 +317,11 @@ internal fun AuthenticatedSession(
                             onViewAllFoldersClick = {
                                 navController.navigate(DeviceFoldersRoute)
                             },
+                            onAlbumClick = { albumId ->
+                                navController.navigate(AlbumDetailRoute(albumId))
+                            },
+                            onViewAllAlbumsClick = { navController.navigate(AlbumsRoute) },
+                            onCreateAlbum = albumsViewModel::createAlbum,
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
                             onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
                             onUndoAvailable = ::offerUndo,
@@ -317,6 +334,15 @@ internal fun AuthenticatedSession(
                             onBack = { navController.popBackStack() },
                             onFolderClick = { bucketId ->
                                 navController.navigate(DeviceFolderDetailRoute(bucketId))
+                            },
+                        )
+                    }
+                    composable<AlbumsRoute> {
+                        AlbumsOverviewScreen(
+                            viewModel = albumsViewModel,
+                            onBack = { navController.popBackStack() },
+                            onAlbumClick = { albumId ->
+                                navController.navigate(AlbumDetailRoute(albumId))
                             },
                         )
                     }
@@ -350,8 +376,40 @@ internal fun AuthenticatedSession(
                             },
                         )
                     }
-                    composable<AlbumDetailRoute> {
-                        // Pushed destination for Phase 5
+                    composable<AlbumDetailRoute> { backStackEntry ->
+                        val albumId = backStackEntry.toRoute<AlbumDetailRoute>().albumId
+                        val albumDetailViewModel: AlbumDetailViewModel = viewModel(
+                            viewModelStoreOwner = backStackEntry,
+                            key = "${userKey}_album_$albumId",
+                            factory = container.albumDetailViewModelFactory(albumId),
+                        )
+                        AlbumDetailScreen(
+                            viewModel = albumDetailViewModel,
+                            albumId = albumId,
+                            hiddenMediaId = if (viewerLaunch?.source == ViewerSource.Album(albumId)) {
+                                hiddenMediaId
+                            } else {
+                                null
+                            },
+                            pendingScrollMediaId = if (
+                                viewerLaunch?.source == ViewerSource.Album(albumId)
+                            ) {
+                                pendingAlbumScrollMediaId
+                            } else {
+                                null
+                            },
+                            onPendingScrollHandled = { pendingAlbumScrollMediaId = null },
+                            onUndoAvailable = ::offerUndo,
+                            onBack = { navController.popBackStack() },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Album(albumId),
+                                )
+                            },
+                        )
                     }
                     composable<BackupSettingsRoute> {
                         val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
@@ -430,10 +488,10 @@ internal fun AuthenticatedSession(
                     deleteScope = coroutineScope,
                     onHiddenMediaChanged = { hiddenMediaId = it },
                     onPreSyncScroll = { mediaId ->
-                        if (launch.source is ViewerSource.DeviceFolder) {
-                            pendingFolderScrollMediaId = mediaId
-                        } else {
-                            syncTimelineToMedia(mediaId)
+                        when (val source = launch.source) {
+                            ViewerSource.Timeline -> syncTimelineToMedia(mediaId)
+                            is ViewerSource.DeviceFolder -> pendingFolderScrollMediaId = mediaId
+                            is ViewerSource.Album -> pendingAlbumScrollMediaId = mediaId
                         }
                     },
                     onActiveMediaChanged = { activeId ->
@@ -442,6 +500,7 @@ internal fun AuthenticatedSession(
                     onDismissFinished = {
                         hiddenMediaId = null
                         pendingFolderScrollMediaId = null
+                        pendingAlbumScrollMediaId = null
                         viewerLaunch = null
                         sessionHolder.clearViewerStore()
                     },

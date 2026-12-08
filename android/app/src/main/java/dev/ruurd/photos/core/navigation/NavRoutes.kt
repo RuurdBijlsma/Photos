@@ -12,6 +12,9 @@ data object DeviceFoldersRoute
 data class DeviceFolderDetailRoute(val bucketId: String)
 
 @Serializable
+data object AlbumsRoute
+
+@Serializable
 data class AlbumDetailRoute(val albumId: String)
 
 @Serializable

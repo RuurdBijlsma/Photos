@@ -14,8 +14,7 @@ class RoomPendingAlbumStore(
         entries.chunked(BATCH_SIZE).forEach { chunk -> dao.insertAllIgnore(chunk) }
     }
 
-    override suspend fun getByAlbumId(albumId: String): List<PendingAlbumAdditionEntity> =
-        dao.getByAlbumId(albumId)
+    override suspend fun getByAlbumId(albumId: String): List<PendingAlbumAdditionEntity> = dao.getByAlbumId(albumId)
 
     override suspend fun getFlushable(): List<FlushablePendingAlbumAddition> = dao.getFlushable()
 
@@ -33,8 +32,7 @@ class RoomPendingAlbumStore(
         }
     }
 
-    override suspend fun reassignMediaId(oldMediaId: String, newMediaId: String) =
-        dao.reassignMediaId(oldMediaId, newMediaId)
+    override suspend fun reassignMediaId(oldMediaId: String, newMediaId: String) = dao.reassignMediaId(oldMediaId, newMediaId)
 
     override suspend fun pruneOrphaned() = dao.pruneOrphaned()
 

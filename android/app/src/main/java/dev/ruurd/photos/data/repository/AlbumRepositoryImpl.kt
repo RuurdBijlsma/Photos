@@ -947,10 +947,11 @@ private fun AlbumInfo.toEntity(
     val derivedRole = when {
         currentUserId != null && ownerId == currentUserId -> AlbumRole.Owner
 
-        currentUserId != null -> collaboratorsList
-            .firstOrNull { it.userId == currentUserId }
-            ?.let { AlbumRole.fromWire(it.role) }
-            ?: existing?.userRole
+        currentUserId != null ->
+            collaboratorsList
+                .firstOrNull { it.userId == currentUserId }
+                ?.let { AlbumRole.fromWire(it.role) }
+                ?: existing?.userRole
 
         else -> existing?.userRole
     }

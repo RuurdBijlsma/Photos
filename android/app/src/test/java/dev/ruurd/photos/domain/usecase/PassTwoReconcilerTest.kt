@@ -62,74 +62,71 @@ class PassTwoReconcilerTest {
     )
 
     @Test
-    fun `merges into an unlinked cloud-only row, reassigns pending album additions, and redirects viewer`() =
-        runTest {
-            repo.upsert(localRow())
-            repo.upsert(cloudRow())
-            pendingStore.insertAllIgnore(
-                listOf(
-                    PendingAlbumAdditionEntity("local_1", "alb1", 10L),
-                    PendingAlbumAdditionEntity("local_1", "alb2", 20L),
-                    PendingAlbumAdditionEntity("cloud_a1B2c3D4e5", "alb2", 5L),
-                ),
-            )
+    fun `merges into an unlinked cloud-only row, reassigns pending album additions, and redirects viewer`() = runTest {
+        repo.upsert(localRow())
+        repo.upsert(cloudRow())
+        pendingStore.insertAllIgnore(
+            listOf(
+                PendingAlbumAdditionEntity("local_1", "alb1", 10L),
+                PendingAlbumAdditionEntity("local_1", "alb2", 20L),
+                PendingAlbumAdditionEntity("cloud_a1B2c3D4e5", "alb2", 5L),
+            ),
+        )
 
-            val linked = reconciler.reconcile("local_1", listOf("a1B2c3D4e5"), "hash123")
+        val linked = reconciler.reconcile("local_1", listOf("a1B2c3D4e5"), "hash123")
 
-            assertEquals("a1B2c3D4e5", linked)
-            assertNull(repo.getById("local_1"))
+        assertEquals("a1B2c3D4e5", linked)
+        assertNull(repo.getById("local_1"))
 
-            val merged = repo.getById("cloud_a1B2c3D4e5")!!
-            assertEquals(SyncStatus.SYNCED, merged.syncStatus)
-            assertEquals("content://media/external/images/media/1", merged.localContentUri)
-            assertEquals("camera", merged.bucketId)
-            assertEquals("hash123", merged.blake3Hash)
-            assertEquals(1, repo.items.size)
-            assertEquals(listOf("local_1" to "cloud_a1B2c3D4e5"), coordinator.redirected)
-            assertTrue(coordinator.unredirected.isEmpty())
-            assertEquals(listOf("cloud_a1B2c3D4e5"), pendingStore.getByAlbumId("alb1").map { it.mediaId })
-            assertEquals(listOf("cloud_a1B2c3D4e5"), pendingStore.getByAlbumId("alb2").map { it.mediaId })
-        }
-
-    @Test
-    fun `links the local row when no cloud-only row exists yet and keeps pending album addition flushable`() =
-        runTest {
-            repo.upsert(localRow())
-            pendingStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
-
-            val linked = reconciler.reconcile("local_1", listOf("a1B2c3D4e5", "other"), "hash123")
-
-            assertEquals("a1B2c3D4e5", linked)
-            val row = repo.getById("local_1")!!
-            assertEquals(SyncStatus.SYNCED, row.syncStatus)
-            assertEquals("a1B2c3D4e5", row.cloudId)
-            assertEquals("hash123", row.blake3Hash)
-            assertTrue(coordinator.redirected.isEmpty())
-            assertEquals(listOf("a1B2c3D4e5"), pendingStore.getFlushable().map { it.cloudId })
-        }
+        val merged = repo.getById("cloud_a1B2c3D4e5")!!
+        assertEquals(SyncStatus.SYNCED, merged.syncStatus)
+        assertEquals("content://media/external/images/media/1", merged.localContentUri)
+        assertEquals("camera", merged.bucketId)
+        assertEquals("hash123", merged.blake3Hash)
+        assertEquals(1, repo.items.size)
+        assertEquals(listOf("local_1" to "cloud_a1B2c3D4e5"), coordinator.redirected)
+        assertTrue(coordinator.unredirected.isEmpty())
+        assertEquals(listOf("cloud_a1B2c3D4e5"), pendingStore.getByAlbumId("alb1").map { it.mediaId })
+        assertEquals(listOf("cloud_a1B2c3D4e5"), pendingStore.getByAlbumId("alb2").map { it.mediaId })
+    }
 
     @Test
-    fun `links a duplicate local copy as synced when the cloud item is already synced elsewhere`() =
-        runTest {
-            repo.upsert(
-                MediaEntity(
-                    id = "cloud_a1B2c3D4e5",
-                    cloudId = "a1B2c3D4e5",
-                    localContentUri = "other/uri",
-                    syncStatus = SyncStatus.SYNCED,
-                ),
-            )
-            repo.upsert(localRow())
+    fun `links the local row when no cloud-only row exists yet and keeps pending album addition flushable`() = runTest {
+        repo.upsert(localRow())
+        pendingStore.insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
 
-            val linked = reconciler.reconcile("local_1", listOf("a1B2c3D4e5"), "hash123")
+        val linked = reconciler.reconcile("local_1", listOf("a1B2c3D4e5", "other"), "hash123")
 
-            assertEquals("a1B2c3D4e5", linked)
-            val row = repo.getById("local_1")!!
-            assertEquals(SyncStatus.SYNCED, row.syncStatus)
-            assertEquals("a1B2c3D4e5", row.cloudId)
-            assertEquals("hash123", row.blake3Hash)
-            assertEquals(false, row.autoBackupSuppressed)
-        }
+        assertEquals("a1B2c3D4e5", linked)
+        val row = repo.getById("local_1")!!
+        assertEquals(SyncStatus.SYNCED, row.syncStatus)
+        assertEquals("a1B2c3D4e5", row.cloudId)
+        assertEquals("hash123", row.blake3Hash)
+        assertTrue(coordinator.redirected.isEmpty())
+        assertEquals(listOf("a1B2c3D4e5"), pendingStore.getFlushable().map { it.cloudId })
+    }
+
+    @Test
+    fun `links a duplicate local copy as synced when the cloud item is already synced elsewhere`() = runTest {
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_a1B2c3D4e5",
+                cloudId = "a1B2c3D4e5",
+                localContentUri = "other/uri",
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        repo.upsert(localRow())
+
+        val linked = reconciler.reconcile("local_1", listOf("a1B2c3D4e5"), "hash123")
+
+        assertEquals("a1B2c3D4e5", linked)
+        val row = repo.getById("local_1")!!
+        assertEquals(SyncStatus.SYNCED, row.syncStatus)
+        assertEquals("a1B2c3D4e5", row.cloudId)
+        assertEquals("hash123", row.blake3Hash)
+        assertEquals(false, row.autoBackupSuppressed)
+    }
 
     @Test
     fun `skips rows Pass 1 already linked`() = runTest {
