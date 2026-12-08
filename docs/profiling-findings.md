@@ -5,13 +5,13 @@ Goal: make cold start faster and prove it with measurements.
 
 ## How it was measured
 
-| Source                              | What it gives                                                                                       | Command                                                                                             |
-|-------------------------------------|-----------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
-| `adb shell am start -W`             | TTID per launch, cheap loop                                                                         | `adb shell am force-stop dev.ruurd.photos; adb shell am start -W -n dev.ruurd.photos/.MainActivity` |
-| `adb logcat -s ActivityTaskManager` | `Displayed … +Nms` (TTID) and `Fully drawn … +Nms` (TTFD)                                           | —                                                                                                   |
-| `scripts/measure_startup.ps1`       | Automated 1 warmup + 10-run TTID/TTFD loop with optional `:app:assembleBenchmark` + `-r -t` install | `.\scripts\measure_startup.ps1`                                                                     |
-| Macrobenchmark (`:benchmark`)       | `timeToInitialDisplayMs`, `timeToFullDisplayMs`, `frameDurationCpuMs`, `frameOverrunMs`             | `./gradlew :benchmark:connectedBenchmarkAndroidTest`                                                |
-| Perfetto trace + `trace_processor`  | per-slice breakdown, absolute phase timings                                                         | see "Tracing" below                                                                                 |
+| Source                              | What it gives                                                                                                      | Command                                                                                             |
+|-------------------------------------|--------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|
+| `adb shell am start -W`             | TTID per launch, cheap loop                                                                                        | `adb shell am force-stop dev.ruurd.photos; adb shell am start -W -n dev.ruurd.photos/.MainActivity` |
+| `adb logcat -s ActivityTaskManager` | `Displayed … +Nms` (TTID) and `Fully drawn … +Nms` (TTFD)                                                          | —                                                                                                   |
+| `scripts/measure_startup.ps1`       | 1 warmup + `-Samples` (default 10) TTID/TTFD loop; `-Build` runs `:app:assembleBenchmark` + `adb install -r -t -d` | `.\scripts\measure_startup.ps1 [-Samples 10] [-Build]`                                              |
+| Macrobenchmark (`:benchmark`)       | `timeToInitialDisplayMs`, `timeToFullDisplayMs`, `frameDurationCpuMs`, `frameOverrunMs`                            | `./gradlew :benchmark:connectedBenchmarkAndroidTest`                                                |
+| Perfetto trace + `trace_processor`  | per-slice breakdown, absolute phase timings                                                                        | see "Tracing" below                                                                                 |
 
 Profiling build: the `benchmark` variant (minified, not debuggable, closest to release), installed
 over the existing app with `adb install -r -t` so the signed-in state survived.
@@ -62,13 +62,78 @@ Macrobenchmark, `coldStartupAndScroll`, 5 iterations, before any change:
 | `timeToInitialDisplayMs` | 235.0 | **253.3** | 365.6 | 0.215 |
 | `frameCount`             |   172 |       177 |   181 | 0.022 |
 
-The committed `perf/baseline.json` from an earlier run of the same benchmark says TTID median
-200.1 (min 194.7, max 285.9). **That ~50 ms spread between two runs of identical code is the
-noise floor of this measurement on this device.** Do not chase deltas smaller than that with the
-macrobenchmark; use many `am start -W` samples instead (`scripts/measure_startup.ps1`).
+The committed `perf/baseline.json` (re-recorded with `:benchmark:updatePerfBaseline`) says TTID
+median 291.1 (min 270.5, max 304.9), TTFD median 393.8, frame CPU p50 3.07 / p99 24.68. An earlier
+baseline said TTID median 200.1 (min 194.7, max 285.9), but that run measured a `Loading` spinner:
+before change #4 below, `PhotosAppRoot` had no session on Frame 1. Frame 1 now renders the real
+timeline, which costs ~20 GPU shader compiles (~90 ms of
+`CreateGraphicsPipeline-CompileAfterCacheMiss` on a fresh install) plus composition of actual
+content. TTID is therefore no longer comparable with the spinner-era number, and TTFD is the metric
+that tracks content. **Run-to-run spread on this device is ~50 ms.** Do not chase deltas smaller
+than that with the macrobenchmark; use many `am start -W` samples instead
+(`scripts/measure_startup.ps1`).
 
 `timeToFullDisplayMs` was `null` everywhere before change #1 because the app never called
 `reportFullyDrawn()`.
+
+## The `:benchmark:checkPerfRegression` gate: one real bug, one measurement artefact
+
+On 2026-12-08, ~60 commits after the previous baseline, the gate failed on three metrics:
+`coldStartupAndScroll` TTID 200.1 → 304.8 ms, `scrubTimeline` frame CPU p50 4.46 → 9.22 ms, and
+`scrubTimeline` frame overrun P95 4.82 → 6.02 ms (budget 4.0 ms). Two re-runs reproduced it, so it
+was not noise. One failure was real, one was a measurement artefact.
+
+### The stale baseline profile was a real regression
+
+`app/src/main/baseline-prof.txt` was recorded 2026-11-17. `JustifiedMediaGrid.kt`,
+`TimelineTile.kt` and `TimelineRows.kt` were created 2026-12-04, and the profile had **zero**
+entries for them (while still carrying 104 for the old `TimelineScreenKt` monolith).
+
+That only bites the scroll/scrub benchmarks, because they run with `CompilationMode.Partial()`,
+which AOT-compiles via `speed-profile` **using the embedded baseline profile**. Anything outside the
+profile runs interpreted/JIT during the measured iterations:
+
+| metric                                         | stale profile | re-recorded | old baseline |
+|------------------------------------------------|--------------:|------------:|-------------:|
+| `scrubTimeline` frame CPU p50                  |       9.22 ms | **4.63 ms** |      4.46 ms |
+| `scrubTimeline` frame overrun P95 (budget 4.0) |       6.02 ms | **3.24 ms** |      3.81 ms |
+| `scrollTimelineContinuous` frame CPU p50       |       3.72 ms | **3.66 ms** |      5.03 ms |
+
+So **re-record the profile whenever the hot timeline composables are refactored** — it is the build
+input those two benchmarks measure, not bookkeeping. The symptom is a distribution whose *body*
+moves while p90/p95/p99 stay put (scrub p90 14.08 → 14.84 ms), i.e. every ordinary frame got slower
+but the existing spikes did not.
+
+### The cold-start TTID "regression" is frame 1 rendering real content
+
+TTID went 200.1 → 291.1 ms with **no overlap** between runs (old max 285.9 < new min 270.5). But the
+app did not get slower, it got faster and more honest:
+
+| `coldStartupAndScroll` | old baseline |          now |
+|------------------------|-------------:|-------------:|
+| frame CPU p50          |      5.04 ms |  **3.07 ms** |
+| frame CPU p99          |     53.28 ms | **24.68 ms** |
+| TTID median            |     200.1 ms |     291.1 ms |
+| TTFD median            |       `null` |     393.8 ms |
+
+The old baseline's frame 1 was a `CircularProgressIndicator`: `MainActivity` collected
+`authRepository.authState`, which starts as `AuthState.Loading`. Since change #4, `PhotosAppRoot`
+reads `sessionManager.authState`, which `warmUp()` has already loaded, so frame 1 composes the whole
+timeline. That frame now needs ~20 GPU shaders it never used to
+(`CreateGraphicsPipeline-CompileAfterCacheMiss`, 89–98 ms per iteration and present in *every*
+iteration even though the app is installed only once — the shader disk cache is never reused across
+the benchmark's process kills), on top of 26 ms recompose / 16 ms measure / 11 ms draw.
+
+On an app that has been launched at least once, the same APK measures **150 ms TTID / 171 ms TTFD**
+(10 × `am start -W` after `cmd package compile -m speed-profile`), with frame 1 at 58 ms and every
+pipeline lookup hitting the disk cache. So TTID now measures content and is not comparable with the
+spinner-era number; TTFD is the metric that tracks content. `perf/baseline.json` was re-recorded
+with `:benchmark:updatePerfBaseline`.
+
+Note `CompilationMode.None()` never AOT-compiles: despite `pm.dexopt.install=speed-profile`, the
+benchmark's install lands at `status=verify [reason=install]`. Forcing
+`cmd package compile -m speed-profile` is only worth ~18 ms TTID / 57 ms TTFD here, so the cold-start
+metric cannot be improved by a better profile.
 
 ## Changes made, and what each one measured
 
@@ -216,3 +281,18 @@ for r in tp.query("""
   fail on the scroll/scrub benchmarks purely because the device's timeline content changed (a
   wiped database repopulated from MediaStore scrolls different images). Check whether the failing
   metric is one you touched before believing it.
+- **Macrobenchmark refuses to run below ~35% battery** (`java.lang.AssertionError: ERRORS (not
+  suppressed): LOW-BATTERY`), and it does not care that the device is plugged in. Each aborted
+  attempt still uninstalls the app, so it costs a fresh sign-in.
+- `:benchmark:connectedBenchmarkAndroidTest` also runs `BaselineProfileGenerator` as a test — that
+  is ~5.5 min of the wall time and leaves a profile you did not ask for. To run only the
+  measurements: `-Pandroid.testInstrumentationRunnerArguments.class=dev.ruurd.photos.benchmark.TimelineScrollBenchmark`.
+- Its install then `uninstall`s the app, so `awaitTimelineList()` failing with *"timeline_list not
+  found"* usually means "sign in again", not a UI bug.
+- Perfetto cannot read a config from `/data/local/tmp` (`errno: 13, Permission denied`); push it to
+  `/data/misc/perfetto-configs/` instead.
+- A freshly installed app has an empty Skia/Graphite shader disk cache. In a trace that looks like
+  `initShaderDiskCache` + `FileBlobCache` present but followed by
+  `CreateGraphicsPipeline-CompileAfterCacheMiss` (tens of ms each), whereas a warm launch shows
+  `ShaderCache::load` hits and `GraphitePipelineUse` with no misses. That difference is ~100 ms of
+  first-frame time and has nothing to do with app code.

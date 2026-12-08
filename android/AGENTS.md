@@ -18,8 +18,9 @@ listed with a reason in `app/lint.xml`; fix code instead of adding entries there
 
 Check for performance regressions in timeline:
 
-Ensure `dev.ruurd.photos` is signed in on the test device, media permissions are granted, and the
-timeline is non-empty.
+Ensure `dev.ruurd.photos` is signed in on the test device, media permissions are granted, the
+timeline is non-empty, and the battery is above ~35% (below that the run aborts with
+`ERRORS (not suppressed): LOW-BATTERY`, even while charging).
 
 ```powershell
 ./gradlew :benchmark:connectedBenchmarkAndroidTest
@@ -33,6 +34,12 @@ timeline is non-empty.
 # Or run benchmarks and check in one command:
 ./gradlew :benchmark:benchmarkAndCheck
 ```
+
+Two things invalidate numbers recorded earlier: `perf/baseline.json` is only as good as the frame
+content it was recorded against (TTID measures Frame 1, so changing what Frame 1 draws changes
+TTID), and the scroll/scrub benchmarks are compiled *with* `app/src/main/baseline-prof.txt` via
+`CompilationMode.Partial()`. Re-record both after refactoring the hot timeline composables — an
+older profile shows up as a scrub `frameDurationCpuMs` regression even when the code is fine.
 
 ## Startup profiling
 
@@ -57,12 +64,16 @@ changing anything on the startup path. Practical rules:
   framework, so re-reporting is harmless, but reporting on a spinner makes TTFD meaningless.
 - `timeToFullDisplayMs` is `null` until something calls `reportFullyDrawn()`. `null` there means
   "not measured", not "fast".
-- Two consecutive benchmark runs differ by ~50 ms on this device (200 vs 253 ms median TTID for
-  the same code). Judge a change against several runs, not one, and do not chase sub-50 ms deltas.
+- TTID is Frame 1. Since `warmUp()` + `PhotosAppRoot` (reading `sessionManager.authState`) made the
+  session available on Frame 1, that frame is the real timeline, not a `CircularProgressIndicator`,
+  so TTID includes its composition and GPU shader compilation. TTID numbers from before that change
+  (~200 ms) measured a spinner and are not comparable; TTFD is the content metric.
+- Two consecutive benchmark runs differ by ~50 ms on this device for identical code. Judge a change
+  against several runs, not one, and do not chase sub-50 ms deltas.
 - `am start -W` is the quick loop (`adb shell am force-stop dev.ruurd.photos; adb shell am start -W
   -n dev.ruurd.photos/.MainActivity`); for TTID and TTFD together read `adb logcat -s
   ActivityTaskManager` and look for `Displayed … +Nms` / `Fully drawn … +Nms`. 10 samples is the
-  minimum useful count.
+  minimum useful count. `scripts/measure_startup.ps1 [-Samples N] [-Build]` scripts exactly that.
 - Perfetto callstack sampling does not pick up an app launched after the trace starts. Either use
   atrace slices, or start the trace with a `target_cmdline` filter and launch afterwards.
 - `:benchmark:checkPerfRegression` compares the newest result against `perf/baseline.json` and can
@@ -88,6 +99,13 @@ changing anything on the startup path. Practical rules:
 
 Recorded from the timeline with `BaselineProfileGenerator`. Sign in and grant media permissions
 first: the connected test uninstalls the app, so its data is gone afterwards.
+
+It goes stale silently, and that is not bookkeeping: the scroll/scrub benchmarks compile *with* it
+(`CompilationMode.Partial()`), so a profile older than a refactor of the hot timeline composables
+reads as a scrub regression. On 2026-12-08 a profile recorded before the
+`JustifiedMediaGrid`/`TimelineTile`/`TimelineRows` split gave scrub `frameDurationCpuMs` p50 9.22 ms
+and `frameOverrunMs` P95 6.02 ms (budget 4.0); re-recording it gave 4.63 ms / 3.24 ms with no code
+change. Re-record whenever those composables are refactored or renamed.
 
 R8 rewrites the committed original class names for minified variants, so the profile must be
 recorded with `-PbaselineProfileRecording` (turns R8 off for the `benchmark` variant only; perf
