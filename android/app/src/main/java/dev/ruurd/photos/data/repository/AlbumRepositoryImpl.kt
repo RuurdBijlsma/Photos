@@ -602,8 +602,10 @@ class AlbumRepositoryImpl(
 
     private suspend fun onCloudMediaDeletedInAlbum(albumId: String, cloudIds: List<String>) {
         cloudIds.chunked(BATCH_SIZE).forEach { chunk ->
-            albumDao.deleteAlbumMediaByCloudIds(albumId = albumId, cloudIds = chunk)
-            albumDao.decrementMediaCount(albumId = albumId, removedCount = chunk.size)
+            val removedCount = albumDao.deleteAlbumMediaByCloudIds(albumId = albumId, cloudIds = chunk)
+            if (removedCount > 0) {
+                albumDao.decrementMediaCount(albumId = albumId, removedCount = removedCount)
+            }
         }
         val album = albumDao.getAlbum(albumId)
         if (album != null && album.thumbnailId != null && album.thumbnailId in cloudIds) {
@@ -874,16 +876,8 @@ private fun AlbumInfo.toEntity(
         isPublic = isPublic,
         sortMode = AlbumSort.fromWire(sortMode),
         mediaCount = itemCount,
-        earliestTimestampMs = if (hasFirstDate()) {
-            parseServerTimestampMs(firstDate)
-        } else {
-            existing?.earliestTimestampMs
-        },
-        latestTimestampMs = if (hasLastDate()) {
-            parseServerTimestampMs(lastDate)
-        } else {
-            existing?.latestTimestampMs
-        },
+        earliestTimestampMs = if (hasFirstDate()) parseServerTimestampMs(firstDate) else null,
+        latestTimestampMs = if (hasLastDate()) parseServerTimestampMs(lastDate) else null,
         createdAt = parsedCreatedAt,
         updatedAt = existing?.updatedAt ?: parsedCreatedAt,
         userRole = derivedRole,

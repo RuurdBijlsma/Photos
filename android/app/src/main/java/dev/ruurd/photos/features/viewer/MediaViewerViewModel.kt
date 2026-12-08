@@ -357,8 +357,13 @@ class MediaViewerViewModel(
                         val gainedLocalUri = prevItem != null &&
                             prevItem.localContentUri == null &&
                             resolvedItem.localContentUri != null
-                        if (idChanged || gainedCloudId || gainedLocalUri) {
-                            if (needsActiveInfoReload(current, resolvedItem, idChanged)) {
+                        if (prevItem == null || idChanged || gainedCloudId || gainedLocalUri) {
+                            if (needsActiveInfoReload(
+                                    state = current,
+                                    item = resolvedItem,
+                                    idChanged = idChanged || prevItem == null,
+                                )
+                            ) {
                                 itemToReload = resolvedItem
                             }
                         }

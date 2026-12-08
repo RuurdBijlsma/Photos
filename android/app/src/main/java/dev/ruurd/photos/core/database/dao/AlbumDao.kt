@@ -116,6 +116,12 @@ interface AlbumDao {
             SELECT p.album_id, COUNT(*) AS pending_count
             FROM pending_album_addition p
             INNER JOIN media_item m ON m.id = p.media_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM album_media_item ami2
+                WHERE ami2.album_id = p.album_id
+                  AND m.cloud_id IS NOT NULL
+                  AND ami2.cloud_id = m.cloud_id
+            )
             GROUP BY p.album_id
         ),
         pending_first AS (
@@ -130,6 +136,12 @@ interface AlbumDao {
                    ) AS rn
             FROM pending_album_addition p
             INNER JOIN media_item m ON m.id = p.media_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM album_media_item ami2
+                WHERE ami2.album_id = p.album_id
+                  AND m.cloud_id IS NOT NULL
+                  AND ami2.cloud_id = m.cloud_id
+            )
         )
         SELECT a.*,
                cm.local_content_uri AS cover_local_content_uri,
@@ -170,6 +182,12 @@ interface AlbumDao {
             FROM pending_album_addition p
             INNER JOIN media_item m ON m.id = p.media_id
             WHERE p.album_id = :albumId
+              AND NOT EXISTS (
+                  SELECT 1 FROM album_media_item ami2
+                  WHERE ami2.album_id = p.album_id
+                    AND m.cloud_id IS NOT NULL
+                    AND ami2.cloud_id = m.cloud_id
+              )
             GROUP BY p.album_id
         ),
         pending_first AS (
@@ -185,6 +203,12 @@ interface AlbumDao {
             FROM pending_album_addition p
             INNER JOIN media_item m ON m.id = p.media_id
             WHERE p.album_id = :albumId
+              AND NOT EXISTS (
+                  SELECT 1 FROM album_media_item ami2
+                  WHERE ami2.album_id = p.album_id
+                    AND m.cloud_id IS NOT NULL
+                    AND ami2.cloud_id = m.cloud_id
+              )
         )
         SELECT a.*,
                cm.local_content_uri AS cover_local_content_uri,
@@ -320,7 +344,7 @@ interface AlbumDao {
     suspend fun upsertAlbumMedia(items: List<AlbumMediaItemEntity>)
 
     @Query("DELETE FROM album_media_item WHERE album_id = :albumId AND cloud_id IN (:cloudIds)")
-    suspend fun deleteAlbumMediaByCloudIds(albumId: String, cloudIds: List<String>)
+    suspend fun deleteAlbumMediaByCloudIds(albumId: String, cloudIds: List<String>): Int
 
     @Query(
         """

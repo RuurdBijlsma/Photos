@@ -311,10 +311,13 @@ class FakeAlbumDao(
         emitAlbumMedia()
     }
 
-    override suspend fun deleteAlbumMediaByCloudIds(albumId: String, cloudIds: List<String>) {
+    override suspend fun deleteAlbumMediaByCloudIds(albumId: String, cloudIds: List<String>): Int {
         val target = cloudIds.toHashSet()
+        val before = albumMedia.size
         albumMedia.keys.removeAll { it.first == albumId && it.second in target }
-        emitAlbumMedia()
+        val removed = before - albumMedia.size
+        if (removed > 0) emitAlbumMedia()
+        return removed
     }
 
     override suspend fun countMediaInAlbums(cloudIds: List<String>): List<AlbumCloudRemovalCount> {
@@ -419,8 +422,16 @@ class FakeAlbumDao(
         } else {
             null
         }
+        val serverCloudIds = amiList.asSequence()
+            .filter { it.albumId == album.id }
+            .mapTo(HashSet()) { it.cloudId }
         val pendingForAlbum = pendingList
-            .filter { it.albumId == album.id && mediaMap[it.mediaId] != null }
+            .filter { p ->
+                p.albumId == album.id &&
+                    mediaMap[p.mediaId]?.let { m ->
+                        m.cloudId == null || m.cloudId !in serverCloudIds
+                    } == true
+            }
             .sortedWith(compareBy<PendingAlbumAdditionEntity> { it.createdAtMs }.thenBy { it.mediaId })
         val firstPendingMedia = pendingForAlbum.firstOrNull()?.let { mediaMap[it.mediaId] }
 

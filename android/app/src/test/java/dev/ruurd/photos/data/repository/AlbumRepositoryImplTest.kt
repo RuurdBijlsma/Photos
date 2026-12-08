@@ -10,12 +10,17 @@ import dev.ruurd.photos.core.database.entity.PendingAlbumAdditionEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.network.BackupPreferences
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.dto.AddCollaboratorRequestDto
 import dev.ruurd.photos.core.network.dto.AddMediaToAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.AlbumCollaboratorDto
 import dev.ruurd.photos.core.network.dto.AlbumDto
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
+import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
+import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
 import dev.ruurd.photos.core.network.proto.AlbumInfo
 import dev.ruurd.photos.core.network.proto.CollaboratorSummary
@@ -74,10 +79,39 @@ class AlbumRepositoryImplTest {
                 ),
             )
         }
+        var updateAlbumResponse: (String, UpdateAlbumRequestDto) -> Response<AlbumDto> = { id, req ->
+            Response.success(
+                AlbumDto(
+                    id = id,
+                    ownerId = 1,
+                    name = req.name ?: "Updated",
+                    description = (req.description as? PatchField.Value)?.value,
+                    thumbnailId = (req.thumbnailId as? PatchField.Value)?.value,
+                    isPublic = req.isPublic ?: false,
+                ),
+            )
+        }
+        var deleteAlbumResponse: (String) -> Response<Unit> = { Response.success(Unit) }
+        var listUsersResponse: () -> Response<List<SmallUserDto>> = { Response.success(emptyList()) }
+        var addCollaboratorResponse: (String, AddCollaboratorRequestDto) -> Response<AlbumCollaboratorDto> =
+            { albumId, req ->
+                Response.success(
+                    AlbumCollaboratorDto(
+                        id = 10L,
+                        albumId = albumId,
+                        userId = req.userId,
+                        role = req.role,
+                    ),
+                )
+            }
+
         val createdRequests = mutableListOf<CreateAlbumRequestDto>()
+        val updatedAlbumCalls = mutableListOf<Pair<String, UpdateAlbumRequestDto>>()
+        val deletedAlbumIds = mutableListOf<String>()
         val addedMediaCalls = mutableListOf<Pair<String, List<String>>>()
         val removedMediaCalls = mutableListOf<Pair<String, String>>()
         val reorderCalls = mutableListOf<Pair<String, ReorderMediaRequestDto>>()
+        val addedCollaborators = mutableListOf<Pair<String, AddCollaboratorRequestDto>>()
         val removedCollaborators = mutableListOf<Pair<String, Long>>()
 
         override suspend fun getUserAlbums(
@@ -91,6 +125,19 @@ class AlbumRepositoryImplTest {
         override suspend fun createAlbum(request: CreateAlbumRequestDto): Response<AlbumDto> {
             createdRequests += request
             return createAlbumResponse(request)
+        }
+
+        override suspend fun updateAlbum(
+            albumId: String,
+            request: UpdateAlbumRequestDto,
+        ): Response<AlbumDto> {
+            updatedAlbumCalls += albumId to request
+            return updateAlbumResponse(albumId, request)
+        }
+
+        override suspend fun deleteAlbum(albumId: String): Response<Unit> {
+            deletedAlbumIds += albumId
+            return deleteAlbumResponse(albumId)
         }
 
         override suspend fun addMediaToAlbum(
@@ -115,6 +162,16 @@ class AlbumRepositoryImplTest {
         ): Response<Unit> {
             reorderCalls += albumId to request
             return Response.success(Unit)
+        }
+
+        override suspend fun listUsers(): Response<List<SmallUserDto>> = listUsersResponse()
+
+        override suspend fun addCollaborator(
+            albumId: String,
+            request: AddCollaboratorRequestDto,
+        ): Response<AlbumCollaboratorDto> {
+            addedCollaborators += albumId to request
+            return addCollaboratorResponse(albumId, request)
         }
 
         override suspend fun removeCollaborator(
@@ -279,6 +336,43 @@ class AlbumRepositoryImplTest {
         }
 
     @Test
+    fun `observeAlbum excludes pending items whose cloudId is already in album_media_item`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album", mediaCount = 1))
+            h.mediaRepo.upsertAll(
+                listOf(
+                    MediaEntity(
+                        id = "local_flushed",
+                        cloudId = "c1",
+                        localContentUri = "content://media/1",
+                        syncStatus = SyncStatus.SYNCED,
+                    ),
+                    MediaEntity(
+                        id = "local_only",
+                        cloudId = null,
+                        localContentUri = "content://media/2",
+                        syncStatus = SyncStatus.LOCAL_ONLY,
+                    ),
+                ),
+            )
+            h.albumDao.upsertAlbumMedia(
+                listOf(AlbumMediaItemEntity("alb1", "c1", position = 0, ratio = 1f, isVideo = false)),
+            )
+            h.pendingStore.insertAllIgnore(
+                listOf(
+                    PendingAlbumAdditionEntity("local_flushed", "alb1", 10L),
+                    PendingAlbumAdditionEntity("local_only", "alb1", 20L),
+                ),
+            )
+
+            val summary = repo.observeAlbum("alb1").first()!!
+            assertEquals(1, summary.pendingCount)
+            assertEquals(2, summary.effectiveMediaCount)
+            assertEquals("content://media/2", summary.pendingCoverLocalUri)
+        }
+
+    @Test
     fun `BY_MONTH sorts all hydrated items by yearMonth then sortTimestamp so cross-timezone months stay contiguous`() =
         runTest(testDispatcher) {
             val (h, repo) = createHarness()
@@ -428,6 +522,43 @@ class AlbumRepositoryImplTest {
         }
 
     @Test
+    fun `refreshAlbum clears date range bounds when emptied album omits firstDate and lastDate`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(
+                AlbumEntity(
+                    id = "alb1",
+                    ownerId = 1,
+                    name = "Trip",
+                    earliestTimestampMs = 1_000L,
+                    latestTimestampMs = 2_000L,
+                    mediaCount = 1,
+                ),
+            )
+            h.api.albumMediaResponse = {
+                Response.success(
+                    FullAlbumMediaResponse.newBuilder()
+                        .setAlbum(
+                            AlbumInfo.newBuilder()
+                                .setId("alb1")
+                                .setName("Trip")
+                                .setOwnerId(1)
+                                .setCreatedAt("2026-06-01T10:00:00Z")
+                                .setSortMode("DateAsc")
+                                .build(),
+                        )
+                        .build(),
+                )
+            }
+
+            val refreshed = repo.refreshAlbum("alb1").getOrThrow()
+
+            assertNull(refreshed.album.earliestTimestampMs)
+            assertNull(refreshed.album.latestTimestampMs)
+            assertEquals(0, refreshed.album.mediaCount)
+        }
+
+    @Test
     fun `refreshAlbum derives userRole from ownerId or collaborator list`() =
         runTest(testDispatcher) {
             val (h, repo) = createHarness(currentUserId = 42)
@@ -512,6 +643,95 @@ class AlbumRepositoryImplTest {
         }
 
     @Test
+    fun `updateAlbum rejects blank name and applies partial PatchField updates`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(
+                AlbumEntity(
+                    id = "alb1",
+                    ownerId = 1,
+                    name = "Original",
+                    description = "Keep me",
+                    userRole = AlbumRole.Owner,
+                ),
+            )
+
+            assertTrue(repo.updateAlbum("alb1", name = "   ").isFailure)
+            assertTrue(h.api.updatedAlbumCalls.isEmpty())
+
+            val updated = repo.updateAlbum(
+                albumId = "alb1",
+                name = " Renamed ",
+                description = PatchField.SetNull,
+                thumbnailId = PatchField.Value("c9"),
+                isPublic = true,
+            ).getOrThrow()
+
+            val sent = h.api.updatedAlbumCalls.single().second
+            assertEquals("Renamed", sent.name)
+            assertEquals(PatchField.SetNull, sent.description)
+            assertEquals(PatchField.Value("c9"), sent.thumbnailId)
+            assertEquals(true, sent.isPublic)
+            assertEquals("Renamed", updated.name)
+            assertNull(updated.description)
+            assertEquals("c9", updated.thumbnailId)
+            assertTrue(updated.isPublic)
+            assertEquals(AlbumRole.Owner, h.albumDao.getAlbum("alb1")?.userRole)
+        }
+
+    @Test
+    fun `deleteAlbum deletes locally on 200 and 404`() = runTest(testDispatcher) {
+        val (h, repo) = createHarness()
+        h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "One"))
+        h.albumDao.upsertAlbum(AlbumEntity(id = "alb2", ownerId = 1, name = "Two"))
+
+        repo.deleteAlbum("alb1").getOrThrow()
+        assertNull(h.albumDao.getAlbum("alb1"))
+
+        h.api.deleteAlbumResponse = { Response.error(404, "".toResponseBody()) }
+        repo.deleteAlbum("alb2").getOrThrow()
+        assertNull(h.albumDao.getAlbum("alb2"))
+        assertEquals(listOf("alb1", "alb2"), h.api.deletedAlbumIds)
+    }
+
+    @Test
+    fun `addMediaToAlbum sends owned, unowned cloud_ ids immediately and queues LOCAL_ONLY`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album"))
+            h.mediaRepo.upsertAll(
+                listOf(
+                    MediaEntity(
+                        id = "local_synced",
+                        cloudId = "c_synced",
+                        localContentUri = "content://media/s",
+                        syncStatus = SyncStatus.SYNCED,
+                    ),
+                    MediaEntity(
+                        id = "local_only",
+                        localContentUri = "content://media/lo",
+                        syncStatus = SyncStatus.LOCAL_ONLY,
+                    ),
+                ),
+            )
+
+            val outcome = repo.addMediaToAlbum(
+                albumId = "alb1",
+                mediaIds = listOf("local_synced", "cloud_c_unowned", "local_only"),
+            ).getOrThrow()
+
+            assertEquals(2, outcome.addedCloudCount)
+            assertEquals(1, outcome.queuedLocalCount)
+            assertEquals(
+                listOf("alb1" to listOf("c_synced", "c_unowned")),
+                h.api.addedMediaCalls,
+            )
+            assertTrue(h.coordinator.invalidated.any { it == setOf("c_synced", "c_unowned") })
+            assertEquals(listOf("local_only"), h.pendingStore.getByAlbumId("alb1").map { it.mediaId })
+            assertEquals(1, h.scheduler.manualEnqueues)
+        }
+
+    @Test
     fun `removeMediaFromAlbum drops pending additions locally and deletes server items`() =
         runTest(testDispatcher) {
             val (h, repo) = createHarness()
@@ -574,6 +794,99 @@ class AlbumRepositoryImplTest {
             repo.changeSortMode("alb1", AlbumSort.None).getOrThrow()
             assertEquals(listOf("c1", "c2"), h.api.reorderCalls.last().second.mediaItemIds)
             assertEquals(AlbumSort.None, h.api.reorderCalls.last().second.sortMode)
+        }
+
+    @Test
+    fun `reorderMedia submits AlbumSort None with orderedCloudIds`() = runTest(testDispatcher) {
+        val (h, repo) = createHarness()
+        h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Manual"))
+        h.api.albumMediaResponse = {
+            Response.success(
+                FullAlbumMediaResponse.newBuilder()
+                    .setAlbum(
+                        AlbumInfo.newBuilder()
+                            .setId("alb1")
+                            .setName("Manual")
+                            .setOwnerId(1)
+                            .setCreatedAt("2026-06-01T10:00:00Z")
+                            .setSortMode("None")
+                            .build(),
+                    )
+                    .build(),
+            )
+        }
+
+        repo.reorderMedia("alb1", listOf("c2", "c1")).getOrThrow()
+
+        val (albumId, request) = h.api.reorderCalls.single()
+        assertEquals("alb1", albumId)
+        assertEquals(listOf("c2", "c1"), request.mediaItemIds)
+        assertEquals(AlbumSort.None, request.sortMode)
+    }
+
+    @Test
+    fun `listUsers and addCollaborator delegate to API`() = runTest(testDispatcher) {
+        val (h, repo) = createHarness()
+        h.api.listUsersResponse = {
+            Response.success(listOf(SmallUserDto(id = 7, name = "Alice", avatarId = "av1")))
+        }
+
+        val users = repo.listUsers().getOrThrow()
+        assertEquals(listOf(SmallUserDto(id = 7, name = "Alice", avatarId = "av1")), users)
+
+        val collab = repo.addCollaborator("alb1", userId = 7, role = AlbumRole.Contributor).getOrThrow()
+        assertEquals(AlbumRole.Contributor, collab.role)
+        assertEquals(7, collab.userId)
+        assertEquals("alb1", h.api.addedCollaborators.single().first)
+    }
+
+    @Test
+    fun `onCloudMediaRotated and onCloudMediaDeleted sync album rows, counts, and thumbnails`() =
+        runTest(testDispatcher) {
+            val (h, repo) = createHarness()
+            h.albumDao.upsertAlbum(
+                AlbumEntity(
+                    id = "alb1",
+                    ownerId = 1,
+                    name = "One",
+                    thumbnailId = "c_old",
+                    mediaCount = 2,
+                ),
+            )
+            h.albumDao.upsertAlbumMedia(
+                listOf(
+                    AlbumMediaItemEntity(
+                        albumId = "alb1",
+                        cloudId = "c_old",
+                        position = 0,
+                        ratio = 1.5f,
+                        isVideo = false,
+                        hasThumbnails = true,
+                    ),
+                    AlbumMediaItemEntity(
+                        albumId = "alb1",
+                        cloudId = "c_other",
+                        position = 1,
+                        ratio = 1f,
+                        isVideo = false,
+                        hasThumbnails = true,
+                    ),
+                ),
+            )
+
+            repo.onCloudMediaRotated(oldCloudId = "c_old", newCloudId = "c_new", newRatio = 0.67f)
+
+            assertEquals("c_new", h.albumDao.getAlbum("alb1")?.thumbnailId)
+            val rotatedRow = h.albumDao.albumMedia["alb1" to "c_new"]!!
+            assertEquals(0.67f, rotatedRow.ratio)
+            assertFalse(rotatedRow.hasThumbnails)
+            assertNull(h.albumDao.albumMedia["alb1" to "c_old"])
+
+            repo.onCloudMediaDeleted(listOf("c_new"))
+
+            assertNull(h.albumDao.getAlbum("alb1")?.thumbnailId)
+            assertEquals(1, h.albumDao.getAlbum("alb1")?.mediaCount)
+            assertEquals(listOf("c_other"), h.albumDao.getAlbumMediaCloudIds("alb1"))
         }
 
     @Test

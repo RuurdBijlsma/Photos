@@ -2,23 +2,23 @@ package dev.ruurd.photos.domain.usecase
 
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.MediaEntity
+import dev.ruurd.photos.core.database.entity.PendingAlbumAdditionEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.UploadHistoryOutcome
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.network.SyncTimestampStore
-import dev.ruurd.photos.core.network.api.PhotosApiService
+import dev.ruurd.photos.core.network.dto.AddMediaToAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
-import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
-import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
-import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
-import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.proto.CompactTimelineItem
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
+import dev.ruurd.photos.testing.FakeAlbumRepository
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakePendingAlbumStore
 import dev.ruurd.photos.testing.FakeUploadHistoryStore
 import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
@@ -26,9 +26,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import okhttp3.RequestBody
-import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -73,6 +72,16 @@ class SyncTimelineUseCaseTest {
             checkHashesRequests += request.hashes
             return checkHashesResponse(request.hashes)
         }
+
+        val addedAlbumMediaCalls = mutableListOf<Pair<String, List<String>>>()
+
+        override suspend fun addMediaToAlbum(
+            albumId: String,
+            request: AddMediaToAlbumRequestDto,
+        ): Response<Unit> {
+            addedAlbumMediaCalls += albumId to request.mediaItemIds
+            return Response.success(Unit)
+        }
     }
 
     private fun item(id: String, sortTimestamp: Long = 1_730_000_000_000L) = CompactTimelineItem.newBuilder()
@@ -115,6 +124,8 @@ class SyncTimelineUseCaseTest {
         coordinator: FakeMediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
         nowMs: () -> Long = { 0L },
         uploadHistoryStore: UploadHistoryStore? = null,
+        albumRepository: AlbumRepository? = null,
+        pendingAlbumFlusher: PendingAlbumFlusher? = null,
     ) = SyncTimelineUseCase(
         apiService = api,
         mediaRepository = repo,
@@ -125,6 +136,8 @@ class SyncTimelineUseCaseTest {
         passTwoReconciler = PassTwoReconciler(repo, coordinator),
         nowMs = nowMs,
         uploadHistoryStore = uploadHistoryStore,
+        albumRepository = albumRepository,
+        pendingAlbumFlusher = pendingAlbumFlusher,
     )
 
     @Test
@@ -305,12 +318,14 @@ class SyncTimelineUseCaseTest {
             ),
         )
 
-        val result = useCase(api, repo, store)()
+        val albumRepo = FakeAlbumRepository()
+        val result = useCase(api, repo, store, albumRepository = albumRepo)()
 
         assertTrue(result.isSuccess)
         assertEquals(1_730_000_040_000L, api.lastRequestedSince)
 
         assertNull(repo.getByCloudId("staleCloudOnly"))
+        assertEquals(listOf(listOf("staleCloudOnly", "staleSynced")), albumRepo.deletedCloudIdBatches)
 
         val reverted = repo.getById("local_staleSynced")!!
         assertEquals(SyncStatus.LOCAL_ONLY, reverted.syncStatus)
@@ -327,6 +342,56 @@ class SyncTimelineUseCaseTest {
         assertEquals(SyncStatus.SYNCED, updatedDup.syncStatus)
 
         assertEquals(1_730_000_200_000L, store.latestSyncTimestamp.value)
+    }
+
+    @Test
+    fun `triggers pendingAlbumFlusher after pass 1 links a pending local item`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sizeBytes = 1024L,
+                ratio = 1.5f,
+                sortTimestamp = 1_730_000_000_000L,
+                yearMonth = 202410,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val pendingStore = FakePendingAlbumStore(mediaLookup = { repo.items[it] }).apply {
+            insertAllIgnore(listOf(PendingAlbumAdditionEntity("local_1", "alb1", 10L)))
+        }
+        val coordinator = FakeMediaRefreshCoordinator()
+        val api = FakePhotosApiService().apply {
+            response = Response.success(
+                TimelineSyncResponse.newBuilder()
+                    .setIsFullSnapshot(false)
+                    .setSyncTimestamp(1_730_000_100_000L)
+                    .addUpserted(item("c_pass1"))
+                    .build(),
+            )
+        }
+        val flusher = PendingAlbumFlusher(
+            pendingAlbumStore = pendingStore,
+            apiService = api,
+            mediaRefreshCoordinator = coordinator,
+            isSessionActive = { true },
+            isOnline = { true },
+            appScope = backgroundScope,
+            dispatchers = dispatchers,
+        )
+
+        useCase(
+            api = api,
+            repo = repo,
+            store = FakeSyncTimestampStore(),
+            coordinator = coordinator,
+            pendingAlbumFlusher = flusher,
+        )().getOrThrow()
+        runCurrent()
+
+        assertEquals(listOf("alb1" to listOf("c_pass1")), api.addedAlbumMediaCalls)
+        assertTrue(pendingStore.getByAlbumId("alb1").isEmpty())
     }
 
     @Test
@@ -353,13 +418,15 @@ class SyncTimelineUseCaseTest {
             ),
         )
 
-        val result = useCase(api, repo, store)()
+        val albumRepo = FakeAlbumRepository()
+        val result = useCase(api, repo, store, albumRepository = albumRepo)()
 
         assertTrue(result.isSuccess)
         assertNull(repo.getByCloudId("gone"))
         assertEquals(SyncStatus.LOCAL_ONLY, repo.getById("local_gone")!!.syncStatus)
         assertEquals(true, repo.getById("local_gone")!!.autoBackupSuppressed)
         assertNotNull(repo.getByCloudId("stillOnServer"))
+        assertEquals(listOf(setOf("gone", "goneLocal")), listOf(albumRepo.deletedCloudIdBatches.single().toSet()))
     }
 
     @Test
