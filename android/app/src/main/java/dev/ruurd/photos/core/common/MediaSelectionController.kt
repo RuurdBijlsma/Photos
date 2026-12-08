@@ -26,29 +26,53 @@ data class SelectionSummary(
     val hasLocal: Boolean = false,
     val hasLocalOnly: Boolean = false,
     val hasCloud: Boolean = false,
+    val hasOwnedCloud: Boolean = hasCloud,
+    val hasUnownedCloud: Boolean = false,
 )
 
 fun selectionSummaryOf(
     layout: TimelineLayoutIndex,
     selectedIds: Set<String>,
+    unownedIds: Set<String> = emptySet(),
 ): SelectionSummary {
     if (selectedIds.isEmpty()) return SelectionSummary()
     var hasLocal = false
     var hasLocalOnly = false
     var hasCloud = false
+    var hasOwnedCloud = false
+    var hasUnownedCloud = false
     for (row in layout.rows) {
         if (row !is TimelineRowUiItem) continue
         for (tile in row.items) {
             if (tile.id !in selectedIds) continue
             if (tile.localContentUri != null) hasLocal = true
             if (tile.syncStatus == SyncStatus.LOCAL_ONLY) hasLocalOnly = true
-            if (tile.cloudId != null) hasCloud = true
-            if (hasLocal && hasLocalOnly && hasCloud) {
-                return SelectionSummary(hasLocal = true, hasLocalOnly = true, hasCloud = true)
+            if (tile.cloudId != null) {
+                hasCloud = true
+                if (tile.id in unownedIds) {
+                    hasUnownedCloud = true
+                } else {
+                    hasOwnedCloud = true
+                }
+            }
+            if (hasLocal && hasLocalOnly && hasOwnedCloud && (unownedIds.isEmpty() || hasUnownedCloud)) {
+                return SelectionSummary(
+                    hasLocal = true,
+                    hasLocalOnly = true,
+                    hasCloud = true,
+                    hasOwnedCloud = true,
+                    hasUnownedCloud = hasUnownedCloud,
+                )
             }
         }
     }
-    return SelectionSummary(hasLocal = hasLocal, hasLocalOnly = hasLocalOnly, hasCloud = hasCloud)
+    return SelectionSummary(
+        hasLocal = hasLocal,
+        hasLocalOnly = hasLocalOnly,
+        hasCloud = hasCloud,
+        hasOwnedCloud = hasOwnedCloud,
+        hasUnownedCloud = hasUnownedCloud,
+    )
 }
 
 /**

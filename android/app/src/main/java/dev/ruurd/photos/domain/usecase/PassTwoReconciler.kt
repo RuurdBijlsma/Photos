@@ -4,6 +4,7 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.domain.model.PassOneDeduplication
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 class PassTwoReconciler(
     private val mediaRepository: MediaRepository,
     private val mediaRefreshCoordinator: MediaRefreshCoordinator,
+    private val pendingAlbumStore: PendingAlbumStore? = null,
 ) {
 
     /**
@@ -76,7 +78,9 @@ class PassTwoReconciler(
                 id = cloudOnly.id,
             ).copy(blake3Hash = hash)
 
-            // Free the UNIQUE local_content_uri index entry before updating the cloud row in place.
+            // Reassign pending album additions before deleting local.id, then free the UNIQUE
+            // local_content_uri index entry before updating the cloud row in place.
+            pendingAlbumStore?.reassignMediaId(oldMediaId = local.id, newMediaId = merged.id)
             mediaRepository.deleteById(local.id)
             mediaRepository.upsert(merged)
             onRedirect(local.id, merged.id)

@@ -234,11 +234,20 @@ internal class ViewerMetadataLoader(
         item.localContentUri?.let { uri ->
             return localMediaInfoReader.read(uri, item.isVideo)
         }
-        val entity = mediaRepository.getById(item.id) ?: return null
+        val entity = mediaRepository.getById(item.id)
+        if (entity != null) {
+            return LocalMediaInfo(
+                sizeBytes = entity.sizeBytes.takeIf { it > 0L },
+                durationMs = entity.durationMs?.toLong(),
+                dateTakenMs = entity.sortTimestamp.takeIf { it > 0L },
+            )
+        }
+        val fallbackDateTakenMs = item.sortTimestamp.takeIf { it > 0L }
+        val fallbackDurationMs = item.durationMs?.toLong()
+        if (fallbackDateTakenMs == null && fallbackDurationMs == null) return null
         return LocalMediaInfo(
-            sizeBytes = entity.sizeBytes.takeIf { it > 0L },
-            durationMs = entity.durationMs?.toLong(),
-            dateTakenMs = entity.sortTimestamp.takeIf { it > 0L },
+            durationMs = fallbackDurationMs,
+            dateTakenMs = fallbackDateTakenMs,
         )
     }
 

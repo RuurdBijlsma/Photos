@@ -143,34 +143,13 @@ class UploadQueueRunnerTest {
         var checkHashesHandler: suspend (List<String>) -> Response<CheckHashesResponseDto> = {
             Response.success(CheckHashesResponseDto())
         },
-    ) : PhotosApiService {
+    ) : dev.ruurd.photos.testing.StubPhotosApiService() {
         val checkedHashes = mutableListOf<List<String>>()
-
-        override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
-
-        override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
-
-        override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())
-
-        override suspend fun getMediaItem(cloudId: String): Response<MediaItemWithAlbumsDto> = Response.success(MediaItemWithAlbumsDto())
-
-        override suspend fun updateMediaItem(
-            cloudId: String,
-            request: UpdateMediaItemRequestDto,
-        ): Response<UpdateMediaItemResponseDto> = Response.success(UpdateMediaItemResponseDto())
-
-        override suspend fun reprocessMediaItem(cloudId: String): Response<Unit> = Response.success(Unit)
-
-        override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
-
-        override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
 
         override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> {
             checkedHashes += request.hashes
             return checkHashesHandler(request.hashes)
         }
-
-        override suspend fun getUploadJwt(): Response<ResponseBody> = Response.success("".toResponseBody())
     }
 
     private class FakeUploadFileResolver(

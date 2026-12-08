@@ -45,31 +45,37 @@ fun DeleteMediaSheet(
     modifier: Modifier = Modifier,
     onlyMode: DeleteMode? = null,
 ) {
-    val cloudOnly = summary.hasCloud && !summary.hasLocal
-    val localOnly = summary.hasLocal && !summary.hasCloud && summary.hasLocalOnly
+    val hasOwnedCloud = summary.hasOwnedCloud
+    val cloudOnly = hasOwnedCloud && !summary.hasLocal
+    val localOnly = summary.hasLocal && !hasOwnedCloud && summary.hasLocalOnly
     val isSingle = selectedCount == 1
+    val unownedSuffix = if (summary.hasUnownedCloud) {
+        " Shared items owned by others stay untouched."
+    } else {
+        ""
+    }
     val permanentWarning = if (isSingle) {
         "This item is not backed up. Deleting it permanently removes its only copy."
     } else {
         "These items are not backed up. Deleting them permanently removes their only copies."
     }
     val deviceOnlyDescription = when {
-        localOnly -> permanentWarning
-        summary.hasLocalOnly -> "Items that are not backed up will be permanently deleted."
+        localOnly -> permanentWarning + unownedSuffix
+        summary.hasLocalOnly -> "Items that are not backed up will be permanently deleted.$unownedSuffix"
         isSingle -> "Delete phone copy. The server library keeps its original."
-        else -> "Delete phone copies. The server library keeps its originals."
+        else -> "Delete phone copies. The server library keeps its originals.$unownedSuffix"
     }
     val serverOnlyDescription = when {
         !isOnline -> "Connect to the internet to delete server items."
-        summary.hasLocalOnly -> "Move backed-up items to the server bin. Unbacked items stay on this phone."
+        summary.hasLocalOnly -> "Move backed-up items to the server bin. Unbacked items stay on this phone.$unownedSuffix"
         isSingle -> "Move this item to the server bin. You can undo this shortly after."
-        else -> "Move backed-up items to the server bin. You can undo this shortly after."
+        else -> "Move backed-up items to the server bin. You can undo this shortly after.$unownedSuffix"
     }
     val everywhereDescription = when {
         !isOnline -> "Connect to the internet before deleting phone and server copies."
-        summary.hasLocalOnly -> "Delete phone copies, including unbacked items, and move server items to the bin."
+        summary.hasLocalOnly -> "Delete phone copies, including unbacked items, and move server items to the bin.$unownedSuffix"
         isSingle -> "Delete phone copy and move server item to the bin."
-        else -> "Delete phone copies and move server items to the bin."
+        else -> "Delete phone copies and move server items to the bin.$unownedSuffix"
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -154,7 +160,7 @@ fun DeleteMediaSheet(
                                     onClick = { onDelete(DeleteMode.DEVICE_ONLY) },
                                 )
                             }
-                            if (summary.hasCloud) {
+                            if (hasOwnedCloud) {
                                 DeleteOption(
                                     title = "Delete from server",
                                     description = serverOnlyDescription,
@@ -163,7 +169,7 @@ fun DeleteMediaSheet(
                                     onClick = { onDelete(DeleteMode.SERVER_ONLY) },
                                 )
                             }
-                            if (summary.hasCloud && summary.hasLocal) {
+                            if (hasOwnedCloud && summary.hasLocal) {
                                 DeleteOption(
                                     title = "Delete everywhere",
                                     description = everywhereDescription,

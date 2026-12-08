@@ -9,6 +9,7 @@ import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import kotlinx.coroutines.CancellationException
@@ -45,6 +46,7 @@ class LibrarySyncCoordinator(
     private val bootstrapState: BootstrapState,
     private val networkMonitor: NetworkMonitor,
     private val onSignedOut: () -> Unit,
+    private val pendingAlbumFlusher: PendingAlbumFlusher? = null,
 ) {
     private val _syncErrorMessage = MutableStateFlow<String?>(null)
     val syncErrorMessage: StateFlow<String?> = _syncErrorMessage.asStateFlow()
@@ -81,6 +83,7 @@ class LibrarySyncCoordinator(
                         }
                         refreshProfileIfNeeded()
                         syncNow(forceFullSnapshot = false)
+                        pendingAlbumFlusher?.triggerFlush()
                     } else {
                         isFirstLaunchSync = false
                         bootstrapState.onSyncSettled()

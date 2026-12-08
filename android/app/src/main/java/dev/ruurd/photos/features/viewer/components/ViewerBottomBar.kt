@@ -77,6 +77,7 @@ internal fun ViewerBottomBar(
     onRetryLocalOverwrite: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    isDeleteVisible: Boolean = true,
     isDeleteEnabled: Boolean = false,
     onDelete: () -> Unit = {},
 ) {
@@ -132,12 +133,14 @@ internal fun ViewerBottomBar(
                     onClick = onShare,
                 )
                 ViewerPillAction(imageVector = Icons.Default.Add, label = "Add to", enabled = false)
-                ViewerPillAction(
-                    imageVector = Icons.Outlined.Delete,
-                    label = "Bin",
-                    enabled = isDeleteEnabled,
-                    onClick = onDelete,
-                )
+                if (isDeleteVisible) {
+                    ViewerPillAction(
+                        imageVector = Icons.Outlined.Delete,
+                        label = "Bin",
+                        enabled = isDeleteEnabled,
+                        onClick = onDelete,
+                    )
+                }
             }
         }
     }

@@ -1,16 +1,31 @@
 package dev.ruurd.photos.core.network.api
 
+import dev.ruurd.photos.core.database.entity.AlbumSort
+import dev.ruurd.photos.core.network.dto.AddCollaboratorRequestDto
+import dev.ruurd.photos.core.network.dto.AddMediaToAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.AlbumCollaboratorDto
+import dev.ruurd.photos.core.network.dto.AlbumDto
+import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
+import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
+import dev.ruurd.photos.core.network.dto.SmallUserDto
+import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
+import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
+import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.HTTP
 import retrofit2.http.Headers
@@ -83,4 +98,75 @@ interface PhotosApiService {
      */
     @GET("api/upload/jwt")
     suspend fun getUploadJwt(): Response<ResponseBody>
+
+    @GET("api/album")
+    suspend fun getUserAlbums(
+        @Query("sortField") sortField: AlbumSortField = AlbumSortField.UpdatedAt,
+        @Query("sortDirection") sortDirection: SortDirection = SortDirection.Desc,
+    ): Response<List<UserAlbumDto>>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/album")
+    suspend fun createAlbum(
+        @Body request: CreateAlbumRequestDto,
+    ): Response<AlbumDto>
+
+    @GET("api/album/{albumId}")
+    suspend fun getAlbumMedia(
+        @Path("albumId") albumId: String,
+    ): Response<FullAlbumMediaResponse>
+
+    @Headers("Content-Type: application/json")
+    @PUT("api/album/{albumId}")
+    suspend fun updateAlbum(
+        @Path("albumId") albumId: String,
+        @Body request: UpdateAlbumRequestDto,
+    ): Response<AlbumDto>
+
+    @DELETE("api/album/{albumId}")
+    suspend fun deleteAlbum(
+        @Path("albumId") albumId: String,
+    ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/album/{albumId}/media")
+    suspend fun addMediaToAlbum(
+        @Path("albumId") albumId: String,
+        @Body request: AddMediaToAlbumRequestDto,
+    ): Response<Unit>
+
+    @DELETE("api/album/{albumId}/media/{mediaItemIds}")
+    suspend fun removeMediaFromAlbum(
+        @Path("albumId") albumId: String,
+        @Path("mediaItemIds") mediaItemIds: String,
+    ): Response<Unit>
+
+    @GET("api/album/{albumId}/media/sorted")
+    suspend fun getSortedAlbumMedia(
+        @Path("albumId") albumId: String,
+        @Query("sortMode") sortMode: AlbumSort,
+    ): Response<OrderedMediaResponse>
+
+    @Headers("Content-Type: application/json")
+    @PUT("api/album/{albumId}/media/reorder")
+    suspend fun reorderAlbumMedia(
+        @Path("albumId") albumId: String,
+        @Body request: ReorderMediaRequestDto,
+    ): Response<Unit>
+
+    @GET("api/user")
+    suspend fun listUsers(): Response<List<SmallUserDto>>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/album/{albumId}/collaborators")
+    suspend fun addCollaborator(
+        @Path("albumId") albumId: String,
+        @Body request: AddCollaboratorRequestDto,
+    ): Response<AlbumCollaboratorDto>
+
+    @DELETE("api/album/{albumId}/collaborators/{collaboratorId}")
+    suspend fun removeCollaborator(
+        @Path("albumId") albumId: String,
+        @Path("collaboratorId") collaboratorId: Long,
+    ): Response<Unit>
 }

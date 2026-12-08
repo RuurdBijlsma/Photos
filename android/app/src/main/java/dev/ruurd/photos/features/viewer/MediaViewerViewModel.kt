@@ -155,6 +155,7 @@ class MediaViewerViewModel(
         videoStateCoordinator.observePreferences()
         observeCoordinatorFlows()
         observeUploadTransfers()
+        observeUnownedMediaIds()
         seedInitialProjection()
         observeProjectionUpdates()
 
@@ -221,9 +222,18 @@ class MediaViewerViewModel(
         }
     }
 
+    private fun observeUnownedMediaIds() {
+        viewModelScope.launch {
+            timelineProjectionStore.unownedMediaIds.collect { ids ->
+                _uiState.update { it.copy(unownedMediaIds = ids.toPersistentSet()) }
+            }
+        }
+    }
+
     private fun seedInitialProjection() {
         val currentStore = timelineProjectionStore.state.value
         val staleIds = rotationCoordinator.staleOverwriteSource.value
+        val initialUnowned = timelineProjectionStore.unownedMediaIds.value.toPersistentSet()
         if (currentStore is TimelineProjectionState.Loaded) {
             val effectiveIdx = currentStore.items.indexOfFirst { it.id == effectiveInitialMediaId }
             val fallbackIdx = if (effectiveIdx < 0 && effectiveInitialMediaId != rawInitialMediaId) {
@@ -248,6 +258,7 @@ class MediaViewerViewModel(
                     isChromeVisible = initialItem?.isVideo != true,
                     isActiveItemMissing = currentStore.items.isEmpty() || idx < 0,
                     isProjectionLoading = false,
+                    unownedMediaIds = initialUnowned,
                     detailsById = if (initialDetails != null) {
                         persistentMapOf(resolvedActiveId to initialDetails)
                     } else {
@@ -302,6 +313,7 @@ class MediaViewerViewModel(
         viewModelScope.launch(dispatchers.default) {
             timelineProjectionStore.state.collectLatest { state ->
                 if (state !is TimelineProjectionState.Loaded) return@collectLatest
+                val latestUnowned = timelineProjectionStore.unownedMediaIds.value.toPersistentSet()
                 var itemToReload: TimelineMediaProjection? = null
                 _uiState.update { current ->
                     itemToReload = null
@@ -311,6 +323,7 @@ class MediaViewerViewModel(
                             initialIndex = 0,
                             isActiveItemMissing = true,
                             isProjectionLoading = false,
+                            unownedMediaIds = latestUnowned,
                         )
                     }
 
@@ -356,6 +369,7 @@ class MediaViewerViewModel(
                             isChromeVisible = resolvedChrome,
                             isActiveItemMissing = false,
                             isProjectionLoading = false,
+                            unownedMediaIds = latestUnowned,
                         )
                     } else {
                         val clampedIdx = current.initialIndex.coerceIn(0, state.items.lastIndex)
@@ -370,6 +384,7 @@ class MediaViewerViewModel(
                             isChromeVisible = resolvedChrome,
                             isActiveItemMissing = false,
                             isProjectionLoading = false,
+                            unownedMediaIds = latestUnowned,
                         )
                     }
                 }

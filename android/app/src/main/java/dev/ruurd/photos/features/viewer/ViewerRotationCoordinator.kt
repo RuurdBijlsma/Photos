@@ -93,6 +93,7 @@ internal class ViewerRotationCoordinator(
                 localInfo,
                 isOnlineProvider(),
                 isTransferring = isTransferringProvider(item.id),
+                isOwned = state.isOwned(item.id),
             )
         ) {
             messages.tryEmit("Can't rotate this photo")
@@ -193,7 +194,13 @@ internal class ViewerRotationCoordinator(
         val repository = mediaMutationRepository ?: return
         if (item.id in state.mutatingIds) return
         if ((state.pendingRotationById[item.id] ?: 0) != 0) return
-        if (!MediaMutationPolicy.canReprocess(item, state.detailsFor(item), isOnlineProvider())) {
+        if (!MediaMutationPolicy.canReprocess(
+                item,
+                state.detailsFor(item),
+                isOnlineProvider(),
+                isOwned = state.isOwned(item.id),
+            )
+        ) {
             messages.tryEmit("Can't reprocess this item")
             return
         }

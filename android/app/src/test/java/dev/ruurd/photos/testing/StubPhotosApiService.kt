@@ -1,0 +1,109 @@
+package dev.ruurd.photos.testing
+
+import dev.ruurd.photos.core.database.entity.AlbumSort
+import dev.ruurd.photos.core.network.api.PhotosApiService
+import dev.ruurd.photos.core.network.dto.AddCollaboratorRequestDto
+import dev.ruurd.photos.core.network.dto.AddMediaToAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.AlbumCollaboratorDto
+import dev.ruurd.photos.core.network.dto.AlbumDto
+import dev.ruurd.photos.core.network.dto.AlbumSortField
+import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
+import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
+import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
+import dev.ruurd.photos.core.network.dto.SmallUserDto
+import dev.ruurd.photos.core.network.dto.SortDirection
+import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
+import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
+import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
+import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
+import okhttp3.RequestBody
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.Response
+
+/** Default-success no-op [PhotosApiService] for JVM tests that only override a few endpoints. */
+open class StubPhotosApiService : PhotosApiService {
+    override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
+
+    override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
+
+    override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> =
+        Response.success(TimelineSyncResponse.getDefaultInstance())
+
+    override suspend fun getMediaItem(cloudId: String): Response<MediaItemWithAlbumsDto> =
+        Response.success(MediaItemWithAlbumsDto())
+
+    override suspend fun updateMediaItem(
+        cloudId: String,
+        request: UpdateMediaItemRequestDto,
+    ): Response<UpdateMediaItemResponseDto> = Response.success(UpdateMediaItemResponseDto())
+
+    override suspend fun reprocessMediaItem(cloudId: String): Response<Unit> = Response.success(Unit)
+
+    override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> =
+        Response.success(Unit)
+
+    override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> =
+        Response.success(Unit)
+
+    override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> =
+        Response.success(CheckHashesResponseDto())
+
+    override suspend fun getUploadJwt(): Response<ResponseBody> = Response.success("".toResponseBody())
+
+    override suspend fun getUserAlbums(
+        sortField: AlbumSortField,
+        sortDirection: SortDirection,
+    ): Response<List<UserAlbumDto>> = Response.success(emptyList())
+
+    override suspend fun createAlbum(request: CreateAlbumRequestDto): Response<AlbumDto> =
+        Response.success(AlbumDto())
+
+    override suspend fun getAlbumMedia(albumId: String): Response<FullAlbumMediaResponse> =
+        Response.success(FullAlbumMediaResponse.getDefaultInstance())
+
+    override suspend fun updateAlbum(
+        albumId: String,
+        request: UpdateAlbumRequestDto,
+    ): Response<AlbumDto> = Response.success(AlbumDto())
+
+    override suspend fun deleteAlbum(albumId: String): Response<Unit> = Response.success(Unit)
+
+    override suspend fun addMediaToAlbum(
+        albumId: String,
+        request: AddMediaToAlbumRequestDto,
+    ): Response<Unit> = Response.success(Unit)
+
+    override suspend fun removeMediaFromAlbum(
+        albumId: String,
+        mediaItemIds: String,
+    ): Response<Unit> = Response.success(Unit)
+
+    override suspend fun getSortedAlbumMedia(
+        albumId: String,
+        sortMode: AlbumSort,
+    ): Response<OrderedMediaResponse> = Response.success(OrderedMediaResponse.getDefaultInstance())
+
+    override suspend fun reorderAlbumMedia(
+        albumId: String,
+        request: ReorderMediaRequestDto,
+    ): Response<Unit> = Response.success(Unit)
+
+    override suspend fun listUsers(): Response<List<SmallUserDto>> = Response.success(emptyList())
+
+    override suspend fun addCollaborator(
+        albumId: String,
+        request: AddCollaboratorRequestDto,
+    ): Response<AlbumCollaboratorDto> = Response.success(AlbumCollaboratorDto())
+
+    override suspend fun removeCollaborator(
+        albumId: String,
+        collaboratorId: Long,
+    ): Response<Unit> = Response.success(Unit)
+}

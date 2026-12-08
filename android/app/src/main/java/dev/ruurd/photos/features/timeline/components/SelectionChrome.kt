@@ -405,7 +405,7 @@ private fun SelectionActionSheet(
                     label = "Add to album",
                     onClick = {},
                 )
-                if (summary.hasCloud) {
+                if (summary.hasOwnedCloud) {
                     SelectionAction(
                         icon = Icons.Default.Delete,
                         label = "Bin",

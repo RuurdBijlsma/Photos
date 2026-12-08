@@ -6,12 +6,17 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.ruurd.photos.core.database.dao.AlbumDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
 import dev.ruurd.photos.core.database.dao.UploadHistoryDao
 import dev.ruurd.photos.core.database.dao.UploadQueueDao
+import dev.ruurd.photos.core.database.entity.AlbumEntity
+import dev.ruurd.photos.core.database.entity.AlbumMediaItemEntity
 import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.MediaEntity
+import dev.ruurd.photos.core.database.entity.PendingAlbumAdditionEntity
 import dev.ruurd.photos.core.database.entity.UploadHistoryEntity
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
 
@@ -21,6 +26,9 @@ import dev.ruurd.photos.core.database.entity.UploadQueueEntity
         DeviceFolderEntity::class,
         UploadQueueEntity::class,
         UploadHistoryEntity::class,
+        AlbumEntity::class,
+        AlbumMediaItemEntity::class,
+        PendingAlbumAdditionEntity::class,
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
@@ -31,10 +39,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun deviceFolderDao(): DeviceFolderDao
     abstract fun uploadQueueDao(): UploadQueueDao
     abstract fun uploadHistoryDao(): UploadHistoryDao
+    abstract fun albumDao(): AlbumDao
+    abstract fun pendingAlbumAdditionDao(): PendingAlbumAdditionDao
 
     companion object {
         /** Bumping this drops every table, so callers caching derived state include it. */
-        const val VERSION = 5
+        const val VERSION = 6
 
         private const val DATABASE_NAME = "photos.db"
 
@@ -204,13 +214,84 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `album` (
+                        `id` TEXT NOT NULL,
+                        `owner_id` INTEGER NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `description` TEXT,
+                        `thumbnail_id` TEXT,
+                        `is_public` INTEGER NOT NULL,
+                        `sort_mode` TEXT NOT NULL,
+                        `media_count` INTEGER NOT NULL,
+                        `earliest_timestamp_ms` INTEGER,
+                        `latest_timestamp_ms` INTEGER,
+                        `created_at` INTEGER NOT NULL,
+                        `updated_at` INTEGER NOT NULL,
+                        `user_role` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `album_media_item` (
+                        `album_id` TEXT NOT NULL,
+                        `cloud_id` TEXT NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        `ratio` REAL NOT NULL,
+                        `is_video` INTEGER NOT NULL,
+                        `duration_ms` INTEGER,
+                        `has_thumbnails` INTEGER NOT NULL,
+                        `sort_timestamp` INTEGER NOT NULL,
+                        `timezone_offset_minutes` INTEGER NOT NULL,
+                        PRIMARY KEY(`album_id`, `cloud_id`),
+                        FOREIGN KEY(`album_id`) REFERENCES `album`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_album_media_item_album_id_position`
+                    ON `album_media_item` (`album_id`, `position`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_album_media_item_cloud_id`
+                    ON `album_media_item` (`cloud_id`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_album_addition` (
+                        `media_id` TEXT NOT NULL,
+                        `album_id` TEXT NOT NULL,
+                        `created_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`media_id`, `album_id`),
+                        FOREIGN KEY(`album_id`) REFERENCES `album`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_pending_album_addition_album_id`
+                    ON `pending_album_addition` (`album_id`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase = Room.databaseBuilder(
             context.applicationContext,
             AppDatabase::class.java,
             DATABASE_NAME,
         )
             .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }

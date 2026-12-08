@@ -59,16 +59,20 @@ internal class ViewerDateTimeCoordinator(
         val details = state.detailsFor(item)
         val localInfo = state.localInfoById[item.id]
         val isOnline = isOnlineProvider()
+        val isOwned = state.isOwned(item.id)
         if (!MediaMutationPolicy.canEditDateTime(
                 item,
                 details,
                 localInfo,
                 isOnline,
                 isTransferring = isTransferringProvider(item.id),
+                isOwned = isOwned,
             )
         ) {
             messages.tryEmit(
-                if (isTransferringProvider(item.id)) {
+                if (!isOwned) {
+                    "Can't edit date & time for another user's item"
+                } else if (isTransferringProvider(item.id)) {
                     "Wait for the upload to finish before editing date & time"
                 } else if (item.cloudId != null && !isOnline) {
                     "Connect to the internet to edit date & time"
@@ -87,6 +91,7 @@ internal class ViewerDateTimeCoordinator(
             localInfo,
             isOnline,
             isTransferring = isTransferringProvider(item.id),
+            isOwned = isOwned,
         )
         val initialOffsetSeconds = if (canEditTimezone) {
             details?.timezoneOffsetSeconds

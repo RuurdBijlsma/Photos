@@ -81,7 +81,8 @@ object MediaMutationPolicy {
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
         isTransferring: Boolean = false,
-    ): Boolean = canRotate(item, details, localInfo, isOnline, isTransferring)
+        isOwned: Boolean = true,
+    ): Boolean = canRotate(item, details, localInfo, isOnline, isTransferring, isOwned)
 
     /**
      * Cloud and synced items wait for `/item` so the current `orientation` is known; local-only
@@ -95,7 +96,9 @@ object MediaMutationPolicy {
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
         isTransferring: Boolean = false,
+        isOwned: Boolean = true,
     ): Boolean {
+        if (!isOwned) return false
         if (isTransferring) return false
         if (item.isVideo) return false
         if (details?.isMissing == true || details?.usePanoramaViewer == true) return false
@@ -109,7 +112,8 @@ object MediaMutationPolicy {
     fun isReprocessVisible(
         item: TimelineMediaProjection,
         details: MediaDetails?,
-    ): Boolean = item.cloudId != null && details?.isMissing != true
+        isOwned: Boolean = true,
+    ): Boolean = isOwned && item.cloudId != null && details?.isMissing != true
 
     /** Manual backup applies to a local-only row that is not already waiting in `upload_queue`. */
     fun isBackUpVisible(
@@ -121,7 +125,8 @@ object MediaMutationPolicy {
         item: TimelineMediaProjection,
         details: MediaDetails?,
         isOnline: Boolean,
-    ): Boolean = isReprocessVisible(item, details) && isOnline
+        isOwned: Boolean = true,
+    ): Boolean = isReprocessVisible(item, details, isOwned) && isOnline
 
     /**
      * Server-backed items (photos and videos) require connectivity and non-missing `/item` details;
@@ -134,7 +139,9 @@ object MediaMutationPolicy {
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
         isTransferring: Boolean = false,
+        isOwned: Boolean = true,
     ): Boolean {
+        if (!isOwned) return false
         if (isTransferring) return false
         if (item.cloudId != null) {
             return isOnline && details != null && !details.isMissing
@@ -154,7 +161,10 @@ object MediaMutationPolicy {
         localInfo: LocalMediaInfo?,
         isOnline: Boolean,
         isTransferring: Boolean = false,
-    ): Boolean = item.cloudId != null && canEditDateTime(item, details, localInfo, isOnline, isTransferring)
+        isOwned: Boolean = true,
+    ): Boolean = isOwned &&
+        item.cloudId != null &&
+        canEditDateTime(item, details, localInfo, isOnline, isTransferring, isOwned)
 
     fun formatTakenAtLocal(dateTime: LocalDateTime): String = dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
 

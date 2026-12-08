@@ -22,6 +22,7 @@ import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
+import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,6 +62,7 @@ class UploadQueueRunner(
     private val dispatchers: AppDispatchers,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val uploadHistoryStore: UploadHistoryStore? = null,
+    private val pendingAlbumFlusher: PendingAlbumFlusher? = null,
 ) {
     private val batchMutex = Mutex()
 
@@ -231,6 +233,9 @@ class UploadQueueRunner(
                             cloudIds = cloudIds,
                             hash = hash,
                         )
+                        if (linkedCloudId != null) {
+                            pendingAlbumFlusher?.triggerFlush()
+                        }
                         if (linkedCloudId != null && uploadHistoryStore != null) {
                             val fileName = activeEntry.fileName
                                 ?: resolvedUploadFile?.filename

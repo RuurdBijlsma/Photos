@@ -107,15 +107,19 @@ fun MediaViewerScreen(
     }
     val activeLocalInfo = activeItem?.let { item -> uiState.localInfoById[item.id] }
     var showDeleteSheet by remember { mutableStateOf(false) }
-    val deleteSummary = remember(activeItem) {
+    val isActiveOwned = activeItem != null && uiState.isOwned(activeItem.id)
+    val deleteSummary = remember(activeItem, isActiveOwned) {
         activeItem?.let { item ->
             SelectionSummary(
                 hasLocal = item.localContentUri != null,
                 hasLocalOnly = item.syncStatus == SyncStatus.LOCAL_ONLY,
-                hasCloud = item.cloudId != null,
+                hasCloud = item.cloudId != null && isActiveOwned,
+                hasOwnedCloud = item.cloudId != null && isActiveOwned,
+                hasUnownedCloud = item.cloudId != null && !isActiveOwned,
             )
         } ?: SelectionSummary()
     }
+    val canDeleteActive = deleteSummary.hasLocal || deleteSummary.hasOwnedCloud
 
     fun deleteActiveItem(mode: DeleteMode) {
         effectiveDeleteScope.launch {
@@ -343,9 +347,14 @@ fun MediaViewerScreen(
                     activeLocalInfo,
                     isOnline,
                     isTransferring = isTransferring,
+                    isOwned = isActiveOwned,
                 )
             val isReprocessVisible = activeItem != null &&
-                MediaMutationPolicy.isReprocessVisible(activeItem, activeDetails)
+                MediaMutationPolicy.isReprocessVisible(
+                    activeItem,
+                    activeDetails,
+                    isOwned = isActiveOwned,
+                )
             val isBackUpVisible = activeItem != null &&
                 MediaMutationPolicy.isBackUpVisible(
                     activeItem,
@@ -371,7 +380,8 @@ fun MediaViewerScreen(
                 alpha = chromeAlpha,
                 backButtonAlpha = backButtonAlpha,
                 isSharing = uiState.isSharing,
-                isDeleteEnabled = activeItem != null && !isMutating && !isTransferring,
+                isDeleteVisible = canDeleteActive,
+                isDeleteEnabled = canDeleteActive && !isMutating && !isTransferring,
                 isCopying = uiState.isCopying,
                 currentItem = activeItem,
                 currentDetails = activeDetails,
@@ -383,7 +393,12 @@ fun MediaViewerScreen(
                 isReprocessVisible = isReprocessVisible,
                 isReprocessEnabled = activeItem != null && isReprocessVisible &&
                     !isMutating && !hasPendingRotation &&
-                    MediaMutationPolicy.canReprocess(activeItem, activeDetails, isOnline),
+                    MediaMutationPolicy.canReprocess(
+                        activeItem,
+                        activeDetails,
+                        isOnline,
+                        isOwned = isActiveOwned,
+                    ),
                 isLocalOverwriteFailed = activeItem != null &&
                     activeItem.id in uiState.localOverwriteFailedIds,
                 isRetryingLocalOverwrite = isMutating,

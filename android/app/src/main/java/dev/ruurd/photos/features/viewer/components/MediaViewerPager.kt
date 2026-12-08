@@ -133,6 +133,7 @@ private fun MediaViewerPageContent(
     val isLocalOverwriteFailed = item.id in uiState.localOverwriteFailedIds
     val isMutating = item.id in uiState.mutatingIds || pendingRotationDegrees != 0
     val isTransferring = item.id in uiState.activeTransferIds
+    val isOwned = uiState.isOwned(item.id)
     val canEditDateTime = !isMutating &&
         MediaMutationPolicy.canEditDateTime(
             item,
@@ -140,6 +141,7 @@ private fun MediaViewerPageContent(
             itemLocalInfo,
             isOnline,
             isTransferring = isTransferring,
+            isOwned = isOwned,
         )
     val canEditTimezone = !isMutating &&
         MediaMutationPolicy.canEditTimezone(
@@ -148,6 +150,7 @@ private fun MediaViewerPageContent(
             itemLocalInfo,
             isOnline,
             isTransferring = isTransferring,
+            isOwned = isOwned,
         )
 
     Box(modifier = Modifier.fillMaxSize()) {

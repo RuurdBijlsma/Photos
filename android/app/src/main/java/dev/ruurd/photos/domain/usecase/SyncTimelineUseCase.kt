@@ -16,6 +16,7 @@ import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import dev.ruurd.photos.domain.model.PassOneDeduplication
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.wallClockLocalDateTime
+import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
@@ -38,6 +39,8 @@ class SyncTimelineUseCase(
     private val passTwoReconciler: PassTwoReconciler,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val uploadHistoryStore: UploadHistoryStore? = null,
+    private val albumRepository: AlbumRepository? = null,
+    private val pendingAlbumFlusher: PendingAlbumFlusher? = null,
 ) {
     private val syncMutex = Mutex()
 
@@ -116,6 +119,7 @@ class SyncTimelineUseCase(
                                 mediaRepository.deleteCloudOnlyByCloudIds(cloudIdsToRemove)
                                 // Visibility of the surviving local row comes from its device folder.
                                 mediaRepository.transitionToLocalOnlyByCloudIds(cloudIdsToRemove)
+                                albumRepository?.onCloudMediaDeleted(cloudIdsToRemove)
                             }
 
                             // 2. Process upserts in chunked batches (updating canonical, linking
@@ -228,6 +232,7 @@ class SyncTimelineUseCase(
                     )
                 }
 
+                pendingAlbumFlusher?.triggerFlush()
                 _syncState.value = SyncState.IDLE
                 Result.success(syncResponse)
             } catch (e: CancellationException) {

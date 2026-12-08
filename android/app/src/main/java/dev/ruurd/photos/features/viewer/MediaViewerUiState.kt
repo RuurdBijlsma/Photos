@@ -71,6 +71,8 @@ data class MediaViewerUiState(
     val activeTransferIds: ImmutableSet<String> = persistentSetOf(),
     /** Ids sitting in `upload_queue` at all, so "Back up" hides for already-queued items. */
     val queuedOrActiveIds: ImmutableSet<String> = persistentSetOf(),
+    /** Shared-album item ids belonging to another user (read-only: no rotate/reprocess/date-edit/bin). */
+    val unownedMediaIds: ImmutableSet<String> = persistentSetOf(),
     /** Active date/time & timezone edit dialog state, if open. */
     val dateTimeEditState: DateTimeEditState? = null,
 ) {
@@ -79,6 +81,8 @@ data class MediaViewerUiState(
 
     val activeLocalInfo: LocalMediaInfo?
         get() = localInfoById[activeMediaId]
+
+    fun isOwned(mediaId: String): Boolean = mediaId !in unownedMediaIds
 }
 
 class InMemoryVideoPreferencesSource(

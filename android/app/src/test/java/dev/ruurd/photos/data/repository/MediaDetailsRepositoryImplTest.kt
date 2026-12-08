@@ -1,14 +1,8 @@
 package dev.ruurd.photos.data.repository
 
-import dev.ruurd.photos.core.network.api.PhotosApiService
-import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
-import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.FullMediaItemDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
-import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
-import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
-import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
-import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
+import dev.ruurd.photos.testing.StubPhotosApiService
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,9 +10,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import okhttp3.RequestBody
-import okhttp3.ResponseBody
-import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -30,7 +21,7 @@ class MediaDetailsRepositoryImplTest {
     private val testDispatcher = StandardTestDispatcher()
     private val dispatchers = TestAppDispatchers(testDispatcher)
 
-    private class FakeDetailsApiService : PhotosApiService {
+    private class FakeDetailsApiService : StubPhotosApiService() {
         var calls = 0
         var gate: CompletableDeferred<Response<MediaItemWithAlbumsDto>>? = null
         var nextResponse: (String) -> Response<MediaItemWithAlbumsDto> = { id ->
@@ -41,25 +32,6 @@ class MediaDetailsRepositoryImplTest {
             calls++
             return gate?.await() ?: nextResponse(cloudId)
         }
-
-        override suspend fun updateMediaItem(
-            cloudId: String,
-            request: UpdateMediaItemRequestDto,
-        ): Response<UpdateMediaItemResponseDto> = Response.success(UpdateMediaItemResponseDto())
-
-        override suspend fun reprocessMediaItem(cloudId: String): Response<Unit> = Response.success(Unit)
-
-        override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
-
-        override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
-
-        override suspend fun login(request: RequestBody): Response<ResponseBody> = Response.success(null)
-        override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
-        override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())
-
-        override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> = Response.success(CheckHashesResponseDto())
-
-        override suspend fun getUploadJwt(): Response<ResponseBody> = Response.success("".toResponseBody())
     }
 
     @Test
