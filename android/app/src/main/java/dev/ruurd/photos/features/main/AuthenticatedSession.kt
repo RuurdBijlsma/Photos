@@ -166,6 +166,12 @@ internal fun AuthenticatedSession(
         val coroutineScope = rememberCoroutineScope()
         val undoSnackbarHostState = remember { SnackbarHostState() }
 
+        fun showSessionMessage(message: String) {
+            coroutineScope.launch {
+                undoSnackbarHostState.showSnackbar(message)
+            }
+        }
+
         fun offerUndo(outcome: DeleteMediaUseCase.Outcome) {
             if (outcome.deletedCloudIds.isEmpty()) return
             coroutineScope.launch {
@@ -195,7 +201,7 @@ internal fun AuthenticatedSession(
             mutableStateOf<ViewerLaunchRequest?>(null)
         }
         var hiddenMediaId by remember { mutableStateOf<String?>(null) }
-        // The folder grid owns its own list state, so the viewer asks it to scroll instead.
+        // The folder and album grids own their own list states, so the viewer asks them to scroll.
         var pendingFolderScrollMediaId by remember { mutableStateOf<String?>(null) }
         var pendingAlbumScrollMediaId by remember { mutableStateOf<String?>(null) }
 
@@ -399,6 +405,7 @@ internal fun AuthenticatedSession(
                                 null
                             },
                             onPendingScrollHandled = { pendingAlbumScrollMediaId = null },
+                            onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
                             onBack = { navController.popBackStack() },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
@@ -488,7 +495,7 @@ internal fun AuthenticatedSession(
                     deleteScope = coroutineScope,
                     onHiddenMediaChanged = { hiddenMediaId = it },
                     onPreSyncScroll = { mediaId ->
-                        when (val source = launch.source) {
+                        when (launch.source) {
                             ViewerSource.Timeline -> syncTimelineToMedia(mediaId)
                             is ViewerSource.DeviceFolder -> pendingFolderScrollMediaId = mediaId
                             is ViewerSource.Album -> pendingAlbumScrollMediaId = mediaId

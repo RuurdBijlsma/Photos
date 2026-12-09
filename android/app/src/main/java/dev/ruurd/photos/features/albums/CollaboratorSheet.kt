@@ -239,26 +239,45 @@ fun CollaboratorSheet(
                     }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 340.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(collaborators, key = { it.id }) { collaborator ->
-                        CollaboratorRow(
-                            collaborator = collaborator,
-                            baseUrl = baseUrl,
-                            canManage = isOwner && collaborator.role != AlbumRole.Owner,
-                            isMutating = sheetState.isMutating,
-                            isOnline = isOnline,
-                            onChangeRole = { newRole ->
-                                onUpdateRole(collaborator.userId, newRole)
+                if (collaborators.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isOnline) {
+                                "No other people in this album yet."
+                            } else {
+                                "Collaborator details aren't available offline."
                             },
-                            onRemove = {
-                                onRemoveCollaborator(collaborator.id, false)
-                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(collaborators, key = { it.id }) { collaborator ->
+                            CollaboratorRow(
+                                collaborator = collaborator,
+                                baseUrl = baseUrl,
+                                canManage = isOwner && collaborator.role != AlbumRole.Owner,
+                                isMutating = sheetState.isMutating,
+                                isOnline = isOnline,
+                                onChangeRole = { newRole ->
+                                    onUpdateRole(collaborator.userId, newRole)
+                                },
+                                onRemove = {
+                                    onRemoveCollaborator(collaborator.id, false)
+                                },
+                            )
+                        }
                     }
                 }
 

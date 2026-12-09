@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,16 +82,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.ruurd.photos.core.common.MediaSelectionState
-import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.database.entity.AlbumSort
-import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
-import dev.ruurd.photos.features.main.components.PullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
@@ -118,6 +112,7 @@ fun AlbumDetailScreen(
     hiddenMediaId: String? = null,
     pendingScrollMediaId: String? = null,
     onPendingScrollHandled: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -140,6 +135,8 @@ fun AlbumDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
+    val currentOnShowMessage by rememberUpdatedState(onShowMessage)
+    val currentOnBack by rememberUpdatedState(onBack)
 
     var showCollaborators by rememberSaveable { mutableStateOf(false) }
     var showAddMedia by rememberSaveable { mutableStateOf(false) }
@@ -169,8 +166,8 @@ fun AlbumDetailScreen(
                 is AlbumDetailEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
 
                 is AlbumDetailEvent.NavigateBack -> {
-                    event.message?.let { snackbarHostState.showSnackbar(it) }
-                    onBack()
+                    event.message?.let(currentOnShowMessage)
+                    currentOnBack()
                 }
             }
         }
@@ -231,7 +228,7 @@ fun AlbumDetailScreen(
                         AlbumDetailHeader(
                             album = it,
                             collaborators = uiState.collaborators,
-                            currentUserId = uiState.currentUserId,
+                            serverItemCount = uiState.serverItemCount,
                             baseUrl = uiState.serverUrl,
                             isOnline = uiState.isOnline,
                             isOfflineNotice = uiState.isOfflineNotice,
@@ -288,12 +285,13 @@ fun AlbumDetailScreen(
         ) {
             AlbumDetailTopBar(
                 title = album?.name ?: "Album",
-                statusBarHeight = statusBarHeight,
+                hasAlbum = album != null,
                 isRefreshing = uiState.isRefreshing,
                 isOnline = uiState.isOnline,
                 isOwner = album?.isOwner == true,
                 canEdit = album?.canEdit == true,
                 isPublic = album?.isPublic == true,
+                canReorder = (album?.canEdit == true) && uiState.serverItemCount >= 2,
                 onBack = onBack,
                 onRefresh = viewModel::refresh,
                 onEdit = { showEditAlbum = true },
@@ -322,7 +320,6 @@ fun AlbumDetailScreen(
                 onReorder = viewModel::enterReorderMode,
                 onDelete = { showDeleteConfirmation = true },
                 onLeave = { showCollaborators = true },
-                canReorder = (album?.canEdit == true) && uiState.serverItemCount >= 2,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -412,24 +409,6 @@ fun AlbumDetailScreen(
         )
     }
 
-    if (showAddMedia && album?.canEdit == true) {
-        val existingMediaIds = remember(uiState.hydratedItems) {
-            uiState.hydratedItems.map { it.id }.toImmutableSet()
-        }
-        val existingCloudIds = remember(uiState.hydratedItems) {
-            uiState.hydratedItems.mapNotNull { it.cloudId }.toImmutableSet()
-        }
-        AddMediaToAlbumSheet(
-            projectionState = libraryProjectionState,
-            existingMediaIds = existingMediaIds,
-            existingCloudIds = existingCloudIds,
-            baseUrl = uiState.serverUrl,
-            isOnline = uiState.isOnline,
-            onDismiss = { showAddMedia = false },
-            onAddSelected = viewModel::addMediaToAlbum,
-        )
-    }
-
     if (showDeleteConfirmation && album?.isOwner == true) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
@@ -458,16 +437,17 @@ fun AlbumDetailScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AlbumDetailTopBar(
     title: String,
-    statusBarHeight: Dp,
+    hasAlbum: Boolean,
     isRefreshing: Boolean,
     isOnline: Boolean,
     isOwner: Boolean,
     canEdit: Boolean,
     isPublic: Boolean,
+    canReorder: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onEdit: () -> Unit,
@@ -479,7 +459,6 @@ private fun AlbumDetailTopBar(
     onReorder: () -> Unit,
     onDelete: () -> Unit,
     onLeave: () -> Unit,
-    canReorder: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -502,73 +481,66 @@ private fun AlbumDetailTopBar(
             IconButton(onClick = onRefresh, enabled = isOnline && !isRefreshing) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh album")
             }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Album options")
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    if (isOwner) {
-                        DropdownMenuItem(
-                            text = { Text("Edit title & description") },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onEdit()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Change cover") },
-                            onClick = {
-                                menuExpanded = false
-                                onChangeCover()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (isPublic) "Disable public link" else "Enable public link") },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Public, contentDescription = null)
-                            },
-                            enabled = isOnline,
-                            onClick = {
-                                menuExpanded = false
-                                onTogglePublic()
-                            },
-                        )
-                        if (isPublic) {
+            if (hasAlbum) {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Album options")
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        if (isOwner) {
                             DropdownMenuItem(
-                                text = { Text("Copy share link") },
+                                text = { Text("Edit title & description") },
                                 leadingIcon = {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null)
+                                    Icon(Icons.Default.Edit, contentDescription = null)
                                 },
+                                enabled = isOnline,
                                 onClick = {
                                     menuExpanded = false
-                                    onCopyPublicLink()
+                                    onEdit()
                                 },
                             )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Manage people") },
-                            leadingIcon = { Icon(Icons.Outlined.Group, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onPeople()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete album") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Delete, contentDescription = null)
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            },
-                        )
-                    } else {
-                        if (canEdit) {
+                            DropdownMenuItem(
+                                text = { Text("Change cover") },
+                                enabled = isOnline,
+                                onClick = {
+                                    menuExpanded = false
+                                    onChangeCover()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isPublic) {
+                                            "Disable public link"
+                                        } else {
+                                            "Enable public link"
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Public, contentDescription = null)
+                                },
+                                enabled = isOnline,
+                                onClick = {
+                                    menuExpanded = false
+                                    onTogglePublic()
+                                },
+                            )
+                            if (isPublic) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy share link") },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onCopyPublicLink()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Add photos") },
                                 leadingIcon = {
@@ -583,7 +555,10 @@ private fun AlbumDetailTopBar(
                                 DropdownMenuItem(
                                     text = { Text("Reorder items") },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.DragIndicator, contentDescription = null)
+                                        Icon(
+                                            Icons.Outlined.DragIndicator,
+                                            contentDescription = null,
+                                        )
                                     },
                                     onClick = {
                                         menuExpanded = false
@@ -591,32 +566,85 @@ private fun AlbumDetailTopBar(
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Manage people") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Group, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onPeople()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete album") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Delete, contentDescription = null)
+                                },
+                                enabled = isOnline,
+                                onClick = {
+                                    menuExpanded = false
+                                    onDelete()
+                                },
+                            )
+                        } else {
+                            if (canEdit) {
+                                DropdownMenuItem(
+                                    text = { Text("Add photos") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.AddPhotoAlternate,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onAddMedia()
+                                    },
+                                )
+                                if (canReorder) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reorder items") },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Outlined.DragIndicator,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onReorder()
+                                        },
+                                    )
+                                }
+                            }
+                            DropdownMenuItem(
+                                text = { Text("People") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Group, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onPeople()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Leave album") },
+                                onClick = {
+                                    menuExpanded = false
+                                    onLeave()
+                                },
+                            )
                         }
-                        DropdownMenuItem(
-                            text = { Text("People") },
-                            leadingIcon = { Icon(Icons.Outlined.Group, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onPeople()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Leave album") },
-                            onClick = {
-                                menuExpanded = false
-                                onLeave()
-                            },
-                        )
                     }
                 }
             }
         },
-        modifier = modifier
-            .padding(top = statusBarHeight)
-            .height(AlbumDetailTopBarHeight),
+        windowInsets = WindowInsets.statusBarsIgnoringVisibility,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
         ),
+        modifier = modifier,
     )
 }
 
@@ -624,7 +652,7 @@ private fun AlbumDetailTopBar(
 private fun AlbumDetailHeader(
     album: AlbumSummary,
     collaborators: List<AlbumCollaboratorInfo>,
-    currentUserId: Int?,
+    serverItemCount: Int,
     baseUrl: String,
     isOnline: Boolean,
     isOfflineNotice: Boolean,
@@ -776,7 +804,7 @@ private fun AlbumDetailHeader(
                     Text("Add photos")
                 }
                 AlbumSortMenu(sortMode = album.sortMode, onSortSelected = onChangeSort)
-                if (album.canEdit && album.serverCountForReorder() >= 2) {
+                if (serverItemCount >= 2) {
                     OutlinedButton(onClick = onReorder) {
                         Icon(Icons.Outlined.DragIndicator, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -786,9 +814,7 @@ private fun AlbumDetailHeader(
             }
         }
 
-        if (currentUserId != null && collaborators.any { it.userId == currentUserId } &&
-            !album.isOwner
-        ) {
+        if (album.userRole != null && !album.isOwner) {
             Text(
                 text = "Shared with you",
                 style = MaterialTheme.typography.labelSmall,
@@ -902,7 +928,5 @@ private fun publicAlbumLink(baseUrl: String, albumId: String): String? {
     if (base.isBlank()) return null
     return "$base/album/$albumId"
 }
-
-private fun AlbumSummary.serverCountForReorder(): Int = mediaCount
 
 private const val ALBUM_DETAIL_LEADING_ITEM_COUNT = 1

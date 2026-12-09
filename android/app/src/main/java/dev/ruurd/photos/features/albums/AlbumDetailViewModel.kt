@@ -39,14 +39,12 @@ import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentSet
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -55,6 +53,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -143,8 +142,8 @@ class AlbumDetailViewModel(
     val collaboratorSheetState: StateFlow<CollaboratorSheetUiState> =
         _collaboratorSheetState.asStateFlow()
 
-    private val _events = MutableSharedFlow<AlbumDetailEvent>(extraBufferCapacity = 8)
-    val events: SharedFlow<AlbumDetailEvent> = _events.asSharedFlow()
+    private val _events = Channel<AlbumDetailEvent>(Channel.BUFFERED)
+    val events: Flow<AlbumDetailEvent> = _events.receiveAsFlow()
 
     private val statusCombine = combine(
         isRefreshingState,
@@ -303,7 +302,7 @@ class AlbumDetailViewModel(
         val ids = selection.state.value.selectedIds.toList()
         if (ids.isEmpty() || isRemovingFromAlbumState.value) return
         if (!isOnlineFlow.value && ids.any { it !in latestHydratedState.value.pendingMediaIds }) {
-            _events.tryEmit(AlbumDetailEvent.ShowMessage("Connect to the internet to remove items."))
+            _events.trySend(AlbumDetailEvent.ShowMessage("Connect to the internet to remove items."))
             return
         }
         isRemovingFromAlbumState.value = true
@@ -312,7 +311,7 @@ class AlbumDetailViewModel(
                 albumRepository.removeMediaFromAlbum(albumId, ids).fold(
                     onSuccess = {
                         selection.clear()
-                        _events.tryEmit(
+                        _events.trySend(
                             AlbumDetailEvent.ShowMessage(
                                 if (ids.size == 1) {
                                     "Removed item from album."
@@ -328,7 +327,7 @@ class AlbumDetailViewModel(
                         } else {
                             "Couldn't remove items from album."
                         }
-                        _events.tryEmit(AlbumDetailEvent.ShowMessage(msg))
+                        _events.trySend(AlbumDetailEvent.ShowMessage(msg))
                     },
                 )
             } finally {
@@ -359,7 +358,7 @@ class AlbumDetailViewModel(
 
                     else -> "Added to album"
                 }
-                _events.tryEmit(AlbumDetailEvent.ShowMessage(message))
+                _events.trySend(AlbumDetailEvent.ShowMessage(message))
                 Result.success(Unit)
             },
             onFailure = { err ->
@@ -370,12 +369,12 @@ class AlbumDetailViewModel(
 
     fun changeSortMode(sortMode: AlbumSort) {
         if (!isOnlineFlow.value) {
-            _events.tryEmit(AlbumDetailEvent.ShowMessage("Connect to the internet to change sort order."))
+            _events.trySend(AlbumDetailEvent.ShowMessage("Connect to the internet to change sort order."))
             return
         }
         viewModelScope.launch {
             albumRepository.changeSortMode(albumId, sortMode).onFailure {
-                _events.tryEmit(AlbumDetailEvent.ShowMessage("Couldn't change sort order."))
+                _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't change sort order."))
             }
         }
     }
@@ -386,7 +385,7 @@ class AlbumDetailViewModel(
             it.cloudId != null && it.id !in hydrated.pendingMediaIds
         }
         if (serverItems.size < 2) {
-            _events.tryEmit(
+            _events.trySend(
                 AlbumDetailEvent.ShowMessage("Need at least 2 uploaded items to reorder."),
             )
             return
@@ -422,7 +421,7 @@ class AlbumDetailViewModel(
         val current = _reorderState.value
         if (!current.isReordering || current.isSaving) return
         if (!isOnlineFlow.value) {
-            _events.tryEmit(AlbumDetailEvent.ShowMessage("Connect to the internet to save order."))
+            _events.trySend(AlbumDetailEvent.ShowMessage("Connect to the internet to save order."))
             return
         }
         val orderedCloudIds = current.draftItems.mapNotNull { it.cloudId }
@@ -431,11 +430,11 @@ class AlbumDetailViewModel(
             albumRepository.reorderMedia(albumId, orderedCloudIds).fold(
                 onSuccess = {
                     _reorderState.value = AlbumReorderUiState()
-                    _events.tryEmit(AlbumDetailEvent.ShowMessage("Album order saved."))
+                    _events.trySend(AlbumDetailEvent.ShowMessage("Album order saved."))
                 },
                 onFailure = {
                     _reorderState.update { it.copy(isSaving = false) }
-                    _events.tryEmit(AlbumDetailEvent.ShowMessage("Couldn't save album order."))
+                    _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't save album order."))
                 },
             )
         }
@@ -459,7 +458,7 @@ class AlbumDetailViewModel(
             name = trimmedName,
             description = descriptionPatch,
         ).map { }.onSuccess {
-            _events.tryEmit(AlbumDetailEvent.ShowMessage("Album updated."))
+            _events.trySend(AlbumDetailEvent.ShowMessage("Album updated."))
         }
     }
 
@@ -469,7 +468,7 @@ class AlbumDetailViewModel(
             albumId = albumId,
             thumbnailId = patch,
         ).map { }.onSuccess {
-            _events.tryEmit(
+            _events.trySend(
                 AlbumDetailEvent.ShowMessage(
                     if (cloudId == null) "Cover reset to automatic." else "Album cover updated.",
                 ),
@@ -479,7 +478,7 @@ class AlbumDetailViewModel(
 
     fun togglePublic(isPublic: Boolean) {
         if (!isOnlineFlow.value) {
-            _events.tryEmit(
+            _events.trySend(
                 AlbumDetailEvent.ShowMessage("Connect to the internet to change sharing."),
             )
             return
@@ -487,14 +486,14 @@ class AlbumDetailViewModel(
         viewModelScope.launch {
             albumRepository.updateAlbum(albumId = albumId, isPublic = isPublic).fold(
                 onSuccess = {
-                    _events.tryEmit(
+                    _events.trySend(
                         AlbumDetailEvent.ShowMessage(
                             if (isPublic) "Public link enabled." else "Public link disabled.",
                         ),
                     )
                 },
                 onFailure = {
-                    _events.tryEmit(AlbumDetailEvent.ShowMessage("Couldn't update sharing."))
+                    _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't update sharing."))
                 },
             )
         }
@@ -502,16 +501,16 @@ class AlbumDetailViewModel(
 
     fun deleteAlbum() {
         if (!isOnlineFlow.value) {
-            _events.tryEmit(AlbumDetailEvent.ShowMessage("Connect to the internet to delete album."))
+            _events.trySend(AlbumDetailEvent.ShowMessage("Connect to the internet to delete album."))
             return
         }
         viewModelScope.launch {
             albumRepository.deleteAlbum(albumId).fold(
                 onSuccess = {
-                    _events.tryEmit(AlbumDetailEvent.NavigateBack("Album deleted."))
+                    _events.trySend(AlbumDetailEvent.NavigateBack("Album deleted."))
                 },
                 onFailure = {
-                    _events.tryEmit(AlbumDetailEvent.ShowMessage("Couldn't delete album."))
+                    _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't delete album."))
                 },
             )
         }
@@ -572,7 +571,7 @@ class AlbumDetailViewModel(
                                     .toPersistentList(),
                             )
                         }
-                        _events.tryEmit(AlbumDetailEvent.ShowMessage("Collaborator added."))
+                        _events.trySend(AlbumDetailEvent.ShowMessage("Collaborator added."))
                     },
                     onFailure = {
                         _collaboratorSheetState.update {
@@ -594,7 +593,7 @@ class AlbumDetailViewModel(
                 albumRepository.addCollaborator(albumId, userId, role).fold(
                     onSuccess = {
                         refreshInternal()
-                        _events.tryEmit(AlbumDetailEvent.ShowMessage("Role updated."))
+                        _events.trySend(AlbumDetailEvent.ShowMessage("Role updated."))
                     },
                     onFailure = {
                         _collaboratorSheetState.update {
@@ -620,10 +619,10 @@ class AlbumDetailViewModel(
                 ).fold(
                     onSuccess = {
                         if (isSelf) {
-                            _events.tryEmit(AlbumDetailEvent.NavigateBack("Left album."))
+                            _events.trySend(AlbumDetailEvent.NavigateBack("Left album."))
                         } else {
                             refreshInternal()
-                            _events.tryEmit(AlbumDetailEvent.ShowMessage("Collaborator removed."))
+                            _events.trySend(AlbumDetailEvent.ShowMessage("Collaborator removed."))
                         }
                     },
                     onFailure = {
@@ -648,7 +647,7 @@ class AlbumDetailViewModel(
         if (!isOnlineFlow.value) {
             isOfflineNoticeState.value = true
             if (userTriggered) {
-                _events.tryEmit(AlbumDetailEvent.ShowMessage("You're offline. Showing cached album."))
+                _events.trySend(AlbumDetailEvent.ShowMessage("You're offline. Showing cached album."))
             }
             return
         }
@@ -663,7 +662,7 @@ class AlbumDetailViewModel(
                 onFailure = { err ->
                     when {
                         err is AlbumAccessLostException -> {
-                            _events.tryEmit(
+                            _events.trySend(
                                 AlbumDetailEvent.NavigateBack("Album is no longer available."),
                             )
                         }
@@ -671,7 +670,7 @@ class AlbumDetailViewModel(
                         err is IOException || !isOnlineFlow.value -> {
                             isOfflineNoticeState.value = true
                             if (userTriggered) {
-                                _events.tryEmit(
+                                _events.trySend(
                                     AlbumDetailEvent.ShowMessage(
                                         "Couldn't reach server. Showing cached album.",
                                     ),
@@ -680,7 +679,7 @@ class AlbumDetailViewModel(
                         }
 
                         userTriggered -> {
-                            _events.tryEmit(AlbumDetailEvent.ShowMessage("Couldn't refresh album."))
+                            _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't refresh album."))
                         }
                     }
                 },

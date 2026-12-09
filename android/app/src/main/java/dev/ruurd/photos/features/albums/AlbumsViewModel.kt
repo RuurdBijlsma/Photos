@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -89,6 +88,14 @@ class AlbumsViewModel(
 
     fun refresh() {
         viewModelScope.launch { syncNow(userTriggered = true) }
+    }
+
+    fun refreshIfOnline() {
+        if (!isOnlineFlow.value) {
+            isOfflineNotice.value = true
+            return
+        }
+        viewModelScope.launch { syncNow(userTriggered = false) }
     }
 
     fun setSort(field: AlbumSortField, direction: SortDirection) {

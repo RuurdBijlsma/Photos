@@ -97,12 +97,14 @@ class AlbumDetailViewModelTest {
     }
 
     @Test
-    fun `403 or 404 refresh result emits navigate back`() = testScope.runTest {
+    fun `403 or 404 refresh result emits navigate back even if collected after init`() = testScope.runTest {
         val repository = AlbumViewModelTestRepository().apply {
             album.value = ownerAlbum()
             refreshResult = Result.failure(AlbumAccessLostException(403))
         }
         val viewModel = createViewModel(repository)
+        runCurrent()
+
         val events = Channel<AlbumDetailEvent>(Channel.UNLIMITED)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.events.collect { events.send(it) }
@@ -111,7 +113,10 @@ class AlbumDetailViewModelTest {
 
         val event = events.tryReceive().getOrNull()
         assertTrue(event is AlbumDetailEvent.NavigateBack)
-        assertEquals("Album is no longer available.", (event as AlbumDetailEvent.NavigateBack).message)
+        assertEquals(
+            "Album is no longer available.",
+            (event as AlbumDetailEvent.NavigateBack).message,
+        )
         viewModel.clearForTest()
     }
 

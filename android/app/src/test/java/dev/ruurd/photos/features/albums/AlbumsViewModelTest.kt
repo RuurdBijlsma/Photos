@@ -73,6 +73,33 @@ class AlbumsViewModelTest {
     }
 
     @Test
+    fun `refreshIfOnline syncs when online and ignores silently when offline`() = testScope.runTest {
+        val repository = AlbumViewModelTestRepository()
+        val isOnline = MutableStateFlow(false)
+        val viewModel = AlbumsViewModel(repository, isOnlineFlow = isOnline)
+        val messages = mutableListOf<String>()
+        backgroundScope.launch { viewModel.messages.collect { messages += it } }
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        viewModel.refreshIfOnline()
+        runCurrent()
+        assertTrue(repository.syncCalls.isEmpty())
+        assertTrue(messages.isEmpty())
+        assertTrue(viewModel.uiState.value.isOfflineNotice)
+
+        isOnline.value = true
+        runCurrent()
+        val syncsAfterOnline = repository.syncCalls.size
+        assertEquals(1, syncsAfterOnline)
+
+        viewModel.refreshIfOnline()
+        runCurrent()
+        assertEquals(2, repository.syncCalls.size)
+        viewModel.clearForTest()
+    }
+
+    @Test
     fun `blank album name is rejected before repository call`() = testScope.runTest {
         val repository = AlbumViewModelTestRepository()
         val viewModel = AlbumsViewModel(repository)

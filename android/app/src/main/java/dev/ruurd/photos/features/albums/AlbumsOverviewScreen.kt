@@ -91,6 +91,10 @@ fun AlbumsOverviewScreen(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LaunchedEffect(viewModel) {
+        viewModel.refreshIfOnline()
+    }
+
+    LaunchedEffect(viewModel) {
         viewModel.messages.collect { msg ->
             snackbarHostState.showSnackbar(msg)
         }
@@ -113,7 +117,7 @@ fun AlbumsOverviewScreen(
             )
 
             when {
-                uiState.isLoading && uiState.albums.isEmpty() -> Box(
+                (uiState.isLoading || uiState.isRefreshing) && uiState.albums.isEmpty() -> Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
