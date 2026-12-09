@@ -236,6 +236,10 @@ cargo bench --bench system_bench --features load-dynamic
 cargo bench --bench timeline_benchmark --features load-dynamic
 ```
 
+Don't pipe `just test` through `Select-Object -Last N` to inspect a failure: the failing assertion is truncated
+away and the pipeline's exit code can mask the test's. Capture the whole run (`just test *> test-output.log`) and
+search the file.
+
 Without `DATABASE_URL`, `cargo build`/`clippy` resolve SQL through the committed `.sqlx` cache, so SQL that has no
 cache entry fails to compile until you point `DATABASE_URL` at a migrated dev DB.
 

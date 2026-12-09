@@ -385,13 +385,29 @@ pub async fn user_update_album(
     thumbnail_id: UpdateField<String>,
     is_public: Option<bool>,
 ) -> Result<Album, AppError> {
-    let thumbnail_is_user_selected = match &thumbnail_id {
-        UpdateField::Value(_) => Some(true),
-        UpdateField::SetNull => Some(false),
-        UpdateField::Ignore => None,
+    let mut tx = pool.begin().await?;
+    // "Automatic" clears the explicit choice but keeps a cover: fall back to a
+    // representative item instead of leaving the album imageless.
+    let (thumbnail_id, thumbnail_is_user_selected) = match thumbnail_id {
+        UpdateField::SetNull => {
+            let ids: Vec<String> = sqlx::query_scalar!(
+                "SELECT media_item_id FROM album_media_item WHERE album_id = $1",
+                album_id
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            let automatic = get_representative_thumbnail(&mut tx, &ids).await?;
+            (
+                automatic.map_or(UpdateField::SetNull, UpdateField::Value),
+                Some(false),
+            )
+        }
+        other => {
+            let is_user_selected = matches!(other, UpdateField::Value(_)).then_some(true);
+            (other, is_user_selected)
+        }
     };
 
-    let mut tx = pool.begin().await?;
     let result = update_album(
         &mut tx,
         album_id,
