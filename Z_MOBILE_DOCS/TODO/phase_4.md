@@ -1,5 +1,7 @@
 ## Phase 4: Multi-Select, Unified Deletion & Free Up Space
 
+✅✅✅ All done
+
 ### 4A: OS Delete Consent, Trash API & Deletion Engine
 
 * **Batch `MediaStore.createDeleteRequest` consent (`core/permissions/MediaDeleteConsent.kt`):**

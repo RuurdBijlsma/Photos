@@ -1,5 +1,7 @@
 ## Phase 5: Albums
 
+A,B,C Done
+
 *(Search, Map, People, Camera, Explore grids, and cross-server album invites (`generate_invite` / `check_invite` /
 `accept_invite`) are deferred past Phase 5. Same-server collaborator management is included.)*
 

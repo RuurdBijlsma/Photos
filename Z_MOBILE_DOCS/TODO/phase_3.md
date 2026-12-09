@@ -1,7 +1,6 @@
+## Phase 3A: Upload Queue Schema (`AppDatabase` v3–v5), BLAKE3, Preferences & Mutation Guards
 
 ✅✅✅ All done
-
-## Phase 3A: Upload Queue Schema (`AppDatabase` v3–v5), BLAKE3, Preferences & Mutation Guards
 
 **Goal:** Build the persistence, hashing, folder-toggle, and safety-guard foundations with unit tests—no network or
 `WorkManager` wiring yet.
