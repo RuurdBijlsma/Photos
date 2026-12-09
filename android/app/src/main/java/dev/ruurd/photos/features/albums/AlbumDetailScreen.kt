@@ -102,6 +102,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val AlbumDetailTopBarHeight = 64.dp
 private val AlbumActionPillHeight = 64.dp
@@ -112,6 +113,26 @@ private val AlbumOverlayColor = Color.Black.copy(alpha = 0.45f)
 /** height / width of the cover hero, roughly matching a portrait photo crop. */
 private const val ALBUM_HERO_ASPECT_RATIO = 0.78f
 private const val ALBUM_HERO_THUMB_HEIGHT_PX = 1440
+
+/** Title size/weight ramp: at or below the short length it is biggest and boldest, at or above the long length smallest and lightest. */
+private const val ALBUM_TITLE_SHORT_CHARS = 4f
+private const val ALBUM_TITLE_LONG_CHARS = 18f
+private const val ALBUM_TITLE_SHORT_SP = 104f
+private const val ALBUM_TITLE_LONG_SP = 76f
+private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.25f
+
+private fun albumTitleStyle(name: String): TextStyle {
+    val ramp =
+        ((name.trim().length - ALBUM_TITLE_SHORT_CHARS) / (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS))
+            .coerceIn(0f, 1f)
+    val fontSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
+    return TextStyle(
+        fontFamily = BigShouldersFontFamily,
+        fontWeight = FontWeight((700 - 300 * ramp).roundToInt()),
+        fontSize = fontSize.sp,
+        lineHeight = (fontSize * ALBUM_TITLE_LINE_HEIGHT_RATIO).sp,
+    )
+}
 
 @Composable
 fun AlbumDetailScreen(
@@ -592,12 +613,7 @@ private fun AlbumHeroHeader(
                 ) {
                     Text(
                         text = album.name.uppercase(),
-                        style = TextStyle(
-                            fontFamily = BigShouldersFontFamily,
-                            fontWeight = FontWeight.Light,
-                            fontSize = 80.sp,
-                            lineHeight = 100.sp,
-                        ),
+                        style = albumTitleStyle(album.name),
                         color = Color.White,
                         textAlign = TextAlign.Center,
                         maxLines = 3,
