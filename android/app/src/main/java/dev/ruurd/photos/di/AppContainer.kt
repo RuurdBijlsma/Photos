@@ -459,6 +459,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             fullResFileCache = fullResFileCache,
             shareCache = shareCache,
             albumRepository = albumRepository,
+            pendingAlbumStore = pendingAlbumStore,
         )
     }
 

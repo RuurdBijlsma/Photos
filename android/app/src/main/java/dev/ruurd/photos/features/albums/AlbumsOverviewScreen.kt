@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -111,7 +112,9 @@ fun AlbumsOverviewScreen(
                 sortField = uiState.sortField,
                 sortDirection = uiState.sortDirection,
                 isOnline = uiState.isOnline,
+                isRefreshing = uiState.isRefreshing,
                 onBack = onBack,
+                onRefresh = viewModel::refresh,
                 onSortSelected = viewModel::setSort,
                 onCreateClick = { showCreateDialog = true },
             )
@@ -188,7 +191,9 @@ private fun AlbumsTopBar(
     sortField: AlbumSortField,
     sortDirection: SortDirection,
     isOnline: Boolean,
+    isRefreshing: Boolean,
     onBack: () -> Unit,
+    onRefresh: () -> Unit,
     onSortSelected: (AlbumSortField, SortDirection) -> Unit,
     onCreateClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -217,6 +222,21 @@ private fun AlbumsTopBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+
+        IconButton(
+            onClick = onRefresh,
+            enabled = isOnline && !isRefreshing,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Refresh,
+                contentDescription = "Refresh albums",
+                tint = if (isOnline && !isRefreshing) {
+                    MaterialTheme.colorScheme.onBackground
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                },
+            )
+        }
 
         Box {
             IconButton(onClick = { sortMenuExpanded = true }) {

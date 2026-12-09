@@ -9,6 +9,7 @@ import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import kotlinx.coroutines.CancellationException
 import java.io.File
 
@@ -23,6 +24,7 @@ class RotateMediaUseCase(
     private val fullResFileCache: FullResFileStore,
     private val shareCache: ShareFileStore? = null,
     private val albumRepository: AlbumRepository? = null,
+    private val pendingAlbumStore: PendingAlbumStore? = null,
 ) {
     data class Outcome(
         val oldMediaId: String,
@@ -134,6 +136,7 @@ class RotateMediaUseCase(
 
         mediaRepository.withTransaction {
             val row = mediaRepository.getById(item.id) ?: return@withTransaction
+            pendingAlbumStore?.reassignMediaId(oldMediaId = item.id, newMediaId = newMediaId)
             mediaRepository.deleteById(item.id)
             mediaRepository.upsert(
                 row.copy(

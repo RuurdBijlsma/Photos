@@ -256,12 +256,35 @@ fun AlbumDetailScreen(
                     }
                 },
                 emptyContent = {
-                    Text(
-                        text = "This album has no items yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (album == null) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = if (uiState.isOnline) {
+                                    "Couldn't load this album."
+                                } else {
+                                    "Offline — this album isn't cached on your device."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (uiState.isOnline) {
+                                OutlinedButton(onClick = viewModel::refresh) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "This album has no items yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 },
                 selection = selectionState,
                 isSelectionMode = isSelectionMode,
@@ -366,6 +389,24 @@ fun AlbumDetailScreen(
                     start = 16.dp,
                     end = 16.dp,
                 ),
+        )
+    }
+
+    if (showAddMedia && album?.canEdit == true) {
+        val existingMediaIds = remember(uiState.hydratedItems) {
+            uiState.hydratedItems.map { it.id }.toImmutableSet()
+        }
+        val existingCloudIds = remember(uiState.hydratedItems) {
+            uiState.hydratedItems.mapNotNull { it.cloudId }.toImmutableSet()
+        }
+        AddMediaToAlbumSheet(
+            projectionState = libraryProjectionState,
+            existingMediaIds = existingMediaIds,
+            existingCloudIds = existingCloudIds,
+            baseUrl = uiState.serverUrl,
+            isOnline = uiState.isOnline,
+            onDismiss = { showAddMedia = false },
+            onAddSelected = viewModel::addMediaToAlbum,
         )
     }
 
@@ -630,6 +671,7 @@ private fun AlbumDetailTopBar(
                             )
                             DropdownMenuItem(
                                 text = { Text("Leave album") },
+                                enabled = isOnline,
                                 onClick = {
                                     menuExpanded = false
                                     onLeave()

@@ -84,6 +84,9 @@ fun AlbumReorderGrid(
     val density = LocalDensity.current
     val currentOnMove by rememberUpdatedState(onMoveItem)
     var draggedId by remember { mutableStateOf<String?>(null) }
+    // Blocks swapping back with the just-displaced tile while animateItem() slides it out from
+    // under the pointer, preventing swap ping-pong.
+    var blockedSwapKey by remember { mutableStateOf<Any?>(null) }
     val draggedTileOffset by remember(gridState, draggedId) {
         derivedStateOf {
             val id = draggedId ?: return@derivedStateOf Offset.Zero
@@ -102,6 +105,29 @@ fun AlbumReorderGrid(
     val edgeMarginPx = with(density) { 64.dp.toPx() }
     val scrollStepPx = with(density) { 10.dp.toPx() }
 
+    fun trySwapAtPointer(pointer: Offset) {
+        val id = draggedId ?: return
+        val visible = gridState.layoutInfo.visibleItemsInfo
+        val active = visible.firstOrNull { it.key == id } ?: return
+        val blocked = blockedSwapKey
+        if (blocked != null) {
+            val blockedInfo = visible.firstOrNull { it.key == blocked }
+            if (blockedInfo == null || !blockedInfo.bounds().contains(pointer)) {
+                blockedSwapKey = null
+            }
+        }
+        val hovered = visible.firstOrNull { info ->
+            info.key != id &&
+                info.key != blockedSwapKey &&
+                info.bounds().contains(pointer)
+        }
+        if (hovered != null && hovered.index != active.index) {
+            blockedSwapKey = hovered.key
+            currentOnMove(active.index, hovered.index)
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        }
+    }
+
     LaunchedEffect(draggedId) {
         if (draggedId == null) return@LaunchedEffect
         while (isActive) {
@@ -109,15 +135,7 @@ fun AlbumReorderGrid(
             val step = autoScrollStepPx
             if (step == 0f) continue
             gridState.scrollBy(step)
-            val id = draggedId ?: continue
-            val hovered = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                info.key != id && info.bounds().contains(pointerInGrid)
-            }
-            val active = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
-            if (hovered != null && active != null && hovered.index != active.index) {
-                currentOnMove(active.index, hovered.index)
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-            }
+            trySwapAtPointer(pointerInGrid)
         }
     }
 
@@ -185,6 +203,7 @@ fun AlbumReorderGrid(
                             } ?: return@detectDragGesturesAfterLongPress
                             val key = hit.key as? String ?: return@detectDragGesturesAfterLongPress
                             draggedId = key
+                            blockedSwapKey = null
                             touchOffsetInTile = startOffset - hit.offset.toOffset()
                             pointerInGrid = startOffset
                             autoScrollStepPx = 0f
@@ -192,14 +211,16 @@ fun AlbumReorderGrid(
                         },
                         onDragEnd = {
                             draggedId = null
+                            blockedSwapKey = null
                             autoScrollStepPx = 0f
                         },
                         onDragCancel = {
                             draggedId = null
+                            blockedSwapKey = null
                             autoScrollStepPx = 0f
                         },
                         onDrag = { change, dragAmount ->
-                            val id = draggedId ?: return@detectDragGesturesAfterLongPress
+                            if (draggedId == null) return@detectDragGesturesAfterLongPress
                             change.consume()
                             pointerInGrid += dragAmount
 
@@ -210,15 +231,7 @@ fun AlbumReorderGrid(
                                 else -> 0f
                             }
 
-                            val visible = gridState.layoutInfo.visibleItemsInfo
-                            val active = visible.firstOrNull { it.key == id } ?: return@detectDragGesturesAfterLongPress
-                            val hovered = visible.firstOrNull { info ->
-                                info.key != id && info.bounds().contains(pointerInGrid)
-                            }
-                            if (hovered != null && hovered.index != active.index) {
-                                currentOnMove(active.index, hovered.index)
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            }
+                            trySwapAtPointer(pointerInGrid)
                         },
                     )
                 },
