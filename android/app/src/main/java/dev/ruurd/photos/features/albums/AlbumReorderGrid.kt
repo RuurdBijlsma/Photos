@@ -123,7 +123,14 @@ fun AlbumReorderGrid(
         }
         if (hovered != null && hovered.index != active.index) {
             blockedSwapKey = hovered.key
+            // The lazy grid pins the first visible item's key across list changes, so moving that
+            // item (the top tile) down scrolls the grid a whole row, which slides a new tile under
+            // a stationary finger and repeats until the drag is cancelled. Re-requesting the
+            // current position applies it on the next measure and clears that key.
+            val pinnedIndex = gridState.firstVisibleItemIndex
+            val pinnedOffset = gridState.firstVisibleItemScrollOffset
             currentOnMove(active.index, hovered.index)
+            gridState.requestScrollToItem(pinnedIndex, pinnedOffset)
             haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
         }
     }

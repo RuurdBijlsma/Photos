@@ -150,6 +150,10 @@ class AlbumDetailViewModel(
     private val _reorderState = MutableStateFlow(AlbumReorderUiState())
     val reorderState: StateFlow<AlbumReorderUiState> = _reorderState.asStateFlow()
 
+    private val _isChangingSort = MutableStateFlow(false)
+    val isChangingSort: StateFlow<Boolean> = _isChangingSort.asStateFlow()
+    private var requestedSortMode: AlbumSort? = null
+
     private val _collaboratorSheetState = MutableStateFlow(CollaboratorSheetUiState())
     val collaboratorSheetState: StateFlow<CollaboratorSheetUiState> =
         _collaboratorSheetState.asStateFlow()
@@ -187,6 +191,11 @@ class AlbumDetailViewModel(
         userEnvCombine,
     ) { album, hydrated, viewport, status, (serverUrl, currentUserId) ->
         latestHydratedState.value = hydrated
+        // The spinner clears when the re-sorted items arrive, not when the server call returns.
+        if (requestedSortMode == hydrated.sortMode) {
+            requestedSortMode = null
+            _isChangingSort.value = false
+        }
         // Use hydrated.sortMode (not album.sortMode) because observeAlbum emits immediately while
         // observeAlbumMedia is debounced, so album.sortMode can lead the re-sorted items.
         val groupingMode = groupingModeFor(hydrated.sortMode)
@@ -385,8 +394,13 @@ class AlbumDetailViewModel(
             _events.trySend(AlbumDetailEvent.ShowMessage("Connect to the internet to change sort order."))
             return
         }
+        if (latestHydratedState.value.sortMode == sortMode) return
+        requestedSortMode = sortMode
+        _isChangingSort.value = true
         viewModelScope.launch {
             albumRepository.changeSortMode(albumId, sortMode).onFailure {
+                requestedSortMode = null
+                _isChangingSort.value = false
                 _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't change sort order."))
             }
         }

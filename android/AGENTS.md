@@ -95,6 +95,21 @@ changing anything on the startup path. Practical rules:
 - Full-res and share staging live in `full_res_cache/` / `share_cache/` under the files dir and are cleared on sign-out
   (`AppContainer.onClearSessionData`). `MediaFilePolicy` decides CLOUD_ONLY vs LOCAL_ONLY per item.
 
+## Compose lazy list/grid gotchas
+
+- **Scroll anchoring fights live reordering.** `LazyGridState`/`LazyListState` pin the *first
+  visible item's key* across item list changes: if the list order changes while a drag moves that
+  item, the viewport scrolls to keep it first. With a drag that reorders on every pointer event,
+  the scrolled row slides a new item under a stationary finger and the drag cascades (one album
+  reorder sweep jumped ~35 rows from a two-pixel move). Fix: after each move, re-request the
+  pre-move position with `gridState.requestScrollToItem(index, offset)` — it applies on the next
+  measure and clears the anchor key. Any drag-reorder that mutates the list while dragging needs
+  this. Diagnose with `adb logcat -s <tag>` logging `layoutInfo.visibleItemsInfo` ranges plus the
+  swap indices; a `first visible index` that follows the dragged index means anchoring.
+- Driving a long-press drag from the shell: `adb shell input motionevent DOWN x y`, sleep >500 ms,
+  then `motionevent MOVE`/`UP`. `input swipe` starts moving immediately, so the long press never
+  fires and the drag never starts.
+
 ## Baseline profile (`app/src/main/baseline-prof.txt`)
 
 Recorded from the timeline with `BaselineProfileGenerator`. Sign in and grant media permissions

@@ -25,6 +25,20 @@ val MontserratFontFamily = FontFamily(
 
 val RobotoFontFamily = FontFamily.Default
 
+/** Narrow display face for album titles over the cover hero. */
+@OptIn(ExperimentalTextApi::class)
+val RobotoCondensedFontFamily = FontFamily(
+    listOf(400, 500, 600, 700).map { weight ->
+        Font(
+            resId = R.font.roboto_condensed,
+            weight = FontWeight(weight),
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(weight),
+            ),
+        )
+    },
+)
+
 val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = MontserratFontFamily,
