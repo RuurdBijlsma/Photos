@@ -1,6 +1,7 @@
 package dev.ruurd.photos.features.albums
 
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
@@ -109,6 +110,84 @@ class AlbumsViewModelTest {
         assertFalse(result.isSuccess)
         assertTrue(result.exceptionOrNull() is IllegalArgumentException)
         assertEquals(0, repository.createCalls)
+        viewModel.clearForTest()
+    }
+
+    @Test
+    fun `filter and local search update filteredAlbums while preserving full albums list`() = testScope.runTest {
+        val owned = AlbumSummary(
+            id = "owned",
+            ownerId = 1,
+            name = "Siciliaanse Winter",
+            description = "Beach photos",
+            userRole = AlbumRole.Owner,
+        )
+        val shared = AlbumSummary(
+            id = "shared",
+            ownerId = 2,
+            name = "Vakantie Pramen",
+            description = "Summer hike in winter gear",
+            userRole = AlbumRole.Contributor,
+        )
+        val legacyOwned = AlbumSummary(
+            id = "legacy",
+            ownerId = 1,
+            name = "Gg",
+            userRole = null,
+        )
+        val repository = AlbumViewModelTestRepository().apply {
+            albums.value = listOf(owned, shared, legacyOwned)
+        }
+        val viewModel = AlbumsViewModel(
+            albumRepository = repository,
+            isOnlineFlow = MutableStateFlow(false),
+            currentUserIdFlow = MutableStateFlow(1),
+        )
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(listOf("owned", "shared", "legacy"), viewModel.uiState.value.filteredAlbums.map { it.id })
+
+        viewModel.selectFilter(AlbumFilter.SHARED_WITH_ME)
+        runCurrent()
+        assertEquals(listOf("shared"), viewModel.uiState.value.filteredAlbums.map { it.id })
+        assertEquals(3, viewModel.uiState.value.albums.size)
+
+        viewModel.selectFilter(AlbumFilter.MY_ALBUMS)
+        runCurrent()
+        assertEquals(listOf("owned", "legacy"), viewModel.uiState.value.filteredAlbums.map { it.id })
+
+        viewModel.selectFilter(AlbumFilter.ALL)
+        viewModel.openSearch()
+        viewModel.onSearchQueryChanged("  winter ")
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isSearchActive)
+        assertEquals(listOf("owned", "shared"), viewModel.uiState.value.filteredAlbums.map { it.id })
+
+        viewModel.closeSearch()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSearchActive)
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        assertEquals(3, viewModel.uiState.value.filteredAlbums.size)
+
+        viewModel.clearForTest()
+    }
+
+    @Test
+    fun `toggleViewMode switches between grid and list layouts`() = testScope.runTest {
+        val repository = AlbumViewModelTestRepository()
+        val viewModel = AlbumsViewModel(repository, isOnlineFlow = MutableStateFlow(false))
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.isListView)
+        viewModel.toggleViewMode()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isListView)
+        viewModel.toggleViewMode()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isListView)
+
         viewModel.clearForTest()
     }
 }

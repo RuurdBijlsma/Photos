@@ -35,6 +35,7 @@ import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
+import dev.ruurd.photos.core.network.interceptor.DynamicBaseUrlInterceptor
 import dev.ruurd.photos.core.network.tus.TusUploadClient
 import dev.ruurd.photos.core.permissions.MediaDeleteConsent
 import dev.ruurd.photos.core.permissions.MediaPermissions
@@ -665,6 +666,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 albumRepository = albumRepository,
                 serverUrlFlow = authRepository.serverUrl,
                 isOnlineFlow = networkMonitor.isOnline,
+                currentUserIdFlow = currentUserIdFlow,
             )
         }
     }

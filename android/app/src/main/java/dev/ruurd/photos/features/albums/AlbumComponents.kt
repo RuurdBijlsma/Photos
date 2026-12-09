@@ -347,8 +347,8 @@ fun AlbumSort.displayLabel(): String = when (this) {
 
 fun AlbumSortField.displayLabel(): String = when (this) {
     AlbumSortField.UpdatedAt -> "Recently updated"
-    AlbumSortField.LatestPhoto -> "Latest photo"
-    AlbumSortField.Name -> "Name"
+    AlbumSortField.LatestPhoto -> "Most recent photo"
+    AlbumSortField.Name -> "Album title"
 }
 
 fun formatAlbumDateRange(

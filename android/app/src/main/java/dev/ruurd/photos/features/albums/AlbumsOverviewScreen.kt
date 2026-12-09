@@ -1,7 +1,10 @@
 package dev.ruurd.photos.features.albums
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,24 +28,30 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,20 +60,28 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,8 +90,10 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.coroutines.launch
+import java.text.NumberFormat
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumsOverviewScreen(
     viewModel: AlbumsViewModel,
@@ -84,12 +103,17 @@ fun AlbumsOverviewScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
 
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
         .asPaddingValues()
         .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    BackHandler(enabled = uiState.isSearchActive) {
+        viewModel.closeSearch()
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.refreshIfOnline()
@@ -101,6 +125,16 @@ fun AlbumsOverviewScreen(
         }
     }
 
+    fun requestCreateAlbum() {
+        if (uiState.isOnline) {
+            showCreateDialog = true
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Connect to the internet to create an album.")
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -108,15 +142,36 @@ fun AlbumsOverviewScreen(
             .padding(top = statusBarHeight),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            AlbumsTopBar(
+            if (uiState.isSearchActive) {
+                AlbumsSearchTopBar(
+                    query = uiState.searchQuery,
+                    onQueryChange = viewModel::onSearchQueryChanged,
+                    onClose = viewModel::closeSearch,
+                )
+            } else {
+                AlbumsTopBar(
+                    isOnline = uiState.isOnline,
+                    onBack = {
+                        viewModel.closeSearch()
+                        onBack()
+                    },
+                    onSearchClick = viewModel::openSearch,
+                    onCreateClick = ::requestCreateAlbum,
+                )
+            }
+
+            AlbumsFilterRow(
+                selectedFilter = uiState.selectedFilter,
+                onSelectFilter = viewModel::selectFilter,
+                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+            )
+
+            AlbumsSortAndLayoutRow(
                 sortField = uiState.sortField,
                 sortDirection = uiState.sortDirection,
-                isOnline = uiState.isOnline,
-                isRefreshing = uiState.isRefreshing,
-                onBack = onBack,
-                onRefresh = viewModel::refresh,
+                isListView = uiState.isListView,
                 onSortSelected = viewModel::setSort,
-                onCreateClick = { showCreateDialog = true },
+                onToggleViewMode = viewModel::toggleViewMode,
             )
 
             when {
@@ -127,38 +182,75 @@ fun AlbumsOverviewScreen(
                     CircularProgressIndicator()
                 }
 
-                uiState.albums.isEmpty() -> AlbumsEmptyState(
-                    isOnline = uiState.isOnline,
-                    onCreateClick = { showCreateDialog = true },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = navBarBottom + 32.dp),
-                )
-
-                else -> LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                else -> PullToRefreshBox(
+                    isRefreshing = uiState.isRefreshing,
+                    onRefresh = viewModel::refresh,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = navBarBottom + 24.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (!uiState.isOnline || uiState.isOfflineNotice) {
-                        item(key = "offline_banner", span = { GridItemSpan(maxLineSpan) }) {
-                            AlbumsOfflineBanner(isRefreshing = uiState.isRefreshing)
-                        }
-                    }
+                    val showNewAlbumTile = uiState.searchQuery.isBlank()
+                    val columns = if (uiState.isListView) 1 else 2
+                    val verticalGap = if (uiState.isListView) 12.dp else 18.dp
 
-                    items(uiState.albums, key = { it.id }) { album ->
-                        AlbumOverviewCard(
-                            album = album,
-                            baseUrl = uiState.serverUrl,
-                            onClick = { onAlbumClick(album.id) },
-                        )
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 4.dp,
+                            bottom = navBarBottom + 24.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(verticalGap),
+                    ) {
+                        if (!uiState.isOnline || uiState.isOfflineNotice) {
+                            item(key = "offline_banner", span = { GridItemSpan(maxLineSpan) }) {
+                                AlbumsOfflineBanner(isRefreshing = uiState.isRefreshing)
+                            }
+                        }
+
+                        if (showNewAlbumTile) {
+                            item(key = "new_album_tile") {
+                                if (uiState.isListView) {
+                                    NewAlbumListTile(
+                                        isOnline = uiState.isOnline,
+                                        onClick = ::requestCreateAlbum,
+                                    )
+                                } else {
+                                    NewAlbumGridTile(
+                                        isOnline = uiState.isOnline,
+                                        onClick = ::requestCreateAlbum,
+                                    )
+                                }
+                            }
+                        }
+
+                        items(uiState.filteredAlbums, key = { it.id }) { album ->
+                            if (uiState.isListView) {
+                                AlbumListRow(
+                                    album = album,
+                                    baseUrl = uiState.serverUrl,
+                                    onClick = { onAlbumClick(album.id) },
+                                )
+                            } else {
+                                AlbumGridCard(
+                                    album = album,
+                                    baseUrl = uiState.serverUrl,
+                                    onClick = { onAlbumClick(album.id) },
+                                )
+                            }
+                        }
+
+                        if (uiState.filteredAlbums.isEmpty()) {
+                            item(key = "empty_notice", span = { GridItemSpan(maxLineSpan) }) {
+                                AlbumsEmptyMessage(
+                                    searchQuery = uiState.searchQuery,
+                                    selectedFilter = uiState.selectedFilter,
+                                    hasAnyAlbums = uiState.albums.isNotEmpty(),
+                                    onClearSearch = { viewModel.onSearchQueryChanged("") },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -188,18 +280,12 @@ fun AlbumsOverviewScreen(
 
 @Composable
 private fun AlbumsTopBar(
-    sortField: AlbumSortField,
-    sortDirection: SortDirection,
     isOnline: Boolean,
-    isRefreshing: Boolean,
     onBack: () -> Unit,
-    onRefresh: () -> Unit,
-    onSortSelected: (AlbumSortField, SortDirection) -> Unit,
+    onSearchClick: () -> Unit,
     onCreateClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var sortMenuExpanded by remember { mutableStateOf(false) }
-
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -214,38 +300,217 @@ private fun AlbumsTopBar(
                 tint = MaterialTheme.colorScheme.onBackground,
             )
         }
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = "Albums",
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-
-        IconButton(
-            onClick = onRefresh,
-            enabled = isOnline && !isRefreshing,
-        ) {
+        IconButton(onClick = onSearchClick) {
             Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "Refresh albums",
-                tint = if (isOnline && !isRefreshing) {
+                imageVector = Icons.Default.Search,
+                contentDescription = "Search albums",
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        IconButton(onClick = onCreateClick) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "New album",
+                tint = if (isOnline) {
                     MaterialTheme.colorScheme.onBackground
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 },
             )
         }
+    }
+}
 
-        Box {
-            IconButton(onClick = { sortMenuExpanded = true }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Sort,
-                    contentDescription = "Sort albums",
-                    tint = MaterialTheme.colorScheme.onBackground,
+@Composable
+private fun AlbumsSearchTopBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onClose) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Close search",
+                tint = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "Search albums",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onBackground,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(onClick = { onQueryChange("") }) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Clear search",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsFilterRow(
+    selectedFilter: AlbumFilter,
+    onSelectFilter: (AlbumFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumFilter.entries.forEach { filter ->
+            val selected = filter == selectedFilter
+            val cornerRadius by animateDpAsState(
+                targetValue = if (selected) 18.dp else 10.dp,
+                label = "album_filter_corner",
+            )
+            val shape = RoundedCornerShape(cornerRadius)
+            val containerColor = if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            }
+            val contentColor = if (selected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
+            Surface(
+                shape = shape,
+                color = containerColor,
+                modifier = Modifier
+                    .height(36.dp)
+                    .clip(shape)
+                    .clickable { onSelectFilter(filter) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        start = if (selected) 12.dp else 16.dp,
+                        end = 16.dp,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = filter.label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = contentColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsSortAndLayoutRow(
+    sortField: AlbumSortField,
+    sortDirection: SortDirection,
+    isListView: Boolean,
+    onSortSelected: (AlbumSortField, SortDirection) -> Unit,
+    onToggleViewMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { sortMenuExpanded = true }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SwapVert,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = sortField.displayLabel(),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             DropdownMenu(
                 expanded = sortMenuExpanded,
                 onDismissRequest = { sortMenuExpanded = false },
@@ -318,105 +583,250 @@ private fun AlbumsTopBar(
             }
         }
 
-        IconButton(
-            onClick = onCreateClick,
-            enabled = isOnline,
-        ) {
+        Spacer(modifier = Modifier.weight(1f))
+
+        IconButton(onClick = onToggleViewMode) {
             Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onBackground
+                imageVector = if (isListView) {
+                    Icons.Outlined.GridView
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    Icons.AutoMirrored.Filled.FormatListBulleted
                 },
+                contentDescription = if (isListView) {
+                    "Switch to grid view"
+                } else {
+                    "Switch to list view"
+                },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
 @Composable
-private fun AlbumOverviewCard(
+private fun NewAlbumGridTile(
+    isOnline: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tileShape = RoundedCornerShape(PhotosRadii.NestedCard)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(tileShape)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(tileShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "New album",
+                tint = if (isOnline) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "New album",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = if (isOnline) {
+                MaterialTheme.colorScheme.onBackground
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun NewAlbumListTile(
+    isOnline: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tileShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(tileShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(tileShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "New album",
+                tint = if (isOnline) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = "New album",
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = if (isOnline) {
+                MaterialTheme.colorScheme.onBackground
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AlbumGridCard(
     album: AlbumSummary,
     baseUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isShared = album.userRole != null && album.userRole != AlbumRole.Owner
+    val coverShape = RoundedCornerShape(PhotosRadii.NestedCard)
 
-    Surface(
-        shape = RoundedCornerShape(PhotosRadii.Card),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(PhotosRadii.Card))
+            .clip(coverShape)
             .clickable(onClick = onClick),
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(PhotosRadii.NestedCard)),
-            ) {
-                AlbumCoverImage(
-                    album = album,
-                    baseUrl = baseUrl,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                if (album.isPublic || isShared) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.36f),
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
-                    )
-                    Icon(
-                        imageVector = if (album.isPublic) {
-                            Icons.Outlined.Public
-                        } else {
-                            Icons.Outlined.Group
-                        },
-                        contentDescription = if (album.isPublic) "Public album" else "Shared album",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(18.dp),
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = album.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(coverShape),
+        ) {
+            AlbumCoverImage(
+                album = album,
+                baseUrl = baseUrl,
+                modifier = Modifier.fillMaxSize(),
             )
 
-            val count = album.effectiveMediaCount
-            val countLabel = buildString {
-                append(if (count == 1) "1 item" else "$count items")
-                if (isShared) append(" · Shared")
+            if (album.isPublic) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.36f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Public,
+                    contentDescription = "Public album",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .size(18.dp),
+                )
             }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Text(
+            text = albumCountSubtitle(album.effectiveMediaCount, isShared),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AlbumListRow(
+    album: AlbumSummary,
+    baseUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isShared = album.userRole != null && album.userRole != AlbumRole.Owner
+    val coverShape = RoundedCornerShape(12.dp)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(coverShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumCoverImage(
+            album = album,
+            baseUrl = baseUrl,
+            heightPx = 240,
+            placeholderIconSize = 24.dp,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(coverShape),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
-                text = countLabel,
+                text = album.name,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = albumCountSubtitle(album.effectiveMediaCount, isShared),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
+            )
+        }
+        if (album.isPublic) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Outlined.Public,
+                contentDescription = "Public album",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
@@ -453,57 +863,49 @@ private fun AlbumsOfflineBanner(
 }
 
 @Composable
-private fun AlbumsEmptyState(
-    isOnline: Boolean,
-    onCreateClick: () -> Unit,
+private fun AlbumsEmptyMessage(
+    searchQuery: String,
+    selectedFilter: AlbumFilter,
+    hasAnyAlbums: Boolean,
+    onClearSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val trimmedQuery = searchQuery.trim()
     Column(
-        modifier = modifier.padding(horizontal = 32.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.PhotoLibrary,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = "No albums yet",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
+        Icon(
+            imageVector = Icons.Outlined.PhotoLibrary,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(32.dp),
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        val message = when {
+            trimmedQuery.isNotEmpty() -> "No albums match \"$trimmedQuery\"."
+            selectedFilter == AlbumFilter.SHARED_WITH_ME -> "No albums have been shared with you yet."
+            selectedFilter == AlbumFilter.MY_ALBUMS && hasAnyAlbums -> "You haven't created any albums yet."
+            else -> "Create an album to organize and share your photos."
+        }
         Text(
-            text = "Organize photos and videos or share collections with people on your server.",
+            text = message,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(20.dp))
-        Button(
-            onClick = onCreateClick,
-            enabled = isOnline,
-            shape = CircleShape,
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Create album")
+        if (trimmedQuery.isNotEmpty()) {
+            TextButton(onClick = onClearSearch) {
+                Text("Clear search")
+            }
         }
     }
+}
+
+private fun albumCountSubtitle(count: Int, isShared: Boolean): String {
+    val formattedCount = NumberFormat.getIntegerInstance().format(count)
+    val unit = if (count == 1) "item" else "items"
+    return if (isShared) "$formattedCount $unit · Shared" else "$formattedCount $unit"
 }
