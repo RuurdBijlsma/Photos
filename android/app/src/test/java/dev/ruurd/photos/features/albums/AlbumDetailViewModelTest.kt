@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -77,6 +78,53 @@ class AlbumDetailViewModelTest {
             TimelineGroupingMode.FLAT,
             AlbumDetailViewModel.groupingModeFor(AlbumSort.None),
         )
+    }
+
+    @Test
+    fun `switching from custom sort to date sort waits for hydrated items before grouping by month`() = testScope.runTest {
+        val repository = AlbumViewModelTestRepository().apply {
+            album.value = ownerAlbum().copy(sortMode = AlbumSort.None)
+            media.value = AlbumHydratedMedia(
+                items = persistentListOf(
+                    mediaItem("a", "c1", yearMonth = 200012),
+                    mediaItem("b", "c2", yearMonth = 202505),
+                    mediaItem("c", "c3", yearMonth = 200012),
+                ),
+                sortMode = AlbumSort.None,
+            )
+        }
+        val viewModel = createViewModel(repository)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(TimelineGroupingMode.FLAT, viewModel.uiState.value.layout.groupingMode)
+
+        // Album summary updates immediately ahead of the 150 ms debounced media stream.
+        repository.album.value = ownerAlbum().copy(sortMode = AlbumSort.DateDesc)
+        runCurrent()
+
+        val intermediateLayout = viewModel.uiState.value.layout
+        assertEquals(TimelineGroupingMode.FLAT, intermediateLayout.groupingMode)
+        assertEquals(
+            intermediateLayout.rows.size,
+            intermediateLayout.rows.map { it.id }.distinct().size,
+        )
+
+        repository.media.value = AlbumHydratedMedia(
+            items = persistentListOf(
+                mediaItem("b", "c2", yearMonth = 202505),
+                mediaItem("a", "c1", yearMonth = 200012),
+                mediaItem("c", "c3", yearMonth = 200012),
+            ),
+            sortMode = AlbumSort.DateDesc,
+        )
+        advanceTimeBy(150L)
+        runCurrent()
+
+        val finalLayout = viewModel.uiState.value.layout
+        assertEquals(TimelineGroupingMode.BY_MONTH, finalLayout.groupingMode)
+        assertEquals(finalLayout.rows.size, finalLayout.rows.map { it.id }.distinct().size)
+        viewModel.clearForTest()
     }
 
     @Test
@@ -297,11 +345,12 @@ class AlbumDetailViewModelTest {
         id: String,
         cloudId: String?,
         syncStatus: SyncStatus = SyncStatus.SYNCED,
+        yearMonth: Int = 202612,
     ) = TimelineMediaProjection(
         id = id,
         cloudId = cloudId,
         localContentUri = if (cloudId == null) "content://$id" else null,
-        yearMonth = 202612,
+        yearMonth = yearMonth,
         ratio = 1.5f,
         isVideo = false,
         durationMs = null,

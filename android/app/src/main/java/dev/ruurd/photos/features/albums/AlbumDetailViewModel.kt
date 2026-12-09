@@ -175,8 +175,9 @@ class AlbumDetailViewModel(
         userEnvCombine,
     ) { album, hydrated, viewport, status, (serverUrl, currentUserId) ->
         latestHydratedState.value = hydrated
-        val effectiveSortMode = album?.sortMode ?: hydrated.sortMode
-        val groupingMode = groupingModeFor(effectiveSortMode)
+        // Use hydrated.sortMode (not album.sortMode) because observeAlbum emits immediately while
+        // observeAlbumMedia is debounced, so album.sortMode can lead the re-sorted items.
+        val groupingMode = groupingModeFor(hydrated.sortMode)
 
         if (viewport.widthPx <= 0) {
             AlbumDetailUiState(

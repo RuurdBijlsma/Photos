@@ -214,6 +214,24 @@ class CalculateTimelineLayoutUseCaseTest {
     }
 
     @Test
+    fun `non-contiguous month runs in BY_MONTH mode keep header ids unique`() {
+        val layout = useCase(
+            listOf(
+                square("a", 200012),
+                square("b", 202505),
+                square("c", 200012),
+            ),
+            params,
+        )
+
+        val headers = layout.rows.filterIsInstance<MonthHeaderUiItem>()
+        assertEquals(3, headers.size)
+        assertEquals(headers.size, headers.map { it.id }.distinct().size)
+        assertEquals("header_200012", headers[0].id)
+        assertEquals(0, layout.monthOffsets[200012])
+    }
+
+    @Test
     fun `empty input and zero width produce an empty layout`() {
         assertTrue(useCase(emptyList(), params).isEmpty)
         assertTrue(useCase(listOf(square("a", 202610)), params.copy(containerWidthPx = 0)).isEmpty)

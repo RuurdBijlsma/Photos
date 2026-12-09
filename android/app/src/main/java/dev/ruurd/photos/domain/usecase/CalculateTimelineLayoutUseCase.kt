@@ -167,12 +167,17 @@ class CalculateTimelineLayoutUseCase(
                 var monthEnd = monthStart + 1
                 while (monthEnd < media.size && media[monthEnd].yearMonth == yearMonth) monthEnd++
 
+                val headerId = if (yearMonth in monthOffsets) {
+                    "header_${yearMonth}_$monthStart"
+                } else {
+                    "header_$yearMonth"
+                }
                 yearStarts.putIfAbsent(yearMonth / 100, offsetPx)
-                monthOffsets[yearMonth] = items.size
-                monthLabels[yearMonth] = shortMonthLabel(yearMonth)
+                monthOffsets.putIfAbsent(yearMonth, items.size)
+                monthLabels.putIfAbsent(yearMonth, shortMonthLabel(yearMonth))
                 items.add(
                     MonthHeaderUiItem(
-                        id = "header_$yearMonth",
+                        id = headerId,
                         yearMonth = yearMonth,
                         title = monthTitle(yearMonth),
                         yearLabel = (yearMonth / 100).takeIf { it != currentYear }?.toString(),
