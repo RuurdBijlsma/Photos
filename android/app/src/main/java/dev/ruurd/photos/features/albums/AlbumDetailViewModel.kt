@@ -62,6 +62,18 @@ import java.io.IOException
 sealed interface AlbumDetailEvent {
     data class ShowMessage(val message: String) : AlbumDetailEvent
     data class NavigateBack(val message: String? = null) : AlbumDetailEvent
+
+    /** The album isn't public yet; ask before sharing a link that wouldn't work. */
+    data object ConfirmSharePublicLink : AlbumDetailEvent
+
+    data class ShareLink(val url: String, val title: String) : AlbumDetailEvent
+}
+
+/** Public album link for a server address; null when the address isn't known yet. */
+internal fun publicAlbumLink(baseUrl: String, albumId: String): String? {
+    val base = baseUrl.trim().trimEnd('/')
+    if (base.isBlank()) return null
+    return "$base/album/$albumId"
 }
 
 @Immutable
@@ -495,6 +507,43 @@ class AlbumDetailViewModel(
                 },
                 onFailure = {
                     _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't update sharing."))
+                },
+            )
+        }
+    }
+
+    /**
+     * Shares the album's public link. When the album is private, emits
+     * [AlbumDetailEvent.ConfirmSharePublicLink] first; the caller confirms by calling this again
+     * with [confirmedMakePublic]. Sharing a link that 404s for the recipient would be worse than
+     * asking.
+     */
+    fun sharePublicLink(confirmedMakePublic: Boolean = false) {
+        val album = uiState.value.album ?: return
+        val link = publicAlbumLink(uiState.value.serverUrl, album.id)
+        if (link == null) {
+            _events.trySend(AlbumDetailEvent.ShowMessage("Server address is unavailable."))
+            return
+        }
+        if (album.isPublic) {
+            _events.trySend(AlbumDetailEvent.ShareLink(link, album.name))
+            return
+        }
+        if (!confirmedMakePublic) {
+            _events.trySend(AlbumDetailEvent.ConfirmSharePublicLink)
+            return
+        }
+        if (!isOnlineFlow.value) {
+            _events.trySend(
+                AlbumDetailEvent.ShowMessage("Connect to the internet to enable the public link."),
+            )
+            return
+        }
+        viewModelScope.launch {
+            albumRepository.updateAlbum(albumId = albumId, isPublic = true).fold(
+                onSuccess = { _events.trySend(AlbumDetailEvent.ShareLink(link, album.name)) },
+                onFailure = {
+                    _events.trySend(AlbumDetailEvent.ShowMessage("Couldn't enable the public link."))
                 },
             )
         }

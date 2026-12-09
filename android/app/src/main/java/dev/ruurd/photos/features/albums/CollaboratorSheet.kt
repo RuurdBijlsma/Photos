@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,15 +73,20 @@ fun CollaboratorSheet(
     onUpdateRole: (userId: Int, role: AlbumRole) -> Unit,
     onRemoveCollaborator: (collaboratorId: Long, isSelf: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    startInAddMode: Boolean = false,
 ) {
     val modalState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showAddPeople by rememberSaveable { mutableStateOf(false) }
+    var showAddPeople by rememberSaveable { mutableStateOf(startInAddMode) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var pendingUserForRole by remember { mutableStateOf<SmallUserDto?>(null) }
     var showLeaveConfirm by rememberSaveable { mutableStateOf(false) }
 
     val selfCollaborator = remember(collaborators, currentUserId) {
         currentUserId?.let { uid -> collaborators.firstOrNull { it.userId == uid } }
+    }
+
+    LaunchedEffect(showAddPeople) {
+        if (showAddPeople) onLoadCandidates()
     }
 
     ModalBottomSheet(
@@ -115,10 +121,7 @@ fun CollaboratorSheet(
                         }
                     } else {
                         FilledTonalButton(
-                            onClick = {
-                                showAddPeople = true
-                                onLoadCandidates()
-                            },
+                            onClick = { showAddPeople = true },
                             enabled = isOnline && !sheetState.isMutating,
                             shape = CircleShape,
                         ) {

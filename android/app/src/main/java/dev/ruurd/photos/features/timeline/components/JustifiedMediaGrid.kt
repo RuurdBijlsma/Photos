@@ -118,6 +118,7 @@ fun JustifiedMediaGrid(
     contentPadding: PaddingValues = PaddingValues(),
     topBarHeight: Dp = 0.dp,
     topBarVisible: Boolean = true,
+    datePillTopPadding: Dp = contentPadding.calculateTopPadding(),
     isSyncing: Boolean = false,
     showScrubber: Boolean = true,
     showDatePill: Boolean = true,
@@ -445,7 +446,7 @@ fun JustifiedMediaGrid(
                     FloatingDatePillOverlay(
                         layout = layout,
                         listState = listState,
-                        topPadding = contentPadding.calculateTopPadding(),
+                        topPadding = datePillTopPadding,
                         topBarHeight = topBarHeight,
                         topBarVisible = topBarVisible,
                         leadingItemCount = leadingItemCount,

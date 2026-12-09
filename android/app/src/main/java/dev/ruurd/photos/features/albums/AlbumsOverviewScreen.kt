@@ -613,7 +613,6 @@ private fun NewAlbumGridTile(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(tileShape)
             .clickable(onClick = onClick),
     ) {
         Box(
@@ -660,7 +659,6 @@ private fun NewAlbumListTile(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(tileShape)
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -711,7 +709,6 @@ private fun AlbumGridCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(coverShape)
             .clickable(onClick = onClick),
     ) {
         Box(
@@ -786,7 +783,6 @@ private fun AlbumListRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(coverShape)
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
