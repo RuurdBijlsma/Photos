@@ -96,8 +96,8 @@ import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHei
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
+import dev.ruurd.photos.ui.theme.BigShouldersFontFamily
 import dev.ruurd.photos.ui.theme.PhotosRadii
-import dev.ruurd.photos.ui.theme.RobotoCondensedFontFamily
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
@@ -577,7 +577,7 @@ private fun AlbumHeroHeader(
                             Brush.verticalGradient(
                                 0f to Color.Black.copy(alpha = 0.5f),
                                 0.22f to Color.Transparent,
-                                0.55f to Color.Transparent,
+                                0.3f to Color.Transparent,
                                 1f to Color.Black.copy(alpha = 0.78f),
                             ),
                         ),
@@ -591,12 +591,12 @@ private fun AlbumHeroHeader(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = album.name,
+                        text = album.name.uppercase(),
                         style = TextStyle(
-                            fontFamily = RobotoCondensedFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 42.sp,
-                            lineHeight = 46.sp,
+                            fontFamily = BigShouldersFontFamily,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 80.sp,
+                            lineHeight = 100.sp,
                         ),
                         color = Color.White,
                         textAlign = TextAlign.Center,
