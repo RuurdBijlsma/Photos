@@ -106,7 +106,7 @@ import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHei
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
-import dev.ruurd.photos.ui.theme.BigShouldersFontFamily
+import dev.ruurd.photos.ui.theme.GoogleSansFlexTitleFontFamily
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
@@ -134,14 +134,14 @@ private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.0f
 private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextStyle {
     val ramp =
         (
-            (name.trim().length - ALBUM_TITLE_SHORT_CHARS) /
-                (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS)
-            ).coerceIn(0f, 1f)
+                (name.trim().length - ALBUM_TITLE_SHORT_CHARS) /
+                        (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS)
+                ).coerceIn(0f, 1f)
     val baseSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
     val fontSize = if (compactHero) baseSize * 0.65f else baseSize
     return TextStyle(
-        fontFamily = BigShouldersFontFamily,
-        fontWeight = FontWeight((700 - 300 * ramp).roundToInt()),
+        fontFamily = GoogleSansFlexTitleFontFamily,
+        fontWeight = FontWeight((700 - 350 * ramp).roundToInt()),
         fontSize = fontSize.sp,
         lineHeight = (fontSize * ALBUM_TITLE_LINE_HEIGHT_RATIO).sp,
     )
