@@ -1,0 +1,369 @@
+package dev.ruurd.photos.features.viewer.components
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import dev.ruurd.photos.core.network.VideoPreferences
+import dev.ruurd.photos.domain.model.ResolvedVideoSource
+import dev.ruurd.photos.domain.model.VideoPlaybackPolicy
+import dev.ruurd.photos.domain.model.VideoQuality
+import dev.ruurd.photos.domain.model.VideoUnavailableReason
+import okhttp3.OkHttpClient
+
+/**
+ * Owns the single shared [ExoPlayer] across the viewer session: OkHttp cookie/auth streaming,
+ * quality-switch frame preservation, synchronous page-change stop, and isolated high-frequency
+ * position state so 30Hz seekbar polling never recomposes the pager or video surface.
+ */
+@OptIn(UnstableApi::class)
+@Stable
+class ViewerVideoController(
+    context: Context,
+    okHttpClient: OkHttpClient,
+    private val isOnlineProvider: () -> Boolean,
+    private val onLocalVideoFailed: (mediaId: String) -> Unit,
+    private val onCloudFallbackTo480p: (mediaId: String) -> Unit,
+    private val onCloudVideoError: (mediaId: String, reason: VideoUnavailableReason) -> Unit,
+) {
+    val player: ExoPlayer
+
+    var activeMediaId: String? by mutableStateOf(null)
+        private set
+
+    var activeCloudQuality: VideoQuality? by mutableStateOf(null)
+        private set
+
+    var isQualitySwitch: Boolean by mutableStateOf(false)
+        private set
+
+    var hasRenderedFirstFrame: Boolean by mutableStateOf(false)
+        private set
+
+    var isPlaying: Boolean by mutableStateOf(false)
+        private set
+
+    var isBuffering: Boolean by mutableStateOf(false)
+        private set
+
+    var durationMs: Long by mutableLongStateOf(0L)
+        private set
+
+    private var positionMsState by mutableLongStateOf(0L)
+    private var bufferedPositionMsState by mutableLongStateOf(0L)
+
+    val positionMsProvider: () -> Long = { positionMsState }
+    val bufferedPositionMsProvider: () -> Long = { bufferedPositionMsState }
+
+    private var activeSourceKey: String? = null
+    private var activeSource: ResolvedVideoSource? = null
+    private var activeHasThumbnails: Boolean = true
+    private var desiredPlayWhenReady: Boolean = false
+
+    private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            hasRenderedFirstFrame = true
+            isQualitySwitch = false
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            this@ViewerVideoController.isPlaying = isPlaying
+            syncPositionFromPlayer()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            isBuffering = playbackState == Player.STATE_BUFFERING && player.playWhenReady
+            val knownDuration = player.duration
+            if (knownDuration != C.TIME_UNSET && knownDuration > 0L) {
+                durationMs = knownDuration
+            }
+            if (playbackState == Player.STATE_ENDED && durationMs > 0L) {
+                positionMsState = durationMs
+            } else {
+                syncPositionFromPlayer()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            desiredPlayWhenReady = playWhenReady
+            isBuffering = player.playbackState == Player.STATE_BUFFERING && playWhenReady
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            syncPositionFromPlayer()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val mediaId = activeMediaId ?: return
+            val source = activeSource ?: return
+            isBuffering = false
+
+            when (source) {
+                is ResolvedVideoSource.Local -> {
+                    clearSourceForRetry()
+                    if (ViewerVideoErrorClassifier.isLocalAccessOrMissingError(error) ||
+                        error.errorCode in ViewerVideoErrorClassifier.CODEC_OR_PARSING_ERROR_CODES
+                    ) {
+                        onLocalVideoFailed(mediaId)
+                    } else {
+                        onCloudVideoError(mediaId, VideoUnavailableReason.PLAYBACK_FAILED)
+                    }
+                }
+
+                is ResolvedVideoSource.Cloud -> {
+                    val isCodecOrParsing =
+                        error.errorCode in ViewerVideoErrorClassifier.CODEC_OR_PARSING_ERROR_CODES
+                    val isBadHttpStatus =
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                    val httpStatus = ViewerVideoErrorClassifier.findInvalidResponseCode(error)
+                    if (VideoPlaybackPolicy.shouldFallbackTo480p(
+                            hasThumbnails = activeHasThumbnails,
+                            currentQuality = source.quality,
+                            isCodecOrParsingError = isCodecOrParsing,
+                            isBadHttpStatus = isBadHttpStatus,
+                            httpStatusCode = httpStatus,
+                        )
+                    ) {
+                        onCloudFallbackTo480p(mediaId)
+                    } else {
+                        val reason = ViewerVideoErrorClassifier.classifyCloudError(
+                            error = error,
+                            httpStatus = httpStatus,
+                            hasThumbnails = activeHasThumbnails,
+                            isOnline = isOnlineProvider(),
+                        )
+                        clearSourceForRetry()
+                        onCloudVideoError(mediaId, reason)
+                    }
+                }
+
+                is ResolvedVideoSource.Unavailable -> Unit
+            }
+        }
+    }
+
+    init {
+        val okHttpFactory = OkHttpDataSource.Factory(okHttpClient)
+        val dataSourceFactory = DefaultDataSource.Factory(context.applicationContext, okHttpFactory)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                MIN_BUFFER_MS,
+                MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            )
+            .build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        player = ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_OFF
+                addListener(listener)
+            }
+    }
+
+    fun applyPreferences(preferences: VideoPreferences) {
+        val targetRepeat = if (preferences.isLoopEnabled) {
+            Player.REPEAT_MODE_ONE
+        } else {
+            Player.REPEAT_MODE_OFF
+        }
+        if (player.repeatMode != targetRepeat) {
+            player.repeatMode = targetRepeat
+        }
+        val targetVolume = if (preferences.isMuted) 0f else 1f
+        if (player.volume != targetVolume) {
+            player.volume = targetVolume
+        }
+        if (player.playbackParameters.speed != preferences.playbackSpeed) {
+            player.setPlaybackSpeed(preferences.playbackSpeed)
+        }
+    }
+
+    fun loadOrUpdateSource(
+        mediaId: String,
+        source: ResolvedVideoSource,
+        hasThumbnails: Boolean,
+        fallbackDurationMs: Long,
+        autoPlay: Boolean,
+    ) {
+        if (source is ResolvedVideoSource.Unavailable) {
+            stopAndClear()
+            return
+        }
+
+        val uri = when (source) {
+            is ResolvedVideoSource.Local -> source.uri.toUri()
+            is ResolvedVideoSource.Cloud -> source.url.toUri()
+        }
+        val sourceKey = "$mediaId|$uri"
+        activeHasThumbnails = hasThumbnails
+
+        if (activeMediaId == mediaId && activeSourceKey == sourceKey) {
+            return
+        }
+
+        val sameItemSwitch = activeMediaId == mediaId && activeSourceKey != null
+        if (sameItemSwitch) {
+            val isEndedState = player.playbackState == Player.STATE_ENDED
+            val resumePosMs = if (isEndedState) 0L else player.currentPosition.coerceAtLeast(0L)
+            val resumePlayWhenReady = when {
+                isEndedState -> false
+                player.playbackState == Player.STATE_IDLE -> desiredPlayWhenReady
+                else -> player.playWhenReady
+            }
+            desiredPlayWhenReady = resumePlayWhenReady
+            isQualitySwitch = hasRenderedFirstFrame
+            activeSourceKey = sourceKey
+            activeSource = source
+            activeCloudQuality = (source as? ResolvedVideoSource.Cloud)?.quality
+            isBuffering = resumePlayWhenReady
+            player.setMediaItem(MediaItem.fromUri(uri), resumePosMs)
+            player.playWhenReady = resumePlayWhenReady
+            player.prepare()
+            if (isEndedState) {
+                positionMsState = 0L
+            }
+        } else {
+            desiredPlayWhenReady = autoPlay
+            isQualitySwitch = false
+            hasRenderedFirstFrame = false
+            activeMediaId = mediaId
+            activeSourceKey = sourceKey
+            activeSource = source
+            activeCloudQuality = (source as? ResolvedVideoSource.Cloud)?.quality
+            positionMsState = 0L
+            bufferedPositionMsState = 0L
+            durationMs = fallbackDurationMs.coerceAtLeast(0L)
+            isPlaying = false
+            isBuffering = autoPlay
+            player.stop()
+            player.clearMediaItems()
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.playWhenReady = autoPlay
+            player.prepare()
+        }
+    }
+
+    fun stopAndClear() {
+        if (activeMediaId == null && activeSourceKey == null && player.mediaItemCount == 0) {
+            return
+        }
+        desiredPlayWhenReady = false
+        activeMediaId = null
+        activeSourceKey = null
+        activeSource = null
+        activeCloudQuality = null
+        isQualitySwitch = false
+        hasRenderedFirstFrame = false
+        isPlaying = false
+        isBuffering = false
+        positionMsState = 0L
+        bufferedPositionMsState = 0L
+        durationMs = 0L
+        player.stop()
+        player.clearMediaItems()
+    }
+
+    private fun clearSourceForRetry() {
+        activeSourceKey = null
+        activeSource = null
+        isQualitySwitch = false
+        hasRenderedFirstFrame = false
+        isPlaying = false
+        isBuffering = false
+        player.stop()
+        player.clearMediaItems()
+    }
+
+    fun pause() {
+        desiredPlayWhenReady = false
+        if (player.playWhenReady || player.isPlaying) {
+            player.pause()
+        }
+    }
+
+    fun togglePlayPause() {
+        if (activeMediaId == null) return
+        when {
+            player.playbackState == Player.STATE_ENDED -> {
+                desiredPlayWhenReady = true
+                positionMsState = 0L
+                player.seekTo(0L)
+                player.play()
+            }
+
+            player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) -> {
+                desiredPlayWhenReady = false
+                player.pause()
+            }
+
+            else -> {
+                desiredPlayWhenReady = true
+                if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                    player.prepare()
+                }
+                player.play()
+            }
+        }
+    }
+
+    fun seekTo(targetMs: Long) {
+        if (activeMediaId == null) return
+        val maxMs = durationMs.coerceAtLeast(0L)
+        val clamped = if (maxMs > 0L) targetMs.coerceIn(0L, maxMs) else targetMs.coerceAtLeast(0L)
+        positionMsState = clamped
+        player.seekTo(clamped)
+    }
+
+    fun syncPositionFromPlayer() {
+        if (activeMediaId == null) return
+        val duration = player.duration
+        if (duration != C.TIME_UNSET && duration > 0L) {
+            durationMs = duration
+        }
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        positionMsState = if (durationMs > 0L) pos.coerceAtMost(durationMs) else pos
+        val buffered = player.bufferedPosition.coerceAtLeast(0L)
+        bufferedPositionMsState = if (durationMs > 0L) buffered.coerceAtMost(durationMs) else buffered
+    }
+
+    fun release() {
+        player.removeListener(listener)
+        player.release()
+    }
+
+    private companion object {
+        const val MIN_BUFFER_MS = 15_000
+        const val MAX_BUFFER_MS = 30_000
+        const val BUFFER_FOR_PLAYBACK_MS = 1_000
+        const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
+    }
+}

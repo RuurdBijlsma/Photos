@@ -44,14 +44,12 @@ fun RuurdPhotosTheme(
         SemanticColors(
             offline = SemanticOfflineDark,
             syncing = SemanticSyncingDark,
-            localOnly = SemanticLocalOnlyDark,
             error = SemanticErrorDark,
         )
     } else {
         SemanticColors(
             offline = SemanticOfflineLight,
             syncing = SemanticSyncingLight,
-            localOnly = SemanticLocalOnlyLight,
             error = SemanticErrorLight,
         )
     }

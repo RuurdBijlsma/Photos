@@ -35,7 +35,7 @@ class AuthRepositoryImpl(
     private val sessionManager: SessionManager,
     private val cookieJar: PersistentCookieJar,
     private val directClient: OkHttpClient,
-    private val lanServerScanner: LanServerScanner,
+    private val lanServerScanner: Lazy<LanServerScanner>,
     private val dispatchers: AppDispatchers,
     private val applicationScope: CoroutineScope,
 ) : AuthRepository {
@@ -50,13 +50,14 @@ class AuthRepositoryImpl(
     }
 
     override val authState: StateFlow<AuthState> = sessionManager.authState
+    override val isSessionActive: StateFlow<Boolean> = sessionManager.isSessionActiveFlow
     override val serverUrl: StateFlow<String> = sessionManager.serverUrl
 
     override suspend fun setServerUrl(url: String) {
         sessionManager.setServerUrl(url)
     }
 
-    override fun scanLocalServers(prioritizedHost: String?): Flow<LanScanEvent> = lanServerScanner.scan(prioritizedHost)
+    override fun scanLocalServers(prioritizedHost: String?): Flow<LanScanEvent> = lanServerScanner.value.scan(prioritizedHost)
 
     override suspend fun testServerConnection(url: String): Result<Unit> = withContext(dispatchers.io) {
         try {
@@ -125,7 +126,6 @@ class AuthRepositoryImpl(
             }
 
             // Clear local auth immediately so sign out never hangs when the server is offline.
-            cookieJar.clear()
             sessionManager.setUnauthenticated()
 
             if (logoutUrl != null) {
@@ -176,7 +176,6 @@ class AuthRepositoryImpl(
                 Result.success(user)
             } else {
                 if (response.code() == 401) {
-                    cookieJar.clear()
                     sessionManager.setUnauthenticated()
                 }
                 Result.failure(Exception("Failed to fetch user: HTTP ${response.code()}"))

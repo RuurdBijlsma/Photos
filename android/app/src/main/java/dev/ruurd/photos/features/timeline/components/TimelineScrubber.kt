@@ -11,6 +11,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -41,11 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,15 +49,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import kotlinx.coroutines.Job
@@ -70,12 +62,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Right-edge timeline scrubber. Jumps synchronously with `requestScrollToItem` while dragging,
- * tracks the thumb by row offset instead of row index so unequal row heights do not make it jitter,
- * and excludes the system back gesture so vertical drags never leave the app.
- *
- * The touch strip is always present (otherwise scrubbing could never start) while the thumb slides
- * in horizontally from the right when scrolling/dragging and slides back out after a short delay.
+ * Right-edge grid scrubber. Jumps synchronously with `requestScrollToItem` while dragging, tracks
+ * the thumb by row offset instead of row index so unequal row heights do not make it jitter,
+ * accounts for any leading header items above `layout.rows`, and keeps a <= 200dp system-gesture
+ * exclusion window centered on the thumb.
  */
 @Composable
 fun TimelineScrubber(
@@ -86,6 +76,8 @@ fun TimelineScrubber(
     modifier: Modifier = Modifier,
     bottomPaddingDp: Float = 0f,
     topPaddingDp: Float = 0f,
+    leadingItemCount: Int = 0,
+    leadingContentHeightDp: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -93,7 +85,17 @@ fun TimelineScrubber(
     val textMeasurer = rememberTextMeasurer()
 
     val currentLayout by rememberUpdatedState(layout)
-    val currentMaxScrollDp by rememberUpdatedState(maxScrollDp(layout, viewportHeightDp, topPaddingDp, bottomPaddingDp))
+    val currentLeadingItemCount by rememberUpdatedState(leadingItemCount)
+    val currentLeadingHeightDp by rememberUpdatedState(leadingContentHeightDp)
+    val currentMaxScrollDp by rememberUpdatedState(
+        maxScrollDp(
+            layout = layout,
+            leadingContentHeightDp = leadingContentHeightDp,
+            viewportHeightDp = viewportHeightDp,
+            topPaddingDp = topPaddingDp,
+            bottomPaddingDp = bottomPaddingDp,
+        ),
+    )
     val currentOnScrubbingChanged by rememberUpdatedState(onScrubbingChanged)
 
     val thumbColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -111,7 +113,10 @@ fun TimelineScrubber(
                 year = mark.year,
                 fraction = mark.fraction,
                 textLayout = textMeasurer.measure(AnnotatedString(mark.year.toString()), yearStyle),
-                activeTextLayout = textMeasurer.measure(AnnotatedString(mark.year.toString()), activeYearStyle),
+                activeTextLayout = textMeasurer.measure(
+                    AnnotatedString(mark.year.toString()),
+                    activeYearStyle,
+                ),
             )
         }
     }
@@ -141,8 +146,6 @@ fun TimelineScrubber(
             lastIndex = obs.firstIndex
             lastOffset = obs.firstOffset
 
-            // Require actual position movement for list scrolls so boundary overscroll (e.g.
-            // pulling down at the top) does not pop the scrubber in.
             if (obs.isDragging || (obs.isScrolling && moved)) {
                 hideJob?.cancel()
                 hideJob = null
@@ -156,18 +159,35 @@ fun TimelineScrubber(
         }
     }
 
-    // Kept as a State and read inside the offset lambda only: a per-pixel read in composition would
-    // recompose this whole composable on every scroll frame.
-    val scrollFraction = remember(layout, listState, viewportHeightDp, topPaddingDp, bottomPaddingDp) {
+    val scrollFraction = remember(
+        layout,
+        listState,
+        viewportHeightDp,
+        topPaddingDp,
+        bottomPaddingDp,
+        leadingItemCount,
+        leadingContentHeightDp,
+    ) {
         derivedStateOf {
-            val maxScroll = maxScrollDp(layout, viewportHeightDp, topPaddingDp, bottomPaddingDp)
+            val maxScroll = maxScrollDp(
+                layout = layout,
+                leadingContentHeightDp = leadingContentHeightDp,
+                viewportHeightDp = viewportHeightDp,
+                topPaddingDp = topPaddingDp,
+                bottomPaddingDp = bottomPaddingDp,
+            )
             if (maxScroll <= 1f || layout.rows.isEmpty()) {
                 0f
             } else {
-                val firstIndex = listState.firstVisibleItemIndex.coerceIn(0, layout.rows.lastIndex)
-                val rowOffsetDp = layout.rows[firstIndex].estimatedOffsetTopDp
+                val firstIndex = listState.firstVisibleItemIndex
                 val itemScrollDp = listState.firstVisibleItemScrollOffset / density.density
-                ((rowOffsetDp + itemScrollDp) / maxScroll).coerceIn(0f, 1f)
+                val scrolledDp = if (firstIndex < leadingItemCount) {
+                    itemScrollDp.coerceIn(0f, leadingContentHeightDp)
+                } else {
+                    val gridIndex = (firstIndex - leadingItemCount).coerceIn(0, layout.rows.lastIndex)
+                    leadingContentHeightDp + layout.rows[gridIndex].estimatedOffsetTopDp + itemScrollDp
+                }
+                (scrolledDp / maxScroll).coerceIn(0f, 1f)
             }
         }
     }
@@ -191,10 +211,22 @@ fun TimelineScrubber(
         dragFraction = target
 
         val targetOffsetDp = target * currentMaxScrollDp
-        val index = activeLayout.findRowIndexAtOffsetDp(targetOffsetDp)
-        draggedLabel = activeLayout.monthLabelAt(index)
+        val leadingCount = currentLeadingItemCount
+        val leadingHeightDp = currentLeadingHeightDp
 
-        val year = activeLayout.yearAt(index)
+        if (leadingCount > 0 && targetOffsetDp < leadingHeightDp) {
+            draggedLabel = null
+            dragState.lastHapticYear = null
+            val headerOffsetPx = (targetOffsetDp * density.density).roundToInt().coerceAtLeast(0)
+            listState.requestScrollToItem(0, headerOffsetPx)
+            return
+        }
+
+        val gridOffsetDp = (targetOffsetDp - leadingHeightDp).coerceAtLeast(0f)
+        val rowIndex = activeLayout.findRowIndexAtOffsetDp(gridOffsetDp)
+        draggedLabel = activeLayout.scrubberLabelAt(rowIndex)
+
+        val year = activeLayout.yearAt(rowIndex)
         if (year != null && year != dragState.lastHapticYear) {
             if (triggerYearHaptic && dragState.lastHapticYear != null) {
                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -202,20 +234,18 @@ fun TimelineScrubber(
             dragState.lastHapticYear = year
         }
 
-        val rowTopDp = activeLayout.rows.getOrNull(index)?.estimatedOffsetTopDp ?: 0f
+        val rowTopDp = activeLayout.rows.getOrNull(rowIndex)?.estimatedOffsetTopDp ?: 0f
         val withinRowOffsetPx =
-            ((targetOffsetDp - rowTopDp).coerceAtLeast(0f) * density.density).roundToInt()
+            ((gridOffsetDp - rowTopDp).coerceAtLeast(0f) * density.density).roundToInt()
 
-        listState.requestScrollToItem(index, withinRowOffsetPx)
+        listState.requestScrollToItem(rowIndex + leadingCount, withinRowOffsetPx)
     }
 
     Box(
         modifier = modifier
             .fillMaxHeight()
-            // Extra width hangs off-screen so the partially clipped thumb stays inside the layout.
             .width(ScrubberWidth + ScrubberOverhang)
             .offset(x = ScrubberOverhang)
-            .systemGestureExclusion()
             .onSizeChanged { sizePx = it }
             .pointerInput(listState, density) {
                 try {
@@ -265,16 +295,47 @@ fun TimelineScrubber(
                 }
             },
     ) {
-        val activeYear = if (isDragging) {
-            layout.yearAt(layout.findRowIndexAtOffsetDp(dragFraction * currentMaxScrollDp))
+        val thumbSizePx = with(density) { ThumbDiameter.roundToPx() }
+        val exclusionHeightPx = with(density) { ScrubberExclusionHeight.roundToPx() }
+
+        // Keep the exclusion region under Android's 200dp per-edge cap and move it with the thumb
+        // during placement so predictive back never intercepts drags on the scrubber handle.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(ScrubberExclusionHeight)
+                .offset {
+                    val fraction = if (isDragging) dragFraction else scrollFraction.value
+                    val thumbCenterPx =
+                        (sizePx.height - thumbSizePx) * fraction + thumbSizePx / 2f
+                    val topPx = (thumbCenterPx - exclusionHeightPx / 2f)
+                        .roundToInt()
+                        .coerceIn(0, (sizePx.height - exclusionHeightPx).coerceAtLeast(0))
+                    IntOffset(0, topPx)
+                }
+                .systemGestureExclusion(),
+        )
+
+        val activeYear = if (isDragging && measuredYearMarks.isNotEmpty()) {
+            val gridOffsetDp = dragFraction * currentMaxScrollDp - leadingContentHeightDp
+            if (gridOffsetDp >= 0f) {
+                layout.yearAt(layout.findRowIndexAtOffsetDp(gridOffsetDp))
+            } else {
+                null
+            }
         } else {
             null
+        }
+        val totalWithLeadingDp = leadingContentHeightDp + layout.totalHeightDp
+        val leadingFractionOffset = if (totalWithLeadingDp > 0f) {
+            (leadingContentHeightDp / totalWithLeadingDp).coerceIn(0f, 1f)
+        } else {
+            0f
         }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             if (isDragging) {
                 val screenRight = size.width - ScrubberOverhang.toPx()
-                // Right edge of the pills: just left of the thumb so the finger cannot cover them.
                 val pillRight = screenRight - ThumbVisibleWidth.toPx() - PillGap.toPx()
                 drawYearPills(
                     marks = measuredYearMarks,
@@ -285,12 +346,11 @@ fun TimelineScrubber(
                     paddingX = 6.dp.toPx(),
                     paddingY = 2.dp.toPx(),
                     gap = 4.dp.toPx(),
+                    leadingFractionOffset = leadingFractionOffset,
                 )
             }
         }
 
-        val thumbSizePx = with(density) { ThumbDiameter.roundToPx() }
-        // Left of the visible part of the circle: the rest hangs past the screen edge.
         val thumbLeftPx = sizePx.width -
             with(density) { ScrubberOverhang.roundToPx() + ThumbVisibleWidth.roundToPx() }
         Surface(
@@ -348,7 +408,6 @@ fun TimelineScrubber(
                         .onSizeChanged { pillHeightPx = it.height }
                         .offset {
                             IntOffset(
-                                // Same right edge as the year pills, so nothing hides under the finger.
                                 x = -with(density) {
                                     (ScrubberOverhang + ThumbVisibleWidth + PillGap).roundToPx()
                                 },
@@ -371,104 +430,19 @@ fun TimelineScrubber(
     }
 }
 
-internal data class PlacedYearMark(
-    val top: Float,
-    val height: Float,
-)
-
-/**
- * Selects which year marks to show while reserving the oldest year (last in list) so intermediate
- * recent-ish years (e.g. 2005) never hide the oldest year in the library (e.g. 1997).
- */
-internal fun selectVisibleYearMarkIndices(
-    marks: List<PlacedYearMark>,
-    gap: Float,
-): List<Int> {
-    if (marks.isEmpty()) return emptyList()
-    if (marks.size == 1) return listOf(0)
-
-    val first = marks.first()
-    val lastIndex = marks.lastIndex
-    val last = marks[lastIndex]
-
-    val firstBottom = first.top + first.height
-    if (last.top < firstBottom + gap) {
-        return listOf(0)
-    }
-
-    val selected = ArrayList<Int>(marks.size)
-    selected.add(0)
-    var previousBottom = firstBottom
-
-    for (i in 1 until lastIndex) {
-        val mark = marks[i]
-        if (mark.top >= previousBottom + gap && mark.top + mark.height + gap <= last.top) {
-            selected.add(i)
-            previousBottom = mark.top + mark.height
-        }
-    }
-
-    selected.add(lastIndex)
-    return selected
-}
-
-/** Small opaque pills left of the thumb, keeping both ends of the year range visible. */
-private fun DrawScope.drawYearPills(
-    marks: List<MeasuredYearMark>,
-    activeYear: Int?,
-    rightEdge: Float,
-    pillColor: Color,
-    activePillColor: Color,
-    paddingX: Float,
-    paddingY: Float,
-    gap: Float,
-) {
-    if (marks.isEmpty()) return
-
-    val placed = marks.map { mark ->
-        val isActive = mark.year == activeYear
-        val text = if (isActive) mark.activeTextLayout else mark.textLayout
-        val pillHeight = text.size.height + paddingY * 2
-        val pillTop = (size.height * mark.fraction - pillHeight / 2f)
-            .coerceIn(0f, (size.height - pillHeight).coerceAtLeast(0f))
-        PlacedYearMark(top = pillTop, height = pillHeight)
-    }
-
-    val visibleIndices = selectVisibleYearMarkIndices(placed, gap)
-    for (i in visibleIndices) {
-        val mark = marks[i]
-        val placement = placed[i]
-        val isActive = mark.year == activeYear
-        val text = if (isActive) mark.activeTextLayout else mark.textLayout
-        val pillWidth = text.size.width + paddingX * 2
-        val left = rightEdge - pillWidth
-
-        drawRoundRect(
-            color = if (isActive) activePillColor else pillColor,
-            topLeft = Offset(left, placement.top),
-            size = Size(pillWidth, placement.height),
-            cornerRadius = CornerRadius(placement.height / 2f),
-        )
-        drawText(
-            textLayoutResult = text,
-            topLeft = Offset(left + paddingX, placement.top + paddingY),
-        )
-    }
-}
-
 private fun maxScrollDp(
     layout: TimelineLayoutIndex,
+    leadingContentHeightDp: Float,
     viewportHeightDp: Float,
     topPaddingDp: Float,
     bottomPaddingDp: Float,
-): Float = (layout.totalHeightDp + topPaddingDp + bottomPaddingDp - viewportHeightDp)
-    .coerceAtLeast(1f)
-
-private fun yearLabelStyle(color: Color) = TextStyle(
-    fontSize = 12.sp,
-    fontWeight = FontWeight.SemiBold,
-    color = color,
-)
+): Float = (
+    leadingContentHeightDp +
+        layout.totalHeightDp +
+        topPaddingDp +
+        bottomPaddingDp -
+        viewportHeightDp
+    ).coerceAtLeast(1f)
 
 private class ScrubberDragState {
     var lastHapticYear: Int? = null
@@ -482,20 +456,11 @@ private data class ScrollObservation(
     val firstOffset: Int,
 )
 
-@Immutable
-private data class MeasuredYearMark(
-    val year: Int,
-    val fraction: Float,
-    val textLayout: TextLayoutResult,
-    val activeTextLayout: TextLayoutResult,
-)
-
 private val ScrubberWidth = 36.dp
 private val ScrubberOverhang = 20.dp
+private val ScrubberExclusionHeight = 180.dp
 private val ThumbDiameter = 52.dp
 private val ThumbIconSize = 28.dp
-
-/** Visible part of the thumb, i.e. everything left of the screen edge (35% hangs past it). */
 private val ThumbVisibleWidth = ThumbDiameter * 0.67f
 private val ThumbIconOpticalShift = 4.dp
 private val PillGap = 6.dp

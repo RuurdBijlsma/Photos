@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.domain.repository.ScanStateStore
@@ -26,6 +27,7 @@ private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataS
 
 class SessionManager(
     private val context: Context,
+    private val cookieJar: PersistentCookieJar,
     scope: CoroutineScope,
     private val onClearSessionData: suspend () -> Unit = {},
 ) : SyncTimestampStore,
@@ -46,17 +48,31 @@ class SessionManager(
 
     private val sessionMutex = Mutex()
 
+    @Volatile
+    private var signingOut = false
+
     private val _serverUrl = MutableStateFlow(DEFAULT_SERVER_URL)
     val serverUrl: StateFlow<String> = _serverUrl.asStateFlow()
 
     private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
+    private val _isSessionActive = MutableStateFlow(false)
+    val isSessionActiveFlow: StateFlow<Boolean> = _isSessionActive.asStateFlow()
+
     private val _latestSyncTimestamp = MutableStateFlow(0L)
     override val latestSyncTimestamp: StateFlow<Long> = _latestSyncTimestamp.asStateFlow()
 
     private val _hasScanSignature = MutableStateFlow(false)
     override val hasScanSignature: StateFlow<Boolean> = _hasScanSignature.asStateFlow()
+
+    /**
+     * False both when unauthenticated and while [setUnauthenticated] is tearing down session data,
+     * so background workers stop touching or scheduling work before `authState` transitions to
+     * [AuthState.Unauthenticated].
+     */
+    val isSessionActive: Boolean
+        get() = !signingOut && _authState.value is AuthState.Authenticated
 
     private val initJob: Job = scope.launch {
         try {
@@ -71,7 +87,7 @@ class SessionManager(
             val name = prefs[KEY_USER_NAME]
             val role = prefs[KEY_USER_ROLE]
 
-            _authState.value = if (userId != null && email != null && name != null && role != null) {
+            val loadedState = if (userId != null && email != null && name != null && role != null) {
                 AuthState.Authenticated(
                     User(
                         id = userId,
@@ -85,11 +101,23 @@ class SessionManager(
             } else {
                 AuthState.Unauthenticated
             }
+            _authState.value = loadedState
+            _isSessionActive.value = !signingOut && loadedState is AuthState.Authenticated
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             _authState.value = AuthState.Unauthenticated
+            _isSessionActive.value = false
         }
+    }
+
+    /**
+     * Waits for the initial DataStore load so background workers on a cold start do not mistake
+     * [AuthState.Loading] for signed out or read the fallback server URL.
+     */
+    suspend fun awaitAuthState(): AuthState {
+        initJob.join()
+        return _authState.value
     }
 
     suspend fun setServerUrl(url: String) {
@@ -105,6 +133,7 @@ class SessionManager(
         initJob.join()
         sessionMutex.withLock {
             _authState.value = AuthState.Authenticated(user)
+            _isSessionActive.value = !signingOut
             context.sessionDataStore.edit { prefs ->
                 prefs[KEY_USER_ID] = user.id
                 prefs[KEY_USER_EMAIL] = user.email
@@ -124,30 +153,43 @@ class SessionManager(
         }
     }
 
+    /**
+     * The single sign-out path: callers decide *when* to sign out, and this drops everything that
+     * makes the session work. Clearing the cookies here keeps a caller from leaving the app signed
+     * in server-side while the UI shows the login screen.
+     */
     suspend fun setUnauthenticated() {
         initJob.join()
         sessionMutex.withLock {
             if (_authState.value is AuthState.Unauthenticated) return@withLock
+            signingOut = true
+            _isSessionActive.value = false
             try {
-                onClearSessionData()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Best-effort local cleanup; never block signing out.
-            }
-            _latestSyncTimestamp.value = 0L
-            _hasScanSignature.value = false
-            _authState.value = AuthState.Unauthenticated
-            context.sessionDataStore.edit { prefs ->
-                prefs.remove(KEY_USER_ID)
-                prefs.remove(KEY_USER_EMAIL)
-                prefs.remove(KEY_USER_NAME)
-                prefs.remove(KEY_USER_ROLE)
-                prefs.remove(KEY_USER_MEDIA_FOLDER)
-                prefs.remove(KEY_USER_AVATAR_ID)
-                prefs.remove(KEY_LATEST_SYNC_TIMESTAMP)
-                // The local rows are gone, so the next scan must not be skipped as unchanged.
-                prefs.remove(KEY_SCAN_SIGNATURE)
+                cookieJar.clear()
+                try {
+                    onClearSessionData()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Best-effort local cleanup; never block signing out.
+                }
+                _latestSyncTimestamp.value = 0L
+                _hasScanSignature.value = false
+                _authState.value = AuthState.Unauthenticated
+                context.sessionDataStore.edit { prefs ->
+                    prefs.remove(KEY_USER_ID)
+                    prefs.remove(KEY_USER_EMAIL)
+                    prefs.remove(KEY_USER_NAME)
+                    prefs.remove(KEY_USER_ROLE)
+                    prefs.remove(KEY_USER_MEDIA_FOLDER)
+                    prefs.remove(KEY_USER_AVATAR_ID)
+                    prefs.remove(KEY_LATEST_SYNC_TIMESTAMP)
+                    // The local rows are gone, so the next scan must not be skipped as unchanged.
+                    prefs.remove(KEY_SCAN_SIGNATURE)
+                }
+            } finally {
+                signingOut = false
+                _isSessionActive.value = _authState.value is AuthState.Authenticated
             }
         }
     }
@@ -171,7 +213,7 @@ class SessionManager(
         initJob.join()
         sessionMutex.withLock {
             // A scan finishing during sign-out must not restore the signature it just cleared.
-            if (_authState.value !is AuthState.Authenticated) return@withLock
+            if (!isSessionActive) return@withLock
             _hasScanSignature.value = true
             context.sessionDataStore.edit { prefs ->
                 prefs[KEY_SCAN_SIGNATURE] = signature

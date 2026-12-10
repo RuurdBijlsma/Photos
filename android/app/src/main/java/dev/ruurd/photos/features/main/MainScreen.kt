@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.main
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +13,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,12 +25,9 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
@@ -42,13 +41,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -64,9 +63,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.core.permissions.MediaPermissions
+import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.features.folders.CollectionsTabContent
 import dev.ruurd.photos.features.main.components.AvatarMenuSheet
 import dev.ruurd.photos.features.main.components.FloatingBottomNav
 import dev.ruurd.photos.features.main.components.FloatingBottomNavHeight
@@ -74,25 +79,50 @@ import dev.ruurd.photos.features.main.components.MainNavTab
 import dev.ruurd.photos.features.main.components.PhotosTopBar
 import dev.ruurd.photos.features.main.components.PhotosTopBarHeight
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
+import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
 import dev.ruurd.photos.features.timeline.TimelineScreen
 import dev.ruurd.photos.features.timeline.TimelineViewModel
+import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
+import dev.ruurd.photos.features.timeline.components.SelectionChrome
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
     timelineViewModel: TimelineViewModel,
+    timelineListState: LazyListState,
+    deviceFolders: ImmutableList<DeviceFolderSummary>,
+    albums: ImmutableList<AlbumSummary>,
     modifier: Modifier = Modifier,
-    timelineListState: LazyListState = rememberLazyListState(
-        cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.75f, behindFraction = 0.4f) },
-    ),
+    isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
-    onMediaClick: (mediaId: String, sourceRect: Rect?) -> Unit = { _, _ -> },
+    onMediaClick: (
+        mediaId: String,
+        sourceRect: Rect?,
+        sourceCorners: TileCornerRadii,
+    ) -> Unit = { _, _, _ -> },
+    onOpenFolder: (bucketId: String) -> Unit = {},
+    onViewAllFoldersClick: () -> Unit = {},
+    onAlbumClick: (albumId: String) -> Unit = {},
+    onViewAllAlbumsClick: () -> Unit = {},
+    onCreateAlbum: suspend (name: String, description: String?, isPublic: Boolean) -> Result<CreateAlbumOutcome> =
+        { _, _, _ -> Result.failure(IllegalStateException("Album creation is unavailable.")) },
+    onOpenBackupSettings: () -> Unit = {},
+    onOpenFreeUpSpace: () -> Unit = {},
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Only the boolean is observed here, so a selection toggle recomposes the chrome, not the grid.
+    val selectionState = timelineViewModel.selection.state.collectAsState()
+    val isSelectionMode by remember(selectionState) {
+        derivedStateOf { selectionState.value.isSelectionMode }
+    }
+    val isPhotosSelectionMode = uiState.destination == MainDestination.PHOTOS && isSelectionMode
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -103,6 +133,7 @@ fun MainScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         isPermissionDialogPending = false
+        MediaPermissions.markLocationAccessPrompted(context)
         val currentAccess = MediaPermissions.read(context)
         mediaAccess = currentAccess
         if (currentAccess.hasAnyAccess) {
@@ -123,11 +154,23 @@ fun MainScreen(
         viewModel.onBackFromSearch()
     }
 
+    BackHandler(enabled = isPhotosSelectionMode) {
+        timelineViewModel.clearSelection()
+    }
+
     LaunchedEffect(Unit) {
         if (!mediaAccess.hasAnyAccess && !hasRequestedPermissions) {
             hasRequestedPermissions = true
             isPermissionDialogPending = true
             permissionLauncher.launch(MediaPermissions.requestedPermissions)
+        } else if (mediaAccess.hasAnyAccess &&
+            !MediaPermissions.hasLocationAccess(context) &&
+            !MediaPermissions.hasPromptedLocationAccess(context) &&
+            !hasRequestedPermissions
+        ) {
+            hasRequestedPermissions = true
+            isPermissionDialogPending = true
+            permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION))
         }
     }
 
@@ -173,51 +216,19 @@ fun MainScreen(
     }
 
     // The grid runs edge to edge behind both floating bars, so the insets are content padding only.
-    val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // Ignoring status bar visibility keeps the timeline and top bar anchored when the viewer hides
+    // the status bar, so closing transitions target the exact tile position.
+    val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
+        .asPaddingValues()
+        .calculateTopPadding()
     val topInset = statusBarHeight + PhotosTopBarHeight
-    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-        FloatingBottomNavHeight
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomInset = navBarBottom +
+        if (isPhotosSelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
 
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
-    var topBarHidden by remember { mutableStateOf(false) }
-    LaunchedEffect(timelineListState) {
-        var lastIndex = timelineListState.firstVisibleItemIndex
-        var lastOffset = timelineListState.firstVisibleItemScrollOffset
-        var travelled = 0f
-        snapshotFlow {
-            Triple(
-                timelineListState.isScrollInProgress,
-                timelineListState.firstVisibleItemIndex,
-                timelineListState.firstVisibleItemScrollOffset,
-            )
-        }.collect { (isScrolling, index, offset) ->
-            if (index == 0 && offset <= TOP_BAR_HIDE_THRESHOLD_PX.toInt()) {
-                topBarHidden = false
-                if (offset == 0) {
-                    travelled = 0f
-                    lastIndex = 0
-                    lastOffset = 0
-                    return@collect
-                }
-            }
-            if (!isScrolling) {
-                lastIndex = index
-                lastOffset = offset
-                travelled = 0f
-                return@collect
-            }
-            // An index change also resets the offset, so weight it far above any real offset delta.
-            val delta = (index - lastIndex) * INDEX_WEIGHT_PX + (offset - lastOffset)
-            lastIndex = index
-            lastOffset = offset
-            if (delta == 0f) return@collect
-            if (travelled * delta < 0f) travelled = 0f
-            travelled += delta
-            if (travelled > TOP_BAR_HIDE_THRESHOLD_PX) topBarHidden = true
-            if (travelled < -TOP_BAR_HIDE_THRESHOLD_PX) topBarHidden = false
-        }
-    }
-    val hideTopBar = uiState.destination == MainDestination.PHOTOS && topBarHidden
+    val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
+    val hideTopBar = uiState.destination == MainDestination.PHOTOS && topBarVisibility.hidden
 
     Box(
         modifier = modifier
@@ -232,20 +243,32 @@ fun MainScreen(
                     listState = timelineListState,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
                     topBarHeight = PhotosTopBarHeight,
-                    topBarVisible = !hideTopBar,
+                    topBarVisible = !hideTopBar && !isPhotosSelectionMode,
                     isSyncing = uiState.syncState == SyncState.SYNCING,
                     pullToRefreshState = pullToRefreshState,
                     hiddenMediaId = hiddenTimelineMediaId,
                     onMediaClick = onMediaClick,
+                    selection = selectionState,
+                    isSelectionMode = isPhotosSelectionMode,
+                    onSelectionStart = timelineViewModel::startSelection,
+                    onSelectionExtend = timelineViewModel::extendSelectionTo,
+                    onToggleSelection = timelineViewModel::toggleSelection,
                 )
             }
 
             MainDestination.COLLECTIONS -> {
-                PlaceholderTabContent(
-                    title = "Collections",
-                    subtitle = "Albums, Device Folders and People will appear here in Phase 2 & 3.",
-                    icon = Icons.Default.Collections,
-                    modifier = Modifier.padding(top = topInset, bottom = bottomInset),
+                CollectionsTabContent(
+                    folders = deviceFolders,
+                    albums = albums,
+                    isAutoBackupEnabled = isAutoBackupEnabled,
+                    baseUrl = uiState.serverUrl,
+                    isOnline = uiState.isOnline,
+                    onFolderClick = onOpenFolder,
+                    onViewAllFoldersClick = onViewAllFoldersClick,
+                    onAlbumClick = onAlbumClick,
+                    onViewAllAlbumsClick = onViewAllAlbumsClick,
+                    onCreateAlbum = onCreateAlbum,
+                    contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
                 )
             }
 
@@ -278,7 +301,7 @@ fun MainScreen(
         }
 
         AnimatedVisibility(
-            visible = !hideTopBar,
+            visible = !hideTopBar && !isPhotosSelectionMode,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -304,25 +327,51 @@ fun MainScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = FloatingBottomNavHeight + 4.dp, start = 16.dp, end = 16.dp),
+                .padding(
+                    bottom = if (isPhotosSelectionMode) {
+                        SelectionBottomSheetPeekHeight + 4.dp
+                    } else {
+                        FloatingBottomNavHeight + 4.dp
+                    },
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
         )
 
-        FloatingBottomNav(
-            selectedTab = uiState.destination.asNavTabOrNull(),
-            showSearchButton = uiState.destination != MainDestination.SEARCH,
-            onTabSelected = { tab ->
-                if (tab == MainNavTab.PHOTOS && uiState.destination == MainDestination.PHOTOS) {
-                    topBarHidden = false
-                    coroutineScope.launch {
-                        timelineListState.animateScrollToItem(0)
+        if (!isPhotosSelectionMode) {
+            FloatingBottomNav(
+                selectedTab = uiState.destination.asNavTabOrNull(),
+                showSearchButton = uiState.destination != MainDestination.SEARCH,
+                onTabSelected = { tab ->
+                    if (tab == MainNavTab.PHOTOS && uiState.destination == MainDestination.PHOTOS) {
+                        topBarVisibility.reveal()
+                        coroutineScope.launch {
+                            timelineListState.animateScrollToItem(0)
+                        }
+                    } else {
+                        viewModel.onTabSelected(tab)
                     }
-                } else {
-                    viewModel.onTabSelected(tab)
-                }
-            },
-            onSearchClick = viewModel::onSearchSelected,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+                },
+                onSearchClick = viewModel::onSearchSelected,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        if (isPhotosSelectionMode) {
+            SelectionChrome(
+                selection = selectionState,
+                summary = timelineViewModel::selectionSummary,
+                snackbarHostState = snackbarHostState,
+                snackbarScope = coroutineScope,
+                onShare = timelineViewModel::shareSelection,
+                onBackUp = timelineViewModel::backUpSelection,
+                onDelete = timelineViewModel::deleteSelection,
+                isOnline = uiState.isOnline,
+                onUndoAvailable = onUndoAvailable,
+                onSelectAll = timelineViewModel::selectAll,
+                onClear = timelineViewModel::clearSelection,
+            )
+        }
 
         // Avatar Menu Bottom Sheet
         if (uiState.isAvatarMenuOpen) {
@@ -332,9 +381,12 @@ fun MainScreen(
                 isOnline = uiState.isOnline,
                 syncState = uiState.syncState,
                 syncErrorMessage = uiState.syncErrorMessage,
+                backupSummary = uiState.backupSummary,
                 onSyncClick = { viewModel.syncNow(forceFullSnapshot = true) },
                 onLogoutClick = viewModel::logout,
                 onDismissRequest = { viewModel.setAvatarMenuOpen(false) },
+                onBackupSettingsClick = onOpenBackupSettings,
+                onFreeUpSpaceClick = onOpenFreeUpSpace,
             )
         }
     }
@@ -400,5 +452,3 @@ private fun PlaceholderTabContent(
 }
 
 private val STATUS_BAR_SCRIM_TAIL = 24.dp
-private const val TOP_BAR_HIDE_THRESHOLD_PX = 96f
-private const val INDEX_WEIGHT_PX = 100_000f

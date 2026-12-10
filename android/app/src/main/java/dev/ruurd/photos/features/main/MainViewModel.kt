@@ -1,31 +1,32 @@
 package dev.ruurd.photos.features.main
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.model.BackupSummary
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.model.backupSummaryOf
 import dev.ruurd.photos.domain.repository.AuthRepository
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.repository.UploadQueueStore
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.main.components.MainNavTab
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.IOException
 
 enum class MainDestination {
     PHOTOS,
@@ -50,27 +51,43 @@ data class MainUiState(
     val destination: MainDestination = MainDestination.PHOTOS,
     val isAvatarMenuOpen: Boolean = false,
     val syncErrorMessage: String? = null,
+    val backupSummary: BackupSummary = BackupSummary(),
 )
 
+/**
+ * The main shell's navigation, avatar menu and session chrome. Library sync and the local media scan
+ * live in [LibrarySyncCoordinator], which this exposes to the screen.
+ */
 class MainViewModel(
     private val authRepository: AuthRepository,
     private val syncTimelineUseCase: SyncTimelineUseCase,
-    private val scanLocalMediaUseCase: ScanLocalMediaUseCase,
-    private val localMediaStore: LocalMediaStore,
-    private val bootstrapState: BootstrapState,
-    private val networkMonitor: NetworkMonitor,
+    scanLocalMediaUseCase: ScanLocalMediaUseCase,
+    localMediaStore: LocalMediaStore,
+    enqueueBackupUseCase: EnqueueBackupUseCase,
+    backupWorkScheduler: BackupWorkScheduler,
+    bootstrapState: BootstrapState,
+    networkMonitor: NetworkMonitor,
+    uploadQueueStore: UploadQueueStore,
+    pendingAlbumFlusher: PendingAlbumFlusher? = null,
 ) : ViewModel() {
 
     private val destinationFlow = MutableStateFlow(MainDestination.PHOTOS)
     private var lastNonSearchTab: MainNavTab = MainNavTab.PHOTOS
     private val avatarMenuOpen = MutableStateFlow(false)
-    private val syncErrorMessage = MutableStateFlow<String?>(null)
 
-    private var hasRefreshedProfile = false
-    private var isFirstLaunchScan = true
-    private var syncJob: Job? = null
-    private var scanJob: Job? = null
-    private var pendingScanAccess: MediaAccessState? = null
+    private val librarySync = LibrarySyncCoordinator(
+        scope = viewModelScope,
+        authRepository = authRepository,
+        syncTimelineUseCase = syncTimelineUseCase,
+        scanLocalMediaUseCase = scanLocalMediaUseCase,
+        localMediaStore = localMediaStore,
+        enqueueBackupUseCase = enqueueBackupUseCase,
+        backupWorkScheduler = backupWorkScheduler,
+        bootstrapState = bootstrapState,
+        networkMonitor = networkMonitor,
+        onSignedOut = ::resetForSignOut,
+        pendingAlbumFlusher = pendingAlbumFlusher,
+    )
 
     private val connectionInfoFlow = combine(
         authRepository.serverUrl,
@@ -81,26 +98,31 @@ class MainViewModel(
     private val uiControlsFlow = combine(
         destinationFlow,
         avatarMenuOpen,
-        syncErrorMessage,
+        librarySync.syncErrorMessage,
     ) { destination, menuOpen, error -> Triple(destination, menuOpen, error) }
+
+    private val backupSummaryFlow = uploadQueueStore.observeAll()
+        .map(::backupSummaryOf)
+        .distinctUntilChanged()
 
     val uiState: StateFlow<MainUiState> = combine(
         authRepository.authState,
         connectionInfoFlow,
         uiControlsFlow,
-    ) { authState, conn, controls ->
+        backupSummaryFlow,
+    ) { authState, conn, controls, backupSummary ->
         val (serverUrl, isOnline, syncState) = conn
         val (destination, menuOpen, error) = controls
-        val user = (authState as? AuthState.Authenticated)?.user
 
         MainUiState(
-            currentUser = user,
+            currentUser = (authState as? AuthState.Authenticated)?.user,
             serverUrl = serverUrl,
             isOnline = isOnline,
             syncState = syncState,
             destination = destination,
             isAvatarMenuOpen = menuOpen,
             syncErrorMessage = error,
+            backupSummary = backupSummary,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -109,44 +131,7 @@ class MainViewModel(
     )
 
     init {
-        // Trigger background profile refresh and delta sync on launch and when connectivity returns
-        viewModelScope.launch {
-            combine(authRepository.authState, networkMonitor.isOnline) { auth, online ->
-                (auth is AuthState.Authenticated) to online
-            }
-                .distinctUntilChanged()
-                .collect { (isAuthenticated, isOnline) ->
-                    if (!isAuthenticated) {
-                        // Reset per-session UI so a later login does not inherit stale state.
-                        hasRefreshedProfile = false
-                        isFirstLaunchScan = true
-                        pendingScanAccess = null
-                        syncJob?.cancel()
-                        syncJob = null
-                        scanJob?.cancel()
-                        scanJob = null
-                        lastNonSearchTab = MainNavTab.PHOTOS
-                        destinationFlow.value = MainDestination.PHOTOS
-                        avatarMenuOpen.value = false
-                        syncErrorMessage.value = null
-                        return@collect
-                    }
-
-                    if (isOnline) {
-                        if (!hasRefreshedProfile) {
-                            viewModelScope.launch {
-                                if (authRepository.fetchCurrentUser().isSuccess) {
-                                    hasRefreshedProfile = true
-                                }
-                            }
-                        }
-
-                        syncNow(forceFullSnapshot = false)
-                    } else {
-                        bootstrapState.onSyncSettled()
-                    }
-                }
-        }
+        librarySync.start()
     }
 
     fun onTabSelected(tab: MainNavTab) {
@@ -172,115 +157,27 @@ class MainViewModel(
         avatarMenuOpen.value = open
     }
 
-    fun clearSyncError() {
-        syncErrorMessage.value = null
+    private fun resetForSignOut() {
+        lastNonSearchTab = MainNavTab.PHOTOS
+        destinationFlow.value = MainDestination.PHOTOS
+        avatarMenuOpen.value = false
     }
 
-    fun refreshTimeline(access: MediaAccessState) {
-        if (access.hasAnyAccess) {
-            scanLocalMedia(access, immediate = true)
-        }
-        if (networkMonitor.isOnline.value) {
-            syncNow(forceFullSnapshot = true)
-        }
-    }
+    fun clearSyncError() = librarySync.clearSyncError()
 
-    fun syncNow(forceFullSnapshot: Boolean = false) {
-        if (syncJob?.isActive == true || syncTimelineUseCase.syncState.value == SyncState.SYNCING) {
-            if (!bootstrapState.isSyncSettled && syncJob?.isActive != true) {
-                viewModelScope.launch {
-                    syncTimelineUseCase.syncState.first { it != SyncState.SYNCING }
-                    bootstrapState.onSyncSettled()
-                }
-            }
-            return
-        }
+    fun refreshTimeline(access: MediaAccessState) = librarySync.refreshTimeline(access)
 
-        syncJob = viewModelScope.launch {
-            syncErrorMessage.value = null
-            val result = syncTimelineUseCase(forceFullSnapshot = forceFullSnapshot)
-            result.onFailure { error ->
-                syncErrorMessage.value = formatSyncError(error)
-            }
-            bootstrapState.onSyncSettled()
-        }
-    }
+    fun syncNow(forceFullSnapshot: Boolean = false) = librarySync.syncNow(forceFullSnapshot = forceFullSnapshot)
 
-    private fun formatSyncError(error: Throwable): String {
-        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
-        return when (error) {
-            is IOException -> "Couldn't reach server to sync cloud library"
-            else -> if (detail != null) "Cloud sync failed: $detail" else "Cloud sync failed"
-        }
-    }
+    fun onMediaAccessDenied() = librarySync.onMediaAccessDenied()
 
-    fun onMediaAccessDenied() {
-        bootstrapState.onScanSettled()
-    }
+    suspend fun observeLocalMediaChanges(accessProvider: () -> MediaAccessState) = librarySync.observeLocalMediaChanges(accessProvider)
 
-    suspend fun observeLocalMediaChanges(accessProvider: () -> MediaAccessState) {
-        localMediaStore.observeChanges().collect {
-            val currentAccess = accessProvider()
-            if (currentAccess.hasAnyAccess) {
-                scanLocalMedia(currentAccess)
-            }
-        }
-    }
-
-    fun scanLocalMedia(access: MediaAccessState, immediate: Boolean = false) {
-        if (!access.hasAnyAccess) {
-            bootstrapState.onScanSettled()
-            return
-        }
-        if (scanJob?.isActive == true) {
-            // Always queue a follow-up scan if a change/resume arrived mid-scan, even with the
-            // same access state (e.g., IS_PENDING = 0 published while the current scan is running).
-            pendingScanAccess = access
-            return
-        }
-
-        val shouldDelayStartupScan =
-            !immediate && isFirstLaunchScan && bootstrapState.isScanSettled
-        isFirstLaunchScan = false
-
-        lateinit var launchedJob: Job
-        launchedJob = viewModelScope.launch {
-            try {
-                if (shouldDelayStartupScan) {
-                    // Let the first timeline frame and its visible thumbnails land before competing for
-                    // SQLite and MediaStore; the scan result only affects later frames.
-                    delay(STARTUP_SCAN_DELAY_MS)
-                }
-                scanLocalMediaUseCase(access).onFailure { error ->
-                    Log.w(TAG, "Local media scan failed", error)
-                }
-                bootstrapState.onScanSettled()
-            } finally {
-                val nextAccess = pendingScanAccess
-                pendingScanAccess = null
-                if (scanJob === launchedJob) {
-                    scanJob = null
-                }
-                if (isActive &&
-                    authRepository.authState.value is AuthState.Authenticated &&
-                    nextAccess != null &&
-                    nextAccess.hasAnyAccess
-                ) {
-                    scanLocalMedia(nextAccess, immediate = immediate)
-                }
-            }
-        }
-        scanJob = launchedJob
-    }
+    fun scanLocalMedia(access: MediaAccessState, immediate: Boolean = false) = librarySync.scanLocalMedia(access, immediate = immediate)
 
     fun logout() {
         viewModelScope.launch {
             authRepository.logout()
         }
-    }
-
-    companion object {
-        private const val TAG = "MainViewModel"
-        private const val STARTUP_SCAN_DELAY_MS = 500L
     }
 }

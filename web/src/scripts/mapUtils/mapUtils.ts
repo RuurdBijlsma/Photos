@@ -1,10 +1,7 @@
 import type { GeoJSONFeature } from 'maplibre-gl'
 import type * as GeoJSON from 'geojson'
-import type {
-  MapPhotoItem,
-  MapPhotosResponse,
-  SimpleTimelineItem,
-} from '@/scripts/types/generated/web.ts'
+import type { MapPhotoItem, MapPhotosResponse } from '@/scripts/types/generated/web.ts'
+import type { SimpleTimelineItem } from '@/scripts/types/generated/common.ts'
 import mediaItemService from '@/scripts/services/mediaItemService.ts'
 import { getThumbnailHeight } from '@/scripts/utils.ts'
 

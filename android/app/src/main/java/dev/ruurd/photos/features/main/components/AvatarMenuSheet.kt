@@ -1,6 +1,7 @@
 package dev.ruurd.photos.features.main.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +19,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,8 +40,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.ruurd.photos.domain.model.BackupSummary
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.ui.theme.PhotosRadii
@@ -54,8 +60,11 @@ fun AvatarMenuSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     syncErrorMessage: String? = null,
+    backupSummary: BackupSummary = BackupSummary(),
+    onBackupSettingsClick: () -> Unit = {},
+    onFreeUpSpaceClick: () -> Unit = {},
 ) {
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -175,8 +184,51 @@ fun AvatarMenuSheet(
                             },
                         )
                     }
+
+                    if (backupSummary.hasWork || backupSummary.failedCount > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (backupSummary.failedCount > 0) {
+                                    Icons.Default.WarningAmber
+                                } else {
+                                    Icons.Default.Sync
+                                },
+                                contentDescription = null,
+                                tint = if (backupSummary.failedCount > 0) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = backupStatusText(backupSummary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
+
+            MenuEntry(
+                label = "Free up space",
+                icon = Icons.Default.DeleteForever,
+                onClick = {
+                    onFreeUpSpaceClick()
+                    onDismissRequest()
+                },
+            )
+
+            MenuEntry(
+                label = "Backup settings",
+                icon = Icons.Default.Settings,
+                onClick = {
+                    onBackupSettingsClick()
+                    onDismissRequest()
+                },
+            )
 
             // Sync Library Button
             FilledTonalButton(
@@ -230,5 +282,47 @@ fun AvatarMenuSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+}
+
+private fun backupStatusText(summary: BackupSummary): String = buildString {
+    if (summary.activeCount > 0) append("${summary.activeCount} uploading")
+    if (summary.queuedCount > 0) {
+        if (isNotEmpty()) append(" · ")
+        append("${summary.queuedCount} queued")
+    }
+    if (summary.failedCount > 0) {
+        if (isNotEmpty()) append(" · ")
+        append("${summary.failedCount} failed")
+    }
+}
+
+@Composable
+private fun MenuEntry(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

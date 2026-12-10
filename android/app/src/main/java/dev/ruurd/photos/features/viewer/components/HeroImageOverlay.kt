@@ -1,14 +1,15 @@
 package dev.ruurd.photos.features.viewer.components
 
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -17,17 +18,23 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
-import coil3.compose.asPainter
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.size.Dimension
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.MediaImageRequests
+import dev.ruurd.photos.core.image.TileCornerRadii
+import java.io.File
 import kotlin.math.roundToInt
+import coil3.size.Size as CoilSize
 
 /**
  * The tile↔viewer hero image: a single bitmap placed at [rect] and cropped to it, so the open and
- * close animations can interpolate geometry without the image re-laying out.
+ * close animations can interpolate geometry and corner radii without the image re-laying out.
  */
 @Composable
 fun HeroImageOverlay(
@@ -36,6 +43,9 @@ fun HeroImageOverlay(
     rect: Rect,
     alpha: Float,
     modifier: Modifier = Modifier,
+    cornerRadii: TileCornerRadii = TileCornerRadii.Zero,
+    fullResFile: File? = null,
+    forceCloudSource: Boolean = false,
     onImageReady: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -43,9 +53,7 @@ fun HeroImageOverlay(
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
 
     val cachedPainter = remember(item.id, memoryCacheKeyRegistry, imageLoader, context) {
-        memoryCacheKeyRegistry.get(item.id)
-            ?.let { key -> imageLoader.memoryCache?.get(key)?.image }
-            ?.asPainter(context)
+        memoryCacheKeyRegistry.peekPainter(imageLoader, context, item.id)
     }
 
     LaunchedEffect(item.id, cachedPainter) {
@@ -54,15 +62,41 @@ fun HeroImageOverlay(
         }
     }
 
-    val previewRequest = remember(item, baseUrl) {
-        MediaImageRequests.previewRequest(
-            context = context,
-            localContentUri = item.localContentUri,
-            cloudId = item.cloudId,
-            isVideo = item.isVideo,
-            hasThumbnails = item.hasThumbnails,
-            baseUrl = baseUrl,
-            onCacheKey = { key -> memoryCacheKeyRegistry.put(item.id, key) },
+    val effectiveLocalUri = if (forceCloudSource) null else item.localContentUri
+    val previewRequest = remember(item, baseUrl, fullResFile, effectiveLocalUri) {
+        if (effectiveLocalUri == null && fullResFile != null && fullResFile.exists()) {
+            val heightPx = MediaImageRequests.previewHeightPx(item.isVideo)
+            ImageRequest.Builder(context)
+                .data(Uri.fromFile(fullResFile))
+                .size(CoilSize(Dimension.Undefined, Dimension.Pixels(heightPx)))
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .listener(
+                    onSuccess = { _, result ->
+                        result.memoryCacheKey?.let { key -> memoryCacheKeyRegistry.put(item.id, key) }
+                    },
+                )
+                .build()
+        } else {
+            MediaImageRequests.previewRequest(
+                context = context,
+                localContentUri = effectiveLocalUri,
+                cloudId = item.cloudId,
+                isVideo = item.isVideo,
+                hasThumbnails = item.hasThumbnails,
+                baseUrl = baseUrl,
+                onCacheKey = { key -> memoryCacheKeyRegistry.put(item.id, key) },
+            )
+        }
+    }
+
+    val shape = if (cornerRadii.isZero) {
+        RectangleShape
+    } else {
+        RoundedCornerShape(
+            topStart = cornerRadii.topStartDp.dp,
+            topEnd = cornerRadii.topEndDp.dp,
+            bottomEnd = cornerRadii.bottomEndDp.dp,
+            bottomStart = cornerRadii.bottomStartDp.dp,
         )
     }
 
@@ -77,8 +111,11 @@ fun HeroImageOverlay(
                     placeable.place(0, 0)
                 }
             }
-            .graphicsLayer { this.alpha = alpha }
-            .clip(RectangleShape),
+            .graphicsLayer {
+                this.alpha = alpha
+                this.shape = shape
+                this.clip = true
+            },
     ) {
         if (cachedPainter != null) {
             Image(

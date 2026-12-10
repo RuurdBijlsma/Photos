@@ -326,7 +326,7 @@ pub(super) fn copy_entries(
             reason,
         };
 
-        // A `.part` beside the destination is invisible to the watcher: `takeout/` is managed.
+        // Extract beside the destination first so a partial file never appears under its final name.
         let outcome = match copy_entry(&mut archive, request.entry_index, &part_path) {
             Ok(size) if size == request.size => {
                 if let Err(error) = replace_file(&part_path, &dest_path) {

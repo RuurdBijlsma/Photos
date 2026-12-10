@@ -2,9 +2,9 @@ package dev.ruurd.photos.domain.usecase
 
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
-import dev.ruurd.photos.data.repository.TimelineProjectionState
-import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.TimelineProjectionSource
+import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
- * Two-stage timeline stream over the `(is_visible_in_timeline, year_month, sort_timestamp, id)` index:
+ * Two-stage timeline stream over the `(year_month, sort_timestamp, id)` index:
  * the newest two months first (fast cold-start paint), then the full library. Later Room
  * invalidations are coalesced, so a sync or MediaStore scan re-lays out once per batch instead of
  * once per row.
@@ -24,9 +24,10 @@ import kotlinx.coroutines.flow.map
 class ObserveTimelineUseCase(
     private val mediaRepository: MediaRepository,
     private val dispatchers: AppDispatchers,
-    private val timelineProjectionStore: TimelineProjectionStore? = null,
+    private val timelineProjectionStore: TimelineProjectionSource? = null,
 ) {
     operator fun invoke(): Flow<List<TimelineMediaProjection>> = channelFlow {
+        timelineProjectionStore?.ensureStarted()
         send(mediaRepository.getTimelineStage1().first())
         val stage2Flow: Flow<List<TimelineMediaProjection>> = if (timelineProjectionStore != null) {
             timelineProjectionStore.state

@@ -3,7 +3,6 @@ package dev.ruurd.photos.core.database.dao
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Query
-import androidx.room.Update
 import androidx.room.Upsert
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
@@ -23,34 +22,80 @@ interface MediaDao {
 
     @Query(
         """
-        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
-        FROM media_item
-        WHERE is_visible_in_timeline = 1
-          AND year_month >= COALESCE(
+        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes
+        FROM media_item m
+        LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+          AND m.year_month >= COALESCE(
             (
               SELECT MIN(year_month) FROM (
-                SELECT DISTINCT year_month FROM media_item
-                WHERE is_visible_in_timeline = 1
-                ORDER BY year_month DESC
+                SELECT DISTINCT m2.year_month FROM media_item m2
+                LEFT JOIN device_folder f2 ON f2.bucket_id = m2.bucket_id
+                WHERE (m2.bucket_id IS NULL OR f2.backup_enabled = 1 OR m2.sync_status = 'SYNCED')
+                ORDER BY m2.year_month DESC
                 LIMIT :limitMonths
               )
             ),
             0
           )
-        ORDER BY year_month DESC, sort_timestamp DESC, id DESC
+        ORDER BY m.year_month DESC, m.sort_timestamp DESC, m.id DESC
         """,
     )
     fun getTimelineStage1(limitMonths: Int = 2): Flow<List<TimelineMediaProjection>>
 
     @Query(
         """
-        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
-        FROM media_item
-        WHERE is_visible_in_timeline = 1
-        ORDER BY year_month DESC, sort_timestamp DESC, id DESC
+        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes
+        FROM media_item m
+        LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+        ORDER BY m.year_month DESC, m.sort_timestamp DESC, m.id DESC
         """,
     )
     fun getTimelineStage2(): Flow<List<TimelineMediaProjection>>
+
+    /** Device-folder view: unfiltered by backup state so unbacked-up copies show up. */
+    @Query(
+        """
+        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
+        FROM media_item
+        WHERE bucket_id = :bucketId
+        ORDER BY year_month DESC, sort_timestamp DESC, id DESC
+        """,
+    )
+    fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>>
+
+    /** `LOCAL_ONLY` rows in a folder the user asked to back up. */
+    @Query(
+        """
+        SELECT m.* FROM media_item m
+        INNER JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE m.sync_status = 'LOCAL_ONLY'
+          AND m.auto_backup_suppressed = 0
+          AND f.backup_enabled = 1
+        ORDER BY m.sort_timestamp ASC
+        """,
+    )
+    suspend fun getAutoBackupCandidates(): List<MediaEntity>
+
+    /** Backed-up rows whose phone copy can be dropped: the server already holds the bytes. */
+    @Query(
+        """
+        SELECT * FROM media_item
+        WHERE sync_status = 'SYNCED' AND local_content_uri IS NOT NULL
+        ORDER BY sort_timestamp ASC
+        """,
+    )
+    suspend fun getSyncedWithLocalUri(): List<MediaEntity>
+
+    @Query("UPDATE media_item SET blake3_hash = :hash WHERE id = :id")
+    suspend fun updateBlake3Hash(id: String, hash: String?)
+
+    @Query("UPDATE media_item SET auto_backup_suppressed = 0 WHERE id IN (:ids)")
+    suspend fun clearAutoBackupSuppressed(ids: List<String>)
+
+    @Query("UPDATE media_item SET auto_backup_suppressed = 1 WHERE id IN (:ids)")
+    suspend fun setAutoBackupSuppressed(ids: List<String>)
 
     @Query("SELECT * FROM media_item WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MediaEntity?
@@ -60,9 +105,6 @@ interface MediaDao {
 
     @Query("SELECT * FROM media_item WHERE local_content_uri IN (:uris)")
     suspend fun getByLocalContentUris(uris: List<String>): List<MediaEntity>
-
-    @Query("SELECT * FROM media_item WHERE cloud_id = :cloudId LIMIT 1")
-    suspend fun getByCloudId(cloudId: String): MediaEntity?
 
     @Query("SELECT * FROM media_item WHERE cloud_id = :cloudId")
     suspend fun getAllByCloudId(cloudId: String): List<MediaEntity>
@@ -89,7 +131,7 @@ interface MediaDao {
         """
         SELECT * FROM media_item
         WHERE size_bytes IN (:sizeBytes) AND sync_status = :syncStatus
-        ORDER BY is_visible_in_timeline DESC, id ASC
+        ORDER BY id ASC
         """,
     )
     suspend fun findBySizesAndStatus(
@@ -103,31 +145,15 @@ interface MediaDao {
     @Upsert
     suspend fun upsertAll(mediaList: List<MediaEntity>)
 
-    @Update
-    suspend fun update(media: MediaEntity)
-
     @Query("DELETE FROM media_item WHERE id = :id")
     suspend fun deleteById(id: String)
-
-    @Query("DELETE FROM media_item WHERE id IN (:ids)")
-    suspend fun deleteByIds(ids: List<String>)
-
-    @Query("DELETE FROM media_item WHERE cloud_id = :cloudId")
-    suspend fun deleteByCloudId(cloudId: String)
-
-    @Query("DELETE FROM media_item WHERE cloud_id IN (:cloudIds)")
-    suspend fun deleteByCloudIds(cloudIds: List<String>)
 
     @Query(
         """
         UPDATE media_item
         SET cloud_id = NULL,
             sync_status = :localOnlyStatus,
-            auto_backup_suppressed = 1,
-            is_visible_in_timeline = COALESCE(
-                (SELECT f.show_in_timeline FROM device_folder f WHERE f.bucket_id = media_item.bucket_id),
-                1
-            )
+            auto_backup_suppressed = 1
         WHERE cloud_id IN (:cloudIds) AND local_content_uri IS NOT NULL
         """,
     )

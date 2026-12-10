@@ -54,6 +54,9 @@ pub async fn create_user(
         "Creating user email={}, name={}",
         payload.email, payload.name
     );
+    if !payload.email.contains('@') {
+        return Err(AppError::BadRequest("Invalid email".to_owned()));
+    }
     let is_first_user = sqlx::query_scalar!("SELECT 1 FROM app_user")
         .fetch_optional(pool)
         .await?

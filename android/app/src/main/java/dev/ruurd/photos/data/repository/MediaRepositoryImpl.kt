@@ -22,6 +22,24 @@ class MediaRepositoryImpl(
 
     override fun getTimelineStage2(): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineStage2().flowOn(dispatchers.io)
 
+    override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineByBucket(bucketId).flowOn(dispatchers.io)
+
+    override suspend fun getAutoBackupCandidates(): List<MediaEntity> = mediaDao.getAutoBackupCandidates()
+
+    override suspend fun getSyncedWithLocalUri(): List<MediaEntity> = mediaDao.getSyncedWithLocalUri()
+
+    override suspend fun updateBlake3Hash(id: String, hash: String?) = mediaDao.updateBlake3Hash(id, hash)
+
+    override suspend fun clearAutoBackupSuppressed(ids: List<String>) {
+        if (ids.isEmpty()) return
+        ids.chunked(BATCH_SIZE).forEach { chunk -> mediaDao.clearAutoBackupSuppressed(chunk) }
+    }
+
+    override suspend fun suppressAutoBackup(ids: List<String>) {
+        if (ids.isEmpty()) return
+        ids.chunked(BATCH_SIZE).forEach { chunk -> mediaDao.setAutoBackupSuppressed(chunk) }
+    }
+
     override suspend fun getById(id: String): MediaEntity? = mediaDao.getById(id)
 
     override suspend fun getByIds(ids: List<String>): List<MediaEntity> {
@@ -34,11 +52,13 @@ class MediaRepositoryImpl(
         return uris.chunked(BATCH_SIZE).flatMap { chunk -> mediaDao.getByLocalContentUris(chunk) }
     }
 
-    override suspend fun getByCloudId(cloudId: String): MediaEntity? = mediaDao.getByCloudId(cloudId)
-
     override suspend fun getAllByCloudId(cloudId: String): List<MediaEntity> = mediaDao.getAllByCloudId(cloudId)
 
-    override suspend fun getAllByCloudIds(cloudIds: List<String>): List<MediaEntity> = if (cloudIds.isEmpty()) emptyList() else mediaDao.getAllByCloudIds(cloudIds)
+    override suspend fun getAllByCloudIds(cloudIds: List<String>): List<MediaEntity> = if (cloudIds.isEmpty()) {
+        emptyList()
+    } else {
+        cloudIds.chunked(BATCH_SIZE).flatMap { chunk -> mediaDao.getAllByCloudIds(chunk) }
+    }
 
     override suspend fun getAllCloudIds(): List<String> = mediaDao.getAllCloudIds()
 
@@ -49,11 +69,24 @@ class MediaRepositoryImpl(
     override suspend fun findBySizesAndStatus(
         sizeBytes: List<Long>,
         syncStatus: SyncStatus,
-    ): List<MediaEntity> = if (sizeBytes.isEmpty()) emptyList() else mediaDao.findBySizesAndStatus(sizeBytes, syncStatus)
+    ): List<MediaEntity> {
+        if (sizeBytes.isEmpty()) return emptyList()
+        val distinctSizes = sizeBytes.distinct()
+        if (distinctSizes.size <= BATCH_SIZE) {
+            return mediaDao.findBySizesAndStatus(distinctSizes, syncStatus)
+        }
+        return distinctSizes
+            .chunked(BATCH_SIZE)
+            .flatMap { chunk -> mediaDao.findBySizesAndStatus(chunk, syncStatus) }
+            .sortedBy { it.id }
+    }
 
     override suspend fun upsert(media: MediaEntity) = mediaDao.upsert(media)
 
-    override suspend fun upsertAll(mediaList: List<MediaEntity>) = mediaDao.upsertAll(mediaList)
+    override suspend fun upsertAll(mediaList: List<MediaEntity>) {
+        if (mediaList.isEmpty()) return
+        mediaList.chunked(BATCH_SIZE).forEach { chunk -> mediaDao.upsertAll(chunk) }
+    }
 
     override suspend fun deleteById(id: String) = mediaDao.deleteById(id)
 
@@ -71,20 +104,12 @@ class MediaRepositoryImpl(
         }
     }
 
-    override suspend fun deleteByCloudId(cloudId: String) = mediaDao.deleteByCloudId(cloudId)
-
-    override suspend fun deleteByCloudIds(cloudIds: List<String>) {
-        if (cloudIds.isEmpty()) return
-        cloudIds.chunked(BATCH_SIZE).forEach { chunk ->
-            mediaDao.deleteByCloudIds(chunk)
-        }
-    }
-
     override suspend fun clearAll() = mediaDao.clearAll()
 
     override suspend fun <T> withTransaction(block: suspend () -> T): T = database.withTransaction(block)
 
     private companion object {
+        /** Keeps `IN (…)` bind counts well below SQLite's limit. */
         const val BATCH_SIZE = 500
     }
 }

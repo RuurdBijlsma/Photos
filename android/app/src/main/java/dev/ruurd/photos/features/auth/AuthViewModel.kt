@@ -193,7 +193,8 @@ class AuthViewModel(
             return
         }
 
-        serverTestJob = viewModelScope.launch {
+        lateinit var launchedJob: Job
+        launchedJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isTestingServer = true,
@@ -202,30 +203,36 @@ class AuthViewModel(
                 )
             }
 
-            val result = authRepository.testServerConnection(normalizedUrl)
-            result.fold(
-                onSuccess = {
-                    authRepository.setServerUrl(normalizedUrl)
-                    _uiState.update {
-                        it.copy(
-                            serverUrl = normalizedUrl,
-                            isTestingServer = false,
-                            serverTestSuccess = true,
-                            errorMessage = null,
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            isTestingServer = false,
-                            serverTestSuccess = false,
-                            errorMessage = "Cannot reach server: ${error.localizedMessage ?: "Unknown error"}",
-                        )
-                    }
-                },
-            )
+            try {
+                val result = authRepository.testServerConnection(normalizedUrl)
+                result.fold(
+                    onSuccess = {
+                        authRepository.setServerUrl(normalizedUrl)
+                        _uiState.update {
+                            it.copy(
+                                serverUrl = normalizedUrl,
+                                serverTestSuccess = true,
+                                errorMessage = null,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(
+                                serverTestSuccess = false,
+                                errorMessage = "Cannot reach server: ${error.localizedMessage ?: "Unknown error"}",
+                            )
+                        }
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isTestingServer = false) }
+                if (serverTestJob === launchedJob) {
+                    serverTestJob = null
+                }
+            }
         }
+        serverTestJob = launchedJob
     }
 
     fun login() {

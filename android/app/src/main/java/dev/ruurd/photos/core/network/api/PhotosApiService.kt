@@ -1,31 +1,51 @@
 package dev.ruurd.photos.core.network.api
 
+import dev.ruurd.photos.core.database.entity.AlbumSort
+import dev.ruurd.photos.core.network.dto.AddCollaboratorRequestDto
+import dev.ruurd.photos.core.network.dto.AddMediaToAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.AlbumCollaboratorDto
+import dev.ruurd.photos.core.network.dto.AlbumDto
+import dev.ruurd.photos.core.network.dto.AlbumSortField
+import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
+import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
+import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
+import dev.ruurd.photos.core.network.dto.SmallUserDto
+import dev.ruurd.photos.core.network.dto.SortDirection
+import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
+import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
+import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
+import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.Headers
 import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Path
 import retrofit2.http.Query
 
+/**
+ * Authenticated Retrofit endpoints. Note that `/api/auth/refresh` and `/api/auth/logout` are
+ * called directly via dedicated short-timeout OkHttp clients in `AuthAuthenticator` and
+ * `AuthRepositoryImpl` (to avoid recursive 401 loops and offline sign-out hangs).
+ */
 interface PhotosApiService {
-
-    @GET("api/health")
-    suspend fun healthCheck(): Response<String>
 
     @Headers("Content-Type: application/json")
     @POST("api/auth/login")
     suspend fun login(
         @Body request: RequestBody,
     ): Response<ResponseBody>
-
-    @POST("api/auth/refresh")
-    suspend fun refresh(): Response<ResponseBody>
-
-    @POST("api/auth/logout")
-    suspend fun logout(): Response<ResponseBody>
 
     @GET("api/auth/me")
     suspend fun getMe(): Response<ResponseBody>
@@ -34,4 +54,119 @@ interface PhotosApiService {
     suspend fun getTimelineSync(
         @Query("since") since: Long? = null,
     ): Response<TimelineSyncResponse>
+
+    @GET("api/photos/{cloudId}/item")
+    suspend fun getMediaItem(
+        @Path("cloudId") cloudId: String,
+    ): Response<MediaItemWithAlbumsDto>
+
+    /** Partial update; an orientation change answers with the item's new `cloudId`. */
+    @Headers("Content-Type: application/json")
+    @PUT("api/photos/{cloudId}/item")
+    suspend fun updateMediaItem(
+        @Path("cloudId") cloudId: String,
+        @Body request: UpdateMediaItemRequestDto,
+    ): Response<UpdateMediaItemResponseDto>
+
+    @POST("api/photos/{cloudId}/reprocess")
+    suspend fun reprocessMediaItem(
+        @Path("cloudId") cloudId: String,
+    ): Response<Unit>
+
+    /** Retrofit's `@DELETE` forbids a body, so the delete goes through `@HTTP`. */
+    @Headers("Content-Type: application/json")
+    @HTTP(method = "DELETE", path = "api/trash/soft-delete", hasBody = true)
+    suspend fun softDeleteMedia(
+        @Body request: TrashBatchRequestDto,
+    ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/trash/restore")
+    suspend fun restoreMedia(
+        @Body request: TrashBatchRequestDto,
+    ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/upload/check-hashes")
+    suspend fun checkHashes(
+        @Body request: CheckHashesRequestDto,
+    ): Response<CheckHashesResponseDto>
+
+    /**
+     * The upload ticket is a JSON string literal, so it stays a raw body: `ScalarsConverterFactory`
+     * runs first and would hand back the value with its surrounding quotes.
+     */
+    @GET("api/upload/jwt")
+    suspend fun getUploadJwt(): Response<ResponseBody>
+
+    @GET("api/album")
+    suspend fun getUserAlbums(
+        @Query("sortField") sortField: AlbumSortField = AlbumSortField.UpdatedAt,
+        @Query("sortDirection") sortDirection: SortDirection = SortDirection.Desc,
+    ): Response<List<UserAlbumDto>>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/album")
+    suspend fun createAlbum(
+        @Body request: CreateAlbumRequestDto,
+    ): Response<AlbumDto>
+
+    @GET("api/album/{albumId}")
+    suspend fun getAlbumMedia(
+        @Path("albumId") albumId: String,
+    ): Response<FullAlbumMediaResponse>
+
+    @Headers("Content-Type: application/json")
+    @PUT("api/album/{albumId}")
+    suspend fun updateAlbum(
+        @Path("albumId") albumId: String,
+        @Body request: UpdateAlbumRequestDto,
+    ): Response<AlbumDto>
+
+    @DELETE("api/album/{albumId}")
+    suspend fun deleteAlbum(
+        @Path("albumId") albumId: String,
+    ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/album/{albumId}/media")
+    suspend fun addMediaToAlbum(
+        @Path("albumId") albumId: String,
+        @Body request: AddMediaToAlbumRequestDto,
+    ): Response<Unit>
+
+    @DELETE("api/album/{albumId}/media/{mediaItemIds}")
+    suspend fun removeMediaFromAlbum(
+        @Path("albumId") albumId: String,
+        @Path("mediaItemIds") mediaItemIds: String,
+    ): Response<Unit>
+
+    @GET("api/album/{albumId}/media/sorted")
+    suspend fun getSortedAlbumMedia(
+        @Path("albumId") albumId: String,
+        @Query("sortMode") sortMode: AlbumSort,
+    ): Response<OrderedMediaResponse>
+
+    @Headers("Content-Type: application/json")
+    @PUT("api/album/{albumId}/media/reorder")
+    suspend fun reorderAlbumMedia(
+        @Path("albumId") albumId: String,
+        @Body request: ReorderMediaRequestDto,
+    ): Response<Unit>
+
+    @GET("api/user")
+    suspend fun listUsers(): Response<List<SmallUserDto>>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/album/{albumId}/collaborators")
+    suspend fun addCollaborator(
+        @Path("albumId") albumId: String,
+        @Body request: AddCollaboratorRequestDto,
+    ): Response<AlbumCollaboratorDto>
+
+    @DELETE("api/album/{albumId}/collaborators/{collaboratorId}")
+    suspend fun removeCollaborator(
+        @Path("albumId") albumId: String,
+        @Path("collaboratorId") collaboratorId: Long,
+    ): Response<Unit>
 }

@@ -6,13 +6,31 @@ import kotlinx.serialization.Serializable
 data object MainRoute
 
 @Serializable
-data class DeviceFoldersRoute(val bucketId: String? = null)
+data object DeviceFoldersRoute
+
+@Serializable
+data class DeviceFolderDetailRoute(val bucketId: String)
+
+@Serializable
+data object AlbumsRoute
 
 @Serializable
 data class AlbumDetailRoute(val albumId: String)
 
 @Serializable
 data object BackupSettingsRoute
+
+@Serializable
+data object BackupOptionsRoute
+
+@Serializable
+data object BackupDeviceFoldersRoute
+
+@Serializable
+data object UploadActivityRoute
+
+@Serializable
+data object FreeUpSpaceRoute
 
 /**
  * Generic source contract for the media viewer, starting with Timeline in Phase 2

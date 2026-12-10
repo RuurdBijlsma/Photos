@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import dev.ruurd.photos.domain.model.MediaAccess
 import dev.ruurd.photos.domain.model.MediaAccessState
 
@@ -14,11 +15,34 @@ import dev.ruurd.photos.domain.model.MediaAccessState
  */
 object MediaPermissions {
 
+    private const val PREFS_NAME = "media_permissions_prefs"
+    private const val KEY_LOCATION_PROMPTED = "location_access_prompted"
+
     val requestedPermissions = arrayOf(
         Manifest.permission.READ_MEDIA_IMAGES,
         Manifest.permission.READ_MEDIA_VIDEO,
         Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        Manifest.permission.ACCESS_MEDIA_LOCATION,
     )
+
+    /**
+     * Phase 1 upgraders already granted the media permissions, so the combined request above was
+     * never shown to them. Asked once on launch when missing so `setRequireOriginal` retains GPS
+     * EXIF for BLAKE3 hashing and local EXIF info.
+     */
+    fun hasLocationAccess(context: Context): Boolean = isGranted(context, Manifest.permission.ACCESS_MEDIA_LOCATION)
+
+    fun hasPromptedLocationAccess(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_LOCATION_PROMPTED, false)
+
+    fun markLocationAccessPrompted(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit {
+                putBoolean(KEY_LOCATION_PROMPTED, true)
+            }
+    }
 
     fun read(context: Context): MediaAccessState = MediaAccessState(
         images = accessFor(context, Manifest.permission.READ_MEDIA_IMAGES),

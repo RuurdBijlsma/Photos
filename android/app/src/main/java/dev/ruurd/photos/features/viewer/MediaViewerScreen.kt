@@ -1,48 +1,70 @@
-﻿package dev.ruurd.photos.features.viewer
+package dev.ruurd.photos.features.viewer
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
+import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.domain.model.MediaMutationPolicy
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMode
+import dev.ruurd.photos.domain.usecase.DeleteOfflineException
+import dev.ruurd.photos.features.deletion.DeleteMediaSheet
+import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
-import dev.ruurd.photos.features.viewer.components.VideoPlayBadge
+import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
+import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
+import dev.ruurd.photos.features.viewer.components.ViewerPagerBindingEffects
 import dev.ruurd.photos.features.viewer.components.ViewerPreSyncScrollEffect
 import dev.ruurd.photos.features.viewer.components.ViewerPrefetchEffect
-import dev.ruurd.photos.features.viewer.components.ZoomablePhotoPage
+import dev.ruurd.photos.features.viewer.components.ViewerSystemBarsEffect
+import dev.ruurd.photos.features.viewer.components.ViewerTransitionEffects
 import dev.ruurd.photos.features.viewer.components.rememberMediaViewerTransitionState
-import kotlinx.coroutines.flow.filterNotNull
+import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
+import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
+import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
+import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
 /**
- * Full-screen media pager with the tile↔fullscreen hero transition, drag-to-dismiss and floating
- * chrome. All transition state lives in [rememberMediaViewerTransitionState]; the chrome, the hero
- * bitmaps and the viewer-side effects are separate composables.
+ * Full-screen media pager with the tile↔fullscreen hero transition, drag-to-dismiss, floating
+ * chrome, and the inline swipe-up Media Info panel anchored under each page so horizontal swipes
+ * move the media item and its info sheet together.
  */
 @Composable
 fun MediaViewerScreen(
     viewModel: MediaViewerViewModel,
+    okHttpClient: OkHttpClient,
     baseUrl: String,
     openSourceRect: Rect?,
     containerSize: IntSize,
@@ -50,15 +72,21 @@ fun MediaViewerScreen(
     onPreSyncScroll: (mediaId: String) -> Unit,
     onDismissFinished: () -> Unit,
     modifier: Modifier = Modifier,
+    openSourceCorners: TileCornerRadii = TileCornerRadii.Zero,
+    isOnline: Boolean = true,
     onActiveMediaChanged: (String) -> Unit = {},
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    deleteScope: CoroutineScope? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
-
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val actionScope = rememberCoroutineScope()
+    val effectiveDeleteScope = deleteScope ?: actionScope
+    val systemBars = rememberViewerSystemBars()
+    val hdrCoordinator = remember(systemBars) { ViewerHdrCoordinator(systemBars) }
     val currentItems by rememberUpdatedState(items)
-    val currentActiveId by rememberUpdatedState(uiState.activeMediaId)
-    val currentOnHiddenChanged by rememberUpdatedState(onHiddenTimelineMediaChanged)
-    val currentOnActiveMediaChanged by rememberUpdatedState(onActiveMediaChanged)
 
     val pagerState = key(uiState.isProjectionLoading) {
         val targetInitialIndex = if (uiState.isProjectionLoading) {
@@ -72,73 +100,138 @@ fun MediaViewerScreen(
         )
     }
 
+    val activeItem = items.firstOrNull { it.id == uiState.activeMediaId }
+        ?: items.getOrNull(pagerState.currentPage)
+    val activeDetails = activeItem?.let { item ->
+        uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
+    }
+    val activeLocalInfo = activeItem?.let { item -> uiState.localInfoById[item.id] }
+    var showDeleteSheet by remember { mutableStateOf(false) }
+    val isActiveOwned = activeItem != null && uiState.isOwned(activeItem.id)
+    val deleteSummary = remember(activeItem, isActiveOwned) {
+        activeItem?.let { item ->
+            SelectionSummary(
+                hasLocal = item.localContentUri != null,
+                hasLocalOnly = item.syncStatus == SyncStatus.LOCAL_ONLY,
+                hasCloud = item.cloudId != null && isActiveOwned,
+                hasOwnedCloud = item.cloudId != null && isActiveOwned,
+                hasUnownedCloud = item.cloudId != null && !isActiveOwned,
+            )
+        } ?: SelectionSummary()
+    }
+    val canDeleteActive = deleteSummary.hasLocal || deleteSummary.hasOwnedCloud
+
+    fun deleteActiveItem(mode: DeleteMode) {
+        effectiveDeleteScope.launch {
+            val result = viewModel.deleteActiveItem(mode) ?: return@launch
+            val outcome = result.getOrNull()
+            if (outcome != null && mode == DeleteMode.SERVER_ONLY && outcome.deletedCloudIds.isNotEmpty()) {
+                onUndoAvailable(outcome)
+                return@launch
+            }
+            val message = when {
+                result.exceptionOrNull() is DeleteOfflineException -> "You're offline. Nothing was deleted."
+
+                result.isFailure -> "Couldn't delete this item."
+
+                outcome == null || (
+                    outcome.deletedCloudIds.isEmpty() &&
+                        outcome.removedMediaIds.isEmpty() &&
+                        outcome.deviceDeletedMediaIds.isEmpty()
+                    ) ->
+                    "Nothing was deleted."
+
+                outcome.cancelled -> "Deletion was cancelled."
+
+                mode == DeleteMode.DEVICE_ONLY -> "Deleted from this device."
+
+                mode == DeleteMode.EVERYWHERE -> "Deleted from this device and moved to bin."
+
+                else -> "Moved to bin."
+            }
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { message ->
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.flushPendingRotation() }
+    }
+
     var activePageZoomFraction by remember { mutableFloatStateOf(0f) }
     val isZoomed = activePageZoomFraction > 0.01f
+
+    val videoController = rememberViewerVideoController(
+        okHttpClient = okHttpClient,
+        isOnline = isOnline,
+        preferences = uiState.videoPreferences,
+        isChromeVisible = uiState.isChromeVisible,
+        onLocalVideoFailed = viewModel::onLocalVideoFailed,
+        onCloudFallbackTo480p = viewModel::onCloudVideoFallbackTo480p,
+        onCloudVideoError = viewModel::onCloudVideoError,
+    )
 
     val transition = rememberMediaViewerTransitionState(
         pagerState = pagerState,
         openSourceRect = openSourceRect,
+        openSourceCorners = openSourceCorners,
         containerSize = containerSize,
         items = items,
         activeMediaId = uiState.activeMediaId,
         isZoomed = isZoomed,
-        isChromeVisible = uiState.isChromeVisible,
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
+        onVerticalDragStart = videoController::pause,
+        onClosingStart = viewModel::flushPendingRotation,
+        systemBars = systemBars,
     )
 
-    LaunchedEffect(uiState.activeMediaId) {
-        currentOnActiveMediaChanged(uiState.activeMediaId)
-    }
+    ViewerSystemBarsEffect(
+        systemBars = systemBars,
+        isChromeVisible = uiState.isChromeVisible,
+        isClosing = transition.isClosing,
+        isInfoVisible = transition.shouldShowInfoPanel,
+        isInfoCoveringStatusBar = transition.isInfoCoveringStatusBar,
+        onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
+    )
 
-    LaunchedEffect(transition.hasValidOpenSource) {
-        transition.playOpening()
-    }
-
-    // Hide the origin tile only once the opening hero actually has pixels to paint over it
-    LaunchedEffect(transition.isOpeningHero, transition.openingHeroImageReady, items) {
-        if (transition.isOpeningHero && transition.openingHeroImageReady && items.isNotEmpty()) {
-            currentOnHiddenChanged(uiState.activeMediaId)
+    val isHdrCoordinatorActive = !transition.isOpeningHero && !transition.isClosing
+    SideEffect {
+        hdrCoordinator.isViewerActive = isHdrCoordinatorActive
+        if (isHdrCoordinatorActive) {
+            hdrCoordinator.syncWindowColorMode()
         }
     }
 
-    LaunchedEffect(transition.closingState) {
-        transition.playClosing()
-    }
+    ViewerTransitionEffects(
+        transition = transition,
+        items = items,
+        activeMediaId = uiState.activeMediaId,
+        isZoomed = isZoomed,
+        isActiveItemMissing = uiState.isActiveItemMissing,
+        videoController = videoController,
+        onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
+        onActiveMediaChanged = onActiveMediaChanged,
+    )
 
-    // Dismiss automatically if the library becomes empty or active item no longer exists
-    LaunchedEffect(uiState.isActiveItemMissing) {
-        if (uiState.isActiveItemMissing && !transition.isClosing) {
-            transition.startClosing(Offset.Zero, 1f, 1f)
-        }
-    }
-
-    // Anchor HorizontalPager by mediaId across live Room updates
-    LaunchedEffect(pagerState) {
-        snapshotFlow {
-            if (pagerState.isScrollInProgress) null else currentItems to currentActiveId
-        }
-            .filterNotNull()
-            .collect { (latestItems, activeId) ->
-                if (latestItems.isEmpty()) return@collect
-                val targetIndex = latestItems.indexOfFirst { it.id == activeId }
-                if (targetIndex >= 0 && pagerState.currentPage != targetIndex) {
-                    pagerState.scrollToPage(targetIndex)
-                }
-            }
-    }
-
-    // Synchronize page changes with ViewModel activeMediaId
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            activePageZoomFraction = 0f
-            val latestItems = currentItems
-            if (page in latestItems.indices) {
-                viewModel.onPageChanged(latestItems[page].id)
-            }
-        }
-    }
+    ViewerPagerBindingEffects(
+        pagerState = pagerState,
+        items = items,
+        activeMediaId = uiState.activeMediaId,
+        isOnline = isOnline,
+        videoController = videoController,
+        transition = transition,
+        onPageChanged = viewModel::onPageChanged,
+        onSettledPage = viewModel::onSettledPage,
+        onPageZoomReset = { activePageZoomFraction = 0f },
+        onReconnectRetry = viewModel::retryActiveItemIfNeeded,
+    )
 
     ViewerPreSyncScrollEffect(
         pagerState = pagerState,
@@ -146,17 +239,13 @@ fun MediaViewerScreen(
         isClosing = { transition.isClosing },
         onPreSyncScroll = onPreSyncScroll,
     )
+    ViewerPrefetchEffect(pagerState = pagerState, items = items, baseUrl = baseUrl)
 
-    ViewerPrefetchEffect(
-        pagerState = pagerState,
-        items = items,
-        baseUrl = baseUrl,
-    )
-
-    // Keep enabled throughout the closing animation so rapid double-back taps don't leak underneath.
     BackHandler {
-        if (!transition.isClosing) {
-            transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
+        when {
+            uiState.dateTimeEditState != null -> viewModel.dismissDateTimeEditor()
+            transition.isInfoPanelActive -> transition.requestCloseInfoPanel()
+            !transition.isClosing -> transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
         }
     }
 
@@ -165,83 +254,56 @@ fun MediaViewerScreen(
         animationSpec = tween(durationMillis = CHROME_FADE_MS),
         label = "chrome_visibility_alpha",
     )
+    val infoPanelAlpha by animateFloatAsState(
+        targetValue = if (transition.shouldShowInfoPanel) 1f else 0f,
+        animationSpec = tween(durationMillis = INFO_PANEL_FADE_MS),
+        label = "info_panel_alpha",
+    )
 
-    // Outer Box stays untransformed so pointerInput reads stable screen coordinates during 2D drag
+    val handlePageTap = {
+        if (!transition.isOpeningHero && !transition.isClosing) {
+            if (transition.isInfoPanelActive) {
+                transition.requestCloseInfoPanel()
+            } else {
+                viewModel.toggleChrome()
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged(transition::onSizeChanged)
-            .then(with(transition) { Modifier.dismissDragModifier() }),
+            .viewerVerticalGestures(transition),
     ) {
-        // Backdrop scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = transition.backdropAlpha)),
         )
 
-        // Interactive Pager Layer (hidden only while ClosingHeroOverlay is flying back to the tile)
         if (transition.closingState == null && items.isNotEmpty()) {
-            val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
-                !transition.isOpeningHero
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        translationX = transition.dragOffset.x
-                        translationY = transition.dragOffset.y
-                        scaleX = transition.viewerScale
-                        scaleY = transition.viewerScale
-                        alpha = transition.pagerAlpha
-                    },
-            ) {
-                HorizontalPager(
-                    state = pagerState,
-                    key = { page -> if (page in items.indices) items[page].id else page },
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = isPagerScrollEnabled,
-                    modifier = Modifier.fillMaxSize(),
-                ) { page ->
-                    val item = items.getOrNull(page)
-                    if (item != null) {
-                        key(item.id) {
-                            val isCurrentPage = pagerState.currentPage == page
-                            val isSettledPage = pagerState.settledPage == page
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                ZoomablePhotoPage(
-                                    item = item,
-                                    baseUrl = baseUrl,
-                                    isActivePage = isCurrentPage,
-                                    isSettledPage = isSettledPage,
-                                    isOpeningTransition = transition.isOpeningHero,
-                                    onTap = {
-                                        if (!transition.isOpeningHero && !transition.isClosing) {
-                                            viewModel.toggleChrome()
-                                        }
-                                    },
-                                    onZoomFractionChanged = { fraction ->
-                                        if (page == pagerState.currentPage) {
-                                            activePageZoomFraction = fraction
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                // Phase 2C swaps this slot for a real VideoPlayerPage.
-                                if (item.isVideo) {
-                                    VideoPlayBadge(
-                                        durationMs = item.durationMs,
-                                        modifier = Modifier.align(Alignment.Center),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            MediaViewerPager(
+                pagerState = pagerState,
+                uiState = uiState,
+                baseUrl = baseUrl,
+                isOnline = isOnline,
+                isZoomed = isZoomed,
+                infoPanelAlpha = infoPanelAlpha,
+                transition = transition,
+                videoController = videoController,
+                hdrCoordinator = hdrCoordinator,
+                isUnmeteredWithoutDataSaver = viewModel::isUnmeteredWithoutDataSaver,
+                onTapPage = handlePageTap,
+                onRetryVideo = viewModel::retryVideoPlayback,
+                onRequestFullRes = viewModel::requestFullRes,
+                onZoomFractionChanged = { page, fraction ->
+                    if (page == pagerState.currentPage) activePageZoomFraction = fraction
+                },
+                onEditDateTime = viewModel::openDateTimeEditor,
+            )
         }
 
-        // Opening Hero Overlay: animates smoothly from tile's boundsInRoot to centered fitted rect
         if (transition.isOpeningHero && openSourceRect != null) {
             val openingItem = items.firstOrNull { it.id == uiState.activeMediaId }
                 ?: items.getOrNull(pagerState.currentPage)
@@ -251,31 +313,156 @@ fun MediaViewerScreen(
                     baseUrl = baseUrl,
                     rect = transition.openingRect(openSourceRect, openingItem),
                     alpha = 1f,
+                    cornerRadii = transition.openingCornerRadii(),
+                    fullResFile = uiState.fullResFiles[openingItem.id],
+                    forceCloudSource = openingItem.id in uiState.localOverwriteFailedIds,
                     onImageReady = transition::onHeroImageReady,
                 )
             }
         }
 
-        // Closing Hero Overlay: starts from exact dragged/released rect and lands directly on tile
         transition.closingState?.let { closing ->
             HeroImageOverlay(
                 item = closing.item,
                 baseUrl = baseUrl,
                 rect = transition.closingRect(closing),
                 alpha = transition.closingAlpha(closing),
+                cornerRadii = transition.closingCornerRadii(closing),
+                fullResFile = uiState.fullResFiles[closing.item.id],
+                forceCloudSource = closing.item.id in uiState.localOverwriteFailedIds,
             )
         }
 
         val chromeAlpha = transition.chromeAlpha(chromeVisibilityAlpha)
-        if (chromeAlpha > 0.01f) {
+        val backButtonAlpha = transition.backButtonAlpha(chromeVisibilityAlpha)
+        if (chromeAlpha > 0.01f || backButtonAlpha > 0.01f) {
+            val isMutating = activeItem != null && activeItem.id in uiState.mutatingIds
+            val hasPendingRotation = activeItem != null &&
+                (uiState.pendingRotationById[activeItem.id] ?: 0) != 0
+            val isTransferring = activeItem != null && activeItem.id in uiState.activeTransferIds
+            val isRotateVisible = activeItem != null &&
+                MediaMutationPolicy.isRotateVisible(
+                    activeItem,
+                    activeDetails,
+                    activeLocalInfo,
+                    isOnline,
+                    isTransferring = isTransferring,
+                    isOwned = isActiveOwned,
+                )
+            val isReprocessVisible = activeItem != null &&
+                MediaMutationPolicy.isReprocessVisible(
+                    activeItem,
+                    activeDetails,
+                    isOwned = isActiveOwned,
+                )
+            val isBackUpVisible = activeItem != null &&
+                MediaMutationPolicy.isBackUpVisible(
+                    activeItem,
+                    activeItem.id in uiState.queuedOrActiveIds,
+                )
+            val hasLocalOrExistingServer = activeItem != null &&
+                (activeItem.localContentUri != null || activeDetails?.isMissing != true)
+            val videoChromeState = rememberViewerVideoChromeState(
+                activeItem = activeItem,
+                activeDetails = activeDetails,
+                activeLocalInfo = activeLocalInfo,
+                videoPreferences = uiState.videoPreferences,
+                unavailableOriginalIds = uiState.videoUnavailableOriginalIds,
+                localVideoFallbackIds = uiState.localVideoFallbackIds,
+                videoController = videoController,
+                onToggleMute = viewModel::toggleVideoMute,
+                onSelectQuality = viewModel::selectVideoQuality,
+                onSelectSpeed = viewModel::setVideoPlaybackSpeed,
+                onToggleLoop = viewModel::toggleVideoLoop,
+            )
+
             ViewerChromeOverlay(
                 alpha = chromeAlpha,
-                items = items,
-                activeMediaId = uiState.activeMediaId,
-                currentPage = pagerState.currentPage,
-                isProjectionLoading = uiState.isProjectionLoading,
+                backButtonAlpha = backButtonAlpha,
+                isSharing = uiState.isSharing,
+                isDeleteVisible = canDeleteActive,
+                isDeleteEnabled = canDeleteActive && !isMutating && !isTransferring,
+                isCopying = uiState.isCopying,
+                currentItem = activeItem,
+                currentDetails = activeDetails,
+                currentLocalInfo = activeLocalInfo,
+                isShareEnabled = hasLocalOrExistingServer,
+                isCopyEnabled = hasLocalOrExistingServer,
+                isRotateVisible = isRotateVisible,
+                isRotateEnabled = isRotateVisible && !isMutating,
+                isReprocessVisible = isReprocessVisible,
+                isReprocessEnabled = activeItem != null && isReprocessVisible &&
+                    !isMutating && !hasPendingRotation &&
+                    MediaMutationPolicy.canReprocess(
+                        activeItem,
+                        activeDetails,
+                        isOnline,
+                        isOwned = isActiveOwned,
+                    ),
+                isLocalOverwriteFailed = activeItem != null &&
+                    activeItem.id in uiState.localOverwriteFailedIds,
+                isRetryingLocalOverwrite = isMutating,
+                isBackUpVisible = isBackUpVisible,
+                onRotate = viewModel::rotateActiveItem,
+                onReprocess = viewModel::reprocessActiveItem,
+                onBackUp = viewModel::backUpActiveItem,
+                onRetryLocalOverwrite = {
+                    activeItem?.let { viewModel.retryLocalOverwrite(it.id) }
+                },
+                videoChromeState = videoChromeState,
                 onBack = {
-                    transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
+                    if (transition.isInfoPanelActive) {
+                        transition.requestCloseInfoPanel()
+                    } else {
+                        transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
+                    }
+                },
+                onAbout = transition::requestOpenInfoPanel,
+                onCopy = {
+                    actionScope.launch {
+                        if (!viewModel.copyToClipboard()) {
+                            Toast.makeText(context, "Can't copy this photo", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onShare = {
+                    actionScope.launch {
+                        val intent = viewModel.shareIntent()
+                        if (intent == null) {
+                            Toast.makeText(context, "Can't share this item", Toast.LENGTH_SHORT).show()
+                        } else {
+                            context.startActivity(Intent.createChooser(intent, "Share"))
+                        }
+                    }
+                },
+                onDelete = {
+                    activeItem?.let { item ->
+                        if ((uiState.pendingRotationById[item.id] ?: 0) != 0) {
+                            viewModel.cancelPendingRotation(item.id)
+                        }
+                    }
+                    showDeleteSheet = activeItem != null
+                },
+            )
+        }
+
+        uiState.dateTimeEditState?.let { editState ->
+            DateTimeEditDialog(
+                state = editState,
+                onDismiss = viewModel::dismissDateTimeEditor,
+                onSave = viewModel::saveDateTimeEdit,
+            )
+        }
+
+        if (showDeleteSheet && activeItem != null) {
+            DeleteMediaSheet(
+                summary = deleteSummary,
+                selectedCount = 1,
+                isOnline = isOnline,
+                onDismiss = { showDeleteSheet = false },
+                onDelete = { mode ->
+                    showDeleteSheet = false
+                    deleteActiveItem(mode)
                 },
             )
         }
@@ -283,3 +470,4 @@ fun MediaViewerScreen(
 }
 
 private const val CHROME_FADE_MS = 180
+private const val INFO_PANEL_FADE_MS = 90

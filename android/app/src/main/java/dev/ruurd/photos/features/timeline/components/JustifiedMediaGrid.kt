@@ -1,0 +1,515 @@
+package dev.ruurd.photos.features.timeline.components
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.ruurd.photos.core.common.MediaSelectionState
+import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
+import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.domain.model.MonthHeaderUiItem
+import dev.ruurd.photos.domain.model.TimelineLayoutIndex
+import dev.ruurd.photos.domain.model.TimelineRowUiItem
+import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.features.main.components.PullToRefreshState
+import dev.ruurd.photos.features.main.components.pullToRefresh
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun rememberTimelineLazyListState(): LazyListState = rememberLazyListState(
+    cacheWindow = remember {
+        LazyLayoutCacheWindow(aheadFraction = 0.75f, behindFraction = 0.4f)
+    },
+)
+
+/**
+ * Scrolls [this] so [mediaId]'s row sits inside the clear viewport (accounting for any leading
+ * header items above [layout]'s rows). Returns `true` when [mediaId] exists in [layout].
+ */
+suspend fun LazyListState.scrollToMediaIfNeeded(
+    mediaId: String,
+    layout: TimelineLayoutIndex,
+    leadingItemCount: Int = 0,
+): Boolean {
+    val rowIndex = layout.findRowIndexForMedia(mediaId) ?: return false
+    val listIndex = rowIndex + leadingItemCount
+    val currentLayoutInfo = layoutInfo
+    val clearTop = currentLayoutInfo.viewportStartOffset + currentLayoutInfo.beforeContentPadding
+    val clearBottom = currentLayoutInfo.viewportEndOffset - currentLayoutInfo.afterContentPadding
+    val itemInfo = currentLayoutInfo.visibleItemsInfo.firstOrNull { it.index == listIndex }
+    val isFullyInClearViewport = itemInfo != null &&
+        itemInfo.offset >= clearTop &&
+        itemInfo.offset + itemInfo.size <= clearBottom
+    if (!isFullyInClearViewport) {
+        scrollToItem(listIndex)
+    }
+    return true
+}
+
+/**
+ * Reusable justified horizontal row grid with an optional leading header slot, right-edge
+ * [TimelineScrubber] (with `isScrubbing` image-request gating), optional [FloatingDatePillOverlay],
+ * and optional pull-to-refresh. Shared by the main timeline, device folder details, and future
+ * album/search/location grids.
+ */
+@Composable
+fun JustifiedMediaGrid(
+    layout: TimelineLayoutIndex,
+    listState: LazyListState,
+    baseUrl: String,
+    isLoading: Boolean,
+    imageRevisions: ImmutableMap<String, Int>,
+    uploadStates: ImmutableMap<String, UploadTileState>,
+    onViewportChanged: (widthPx: Int, density: Float) -> Unit,
+    onMediaClick: (
+        mediaId: String,
+        sourceRect: Rect?,
+        sourceCorners: TileCornerRadii,
+    ) -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    topBarHeight: Dp = 0.dp,
+    topBarVisible: Boolean = true,
+    datePillTopPadding: Dp = contentPadding.calculateTopPadding(),
+    isSyncing: Boolean = false,
+    showScrubber: Boolean = true,
+    showDatePill: Boolean = true,
+    hiddenMediaId: String? = null,
+    pullToRefreshState: PullToRefreshState? = null,
+    enablePullCascade: Boolean = false,
+    listTestTag: String? = null,
+    scrubberTestTag: String? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
+    emptyContent: @Composable () -> Unit = {},
+    selection: State<MediaSelectionState>? = null,
+    isSelectionMode: Boolean = false,
+    onSelectionStart: (mediaId: String) -> Unit = {},
+    onSelectionExtend: (mediaId: String) -> Unit = {},
+    onToggleSelection: (mediaId: String) -> Unit = {},
+) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val boundsRegistry = LocalTimelineTileBoundsRegistry.current
+    val haptic = LocalHapticFeedback.current
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var isDragSelecting by remember { mutableStateOf(false) }
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    var viewportHeightDp by remember { mutableFloatStateOf(0f) }
+    var leadingContentHeightPx by remember { mutableIntStateOf(0) }
+
+    val leadingItemCount = if (leadingContent != null) 1 else 0
+    val leadingContentHeightDp = if (leadingItemCount > 0) {
+        leadingContentHeightPx / density.density
+    } else {
+        0f
+    }
+
+    DisposableEffect(pullToRefreshState) {
+        onDispose { pullToRefreshState?.reset() }
+    }
+
+    val isEmptyState = !isLoading && layout.isEmpty && !isSyncing
+    val startPaddingDp = contentPadding.calculateStartPadding(layoutDirection)
+    val endPaddingDp = contentPadding.calculateEndPadding(layoutDirection)
+    val horizontalPaddingPx = with(density) { (startPaddingDp + endPaddingDp).roundToPx() }
+    val currentHorizontalPaddingPx by rememberUpdatedState(horizontalPaddingPx)
+    val currentOnViewportChanged by rememberUpdatedState(onViewportChanged)
+    val currentIsScrubbing by rememberUpdatedState(isScrubbing)
+    val currentOnSelectionStart by rememberUpdatedState(onSelectionStart)
+    val currentOnSelectionExtend by rememberUpdatedState(onSelectionExtend)
+    val topPaddingDp = contentPadding.calculateTopPadding().value
+    val bottomPaddingDp = contentPadding.calculateBottomPadding().value + EXTRA_BOTTOM_PADDING_DP
+    val currentTopInsetPx by rememberUpdatedState(with(density) { topPaddingDp.dp.toPx() })
+    val currentBottomInsetPx by rememberUpdatedState(
+        with(density) { contentPadding.calculateBottomPadding().toPx() },
+    )
+
+    // Root position of the LazyColumn, so the drag gesture maps pointer positions onto the tile
+    // bounds the timeline registered. A plain holder: it is read from the gesture, never composed.
+    val gridOrigin = remember { arrayOfNulls<Offset>(1) }
+
+    LaunchedEffect(containerWidthPx, horizontalPaddingPx, density.density) {
+        if (containerWidthPx > 0) {
+            currentOnViewportChanged(
+                (containerWidthPx - horizontalPaddingPx).coerceAtLeast(0),
+                density.density,
+            )
+        }
+    }
+
+    val dragSelectModifier = if (selection != null) {
+        Modifier.pointerInput(listState, boundsRegistry) {
+            val minEdgePx = AUTO_SCROLL_EDGE_DP.dp.toPx()
+            val insetMarginPx = AUTO_SCROLL_INSET_MARGIN_DP.dp.toPx()
+            val stepPx = AUTO_SCROLL_STEP_DP.dp.toPx()
+            coroutineScope {
+                val gestureScope = this
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    if (currentIsScrubbing) return@awaitEachGesture
+                    val origin = gridOrigin[0] ?: return@awaitEachGesture
+                    val startId = boundsRegistry.mediaIdAt(down.position + origin)
+                        ?: return@awaitEachGesture
+
+                    // Let taps, scrolls, and multi-touch through: only a still single
+                    // finger past longPressTimeoutMillis enters drag-to-select.
+                    val cancelledEarly = withTimeoutOrNull(
+                        viewConfiguration.longPressTimeoutMillis,
+                    ) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } > 1) {
+                                return@withTimeoutOrNull Unit
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: return@withTimeoutOrNull Unit
+                            if (!change.pressed) return@withTimeoutOrNull Unit
+                            if (currentIsScrubbing) return@withTimeoutOrNull Unit
+                            if ((change.position - down.position).getDistance() >
+                                viewConfiguration.touchSlop
+                            ) {
+                                return@withTimeoutOrNull Unit
+                            }
+                        }
+                    }
+                    if (cancelledEarly != null) return@awaitEachGesture
+
+                    isDragSelecting = true
+                    try {
+                        down.consume()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnSelectionStart(startId)
+
+                        var activeId = startId
+                        var pointer = down.position
+                        var autoScrollPx = 0f
+                        // The restricted pointer scope cannot call scrollBy/withFrameNanos,
+                        // so the edge auto-scroll runs beside it.
+                        val scroller = gestureScope.launch {
+                            while (isActive) {
+                                withFrameNanos { }
+                                if (autoScrollPx == 0f) continue
+                                listState.scrollBy(autoScrollPx)
+                                val currentOrigin = gridOrigin[0] ?: continue
+                                val id = boundsRegistry.mediaIdAt(pointer + currentOrigin)
+                                if (id != null && id != activeId) {
+                                    activeId = id
+                                    currentOnSelectionExtend(id)
+                                }
+                            }
+                        }
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes
+                                    .firstOrNull { it.id == down.id }
+                                    ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                                pointer = change.position
+                                val height = size.height.toFloat()
+                                val topTriggerY = (currentTopInsetPx + insetMarginPx)
+                                    .coerceAtLeast(minEdgePx)
+                                    .coerceAtMost(height * 0.28f)
+                                val bottomTriggerY = (height - currentBottomInsetPx - insetMarginPx)
+                                    .coerceAtMost(height - minEdgePx)
+                                    .coerceAtLeast(height * 0.65f)
+                                autoScrollPx = when {
+                                    pointer.y < topTriggerY -> -stepPx
+                                    pointer.y > bottomTriggerY -> stepPx
+                                    else -> 0f
+                                }
+                                val currentOrigin = gridOrigin[0] ?: break
+                                val id = boundsRegistry.mediaIdAt(pointer + currentOrigin)
+                                if (id != null && id != activeId) {
+                                    activeId = id
+                                    currentOnSelectionExtend(id)
+                                }
+                            }
+                        } finally {
+                            scroller.cancel()
+                        }
+                    } finally {
+                        isDragSelecting = false
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (pullToRefreshState != null) {
+                    Modifier.pullToRefresh(
+                        state = pullToRefreshState,
+                        listState = listState,
+                        isEmpty = isEmptyState,
+                        // Suppress pull-to-refresh while scrubbing, selecting, or drag-selecting.
+                        isScrubbing = isScrubbing || isSelectionMode || isDragSelecting,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                if (listTestTag != null || scrubberTestTag != null) {
+                    Modifier.semantics { testTagsAsResourceId = true }
+                } else {
+                    Modifier
+                },
+            )
+            .onSizeChanged {
+                containerWidthPx = it.width
+                onViewportChanged(
+                    (it.width - currentHorizontalPaddingPx).coerceAtLeast(0),
+                    density.density,
+                )
+                viewportHeightDp = with(density) { it.height.toDp().value }
+            },
+    ) {
+        val showStandaloneLoader =
+            isLoading || (layout.isEmpty && isSyncing && leadingContent == null)
+        if (showStandaloneLoader) {
+            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+        } else {
+            LazyColumn(
+                state = listState,
+                userScrollEnabled = !isDragSelecting,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (pullToRefreshState != null) {
+                            Modifier.graphicsLayer {
+                                val offset = pullToRefreshState.contentOffsetPx
+                                if (offset != 0f) {
+                                    translationY = offset
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    // Placed on LazyColumn (sibling to TimelineScrubber) so holding the scrubber
+                    // thumb cannot enter drag-to-select on tiles beneath the scrubber.
+                    .onGloballyPositioned { gridOrigin[0] = it.positionInRoot() }
+                    .then(dragSelectModifier)
+                    .then(
+                        if (listTestTag != null) Modifier.testTag(listTestTag) else Modifier,
+                    ),
+                contentPadding = PaddingValues(
+                    start = startPaddingDp,
+                    top = topPaddingDp.dp,
+                    end = endPaddingDp,
+                    bottom = bottomPaddingDp.dp,
+                ),
+            ) {
+                if (leadingContent != null) {
+                    item(key = "leading_content", contentType = "leading_content") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { leadingContentHeightPx = it.height },
+                        ) {
+                            leadingContent()
+                        }
+                    }
+                }
+
+                if (layout.isEmpty) {
+                    item(
+                        key = if (isSyncing) "syncing_grid" else "empty_grid",
+                        contentType = if (isSyncing) "syncing" else "empty",
+                    ) {
+                        Box(
+                            modifier = (
+                                if (leadingContent == null) {
+                                    Modifier.fillParentMaxSize()
+                                } else {
+                                    Modifier
+                                        .fillParentMaxHeight(0.6f)
+                                        .fillMaxWidth()
+                                }
+                                ).padding(32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSyncing) {
+                                CircularProgressIndicator()
+                            } else {
+                                emptyContent()
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = layout.rows,
+                        key = { _, item -> item.id },
+                        contentType = { _, item ->
+                            if (item is MonthHeaderUiItem) "header" else "row"
+                        },
+                    ) { index, item ->
+                        val cascadeModifier =
+                            if (enablePullCascade &&
+                                pullToRefreshState != null &&
+                                index < CASCADE_ROW_LIMIT
+                            ) {
+                                Modifier.pullCascadeGraphicsLayer(
+                                    index = index,
+                                    pullState = pullToRefreshState,
+                                    scaleRows = item is TimelineRowUiItem,
+                                )
+                            } else {
+                                Modifier
+                            }
+                        when (item) {
+                            is MonthHeaderUiItem -> MonthHeader(
+                                item = item,
+                                heightDp = layout.headerHeightDp,
+                                modifier = cascadeModifier,
+                            )
+
+                            is TimelineRowUiItem -> TimelineRow(
+                                item = item,
+                                baseUrl = baseUrl,
+                                isScrubbing = isScrubbing,
+                                hiddenMediaId = hiddenMediaId,
+                                imageRevisions = imageRevisions,
+                                onMediaClick = onMediaClick,
+                                modifier = cascadeModifier,
+                                uploadStates = uploadStates,
+                                selection = selection,
+                                isSelectionMode = isSelectionMode,
+                                onToggleSelection = onToggleSelection,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!layout.isEmpty) {
+                if (showDatePill && layout.supportsDateLabels) {
+                    FloatingDatePillOverlay(
+                        layout = layout,
+                        listState = listState,
+                        topPadding = datePillTopPadding,
+                        topBarHeight = topBarHeight,
+                        topBarVisible = topBarVisible,
+                        leadingItemCount = leadingItemCount,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
+
+                val hasOverflow =
+                    leadingContentHeightDp + layout.totalHeightDp + topPaddingDp + bottomPaddingDp >
+                        viewportHeightDp
+                if (showScrubber && hasOverflow && !isDragSelecting) {
+                    TimelineScrubber(
+                        layout = layout,
+                        listState = listState,
+                        viewportHeightDp = viewportHeightDp,
+                        topPaddingDp = topPaddingDp,
+                        bottomPaddingDp = bottomPaddingDp,
+                        leadingItemCount = leadingItemCount,
+                        leadingContentHeightDp = leadingContentHeightDp,
+                        onScrubbingChanged = { isScrubbing = it },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(
+                                top = topPaddingDp.dp,
+                                end = endPaddingDp,
+                                bottom = bottomPaddingDp.dp,
+                            )
+                            .then(
+                                if (scrubberTestTag != null) {
+                                    Modifier.testTag(scrubberTestTag)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.pullCascadeGraphicsLayer(
+    index: Int,
+    pullState: PullToRefreshState,
+    scaleRows: Boolean,
+): Modifier = graphicsLayer {
+    val progress = pullState.pullProgress
+    if (progress > 0f) {
+        val clamped = progress.coerceAtMost(1.35f)
+        translationY = index * CASCADE_STEP_DP.dp.toPx() * clamped
+        if (scaleRows) {
+            val scale = 1f - 0.015f * clamped.coerceAtMost(1.1f)
+            scaleX = scale
+            scaleY = scale
+        }
+    }
+}
+
+private const val EXTRA_BOTTOM_PADDING_DP = 24f
+private const val CASCADE_ROW_LIMIT = 8
+private const val CASCADE_STEP_DP = 3f
+
+/** Drag-to-select: start auto-scrolling when the finger approaches the visible viewport edge. */
+private const val AUTO_SCROLL_EDGE_DP = 64f
+private const val AUTO_SCROLL_INSET_MARGIN_DP = 24f
+private const val AUTO_SCROLL_STEP_DP = 10f

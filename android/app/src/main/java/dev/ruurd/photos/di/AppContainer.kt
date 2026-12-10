@@ -2,60 +2,121 @@ package dev.ruurd.photos.di
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.work.WorkerFactory
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.Blake3Hasher
+import dev.ruurd.photos.core.common.ContentResolverBlake3Hasher
 import dev.ruurd.photos.core.common.DefaultAppDispatchers
+import dev.ruurd.photos.core.common.DefaultMediaFileSharer
+import dev.ruurd.photos.core.common.DefaultMediaRefreshCoordinator
+import dev.ruurd.photos.core.common.MediaFileSharer
+import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
+import dev.ruurd.photos.core.database.dao.AlbumDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
+import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
+import dev.ruurd.photos.core.database.dao.UploadHistoryDao
+import dev.ruurd.photos.core.database.dao.UploadQueueDao
+import dev.ruurd.photos.core.image.FullResFileStore
+import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
-import dev.ruurd.photos.core.image.PhotosImageLoader
+import dev.ruurd.photos.core.image.ShareCache
+import dev.ruurd.photos.core.navigation.ViewerSource
+import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
+import dev.ruurd.photos.core.network.UploadTicketProvider
+import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.api.PhotosApiService
-import dev.ruurd.photos.core.network.auth.AuthAuthenticator
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.core.network.discovery.LanServerScanner
 import dev.ruurd.photos.core.network.interceptor.DynamicBaseUrlInterceptor
+import dev.ruurd.photos.core.network.tus.TusUploadClient
+import dev.ruurd.photos.core.permissions.MediaDeleteConsent
+import dev.ruurd.photos.core.permissions.MediaPermissions
+import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.core.state.BootstrapState
-import dev.ruurd.photos.data.datasource.local.MediaStoreDataSource
+import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
+import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
+import dev.ruurd.photos.data.repository.AlbumProjectionSource
+import dev.ruurd.photos.data.repository.AlbumRepositoryImpl
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
+import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
+import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
+import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
+import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
+import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
+import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
+import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.AuthRepository
+import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.repository.MediaDetailsRepository
+import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PendingAlbumStore
+import dev.ruurd.photos.domain.repository.TimelineProjectionSource
+import dev.ruurd.photos.domain.repository.UploadHistoryStore
+import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.FreeUpSpaceUseCase
+import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
+import dev.ruurd.photos.domain.usecase.PassTwoReconciler
+import dev.ruurd.photos.domain.usecase.PendingAlbumFlusher
+import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
+import dev.ruurd.photos.features.albums.AlbumDetailViewModel
+import dev.ruurd.photos.features.albums.AlbumsViewModel
 import dev.ruurd.photos.features.auth.AuthViewModel
+import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
+import dev.ruurd.photos.features.backup.BackupSettingsViewModel
+import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
+import dev.ruurd.photos.features.backup.UploadActivityViewModel
+import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
+import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import dev.ruurd.photos.work.AndroidBackupConstraintChecker
+import dev.ruurd.photos.work.PhotosWorkerFactory
+import dev.ruurd.photos.work.UploadQueueRunner
+import dev.ruurd.photos.work.WorkManagerBackupScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
-import retrofit2.Retrofit
-import retrofit2.converter.protobuf.ProtoConverterFactory
-import retrofit2.converter.scalars.ScalarsConverterFactory
-import java.util.concurrent.TimeUnit
 
 interface AppContainer {
     val dispatchers: AppDispatchers
     val database: AppDatabase
     val mediaDao: MediaDao
     val deviceFolderDao: DeviceFolderDao
+    val uploadQueueDao: UploadQueueDao
+    val uploadHistoryDao: UploadHistoryDao
+    val albumDao: AlbumDao
+    val pendingAlbumAdditionDao: PendingAlbumAdditionDao
     val sessionManager: SessionManager
     val cookieJar: PersistentCookieJar
     val okHttpClient: OkHttpClient
@@ -63,6 +124,9 @@ interface AppContainer {
     val authRepository: AuthRepository
     val mediaRepository: MediaRepository
     val deviceFolderRepository: DeviceFolderRepository
+    val pendingAlbumStore: PendingAlbumStore
+    val albumRepository: AlbumRepository
+    val pendingAlbumFlusher: PendingAlbumFlusher
     val localMediaStore: LocalMediaStore
     val scanLocalMediaUseCase: ScanLocalMediaUseCase
     val syncTimelineUseCase: SyncTimelineUseCase
@@ -72,112 +136,267 @@ interface AppContainer {
     val lanServerScanner: LanServerScanner
     val imageLoader: ImageLoader
     val memoryCacheKeyRegistry: MemoryCacheKeyRegistry
-    val timelineProjectionStore: TimelineProjectionStore
+    val mediaImageRevisions: MediaImageRevisions
+    val mediaWriteConsent: MediaWriteConsent
+    val mediaDeleteConsent: MediaDeleteConsent
+    val timelineProjectionStore: TimelineProjectionSource
     val bootstrapState: BootstrapState
+    val mediaDetailsRepository: MediaDetailsRepository
+    val fullResFileCache: FullResFileStore
+    val shareCache: ShareCache
+    val localMediaInfoReader: LocalMediaInfoSource
+    val mediaFileSharer: MediaFileSharer
+    val videoPreferencesStore: VideoPreferencesSource
+    val backupPreferencesStore: BackupPreferencesSource
+    val uploadQueueStore: UploadQueueStore
+    val uploadHistoryStore: UploadHistoryStore
+    val blake3Hasher: Blake3Hasher
+    val uploadFiles: MediaStoreUploadFiles
+    val tusUploadClient: TusUploadClient
+    val backupWorkScheduler: BackupWorkScheduler
+    val enqueueBackupUseCase: EnqueueBackupUseCase
+    val deleteMediaUseCase: DeleteMediaUseCase
+    val freeUpSpaceUseCase: FreeUpSpaceUseCase
+    val uploadQueueRunner: UploadQueueRunner
+    val workerFactory: WorkerFactory
 
     fun authViewModelFactory(): ViewModelProvider.Factory
     fun mainViewModelFactory(): ViewModelProvider.Factory
     fun timelineViewModelFactory(): ViewModelProvider.Factory
-    fun mediaViewerViewModelFactory(initialMediaId: String): ViewModelProvider.Factory
+    fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
+    fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
+    fun albumsViewModelFactory(): ViewModelProvider.Factory
+    fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory
+    fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
+    fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
+    fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
+    fun freeUpSpaceViewModelFactory(): ViewModelProvider.Factory
+    fun mediaViewerViewModelFactory(
+        initialMediaId: String,
+        source: ViewerSource = ViewerSource.Timeline,
+    ): ViewModelProvider.Factory
+
+    /**
+     * Warms up the persisted session, Room database, connectivity monitor, networking stack, and
+     * image loader off the main thread at process start so Frame 1 doesn't stall on initialization
+     * or DataStore I/O.
+     */
+    fun warmUp()
 }
 
 class DefaultAppContainer(private val context: Context) : AppContainer {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val albumFlushMutex = Mutex()
 
     override val dispatchers: AppDispatchers by lazy {
         DefaultAppDispatchers()
     }
 
-    override val database: AppDatabase by lazy {
-        AppDatabase.create(context)
-    }
-
-    override val mediaDao: MediaDao by lazy {
-        database.mediaDao()
-    }
-
-    override val deviceFolderDao: DeviceFolderDao by lazy {
-        database.deviceFolderDao()
-    }
-
-    override val sessionManager: SessionManager by lazy {
-        SessionManager(
+    private val network: NetworkModule by lazy {
+        NetworkModule(
             context = context,
-            scope = applicationScope,
-            onClearSessionData = {
-                bootstrapState.reset()
-                withContext(dispatchers.io) {
-                    mediaRepository.clearAll()
-                    imageLoader.memoryCache?.clear()
-                    imageLoader.diskCache?.clear()
-                    timelineProjectionStore.clear()
-                    memoryCacheKeyRegistry.clear()
-                }
-            },
+            applicationScope = applicationScope,
+            dispatchers = dispatchers,
+            onClearSessionData = ::clearSessionData,
         )
     }
 
-    override val cookieJar: PersistentCookieJar by lazy {
-        PersistentCookieJar(context)
+    private val storage: StorageModule by lazy {
+        StorageModule(
+            context = context,
+            network = network,
+            dispatchers = dispatchers,
+            applicationScope = applicationScope,
+        )
     }
 
-    private val directClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .build()
+    override val database: AppDatabase get() = storage.database
+    override val mediaDao: MediaDao get() = storage.mediaDao
+    override val deviceFolderDao: DeviceFolderDao get() = storage.deviceFolderDao
+    override val uploadQueueDao: UploadQueueDao get() = storage.uploadQueueDao
+    override val uploadHistoryDao: UploadHistoryDao get() = storage.uploadHistoryDao
+    override val albumDao: AlbumDao get() = storage.albumDao
+    override val pendingAlbumAdditionDao: PendingAlbumAdditionDao
+        get() = storage.pendingAlbumAdditionDao
+    override val sessionManager: SessionManager get() = network.sessionManager
+    override val cookieJar: PersistentCookieJar get() = network.cookieJar
+    override val okHttpClient: OkHttpClient get() = network.okHttpClient
+    override val photosApiService: PhotosApiService get() = network.photosApiService
+    override val networkMonitor: NetworkMonitor get() = network.networkMonitor
+    override val lanServerScanner: LanServerScanner get() = network.lanServerScanner
+    override val localMediaStore: LocalMediaStore get() = storage.localMediaStore
+    override val imageLoader: ImageLoader get() = storage.imageLoader
+    override val memoryCacheKeyRegistry: MemoryCacheKeyRegistry get() = storage.memoryCacheKeyRegistry
+    override val mediaImageRevisions: MediaImageRevisions get() = storage.mediaImageRevisions
+    override val mediaWriteConsent: MediaWriteConsent get() = storage.mediaWriteConsent
+    override val mediaDeleteConsent: MediaDeleteConsent get() = storage.mediaDeleteConsent
+    override val fullResFileCache: FullResFileStore get() = storage.fullResFileCache
+    override val shareCache: ShareCache get() = storage.shareCache
+    override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
+    override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
+    override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
+    override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
+    override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
+
+    private val currentUserIdFlow: StateFlow<Int?> by lazy {
+        sessionManager.authState
+            .map { (it as? AuthState.Authenticated)?.user?.id }
+            .stateIn(
+                scope = applicationScope,
+                started = SharingStarted.Eagerly,
+                initialValue = (sessionManager.authState.value as? AuthState.Authenticated)?.user?.id,
+            )
     }
 
-    override val okHttpClient: OkHttpClient by lazy {
-        val dispatcher = Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 16
-        }
-
-        val dynamicBaseUrlInterceptor = DynamicBaseUrlInterceptor(sessionManager)
-        val authenticator = AuthAuthenticator(cookieJar, sessionManager, applicationScope)
-
-        OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .cookieJar(cookieJar)
-            .authenticator(authenticator)
-            .addInterceptor(dynamicBaseUrlInterceptor)
-            .apply {
-                // This client also serves Coil, so request logging in a release build would add two
-                // log lines per thumbnail.
-                if (isDebuggable()) {
-                    addInterceptor(
-                        HttpLoggingInterceptor().apply {
-                            level = HttpLoggingInterceptor.Level.BASIC
-                        },
-                    )
-                }
-            }
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+    override val pendingAlbumStore: PendingAlbumStore by lazy {
+        RoomPendingAlbumStore(pendingAlbumAdditionDao)
     }
 
-    override val photosApiService: PhotosApiService by lazy {
-        Retrofit.Builder()
-            .baseUrl("http://localhost:5272/") // DynamicBaseUrlInterceptor rewrites this
-            .client(okHttpClient)
-            .addConverterFactory(ScalarsConverterFactory.create())
-            .addConverterFactory(ProtoConverterFactory.create())
-            .build()
-            .create(PhotosApiService::class.java)
+    override val albumRepository: AlbumRepository by lazy {
+        AlbumRepositoryImpl(
+            albumDao = albumDao,
+            pendingAlbumStore = pendingAlbumStore,
+            mediaRepository = mediaRepository,
+            apiService = photosApiService,
+            enqueueBackupUseCase = enqueueBackupUseCase,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            dispatchers = dispatchers,
+            currentUserIdProvider = {
+                (sessionManager.authState.value as? AuthState.Authenticated)?.user?.id
+            },
+            flushMutex = albumFlushMutex,
+        )
     }
 
-    override val networkMonitor: NetworkMonitor by lazy {
-        NetworkMonitor(context)
+    private val pendingAlbumFlusherLazy = lazy {
+        PendingAlbumFlusher(
+            pendingAlbumStore = pendingAlbumStore,
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            isSessionActive = { sessionManager.isSessionActive },
+            isOnline = { networkMonitor.isOnline.value },
+            appScope = applicationScope,
+            dispatchers = dispatchers,
+            flushMutex = albumFlushMutex,
+            onAlbumFlushed = { albumId -> albumRepository.refreshAlbum(albumId) },
+        )
+    }
+    override val pendingAlbumFlusher: PendingAlbumFlusher by pendingAlbumFlusherLazy
+
+    private val uploadTicketProviderLazy = lazy {
+        UploadTicketProvider(apiService = photosApiService, dispatchers = dispatchers)
+    }
+    private val uploadTicketProvider: UploadTicketProvider by uploadTicketProviderLazy
+
+    override val tusUploadClient: TusUploadClient by lazy {
+        TusUploadClient(
+            client = network.uploadOkHttpClient,
+            serverUrlProvider = sessionManager::getServerUrl,
+            ticketProvider = uploadTicketProvider,
+        )
     }
 
-    override val lanServerScanner: LanServerScanner by lazy {
-        LanServerScanner(
-            networkMonitor = networkMonitor,
-            directClient = directClient,
+    override val backupWorkScheduler: BackupWorkScheduler by lazy {
+        WorkManagerBackupScheduler(
+            context = context,
+            isSessionActive = { sessionManager.isSessionActive },
+        )
+    }
+
+    override val enqueueBackupUseCase: EnqueueBackupUseCase by lazy {
+        EnqueueBackupUseCase(
+            mediaRepository = mediaRepository,
+            uploadQueueStore = uploadQueueStore,
+            backupPreferencesSource = backupPreferencesStore,
+            backupWorkScheduler = backupWorkScheduler,
+        )
+    }
+
+    override val deleteMediaUseCase: DeleteMediaUseCase by lazy {
+        DeleteMediaUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            uploadQueueStore = uploadQueueStore,
+            deviceMediaDeleter = mediaDeleteConsent,
+            mediaDetailsRepository = mediaDetailsRepository,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            memoryCacheKeyRegistry = memoryCacheKeyRegistry,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            dispatchers = dispatchers,
+            isOnline = { networkMonitor.isOnline.value },
+            appScope = applicationScope,
+            pendingAlbumStore = pendingAlbumStore,
+            albumRepository = albumRepository,
+        )
+    }
+
+    override val freeUpSpaceUseCase: FreeUpSpaceUseCase by lazy {
+        FreeUpSpaceUseCase(
+            mediaRepository = mediaRepository,
+            uploadQueueStore = uploadQueueStore,
+            localMediaStore = localMediaStore,
+            mediaAccess = { MediaPermissions.read(context) },
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            deleteMediaUseCase = deleteMediaUseCase,
+            dispatchers = dispatchers,
+        )
+    }
+
+    private val mediaSelectionUseCase: MediaSelectionUseCase by lazy {
+        MediaSelectionUseCase(
+            mediaRepository = mediaRepository,
+            mediaDetailsRepository = mediaDetailsRepository,
+            mediaFileSharer = mediaFileSharer,
+            enqueueBackupUseCase = enqueueBackupUseCase,
+            deleteMediaUseCase = deleteMediaUseCase,
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+        )
+    }
+
+    private val uploadQueueRunnerLazy = lazy {
+        UploadQueueRunner(
+            isAuthenticated = { sessionManager.isSessionActive },
+            mediaRepository = mediaRepository,
+            deviceFolderRepository = deviceFolderRepository,
+            uploadQueueStore = uploadQueueStore,
+            backupPreferencesSource = backupPreferencesStore,
+            constraintChecker = AndroidBackupConstraintChecker(context),
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            blake3Hasher = blake3Hasher,
+            apiService = photosApiService,
+            passTwoReconciler = passTwoReconciler,
+            uploadFileResolver = uploadFiles,
+            tusUploader = tusUploadClient,
+            dispatchers = dispatchers,
+            uploadHistoryStore = uploadHistoryStore,
+            pendingAlbumFlusher = pendingAlbumFlusher,
+        )
+    }
+    override val uploadQueueRunner: UploadQueueRunner by uploadQueueRunnerLazy
+
+    override val workerFactory: WorkerFactory by lazy {
+        PhotosWorkerFactory(this)
+    }
+
+    private val passTwoReconciler: PassTwoReconciler by lazy {
+        PassTwoReconciler(
+            mediaRepository = mediaRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            pendingAlbumStore = pendingAlbumStore,
+        )
+    }
+
+    override val uploadQueueStore: UploadQueueStore by lazy {
+        UploadQueueRepositoryImpl(uploadQueueDao = uploadQueueDao, dispatchers = dispatchers)
+    }
+
+    override val uploadHistoryStore: UploadHistoryStore by lazy {
+        UploadHistoryRepositoryImpl(
+            database = database,
+            uploadHistoryDao = uploadHistoryDao,
             dispatchers = dispatchers,
         )
     }
@@ -187,8 +406,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             apiService = photosApiService,
             sessionManager = sessionManager,
             cookieJar = cookieJar,
-            directClient = directClient,
-            lanServerScanner = lanServerScanner,
+            directClient = network.directClient,
+            lanServerScanner = lazy { lanServerScanner },
             dispatchers = dispatchers,
             applicationScope = applicationScope,
         )
@@ -203,11 +422,67 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
 
     override val deviceFolderRepository: DeviceFolderRepository by lazy {
-        DeviceFolderRepositoryImpl(deviceFolderDao = deviceFolderDao)
+        DeviceFolderRepositoryImpl(
+            database = database,
+            deviceFolderDao = deviceFolderDao,
+            uploadQueueDao = uploadQueueDao,
+        )
     }
 
-    override val localMediaStore: LocalMediaStore by lazy {
-        MediaStoreDataSource(context)
+    override val mediaDetailsRepository: MediaDetailsRepository by lazy {
+        MediaDetailsRepositoryImpl(
+            apiService = photosApiService,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+
+    override val mediaFileSharer: MediaFileSharer by lazy {
+        DefaultMediaFileSharer(
+            context = context,
+            shareCache = shareCache,
+            fullResFileCache = fullResFileCache,
+            okHttpClient = okHttpClient,
+            sessionManager = sessionManager,
+            dispatchers = dispatchers,
+        )
+    }
+
+    private val mediaMutationRepository: MediaMutationRepository by lazy {
+        MediaMutationRepositoryImpl(apiService = photosApiService)
+    }
+
+    private val rotateMediaUseCase: RotateMediaUseCase by lazy {
+        RotateMediaUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            localFileOverwriteHelper = storage.localFileOverwriteHelper,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            albumRepository = albumRepository,
+            pendingAlbumStore = pendingAlbumStore,
+        )
+    }
+
+    private val editMediaDateTimeUseCase: EditMediaDateTimeUseCase by lazy {
+        EditMediaDateTimeUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            localFileOverwriteHelper = storage.localFileOverwriteHelper,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            mediaDetailsRepository = mediaDetailsRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+        )
+    }
+
+    private val mediaRefreshCoordinator: MediaRefreshCoordinator by lazy {
+        DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = mediaDetailsRepository,
+            fullResFileCache = fullResFileCache,
+            scope = applicationScope,
+            syncRunner = { syncTimelineUseCase() },
+        )
     }
 
     override val scanLocalMediaUseCase: ScanLocalMediaUseCase by lazy {
@@ -217,6 +492,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             deviceFolderRepository = deviceFolderRepository,
             scanStateStore = sessionManager,
             dispatchers = dispatchers,
+            uploadQueueStore = uploadQueueStore,
+            pendingAlbumStore = pendingAlbumStore,
+            backUpAllNewFolders = { backupPreferencesStore.current().backUpAllFolders },
         )
     }
 
@@ -226,6 +504,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaRepository = mediaRepository,
             sessionManager = sessionManager,
             dispatchers = dispatchers,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            uploadQueueStore = uploadQueueStore,
+            passTwoReconciler = passTwoReconciler,
+            uploadHistoryStore = uploadHistoryStore,
+            albumRepository = albumRepository,
+            pendingAlbumFlusher = pendingAlbumFlusher,
         )
     }
 
@@ -244,12 +528,6 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    private fun isDebuggable(): Boolean = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-
-    override val memoryCacheKeyRegistry: MemoryCacheKeyRegistry by lazy {
-        MemoryCacheKeyRegistry()
-    }
-
     override val timelineProjectionStore: TimelineProjectionStore by lazy {
         TimelineProjectionStore(
             mediaRepository = mediaRepository,
@@ -266,8 +544,53 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    override val imageLoader: ImageLoader by lazy {
-        PhotosImageLoader.create(context, okHttpClient)
+    private suspend fun clearSessionData() {
+        bootstrapState.reset()
+        mediaWriteConsent.onResult(false)
+        mediaDeleteConsent.onResult(false)
+        mediaImageRevisions.clear()
+        mediaRefreshCoordinator.clearSessionState()
+        if (uploadTicketProviderLazy.isInitialized()) {
+            uploadTicketProvider.invalidate()
+        }
+        timelineProjectionStore.stop()
+        withContext(dispatchers.io) {
+            backupWorkScheduler.cancelAllWork()
+            if (uploadQueueRunnerLazy.isInitialized()) {
+                // Wait for any cancelled worker's NonCancellable cleanup before clearing Room.
+                uploadQueueRunner.awaitIdle()
+            }
+            if (pendingAlbumFlusherLazy.isInitialized()) {
+                pendingAlbumFlusher.awaitIdle()
+            }
+            albumRepository.clearAll()
+            mediaRepository.clearAll()
+            uploadQueueStore.clearAll()
+            uploadHistoryStore.clearAll()
+            imageLoader.memoryCache?.clear()
+            imageLoader.diskCache?.clear()
+            memoryCacheKeyRegistry.clear()
+            mediaDetailsRepository.clear()
+            fullResFileCache.clear()
+            shareCache.clear()
+        }
+        timelineProjectionStore.reset()
+    }
+
+    override fun warmUp() {
+        applicationScope.launch(dispatchers.io) {
+            // Start loading persisted auth state off the main thread so Frame 1 can skip Loading.
+            sessionManager
+            // Warm up connectivity, HTTP, and Coil off the main thread before AuthenticatedSession.
+            networkMonitor
+            okHttpClient
+            photosApiService
+            imageLoader
+        }
+        applicationScope.launch(dispatchers.io) {
+            // Touching the open helper is what actually opens SQLite; the builder alone is lazy.
+            database.openHelper.writableDatabase
+        }
     }
 
     override fun authViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
@@ -281,33 +604,185 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 syncTimelineUseCase = syncTimelineUseCase,
                 scanLocalMediaUseCase = scanLocalMediaUseCase,
                 localMediaStore = localMediaStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                backupWorkScheduler = backupWorkScheduler,
                 bootstrapState = bootstrapState,
                 networkMonitor = networkMonitor,
+                uploadQueueStore = uploadQueueStore,
+                pendingAlbumFlusher = pendingAlbumFlusher,
             )
         }
     }
 
     override fun timelineViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
+            val metrics = context.resources.displayMetrics
             TimelineViewModel(
                 observeTimelineUseCase = observeTimelineUseCase,
                 calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
                 dispatchers = dispatchers,
                 isBootstrapping = bootstrapState.isBootstrapping,
+                uploadQueueStore = uploadQueueStore,
+                imageRevisions = mediaImageRevisions.revisions,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+                selectionUseCase = mediaSelectionUseCase,
             )
+        }
+    }
+
+    override fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            DeviceFoldersViewModel(
+                deviceFolderRepository = deviceFolderRepository,
+                backupPreferencesSource = backupPreferencesStore,
+            )
+        }
+    }
+
+    override fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            DeviceFolderDetailViewModel(
+                bucketId = bucketId,
+                mediaRepository = mediaRepository,
+                deviceFolderRepository = deviceFolderRepository,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                imageRevisions = mediaImageRevisions.revisions,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+                backupPreferencesSource = backupPreferencesStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                selectionUseCase = mediaSelectionUseCase,
+            )
+        }
+    }
+
+    override fun albumsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            AlbumsViewModel(
+                albumRepository = albumRepository,
+                serverUrlFlow = authRepository.serverUrl,
+                isOnlineFlow = networkMonitor.isOnline,
+                currentUserIdFlow = currentUserIdFlow,
+            )
+        }
+    }
+
+    override fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            AlbumDetailViewModel(
+                albumId = albumId,
+                albumRepository = albumRepository,
+                timelineProjectionStore = timelineProjectionStore,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                currentUserIdFlow = currentUserIdFlow,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+            )
+        }
+    }
+
+    override fun backupSettingsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            BackupSettingsViewModel(
+                authRepository = authRepository,
+                backupPreferencesSource = backupPreferencesStore,
+                deviceFolderRepository = deviceFolderRepository,
+                uploadQueueStore = uploadQueueStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                uploadHistoryStore = uploadHistoryStore,
+            )
+        }
+    }
+
+    override fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            BackupDeviceFoldersViewModel(
+                authRepository = authRepository,
+                backupPreferencesSource = backupPreferencesStore,
+                deviceFolderRepository = deviceFolderRepository,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+            )
+        }
+    }
+
+    override fun uploadActivityViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            UploadActivityViewModel(
+                authRepository = authRepository,
+                uploadQueueStore = uploadQueueStore,
+                uploadHistoryStore = uploadHistoryStore,
+                localMediaInfoSource = localMediaInfoReader,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                dispatchers = dispatchers,
+            )
+        }
+    }
+
+    override fun freeUpSpaceViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            FreeUpSpaceViewModel(freeUpSpaceUseCase = freeUpSpaceUseCase)
         }
     }
 
     override fun mediaViewerViewModelFactory(
         initialMediaId: String,
+        source: ViewerSource,
     ): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
-                timelineProjectionStore = timelineProjectionStore,
+                timelineProjectionStore = projectionSourceFor(source),
                 mediaRepository = mediaRepository,
+                mediaDetailsRepository = mediaDetailsRepository,
+                fullResFileCache = fullResFileCache,
+                localMediaInfoReader = localMediaInfoReader,
+                mediaFileSharer = mediaFileSharer,
                 dispatchers = dispatchers,
+                videoPreferencesStore = videoPreferencesStore,
+                isUnmeteredWithoutDataSaverProvider = networkMonitor::isUnmeteredWithoutDataSaver,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                mediaMutationRepository = mediaMutationRepository,
+                rotateMediaUseCase = rotateMediaUseCase,
+                editMediaDateTimeUseCase = editMediaDateTimeUseCase,
+                mediaWriteConsent = mediaWriteConsent,
+                imageCacheEvictor = storage.imageCacheEvictor,
+                mediaImageRevisions = mediaImageRevisions,
+                uploadQueueStore = uploadQueueStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+                deleteMediaUseCase = deleteMediaUseCase,
+                isOnlineProvider = { networkMonitor.isOnline.value },
+                appScope = applicationScope,
             )
         }
+    }
+
+    /** The timeline store is shared app-wide; folder and album sources are subscription-scoped. */
+    private fun projectionSourceFor(source: ViewerSource): TimelineProjectionSource = when (source) {
+        ViewerSource.Timeline -> timelineProjectionStore
+
+        is ViewerSource.DeviceFolder -> DeviceFolderProjectionSource(
+            bucketId = source.bucketId,
+            mediaRepository = mediaRepository,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+
+        is ViewerSource.Album -> AlbumProjectionSource(
+            albumId = source.albumId,
+            albumRepository = albumRepository,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
     }
 }

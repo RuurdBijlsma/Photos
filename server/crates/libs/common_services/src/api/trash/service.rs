@@ -1,5 +1,6 @@
 use crate::api::app_error::AppError;
 use crate::api::photos::removal::delete_item_and_thumbnails;
+use crate::database::cached_store::cached_store;
 use app_state::constants;
 use common_types::pb::api::{OrderedMediaResponse, SimpleTimelineItem};
 use sqlx::PgPool;
@@ -38,6 +39,8 @@ pub async fn get_trash_items(
             has_thumbnails: r.has_thumbnails,
             duration_ms: r.duration_ms,
             ratio: r.ratio,
+            sort_timestamp: None,
+            timezone_offset_minutes: None,
         })
         .collect();
 
@@ -63,6 +66,7 @@ pub async fn soft_delete_items(
     .execute(pool)
     .await?;
 
+    cached_store().invalidate_all_album_view_access();
     Ok(())
 }
 
@@ -81,6 +85,7 @@ pub async fn restore_items(pool: &PgPool, user_id: i32, ids: &[String]) -> Resul
     .execute(pool)
     .await?;
 
+    cached_store().invalidate_all_album_view_access();
     Ok(())
 }
 
@@ -137,7 +142,9 @@ pub async fn perma_delete_items(
         }
         // Clean up database records and thumbnails folder
         delete_item_and_thumbnails(pool, thumbnail_root, &item.relative_path).await?;
+        cached_store().invalidate_media_item(&item.id).await;
     }
 
+    cached_store().invalidate_all_album_view_access();
     Ok(())
 }

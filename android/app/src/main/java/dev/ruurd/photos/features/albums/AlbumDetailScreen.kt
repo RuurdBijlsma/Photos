@@ -1,0 +1,1177 @@
+package dev.ruurd.photos.features.albums
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.DragIndicator
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import dev.ruurd.photos.core.database.entity.AlbumRole
+import dev.ruurd.photos.core.database.entity.AlbumSort
+import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
+import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
+import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
+import dev.ruurd.photos.features.timeline.components.SelectionChrome
+import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
+import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
+import dev.ruurd.photos.ui.theme.BigShouldersFontFamily
+import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableSet
+import kotlin.math.roundToInt
+
+private val AlbumDetailTopBarHeight = 64.dp
+private val AlbumActionPillHeight = 56.dp
+private val AlbumActionPillBottomGap = 14.dp
+private val AlbumDetailStatusScrimTail = 24.dp
+private val AlbumOverlayColor = Color.Black.copy(alpha = 0.45f)
+
+/** height / width of the cover hero, roughly matching a portrait photo crop. */
+private const val ALBUM_HERO_ASPECT_RATIO = 0.78f
+private const val ALBUM_HERO_MAX_VIEWPORT_FRACTION = 0.62f
+private const val ALBUM_HERO_THUMB_HEIGHT_PX = 1440
+
+/** Title size/weight ramp: at or below the short length it is biggest and boldest, at or above the long length smallest and lightest. */
+private const val ALBUM_TITLE_SHORT_CHARS = 4f
+private const val ALBUM_TITLE_LONG_CHARS = 18f
+private const val ALBUM_TITLE_SHORT_SP = 104f
+private const val ALBUM_TITLE_LONG_SP = 76f
+private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.0f
+
+private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextStyle {
+    val ramp =
+        ((name.trim().length - ALBUM_TITLE_SHORT_CHARS) / (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS))
+            .coerceIn(0f, 1f)
+    val baseSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
+    val fontSize = if (compactHero) baseSize * 0.65f else baseSize
+    return TextStyle(
+        fontFamily = BigShouldersFontFamily,
+        fontWeight = FontWeight((700 - 300 * ramp).roundToInt()),
+        fontSize = fontSize.sp,
+        lineHeight = (fontSize * ALBUM_TITLE_LINE_HEIGHT_RATIO).sp,
+    )
+}
+
+@Composable
+fun AlbumDetailScreen(
+    viewModel: AlbumDetailViewModel,
+    albumId: String,
+    onBack: () -> Unit,
+    onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
+    modifier: Modifier = Modifier,
+    hiddenMediaId: String? = null,
+    pendingScrollMediaId: String? = null,
+    onPendingScrollHandled: () -> Unit = {},
+    isViewerOpen: Boolean = false,
+    onShowMessage: (String) -> Unit = {},
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val imageRevisions by viewModel.imageRevisions.collectAsState()
+    val uploadStates by viewModel.uploadStates.collectAsState()
+    val reorderState by viewModel.reorderState.collectAsState()
+    val collaboratorSheetState by viewModel.collaboratorSheetState.collectAsState()
+    val libraryProjectionState by viewModel.libraryProjectionState.collectAsState()
+    val isChangingSort by viewModel.isChangingSort.collectAsState()
+    val selectionState = viewModel.selection.state.collectAsState()
+    val isSelectionMode by remember(selectionState) {
+        derivedStateOf { selectionState.value.isSelectionMode }
+    }
+
+    val listState = rememberTimelineLazyListState()
+    val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
+        .asPaddingValues()
+        .calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val collaboratorSnackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
+    val currentOnShowMessage by rememberUpdatedState(onShowMessage)
+    val currentOnBack by rememberUpdatedState(onBack)
+
+    var showCollaborators by rememberSaveable { mutableStateOf(false) }
+    var showAddPeopleMode by rememberSaveable { mutableStateOf(false) }
+    var showAddMedia by rememberSaveable { mutableStateOf(false) }
+    var showEditAlbum by rememberSaveable { mutableStateOf(false) }
+    var showCoverPicker by rememberSaveable { mutableStateOf(false) }
+    var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
+    var showPublicizeConfirmation by rememberSaveable { mutableStateOf(false) }
+
+    val currentShowCollaborators by rememberUpdatedState(showCollaborators)
+
+    val album = uiState.album
+    val canShareLink = album?.isOwner == true
+    val canAddPhotos = album?.canEdit == true
+    val canReorder = album?.canEdit == true && uiState.serverItemCount >= 2
+    val showActionPill = !isSelectionMode && !reorderState.isReordering &&
+        (canShareLink || canAddPhotos || canReorder)
+    val listContentPadding = PaddingValues(
+        // The cover hero draws under the status bar, so the list itself starts at the top edge.
+        top = 0.dp,
+        bottom = navBarBottom + when {
+            isSelectionMode -> SelectionBottomSheetPeekHeight
+            showActionPill -> AlbumActionPillHeight + AlbumActionPillBottomGap + 12.dp
+            else -> 0.dp
+        },
+    )
+    val reorderContentPadding = PaddingValues(
+        top = statusBarHeight + AlbumDetailTopBarHeight + 4.dp,
+        bottom = navBarBottom,
+    )
+    // No pull-to-refresh here: translating the list would expose the theme background as a black
+    // bar above the full-bleed cover. Refresh lives in the overflow menu instead.
+    val isHeroScrolledAway by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
+
+    val window = LocalActivity.current?.window
+    val isDarkTheme = isSystemInDarkTheme()
+    val hasHeroBehindStatusBar = album != null && !isHeroScrolledAway && !reorderState.isReordering
+
+    LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen) {
+        if (window != null && !isViewerOpen) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !isDarkTheme && !hasHeroBehindStatusBar
+        }
+    }
+
+    DisposableEffect(window, isDarkTheme) {
+        onDispose {
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDarkTheme
+            }
+        }
+    }
+
+    LaunchedEffect(showCollaborators) {
+        if (!showCollaborators) {
+            collaboratorSnackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is AlbumDetailEvent.ShowMessage -> {
+                    if (currentShowCollaborators) {
+                        collaboratorSnackbarHostState.showSnackbar(event.message)
+                    } else {
+                        snackbarHostState.showSnackbar(event.message)
+                    }
+                }
+
+                is AlbumDetailEvent.NavigateBack -> {
+                    event.message?.let(currentOnShowMessage)
+                    currentOnBack()
+                }
+
+                AlbumDetailEvent.ConfirmSharePublicLink -> showPublicizeConfirmation = true
+
+                is AlbumDetailEvent.ShareLink -> {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, event.url)
+                        putExtra(Intent.EXTRA_SUBJECT, event.title)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, null))
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingScrollMediaId, uiState.layout, uiState.isLoading) {
+        val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
+        if (uiState.isLoading) return@LaunchedEffect
+        if (listState.scrollToMediaIfNeeded(
+                mediaId = mediaId,
+                layout = uiState.layout,
+                leadingItemCount = ALBUM_DETAIL_LEADING_ITEM_COUNT,
+            )
+        ) {
+            currentOnPendingScrollHandled()
+        }
+    }
+
+    BackHandler(enabled = reorderState.isReordering || isSelectionMode) {
+        if (reorderState.isReordering) {
+            viewModel.cancelReorder()
+        } else {
+            viewModel.clearSelection()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        if (reorderState.isReordering) {
+            AlbumReorderGrid(
+                items = reorderState.draftItems,
+                excludedPendingCount = reorderState.excludedPendingCount,
+                baseUrl = uiState.serverUrl,
+                contentPadding = reorderContentPadding,
+                onMoveItem = viewModel::moveReorderItem,
+            )
+        } else {
+            JustifiedMediaGrid(
+                layout = uiState.layout,
+                listState = listState,
+                baseUrl = uiState.serverUrl,
+                isLoading = uiState.isLoading,
+                imageRevisions = imageRevisions,
+                uploadStates = uploadStates,
+                onViewportChanged = viewModel::onViewportChanged,
+                onMediaClick = onMediaClick,
+                contentPadding = listContentPadding,
+                topBarHeight = AlbumDetailTopBarHeight,
+                topBarVisible = !isSelectionMode,
+                datePillTopPadding = statusBarHeight + AlbumDetailTopBarHeight,
+                isSyncing = uiState.isRefreshing,
+                hiddenMediaId = hiddenMediaId,
+                leadingContent = {
+                    album?.let {
+                        AlbumHeroHeader(
+                            album = it,
+                            collaborators = uiState.collaborators,
+                            baseUrl = uiState.serverUrl,
+                            statusBarHeight = statusBarHeight,
+                            isOnline = uiState.isOnline,
+                            isOfflineNotice = uiState.isOfflineNotice,
+                            onOpenPeople = {
+                                showAddPeopleMode = false
+                                showCollaborators = true
+                            },
+                            onAddPeople = {
+                                showAddPeopleMode = true
+                                showCollaborators = true
+                            },
+                        )
+                    }
+                },
+                emptyContent = {
+                    if (album == null) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = if (uiState.isOnline) {
+                                    "Couldn't load this album."
+                                } else {
+                                    "Offline — this album isn't cached on your device."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (uiState.isOnline) {
+                                OutlinedButton(onClick = viewModel::refresh) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "This album has no items yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                selection = selectionState,
+                isSelectionMode = isSelectionMode,
+                onSelectionStart = viewModel::startSelection,
+                onSelectionExtend = viewModel::extendSelectionTo,
+                onToggleSelection = viewModel::toggleSelection,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (isHeroScrolledAway || reorderState.isReordering) {
+            AlbumTopScrim(
+                statusBarHeight = statusBarHeight,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = !isSelectionMode && !reorderState.isReordering,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            AlbumTopBar(
+                album = album,
+                statusBarHeight = statusBarHeight,
+                isOnline = uiState.isOnline,
+                isRefreshing = uiState.isRefreshing,
+                isChangingSort = isChangingSort,
+                onBack = onBack,
+                onRefresh = viewModel::refresh,
+                onSortSelected = viewModel::changeSortMode,
+                onEdit = { showEditAlbum = true },
+                onChangeCover = { showCoverPicker = true },
+                onTogglePublic = { album?.let { viewModel.togglePublic(!it.isPublic) } },
+                onDelete = { showDeleteConfirmation = true },
+                onLeave = {
+                    showAddPeopleMode = false
+                    showCollaborators = true
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (reorderState.isReordering) {
+            AlbumReorderTopBar(
+                statusBarHeight = statusBarHeight,
+                isSaving = reorderState.isSaving,
+                onCancel = viewModel::cancelReorder,
+                onSave = viewModel::saveReorder,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+
+        if (showActionPill) {
+            AlbumActionPill(
+                showShare = canShareLink,
+                showAddPhotos = canAddPhotos,
+                showReorder = canReorder,
+                onShare = { viewModel.sharePublicLink() },
+                onAddPhotos = {
+                    viewModel.ensureLibraryLoadedForPicker()
+                    showAddMedia = true
+                },
+                onReorder = viewModel::enterReorderMode,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = AlbumActionPillBottomGap),
+            )
+        }
+
+        if (isSelectionMode && album != null) {
+            SelectionChrome(
+                selection = selectionState,
+                summary = viewModel::selectionSummary,
+                snackbarHostState = snackbarHostState,
+                snackbarScope = coroutineScope,
+                onShare = viewModel::shareSelection,
+                onBackUp = viewModel::backUpSelection,
+                onDelete = viewModel::deleteSelection,
+                isOnline = uiState.isOnline,
+                onUndoAvailable = onUndoAvailable,
+                onSelectAll = viewModel::selectAll,
+                onClear = viewModel::clearSelection,
+                onRemoveFromAlbum = if (album.canEdit) {
+                    viewModel::removeSelectedFromAlbum
+                } else {
+                    null
+                },
+                isRemovingFromAlbum = uiState.isRemovingFromAlbum,
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(
+                    bottom = when {
+                        isSelectionMode -> SelectionBottomSheetPeekHeight + 4.dp
+                        showActionPill -> AlbumActionPillHeight + AlbumActionPillBottomGap + 12.dp
+                        else -> 4.dp
+                    },
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
+        )
+    }
+
+    if (showAddMedia && album?.canEdit == true) {
+        val existingMediaIds = remember(uiState.hydratedItems) {
+            uiState.hydratedItems.map { it.id }.toImmutableSet()
+        }
+        val existingCloudIds = remember(uiState.hydratedItems) {
+            uiState.hydratedItems.mapNotNull { it.cloudId }.toImmutableSet()
+        }
+        AddMediaToAlbumSheet(
+            projectionState = libraryProjectionState,
+            existingMediaIds = existingMediaIds,
+            existingCloudIds = existingCloudIds,
+            baseUrl = uiState.serverUrl,
+            isOnline = uiState.isOnline,
+            onDismiss = { showAddMedia = false },
+            onAddSelected = viewModel::addMediaToAlbum,
+        )
+    }
+
+    if (showCollaborators && album != null) {
+        CollaboratorSheet(
+            isOwner = album.isOwner,
+            currentUserId = uiState.currentUserId,
+            isOnline = uiState.isOnline,
+            baseUrl = uiState.serverUrl,
+            collaborators = uiState.collaborators,
+            sheetState = collaboratorSheetState,
+            startInAddMode = showAddPeopleMode && album.isOwner,
+            snackbarHostState = collaboratorSnackbarHostState,
+            onDismiss = {
+                showCollaborators = false
+                showAddPeopleMode = false
+            },
+            onLoadCandidates = viewModel::loadCandidateUsers,
+            onAddCollaborator = viewModel::addCollaborator,
+            onUpdateRole = viewModel::updateCollaboratorRole,
+            onRemoveCollaborator = viewModel::removeCollaborator,
+        )
+    }
+
+    if (showEditAlbum && album?.isOwner == true) {
+        EditAlbumDialog(
+            initialName = album.name,
+            initialDescription = album.description,
+            onDismiss = { showEditAlbum = false },
+            onSave = viewModel::updateAlbumDetails,
+        )
+    }
+
+    if (showCoverPicker && album?.isOwner == true) {
+        val candidates = remember(uiState.hydratedItems, uiState.pendingMediaIds) {
+            uiState.hydratedItems.filter {
+                it.cloudId != null && it.id !in uiState.pendingMediaIds
+            }.toImmutableList()
+        }
+        AlbumCoverPickerSheet(
+            candidates = candidates,
+            currentThumbnailId = album.thumbnailId,
+            baseUrl = uiState.serverUrl,
+            onDismiss = { showCoverPicker = false },
+            onSelectCover = viewModel::setCover,
+        )
+    }
+
+    if (showDeleteConfirmation && album?.isOwner == true) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmation = false },
+            shape = RoundedCornerShape(PhotosRadii.Dialog),
+            title = { Text("Delete album?") },
+            text = {
+                Text("The album will be deleted. Photos and videos will remain in your library.")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = uiState.isOnline,
+                    onClick = {
+                        showDeleteConfirmation = false
+                        viewModel.deleteAlbum()
+                    },
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmation = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showPublicizeConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showPublicizeConfirmation = false },
+            shape = RoundedCornerShape(PhotosRadii.Dialog),
+            title = { Text("Make album public?") },
+            text = {
+                Text("Anyone with the link will be able to view this album. You'll get the link to share.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPublicizeConfirmation = false
+                        viewModel.sharePublicLink(confirmedMakePublic = true)
+                    },
+                ) {
+                    Text("Make public and share")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPublicizeConfirmation = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AlbumHeroHeader(
+    album: AlbumSummary,
+    collaborators: ImmutableList<AlbumCollaboratorInfo>,
+    baseUrl: String,
+    statusBarHeight: Dp,
+    isOnline: Boolean,
+    isOfflineNotice: Boolean,
+    onOpenPeople: () -> Unit,
+    onAddPeople: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val windowSize = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val maxHeroHeight = remember(windowSize, density) {
+        if (windowSize.height > 0) {
+            with(density) { (windowSize.height * ALBUM_HERO_MAX_VIEWPORT_FRACTION).toDp() }
+        } else {
+            Dp.Unspecified
+        }
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = PhotosRadii.Card, bottomEnd = PhotosRadii.Card)),
+        ) {
+            val widthBasedHeight = maxWidth / ALBUM_HERO_ASPECT_RATIO
+            val heroHeight = if (maxHeroHeight.isSpecified) {
+                widthBasedHeight.coerceAtMost(maxHeroHeight)
+            } else {
+                widthBasedHeight
+            }
+            val compactHero = heroHeight < 340.dp
+            val isSharedWithOthers = album.isPublic ||
+                !album.isOwner ||
+                collaborators.any { it.role != AlbumRole.Owner }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(heroHeight),
+            ) {
+                AlbumCoverImage(
+                    album = album,
+                    baseUrl = baseUrl,
+                    heightPx = ALBUM_HERO_THUMB_HEIGHT_PX,
+                    placeholderIconSize = 64.dp,
+                    modifier = Modifier.matchParentSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.5f),
+                                0.22f to Color.Transparent,
+                                0.3f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.78f),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            top = statusBarHeight + AlbumDetailTopBarHeight,
+                            bottom = 16.dp,
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = album.name.uppercase(),
+                        style = albumTitleStyle(album.name, compactHero = compactHero),
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = if (compactHero) 2 else 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    formatAlbumDateRange(album.earliestTimestampMs, album.latestTimestampMs)?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.9f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                    AlbumPeoplePill(
+                        collaborators = collaborators,
+                        baseUrl = baseUrl,
+                        isSharedWithOthers = isSharedWithOthers,
+                        canAdd = album.isOwner,
+                        onOpenPeople = onOpenPeople,
+                        onAddPeople = onAddPeople,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
+
+        val hasDetails = album.description?.isNotBlank() == true ||
+            album.pendingCount > 0 ||
+            isOfflineNotice ||
+            !isOnline
+        if (hasDetails) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                album.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (album.pendingCount > 0) {
+                    Text(
+                        text = "${album.pendingCount} uploading ${
+                            if (album.pendingCount == 1) "item" else "items"
+                        }",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (isOfflineNotice || !isOnline) {
+                    AlbumInlineNotice(
+                        text = "Offline — showing the cached album.",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        } else {
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+/** Avatars + status label and the add-collaborator button, joined into one pill. */
+@Composable
+private fun AlbumPeoplePill(
+    collaborators: ImmutableList<AlbumCollaboratorInfo>,
+    baseUrl: String,
+    isSharedWithOthers: Boolean,
+    canAdd: Boolean,
+    onOpenPeople: () -> Unit,
+    onAddPeople: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CircleShape,
+        color = AlbumOverlayColor,
+        modifier = modifier,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenPeople)
+                    .padding(start = 10.dp, end = if (canAdd) 12.dp else 14.dp, top = 5.dp, bottom = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (collaborators.isEmpty()) {
+                    Icon(
+                        imageVector = Icons.Outlined.Group,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                } else {
+                    collaborators.take(3).forEach { collaborator ->
+                        CollaboratorAvatar(
+                            name = collaborator.name,
+                            avatarId = collaborator.avatarId,
+                            baseUrl = baseUrl,
+                            size = 24.dp,
+                        )
+                    }
+                }
+                Text(
+                    text = if (isSharedWithOthers) "Shared" else "Share",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+            }
+            if (canAdd) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(Color.White.copy(alpha = 0.24f)),
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onAddPeople)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PersonAdd,
+                        contentDescription = "Add collaborator",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumTopBar(
+    album: AlbumSummary?,
+    statusBarHeight: Dp,
+    isOnline: Boolean,
+    isRefreshing: Boolean,
+    isChangingSort: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onSortSelected: (AlbumSort) -> Unit,
+    onEdit: () -> Unit,
+    onChangeCover: () -> Unit,
+    onTogglePublic: () -> Unit,
+    onDelete: () -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var optionsMenuExpanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .padding(top = statusBarHeight)
+            .height(AlbumDetailTopBarHeight)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumCircleAction(
+            icon = Icons.AutoMirrored.Filled.ArrowBack,
+            contentDescription = "Back",
+            onClick = onBack,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+
+        if (album != null) {
+            if (album.canEdit) {
+                Box {
+                    if (isChangingSort) {
+                        Surface(
+                            shape = CircleShape,
+                            color = AlbumOverlayColor,
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        AlbumCircleAction(
+                            icon = album.sortMode.menuIcon(),
+                            contentDescription = "Sort: ${album.sortMode.displayLabel()}",
+                            onClick = { sortMenuExpanded = true },
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                    ) {
+                        // Custom order is the result of reordering, not something to switch to.
+                        AlbumSort.entries.filter { it != AlbumSort.None }.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.displayLabel()) },
+                                leadingIcon = {
+                                    Icon(option.menuIcon(), contentDescription = null)
+                                },
+                                trailingIcon = if (option == album.sortMode) {
+                                    { Icon(Icons.Default.Check, contentDescription = null) }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    sortMenuExpanded = false
+                                    onSortSelected(option)
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+            }
+
+            Box {
+                AlbumCircleAction(
+                    icon = Icons.Default.MoreVert,
+                    contentDescription = "Album options",
+                    onClick = { optionsMenuExpanded = true },
+                )
+                DropdownMenu(
+                    expanded = optionsMenuExpanded,
+                    onDismissRequest = { optionsMenuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Refresh") },
+                        leadingIcon = {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = null)
+                            }
+                        },
+                        enabled = isOnline && !isRefreshing,
+                        onClick = {
+                            optionsMenuExpanded = false
+                            onRefresh()
+                        },
+                    )
+                    if (album.isOwner) {
+                        DropdownMenuItem(
+                            text = { Text("Edit title & description") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            enabled = isOnline,
+                            onClick = {
+                                optionsMenuExpanded = false
+                                onEdit()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Change cover") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
+                            },
+                            enabled = isOnline,
+                            onClick = {
+                                optionsMenuExpanded = false
+                                onChangeCover()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (album.isPublic) {
+                                        "Disable public link"
+                                    } else {
+                                        "Enable public link"
+                                    },
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Public, contentDescription = null)
+                            },
+                            enabled = isOnline,
+                            onClick = {
+                                optionsMenuExpanded = false
+                                onTogglePublic()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete album") },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                            enabled = isOnline,
+                            onClick = {
+                                optionsMenuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("Leave album") },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                            },
+                            enabled = isOnline,
+                            onClick = {
+                                optionsMenuExpanded = false
+                                onLeave()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumActionPill(
+    showShare: Boolean,
+    showAddPhotos: Boolean,
+    showReorder: Boolean,
+    onShare: () -> Unit,
+    onAddPhotos: () -> Unit,
+    onReorder: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        modifier = modifier.height(AlbumActionPillHeight),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showShare) {
+                AlbumPillAction(
+                    icon = Icons.Default.Share,
+                    contentDescription = "Share public link",
+                    onClick = onShare,
+                )
+            }
+            if (showAddPhotos) {
+                AlbumPillAction(
+                    icon = Icons.Default.AddPhotoAlternate,
+                    contentDescription = "Add photos",
+                    onClick = onAddPhotos,
+                )
+            }
+            if (showReorder) {
+                AlbumPillAction(
+                    icon = Icons.Outlined.DragIndicator,
+                    contentDescription = "Reorder items",
+                    onClick = onReorder,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumCircleAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    containerColor: Color = AlbumOverlayColor,
+    contentColor: Color = Color.White,
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        modifier = modifier.size(size),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = contentColor,
+                modifier = Modifier.size(size * 0.55f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlbumPillAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    AlbumCircleAction(
+        icon = icon,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        size = 44.dp,
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+private fun AlbumSort.menuIcon(): ImageVector = when (this) {
+    AlbumSort.DateAsc, AlbumSort.DateDesc -> Icons.Outlined.DateRange
+    AlbumSort.AddedAsc, AlbumSort.AddedDesc -> Icons.Outlined.Schedule
+    AlbumSort.None -> Icons.AutoMirrored.Outlined.Sort
+}
+
+@Composable
+private fun AlbumReorderTopBar(
+    statusBarHeight: Dp,
+    isSaving: Boolean,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = statusBarHeight)
+            .height(AlbumDetailTopBarHeight)
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.97f))
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        TextButton(onClick = onCancel, enabled = !isSaving) { Text("Cancel") }
+        Text(
+            text = "Reorder album",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Button(onClick = onSave, enabled = !isSaving) {
+            Text(if (isSaving) "Saving…" else "Save")
+        }
+    }
+}
+
+@Composable
+private fun AlbumInlineNotice(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+        )
+    }
+}
+
+@Composable
+private fun AlbumTopScrim(
+    statusBarHeight: Dp,
+    modifier: Modifier = Modifier,
+) {
+    if (statusBarHeight <= 0.dp) return
+    val scrimColor = MaterialTheme.colorScheme.background
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(statusBarHeight + AlbumDetailStatusScrimTail)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to scrimColor.copy(alpha = 0.95f),
+                    0.65f to scrimColor.copy(alpha = 0.55f),
+                    1.0f to Color.Transparent,
+                ),
+            ),
+    )
+}
+
+private const val ALBUM_DETAIL_LEADING_ITEM_COUNT = 1

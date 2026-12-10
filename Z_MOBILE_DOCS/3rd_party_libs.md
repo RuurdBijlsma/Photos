@@ -21,17 +21,24 @@
   `DefaultLoadControl` for fast remote start, and drive seekbar progress via state-read lambdas rather than legacy
   `media3-ui` Views).
 * **JSON Serialization & Local EXIF:** `org.jetbrains.kotlin.plugin.serialization` +
-  `org.jetbrains.kotlinx:kotlinx-serialization-json` + Retrofit `converter-kotlinx-serialization` (`2.11.0`) for
+  `org.jetbrains.kotlinx:kotlinx-serialization-json` + Retrofit `converter-kotlinx-serialization` (`3.0.0`, registered
+  after the protobuf converter because it claims every type and throws for protobuf responses) for
   type-safe `@Serializable` Navigation Compose routes and JSON endpoints (`/api/photos/{id}/item`, Phase 3–5 APIs),
   and `androidx.exifinterface:exifinterface:1.4.2` for offline local EXIF reading plus `LOCAL_ONLY` rotation and
   datetime editing.
 * **Protobuf Compilation:** `com.google.protobuf:protobuf-javalite` with the Gradle Protobuf plugin to compile
   the `.proto` schemas.
+* **BLAKE3 Hashing:** `commons-codec:commons-codec` (`org.apache.commons.codec.digest.Blake3`, Apache 2.0) for
+  pure-Java streaming BLAKE3 digests matching the server's `media_item.hash` (`POST /api/upload/check-hashes`),
+  avoiding native JNI packaging overhead.
 * **Navigation:** `androidx.navigation:navigation-compose:2.10.2` (Type-safe Compose navigation routes via
   `@Serializable` classes; already configured in `gradle/libs.versions.toml`).
 * **Local DB:** `androidx.room:room-runtime:2.8.5`, `androidx.room:room-ktx:2.8.5`, & KSP
-  `androidx.room:room-compiler:2.8.5` (Configured with SQLite WAL mode for non-blocking concurrent reads/writes).
-* **Background Tasks:** `androidx.work:work-runtime-ktx:2.12.0` (WorkManager for background sync and TUS uploads. Note:
-  verify foreground `setForeground(ForegroundInfo(..., FOREGROUND_SERVICE_TYPE_DATA_SYNC))` on `targetSdk = 37` devices
-  for manual uploads—`2.12.0` has a reported `InvalidForegroundServiceTypeException` on newer targets; fall back to
-  Android's User-Initiated Data Transfer (`UIDT`) API or `2.11.2` if reproduced).
+  `androidx.room:room-compiler:2.8.5` (Configured with SQLite WAL mode for non-blocking concurrent reads/writes and
+  explicit `Migration` objects such as `MIGRATION_2_3`).
+* **Background Tasks:** `androidx.work:work-runtime-ktx:2.12.0` (WorkManager for background sync and TUS uploads,
+  initialized lazily via `Configuration.Provider` with `androidx.work.WorkManagerInitializer` removed from
+  `InitializationProvider`. Note: verify foreground `setForeground(ForegroundInfo(...,
+  FOREGROUND_SERVICE_TYPE_DATA_SYNC))` on `targetSdk = 37` devices for manual uploads—`2.12.0` has a reported
+  `InvalidForegroundServiceTypeException` on newer targets; fall back to Android's User-Initiated Data Transfer
+  (`UIDT`) API or `2.11.2` if reproduced).

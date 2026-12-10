@@ -19,11 +19,8 @@ import { useSelectionStore } from '@/scripts/stores/timeline/selectionStore.ts'
 import { useViewPhotoStore } from '@/scripts/stores/timeline/viewPhotoStore.ts'
 import DesktopMediaViewer from '@/vues/components/viewer/DesktopMediaViewer.vue'
 import SwipeableMediaViewer from '@/vues/components/viewer/SwipeableMediaViewer.vue'
-import {
-  type SimpleTimelineItem,
-  type StorageReviewItem,
-  TimelineItem,
-} from '@/scripts/types/generated/web.ts'
+import { type StorageReviewItem, TimelineItem } from '@/scripts/types/generated/web.ts'
+import { type SimpleTimelineItem } from '@/scripts/types/generated/common.ts'
 import MediaInfoPanel from '@/vues/components/viewer/components/MediaInfoPanel.vue'
 import {
   copyToClipboard,

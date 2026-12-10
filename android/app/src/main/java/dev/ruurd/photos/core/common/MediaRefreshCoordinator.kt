@@ -1,0 +1,193 @@
+package dev.ruurd.photos.core.common
+
+import dev.ruurd.photos.core.image.FullResFileStore
+import dev.ruurd.photos.domain.repository.MediaDetailsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Keeps the viewer's caches and mutation guards honest across syncs and viewer reopenings:
+ * `/item` metadata edited on the web client is dropped so the Info sheet refetches, originals of
+ * deleted items leave the disk cache, and in-flight mutations / failed local overwrites stay tracked
+ * at application scope.
+ */
+interface MediaRefreshCoordinator {
+    val changedCloudIds: Flow<Set<String>>
+        get() = emptyFlow()
+
+    val mutatingMediaIds: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
+
+    val redirectedMediaIds: Flow<Pair<String, String>>
+        get() = emptyFlow()
+
+    /** `SYNCED` rows whose server `PUT` succeeded while the phone's local overwrite failed. */
+    val staleLocalOverwriteIds: StateFlow<Set<String>>
+        get() = MutableStateFlow(emptySet())
+
+    fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>)
+
+    /** Drops cached `/item` metadata for [cloudIds] and lets open screens refetch those rows. */
+    fun invalidateCloudItems(cloudIds: Collection<String>) {
+        onCloudItemsChanged(upserted = cloudIds, deleted = emptyList())
+    }
+
+    fun startMutation(mediaId: String) {}
+
+    fun redirectMutation(oldMediaId: String, newMediaId: String) {}
+
+    /**
+     * Anchors an open viewer across a Pass 2 `LOCAL_ONLY` → `CLOUD_ONLY` merge without locking the
+     * new id in `mutatingMediaIds` (unlike [redirectMutation]).
+     */
+    fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {}
+
+    /** Rolls back [onItemIdRedirected] when the Room transaction it guarded failed. */
+    fun unredirect(oldMediaId: String, newMediaId: String) {}
+
+    /** Tracks a viewer rotation that is still debouncing so uploads cannot start mid-edit. */
+    fun setPendingRotation(mediaId: String, pending: Boolean) {}
+
+    fun hasPendingOrActiveMutation(mediaId: String): Boolean = false
+
+    fun finishMutation(vararg mediaIds: String?) {}
+
+    fun resolveRedirect(mediaId: String): String? = null
+
+    fun markLocalOverwriteStale(mediaId: String) {}
+
+    fun clearLocalOverwriteStale(mediaId: String) {}
+
+    fun clearSessionState() {}
+
+    /** Runs a timeline delta sync now, e.g. after a reprocess started server-side work. */
+    fun syncNow() {}
+
+    /** Runs a timeline delta sync and suspends until Room reflects the updated snapshot. */
+    suspend fun syncNowAndAwait() {
+        syncNow()
+    }
+}
+
+class DefaultMediaRefreshCoordinator(
+    private val mediaDetailsRepository: MediaDetailsRepository,
+    private val fullResFileCache: FullResFileStore,
+    private val scope: CoroutineScope,
+    private val syncRunner: suspend () -> Unit = {},
+) : MediaRefreshCoordinator {
+
+    private val _changedCloudIds = MutableSharedFlow<Set<String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val changedCloudIds: Flow<Set<String>> = _changedCloudIds.asSharedFlow()
+
+    private val _mutatingMediaIds = MutableStateFlow<Set<String>>(emptySet())
+    override val mutatingMediaIds: StateFlow<Set<String>> = _mutatingMediaIds.asStateFlow()
+
+    private val _redirectedMediaIds = MutableSharedFlow<Pair<String, String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val redirectedMediaIds: Flow<Pair<String, String>> = _redirectedMediaIds.asSharedFlow()
+
+    private val _staleLocalOverwriteIds = MutableStateFlow<Set<String>>(emptySet())
+    override val staleLocalOverwriteIds: StateFlow<Set<String>> =
+        _staleLocalOverwriteIds.asStateFlow()
+
+    private val redirects = ConcurrentHashMap<String, String>()
+
+    private val pendingRotationIds = MutableStateFlow<Set<String>>(emptySet())
+
+    override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
+        val changed = (upserted + deleted).toSet()
+        if (changed.isEmpty()) return
+        mediaDetailsRepository.evict(changed)
+        deleted.forEach { cloudId ->
+            scope.launch { fullResFileCache.evict(cloudId) }
+        }
+        if (deleted.isNotEmpty()) {
+            val deletedMediaIds = deleted.mapTo(HashSet(deleted.size)) { "cloud_$it" }
+            _staleLocalOverwriteIds.update { it - deletedMediaIds }
+        }
+        _changedCloudIds.tryEmit(changed)
+    }
+
+    override fun startMutation(mediaId: String) {
+        _mutatingMediaIds.update { it + mediaId }
+    }
+
+    override fun redirectMutation(oldMediaId: String, newMediaId: String) {
+        if (oldMediaId == newMediaId) return
+        redirects[oldMediaId] = newMediaId
+        _mutatingMediaIds.update { it + newMediaId }
+        _redirectedMediaIds.tryEmit(oldMediaId to newMediaId)
+    }
+
+    override fun finishMutation(vararg mediaIds: String?) {
+        val toRemove = mediaIds.filterNotNull().filter { it.isNotBlank() }.toSet()
+        if (toRemove.isEmpty()) return
+        _mutatingMediaIds.update { it - toRemove }
+    }
+
+    override fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {
+        if (oldMediaId == newMediaId) return
+        redirects[oldMediaId] = newMediaId
+        _redirectedMediaIds.tryEmit(oldMediaId to newMediaId)
+    }
+
+    override fun unredirect(oldMediaId: String, newMediaId: String) {
+        redirects.remove(oldMediaId, newMediaId)
+    }
+
+    override fun setPendingRotation(mediaId: String, pending: Boolean) {
+        pendingRotationIds.update { if (pending) it + mediaId else it - mediaId }
+    }
+
+    override fun hasPendingOrActiveMutation(mediaId: String): Boolean = mediaId in _mutatingMediaIds.value || mediaId in pendingRotationIds.value
+
+    override fun resolveRedirect(mediaId: String): String? {
+        var current = redirects[mediaId] ?: return null
+        repeat(MAX_REDIRECT_HOPS) {
+            current = redirects[current] ?: return current
+        }
+        return current
+    }
+
+    override fun markLocalOverwriteStale(mediaId: String) {
+        _staleLocalOverwriteIds.update { it + mediaId }
+    }
+
+    override fun clearLocalOverwriteStale(mediaId: String) {
+        _staleLocalOverwriteIds.update { it - mediaId }
+    }
+
+    override fun clearSessionState() {
+        redirects.clear()
+        _mutatingMediaIds.value = emptySet()
+        pendingRotationIds.value = emptySet()
+        _staleLocalOverwriteIds.value = emptySet()
+    }
+
+    override fun syncNow() {
+        scope.launch { syncRunner() }
+    }
+
+    override suspend fun syncNowAndAwait() {
+        syncRunner()
+    }
+
+    private companion object {
+        const val MAX_REDIRECT_HOPS = 16
+    }
+}

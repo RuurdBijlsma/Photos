@@ -3,15 +3,18 @@ package dev.ruurd.photos.domain.usecase
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.domain.model.MonthHeaderUiItem
 import dev.ruurd.photos.domain.model.TimelineGridItemUiModel
+import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.TimelineListItem
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import dev.ruurd.photos.domain.model.TimelineYearMark
+import dev.ruurd.photos.domain.model.VideoPlaybackPolicy
+import dev.ruurd.photos.domain.model.wallClockEpochMillis
+import dev.ruurd.photos.domain.model.wallClockLocalDateTime
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
-import java.time.Instant
 import java.time.LocalDate
 import java.time.Month
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -23,6 +26,7 @@ data class TimelineLayoutParams(
     val containerWidthPx: Int,
     val density: Float,
     val desiredRowHeightDp: Float = DEFAULT_ROW_HEIGHT_DP,
+    val groupingMode: TimelineGroupingMode = TimelineGroupingMode.BY_MONTH,
 ) {
     companion object {
         const val DEFAULT_ROW_HEIGHT_DP = 180f
@@ -30,9 +34,10 @@ data class TimelineLayoutParams(
 }
 
 /**
- * Partitions the ordered timeline into justified horizontal rows (the same linear partition the web
- * timeline uses): accumulate items until a row would exceed the container width, then scale that row
- * down so it ends flush. Runs on `Dispatchers.Default`; the result is fully precomputed for Compose.
+ * Partitions an ordered media list into justified horizontal rows (the same linear partition the
+ * web timeline uses): accumulate items until a row would exceed the container width, then scale
+ * that row down so it ends flush. Runs on `Dispatchers.Default`; the result is fully precomputed
+ * for Compose.
  */
 class CalculateTimelineLayoutUseCase(
     private val maxThumbnailHeightPx: Int = DEFAULT_MAX_THUMBNAIL_PX,
@@ -44,7 +49,9 @@ class CalculateTimelineLayoutUseCase(
         media: List<TimelineMediaProjection>,
         params: TimelineLayoutParams,
     ): TimelineLayoutIndex {
-        if (media.isEmpty() || params.containerWidthPx <= 0) return TimelineLayoutIndex()
+        if (media.isEmpty() || params.containerWidthPx <= 0) {
+            return TimelineLayoutIndex(groupingMode = params.groupingMode)
+        }
 
         val density = params.density.takeIf { it > 0f } ?: 1f
         val containerWidthPx = params.containerWidthPx
@@ -53,6 +60,7 @@ class CalculateTimelineLayoutUseCase(
         val desiredHeightPx = (params.desiredRowHeightDp * density).roundToInt().coerceAtLeast(1)
         val currentYear = currentYearProvider()
         val today = todayProvider()
+        val isByMonth = params.groupingMode == TimelineGroupingMode.BY_MONTH
 
         val items = ArrayList<TimelineListItem>(media.size + 16)
         val monthOffsets = HashMap<Int, Int>()
@@ -70,8 +78,9 @@ class CalculateTimelineLayoutUseCase(
         var lastDateLabel = ""
 
         fun dateLabelOf(item: TimelineMediaProjection): String {
-            if (item.sortTimestamp <= 0L) return ""
-            val key = (item.sortTimestamp + item.timezoneOffsetMinutes * 60_000L).floorDiv(DAY_MS)
+            if (!isByMonth || item.sortTimestamp <= 0L) return ""
+            val key = wallClockEpochMillis(item.sortTimestamp, item.timezoneOffsetMinutes)
+                .floorDiv(DAY_MS)
             if (key != lastDateKey) {
                 lastDateKey = key
                 lastDateLabel = formatDateLabel(item, today, currentYear)
@@ -79,7 +88,7 @@ class CalculateTimelineLayoutUseCase(
             return lastDateLabel
         }
 
-        fun finishRow(firstOfMonth: Boolean, lastOfMonth: Boolean, flushToWidth: Boolean) {
+        fun finishRow(firstOfSection: Boolean, lastOfSection: Boolean, flushToWidth: Boolean) {
             if (rowMedia.isEmpty()) return
             val gapsPx = (rowMedia.size - 1) * gapPx
             val availableWidth = (containerWidthPx - gapsPx).coerceAtLeast(1).toFloat()
@@ -90,7 +99,7 @@ class CalculateTimelineLayoutUseCase(
 
                 rawMultiplier <= MAX_SIZE_MULTIPLIER -> rawMultiplier
 
-                // A month that ends on an incomplete row must not stretch into giant blocks.
+                // A section that ends on an incomplete row must not stretch into giant blocks.
                 else -> 1f
             }
             val heightPx = (desiredHeightPx * multiplier).roundToInt().coerceAtLeast(1)
@@ -116,8 +125,8 @@ class CalculateTimelineLayoutUseCase(
                     yearMonth = firstItem.yearMonth,
                     heightDp = heightPx / density,
                     items = uiItems,
-                    isFirstOfMonth = firstOfMonth,
-                    isLastOfMonth = lastOfMonth,
+                    isFirstOfSection = firstOfSection,
+                    isLastOfSection = lastOfSection,
                     thumbnailTargetHeightPx = thumbnailHeightFor(heightPx),
                     dateLabel = dateLabelOf(firstItem),
                     estimatedOffsetTopDp = offsetPx / density,
@@ -125,65 +134,85 @@ class CalculateTimelineLayoutUseCase(
             )
 
             offsetPx += heightPx
-            if (!lastOfMonth) offsetPx += gapPx
+            if (!lastOfSection) offsetPx += gapPx
             rowMedia.clear()
             rowWidthPx = 0f
         }
 
-        // The query is ordered by year_month DESC, so months are consecutive runs; grouping with
-        // `groupBy` would allocate a map plus a list per month for the whole library.
-        var monthStart = 0
-        while (monthStart < media.size) {
-            val yearMonth = media[monthStart].yearMonth
-            var monthEnd = monthStart + 1
-            while (monthEnd < media.size && media[monthEnd].yearMonth == yearMonth) monthEnd++
-
-            yearStarts.putIfAbsent(yearMonth / 100, offsetPx)
-            monthOffsets[yearMonth] = items.size
-            monthLabels[yearMonth] = shortMonthLabel(yearMonth)
-            items.add(
-                MonthHeaderUiItem(
-                    id = "header_$yearMonth",
-                    yearMonth = yearMonth,
-                    title = monthTitle(yearMonth),
-                    yearLabel = (yearMonth / 100).takeIf { it != currentYear }?.toString(),
-                    estimatedOffsetTopDp = offsetPx / density,
-                ),
-            )
-            offsetPx += headerHeightPx
-
-            var firstOfMonth = true
-            for (index in monthStart until monthEnd) {
+        fun partitionRun(startIndex: Int, endIndex: Int) {
+            var firstOfSection = true
+            for (index in startIndex until endIndex) {
                 val item = media[index]
                 rowMedia.add(item)
                 rowWidthPx += ratioOf(item) * desiredHeightPx
                 val gapsPx = (rowMedia.size - 1) * gapPx
                 if (rowWidthPx + gapsPx > containerWidthPx) {
                     finishRow(
-                        firstOfMonth = firstOfMonth,
-                        lastOfMonth = index == monthEnd - 1,
+                        firstOfSection = firstOfSection,
+                        lastOfSection = index == endIndex - 1,
                         flushToWidth = true,
                     )
-                    firstOfMonth = false
+                    firstOfSection = false
                 }
             }
-            finishRow(firstOfMonth = firstOfMonth, lastOfMonth = true, flushToWidth = false)
-            monthStart = monthEnd
+            finishRow(firstOfSection = firstOfSection, lastOfSection = true, flushToWidth = false)
+        }
+
+        if (isByMonth) {
+            // The query is ordered by year_month DESC, so months are consecutive runs; grouping
+            // with `groupBy` would allocate a map plus a list per month for the whole library.
+            var monthStart = 0
+            while (monthStart < media.size) {
+                val yearMonth = media[monthStart].yearMonth
+                var monthEnd = monthStart + 1
+                while (monthEnd < media.size && media[monthEnd].yearMonth == yearMonth) monthEnd++
+
+                val headerId = if (yearMonth in monthOffsets) {
+                    "header_${yearMonth}_$monthStart"
+                } else {
+                    "header_$yearMonth"
+                }
+                yearStarts.putIfAbsent(yearMonth / 100, offsetPx)
+                monthOffsets.putIfAbsent(yearMonth, items.size)
+                monthLabels.putIfAbsent(yearMonth, shortMonthLabel(yearMonth))
+                items.add(
+                    MonthHeaderUiItem(
+                        id = headerId,
+                        yearMonth = yearMonth,
+                        title = monthTitle(yearMonth),
+                        yearLabel = (yearMonth / 100).takeIf { it != currentYear }?.toString(),
+                        estimatedOffsetTopDp = offsetPx / density,
+                    ),
+                )
+                offsetPx += headerHeightPx
+                partitionRun(monthStart, monthEnd)
+                monthStart = monthEnd
+            }
+        } else {
+            partitionRun(0, media.size)
         }
 
         val totalHeightPx = offsetPx
-        val yearFractions = yearStarts.map { (year, startPx) ->
-            TimelineYearMark(year, if (totalHeightPx > 0) startPx.toFloat() / totalHeightPx else 0f)
-        }.toPersistentList()
+        val yearFractions = if (isByMonth) {
+            yearStarts.map { (year, startPx) ->
+                TimelineYearMark(
+                    year = year,
+                    fraction = if (totalHeightPx > 0) startPx.toFloat() / totalHeightPx else 0f,
+                )
+            }.toPersistentList()
+        } else {
+            persistentListOf()
+        }
 
         return TimelineLayoutIndex(
             rows = items.toPersistentList(),
             totalHeightDp = totalHeightPx / density,
-            headerHeightDp = HEADER_HEIGHT_DP,
+            headerHeightDp = if (isByMonth) HEADER_HEIGHT_DP else 0f,
             monthOffsets = monthOffsets,
             monthLabels = monthLabels,
             itemOffsets = itemOffsets,
             yearFractions = yearFractions,
+            groupingMode = params.groupingMode,
         )
     }
 
@@ -199,7 +228,11 @@ class CalculateTimelineLayoutUseCase(
         localContentUri = localContentUri,
         cloudId = cloudId,
         isVideo = isVideo,
-        durationLabel = if (isVideo) durationMs?.let(::formatDuration) else null,
+        durationLabel = if (isVideo) {
+            durationMs?.let { VideoPlaybackPolicy.formatVideoTime(it.toLong()) }
+        } else {
+            null
+        },
         hasThumbnails = hasThumbnails,
         widthDp = widthDp,
         syncStatus = syncStatus,
@@ -211,9 +244,7 @@ class CalculateTimelineLayoutUseCase(
         currentYear: Int,
     ): String {
         if (item.sortTimestamp <= 0L) return ""
-        val localDate = Instant.ofEpochMilli(
-            item.sortTimestamp + item.timezoneOffsetMinutes * 60_000L,
-        ).atZone(ZoneOffset.UTC).toLocalDate()
+        val localDate = wallClockLocalDateTime(item.sortTimestamp, item.timezoneOffsetMinutes).toLocalDate()
 
         return when {
             localDate == today -> "Today"
@@ -221,13 +252,6 @@ class CalculateTimelineLayoutUseCase(
             localDate.year == currentYear -> localDate.format(CURRENT_YEAR_DATE_FORMATTER)
             else -> localDate.format(OTHER_YEAR_DATE_FORMATTER)
         }
-    }
-
-    private fun formatDuration(durationMs: Int): String {
-        val totalSeconds = durationMs / 1000
-        val minutes = totalSeconds / 60
-        val seconds = totalSeconds % 60
-        return if (seconds < 10) "$minutes:0$seconds" else "$minutes:$seconds"
     }
 
     private fun monthTitle(yearMonth: Int): String = monthOf(yearMonth)?.getDisplayName(TextStyle.FULL, Locale.getDefault()).orEmpty()
@@ -255,6 +279,13 @@ class CalculateTimelineLayoutUseCase(
             DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
 
         private const val DAY_MS = 86_400_000L
+
+        private const val ROW_HEIGHT_PHONE_DP = 180f
+        private const val ROW_HEIGHT_WIDE_DP = 240f
+        private const val WIDE_WIDTH_DP = 600f
+
+        /** Taller rows once the window is tablet/landscape wide, mirroring the web timeline. */
+        fun desiredRowHeightDp(widthDp: Float): Float = if (widthDp >= WIDE_WIDTH_DP) ROW_HEIGHT_WIDE_DP else ROW_HEIGHT_PHONE_DP
 
         fun ratioOf(item: TimelineMediaProjection): Float = if (item.ratio.isFinite() && item.ratio > 0f) item.ratio else 1f
     }

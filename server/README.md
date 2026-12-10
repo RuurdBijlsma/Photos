@@ -1,142 +1,197 @@
-# Photos Backend
+# Ruurd Photos backend
 
-Backend for **Ruurd Photos**, a self-hosted Google Photos alternative. Handles the API, media ingestion, classification,
-and search.
+This directory contains the Rust workspace for the Ruurd Photos backend. It serves the web API and processes the
+background jobs used for media ingestion, thumbnails, and visual analysis.
 
-## Features
+## Runtime options
 
-* Photo and video ingestion
-* ML-based analysis (tagging, embeddings, facial recognition)
-* REST API for frontend integration
-* Hybrid semantic/text search
-* File system watcher for new media
+For a normal self-hosted installation, run the **`photos_app` binary**. It starts the HTTP API, the scheduled task
+runner, and the worker scaler in one process. The scaler starts and stops in-process worker tasks according to queued
+work, configured worker profiles, and available system memory.
 
-## Prerequisites
+The workspace also has standalone `api`, `worker_scaler`, and `worker` binaries for deployments that need separate
+processes. For example, an external orchestrator such as Kubernetes can run the API with its scaler disabled and
+scale one or more standalone worker replicas against the same database and media storage:
 
-* **nasm**: `winget install -e --id NASM.NASM`
-* **sqlx**: `cargo install sqlx-cli`
-* **Exiftool**: https://exiftool.org/install.html [ubuntu: `sudo apt install libimage-exiftool-perl`]
-* **Rust** to compile the backend
-* **Postgres** database set up with `pgvector` installed, docker/podman command for this available in `./scripts/start_postgres.ps1`.
-* **libheif** Ubuntu: `sudo apt install libheif1 libheif-dev libde265-0 x265`, For Windows, see below
+```bash
+# API and scheduled tasks; let the orchestrator own worker replica count
+photos_app --no-scaler
 
-### libheif - Windows
+# One queue-consuming worker (run as multiple replicas if needed)
+worker
+```
 
-install vcpkg:
+The worker binary accepts `--exclude <job_type>` to omit selected job types. For example to exclude machine-learning
+type jobs from a worker. Or heavy thumbnail (ffmpeg / ravif) jobs. See `--help` on each binary for its options.
 
-```pwsh
-cd C:\
-mkdir src
-cd src
+## Requirements
+
+- Rust stable with Rust 2024 edition support.
+- `sqlx-cli` for local development. SQLx checks query macros against your database schema at compile time, so run
+  migrations before building the backend.
+- PostgreSQL 18+ with the `pgvector` extension.
+- Media tools and libraries
+  - `exiftool`
+  - `ffmpeg`
+  - `protoc`
+  - `nasm`
+  - `libheif`
+- ONNX Runtime when using the `load-dynamic` feature. Windows runs in this repository use this feature and need
+  `ORT_DYLIB_PATH` set to the ONNX Runtime library file. Linux builds can use the default linked runtime.
+- Node.js 20.19+ or 22.12+ and npm to run the web client in `../web`.
+
+### Windows (PowerShell)
+
+Install Rust, NASM, FFmpeg, Protobuf, and `sqlx-cli`:
+
+```powershell
+winget install -e --id Rustlang.Rustup
+winget install -e --id NASM.NASM
+winget install -e --id Gyan.FFmpeg.Shared
+winget install protobuf
+cargo install sqlx-cli
+```
+
+Install Visual Studio Build Tools with the **Desktop development with C++** workload for the MSVC compiler and
+linker. Download the 64-bit Windows executable from [ExifTool's installation page](https://exiftool.org/install.html),
+extract it, rename `exiftool(-k).exe` to `exiftool.exe`, and put both `exiftool.exe` and its `exiftool_files` folder
+in a directory on `PATH`.
+
+Install `libheif` through vcpkg:
+
+```powershell
+New-Item -ItemType Directory -Force C:\src | Out-Null
+Set-Location C:\src
 git clone https://github.com/microsoft/vcpkg.git
-cd vcpkg
+Set-Location C:\src\vcpkg
 .\bootstrap-vcpkg.bat
-setx VCPKG_ROOT "C:\src\vcpkg"
+[Environment]::SetEnvironmentVariable('VCPKG_ROOT', 'C:\src\vcpkg', 'User')
+$env:VCPKG_ROOT = 'C:\src\vcpkg'
+& "$env:VCPKG_ROOT\vcpkg.exe" install libheif:x64-windows-static-md
 ```
 
-Add vcpkg to PATH env variable. (add `C:\src\vcpkg`), then restart terminal.
+Download the Windows x64 ONNX Runtime package from the [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases),
+extract it, and set its DLL path (adjust the folder if you installed it elsewhere):
 
-Install libheif via vcpkg:
-
-```pwsh
-vcpkg integrate install
-vcpkg version
-# not sure if both are needed, maybe only second one
-vcpkg install libheif:x64-windows-static-md
-vcpkg install libheif:x64-windows-static
+```powershell
+$env:ORT_DYLIB_PATH = 'C:/Apps/onnxruntime/lib/onnxruntime.dll'
+[Environment]::SetEnvironmentVariable('ORT_DYLIB_PATH', $env:ORT_DYLIB_PATH, 'User')
 ```
 
-## Installation
+### Linux (Ubuntu/Debian)
 
-### 1. Clone the repo
+Install the compiler tools and runtime utilities, then Rust and SQLx CLI:
 
 ```bash
-git clone https://github.com/RuurdBijlsma/photos-backend.git
-cd photos-backend
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config cmake clang libssl-dev libfontconfig1-dev curl \
+  protobuf-compiler nasm ffmpeg libimage-exiftool-perl libde265-dev libx265-dev libaom-dev libwebp-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustup default stable
+cargo install sqlx-cli
 ```
 
-### 2.
-
-### 2. Set up `ml_analysis` environment
+The system `libheif` package can be older than this project needs. Build the same `libheif` version used by the
+Dockerfile (1.23.1) from source:
 
 ```bash
-cd crates/libs/ml_analysis/py_ml
-uv sync
+curl -fL https://github.com/strukturag/libheif/releases/download/v1.23.1/libheif-1.23.1.tar.gz | tar xz
+cd libheif-1.23.1
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib -DWITH_EXAMPLES=OFF \
+  -DWITH_RAV1E=OFF -DWITH_SVT_AV1=OFF
+cmake --build . --parallel
+sudo cmake --install .
+sudo ldconfig
+cd ../..
 ```
 
-### 4. Set environment variables (.env file or env variables)
+## Local backend setup
 
-```text
-DATABASE_URL=postgres://user:pass@localhost/photos
-RP__AUTH__JWT_SECRET=your123secret
+Run backend commands from this directory. The settings file and migrations are found relative to the working
+directory.
+
+1. Copy the example environment file and set a private JWT secret:
+
+   ```powershell
+   Copy-Item example.env .env
+   ```
+
+   The example `DATABASE_URL` matches the local development database script. Set `DATABASE_URL` to your own
+   PostgreSQL connection string if needed. The checked-in `config/settings.yaml` contains local media and app-data
+   paths; override them for your machine with `RP__INGEST__MEDIA_FOLDER` and `RP__INGEST__APP_DATA_FOLDER` in `.env`.
+   The app-data folder stores thumbnails, logs, caches, and downloaded ML models.
+
+2. Start a local PostgreSQL + pgvector database. On Windows, the helper script uses Podman:
+
+   ```powershell
+   ./scripts/start_postgres.ps1
+   ```
+
+   On Linux, start the same development database with Docker or Podman:
+
+   ```bash
+   docker run -d --name photos-db-dev \
+     -e POSTGRES_DB=photos -e POSTGRES_USER=photos_user -e POSTGRES_PASSWORD=dev-password \
+     -p 5432:5432 -v photos_pgdata_dev:/var/lib/postgresql \
+     docker.io/pgvector/pgvector:pg18
+   ```
+
+3. Before compiling, apply the migrations from this directory. The SQLx query macros need the migrated schema at
+   compile time.
+
+   ```bash
+   sqlx migrate run
+   ```
+
+4. Run the backend:
+
+   ```powershell
+   # Windows only: set this to the installed onnxruntime.dll path if it differs from justfile's default.
+   $env:ORT_DYLIB_PATH = "C:/Apps/onnxruntime/lib/onnxruntime.dll"
+   cargo run --profile release --bin photos_app --features load-dynamic
+   ```
+
+   On Linux, run `cargo run --release --bin photos_app` unless your environment is configured to use dynamic ONNX
+   Runtime loading. The first model use downloads models into `<app_data>/cache/huggingface`. About 2.5 GB.
+
+The API listens on port `5272` by default. Check `http://127.0.0.1:5272/api/health`.
+
+## Run the web client
+
+The Vue client is in the repository's `web/` directory:
+
+```powershell
+cd ../web
+npm ci
+npm run dev
 ```
 
-### 5. Set up database
+Vite serves the client at `http://localhost:5173`.
 
-*Make sure postgres is running and the env variables are set*
+## Build and checks
 
-To apply the migrations, setting up the database structure:
+From this directory:
 
-```bash
-sqlx migrate run
+```powershell
+cargo build --release --bin photos_app --features load-dynamic
+cargo fmt --all -- --check
+cargo clippy --all-features
 ```
 
-### 6. (Optional) Configure settings
+For Linux builds that use the default linked ONNX Runtime, omit `--features load-dynamic` from the build command.
 
-Edit `config/settings.yaml` to adjust backend settings.
+The end-to-end integration suite requires local PostgreSQL, media tools, and model downloads. It creates and drops a
+database named `test_db`.
 
----
-
-## Usage
-
-### 1. Run integration tests
-
-```shell
+```powershell
 cargo test -p test_integration -- --nocapture
 ```
 
-### 2. Clippy
+For the full local test run with dynamic ONNX Runtime loading, use `just test` after setting `ORT_DYLIB_PATH`.
 
-```shell
-cargo clippy --no-deps --all-features -- -D clippy::all -D clippy::pedantic -D clippy::nursery
-```
+## Container build
 
-### 3. Run the backend crates
-
-There are 3 binaries required for full backend functionality:
-
-1. `crates/apps/api` – Web API
-2. `crates/apps/watcher` – Watches media directories and enqueues jobs for created/deleted files
-3. `crates/apps/worker` – Processes jobs (generates thumbnails, analyzes metadata, updates database)
-
-Run each crate in a separate terminal:
-
-```bash
-cargo run -p api
-cargo run -p watcher
-cargo run -p worker
-```
-
-> Tip: You can run multiple workers simultaneously to speed up ingestion.
-
-### 4. Run the frontend
-
-1. Clone the
-   frontend: [https://github.com/RuurdBijlsma/photos-frontend](https://github.com/RuurdBijlsma/photos-frontend)
-2. Follow the frontend instructions to run it
-3. Access the application
-
-## Troubleshooting
-
-### Dynamic Linking
-
-If you are using the `load-dynamic` feature and encounter library errors:
-
-1. Download the `onnxruntime` library from [GitHub Releases](https://github.com/microsoft/onnxruntime/releases).
-2. Set the `ORT_DYLIB_PATH` environment variable:
-   ```shell
-   # Linux/macOS
-   export ORT_DYLIB_PATH="/path/to/libonnxruntime.so"
-   # Windows (PowerShell)
-   $env:ORT_DYLIB_PATH = "C:/Apps/onnxruntime/lib/onnxruntime.dll"
-   ```
+The repository root's `compose.yml` builds the backend image from this directory. The Docker image runs the
+`photos_app` binary as its single backend process; use compose for container-specific development and testing.

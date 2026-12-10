@@ -1,0 +1,220 @@
+package dev.ruurd.photos.domain.model
+
+import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.network.dto.PatchField
+import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.min
+
+/**
+ * EXIF-orientation math, rotate/reprocess/datetime eligibility, and the optimistic preview scale
+ * used while a rotation commit is still debouncing. Uses the same 8-entry orientation lookup table
+ * as web.
+ */
+object MediaMutationPolicy {
+
+    /** MIME types the phone can decode, write and re-read locally (TIFF/TGA stay server-only). */
+    private val LOCAL_EXIF_WRITABLE_MIME_TYPES =
+        setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+
+    private val TAKEN_AT_LOCAL_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US)
+
+    private val EXIF_DATE_TIME_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.US)
+
+    private val UTC_OFFSET_REGEX = Regex("^([+-])(\\d{2}):(\\d{2})$")
+
+    /** Web's 8-entry EXIF orientation lookup table for 0°/90°/180°/270° clockwise turns. */
+    private val ROTATION_TABLE = arrayOf(
+        intArrayOf(1, 6, 3, 8), // 1
+        intArrayOf(2, 5, 4, 7), // 2
+        intArrayOf(3, 8, 1, 6), // 3
+        intArrayOf(4, 7, 2, 5), // 4
+        intArrayOf(5, 4, 7, 2), // 5
+        intArrayOf(6, 3, 8, 1), // 6
+        intArrayOf(7, 2, 5, 4), // 7
+        intArrayOf(8, 1, 6, 3), // 8
+    )
+
+    /** Applies [degrees] clockwise rotation to [orientation], preserving mirror state when present. */
+    fun rotatedOrientationByDegrees(orientation: Int, degrees: Int): Int {
+        val row = ROTATION_TABLE[(orientation - 1).coerceIn(0, 7)]
+        val quarterTurns = (((degrees / 90) % 4) + 4) % 4
+        return row[quarterTurns]
+    }
+
+    fun rotatedRatio(ratio: Float, netDegrees: Int): Float = if (((netDegrees % 180) + 180) % 180 != 0) 1f / ratio else ratio
+
+    /**
+     * Scale that keeps a photo inside the screen while its preview is optimistically rotated by
+     * [degrees]: the fitted box rotates too, so a quarter turn swaps its width and height.
+     */
+    fun optimisticRotationScale(
+        containerWidth: Float,
+        containerHeight: Float,
+        ratio: Float,
+        degrees: Int,
+    ): Float {
+        if (degrees % 180 == 0) return 1f
+        if (containerWidth <= 0f || containerHeight <= 0f || ratio <= 0f) return 1f
+        val fittedWidth: Float
+        val fittedHeight: Float
+        if (ratio >= containerWidth / containerHeight) {
+            fittedWidth = containerWidth
+            fittedHeight = containerWidth / ratio
+        } else {
+            fittedHeight = containerHeight
+            fittedWidth = containerHeight * ratio
+        }
+        return min(1f, min(containerWidth / fittedHeight, containerHeight / fittedWidth))
+    }
+
+    fun isRotateVisible(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+        isTransferring: Boolean = false,
+        isOwned: Boolean = true,
+    ): Boolean = canRotate(item, details, localInfo, isOnline, isTransferring, isOwned)
+
+    /**
+     * Cloud and synced items wait for `/item` so the current `orientation` is known; local-only
+     * photos fall back to the EXIF orientation read with the info sheet and never need the network.
+     * [isTransferring] blocks the edit while `upload_queue` holds bytes that are mid-transfer or
+     * awaiting sync.
+     */
+    fun canRotate(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+        isTransferring: Boolean = false,
+        isOwned: Boolean = true,
+    ): Boolean {
+        if (!isOwned) return false
+        if (isTransferring) return false
+        if (item.isVideo) return false
+        if (details?.isMissing == true || details?.usePanoramaViewer == true) return false
+        val mimeType = (details?.mimeType ?: localInfo?.mimeType)?.lowercase(Locale.US)
+        if (mimeType !in LOCAL_EXIF_WRITABLE_MIME_TYPES) return false
+        // Synced and cloud items need the server's current orientation before the first tap.
+        if (item.cloudId != null && (details == null || !isOnline)) return false
+        return true
+    }
+
+    fun isReprocessVisible(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        isOwned: Boolean = true,
+    ): Boolean = isOwned && item.cloudId != null && details?.isMissing != true
+
+    /** Manual backup applies to a local-only row that is not already waiting in `upload_queue`. */
+    fun isBackUpVisible(
+        item: TimelineMediaProjection,
+        isQueuedOrActive: Boolean,
+    ): Boolean = item.syncStatus == SyncStatus.LOCAL_ONLY && !isQueuedOrActive
+
+    fun canReprocess(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        isOnline: Boolean,
+        isOwned: Boolean = true,
+    ): Boolean = isReprocessVisible(item, details, isOwned) && isOnline
+
+    /**
+     * Server-backed items (photos and videos) require connectivity and non-missing `/item` details;
+     * `LOCAL_ONLY` items support offline editing only on JPEG/PNG/WebP stills (videos and
+     * HEIC/AVIF/GIF wait until backed up).
+     */
+    fun canEditDateTime(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+        isTransferring: Boolean = false,
+        isOwned: Boolean = true,
+    ): Boolean {
+        if (!isOwned) return false
+        if (isTransferring) return false
+        if (item.cloudId != null) {
+            return isOnline && details != null && !details.isMissing
+        }
+        if (item.isVideo || item.localContentUri == null) return false
+        val mimeType = localInfo?.mimeType?.lowercase(Locale.US)
+        return mimeType in LOCAL_EXIF_WRITABLE_MIME_TYPES
+    }
+
+    /**
+     * Custom timezone offsets stay restricted to server-backed items because incremental local
+     * MediaStore scans derive offsets from `ZoneId.systemDefault()`.
+     */
+    fun canEditTimezone(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+        isTransferring: Boolean = false,
+        isOwned: Boolean = true,
+    ): Boolean = isOwned &&
+        item.cloudId != null &&
+        canEditDateTime(item, details, localInfo, isOnline, isTransferring, isOwned)
+
+    fun formatTakenAtLocal(dateTime: LocalDateTime): String = dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
+
+    fun formatExifDateTime(dateTime: LocalDateTime): String = dateTime.format(EXIF_DATE_TIME_FORMATTER)
+
+    fun formatUtcOffset(offsetSeconds: Int): String {
+        val sign = if (offsetSeconds < 0) "-" else "+"
+        val totalMinutes = abs(offsetSeconds) / 60
+        return String.format(Locale.US, "%s%02d:%02d", sign, totalMinutes / 60, totalMinutes % 60)
+    }
+
+    /** Normalizes `ZoneOffset.UTC` (`"Z"`) to `"+00:00"` for EXIF offset tags. */
+    fun formatExifOffset(offset: ZoneOffset): String = formatUtcOffset(offset.totalSeconds)
+
+    fun parseUtcOffsetSeconds(input: String): Int? {
+        val match = UTC_OFFSET_REGEX.matchEntire(input.trim()) ?: return null
+        val sign = if (match.groupValues[1] == "-") -1 else 1
+        val hours = match.groupValues[2].toIntOrNull() ?: return null
+        val minutes = match.groupValues[3].toIntOrNull() ?: return null
+        if (hours > 23 || minutes > 59) return null
+        return sign * (hours * 3600 + minutes * 60)
+    }
+
+    /**
+     * Builds the partial `PUT` payload for server-backed items, returning `null` when neither the
+     * wall-clock date/time nor the timezone offset changed so no-op saves skip the network call.
+     */
+    fun buildDateTimeUpdateRequest(
+        initialDateTime: LocalDateTime,
+        editedDateTime: LocalDateTime,
+        initialOffsetSeconds: Int?,
+        editedOffsetSeconds: Int?,
+        canEditTimezone: Boolean,
+    ): UpdateMediaItemRequestDto? {
+        val dateTimeChanged = editedDateTime != initialDateTime
+        val timezoneChanged = canEditTimezone &&
+            editedOffsetSeconds != null &&
+            editedOffsetSeconds != initialOffsetSeconds
+        if (!dateTimeChanged && !timezoneChanged) return null
+
+        return UpdateMediaItemRequestDto(
+            takenAtLocal = if (dateTimeChanged) formatTakenAtLocal(editedDateTime) else null,
+            timezoneOffsetSeconds = if (timezoneChanged) {
+                PatchField.Value(editedOffsetSeconds)
+            } else {
+                PatchField.Ignore
+            },
+        )
+    }
+
+    /** EXIF orientation (1–8) the optimistic rotation starts from. */
+    fun baseOrientation(details: MediaDetails?, localInfo: LocalMediaInfo?): Int = details?.orientation ?: localInfo?.orientation ?: 1
+}

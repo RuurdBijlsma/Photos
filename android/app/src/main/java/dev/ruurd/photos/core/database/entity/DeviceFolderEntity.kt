@@ -16,9 +16,6 @@ data class DeviceFolderEntity(
     @ColumnInfo(name = "relative_path")
     val relativePath: String,
 
-    @ColumnInfo(name = "show_in_timeline")
-    val showInTimeline: Boolean = false,
-
     @ColumnInfo(name = "backup_enabled")
     val backupEnabled: Boolean = false,
 )

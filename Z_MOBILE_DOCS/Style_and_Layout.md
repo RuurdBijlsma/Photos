@@ -74,7 +74,7 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 | Token / Component                 | Corner Radius                       | Notes                                                                                                                           |
 |-----------------------------------|-------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
 | **Pills & Circular Buttons**      | `CircleShape` (`50%`)               | Floating bottom nav bar, active tab indicator, detached Search button, connectivity pill, viewer action pills, scrubber tooltip |
-| **Modal Bottom Sheets & Dialogs** | `28.dp`–`32.dp`                     | Top corners on bottom sheets (Avatar menu, Info/EXIF sheet, Delete confirmation); all corners on dialogs                        |
+| **Modal Bottom Sheets & Dialogs** | `28.dp`–`32.dp`                     | Top corners on bottom sheets (Avatar menu, Selection sheet, Info/EXIF sheet, Delete confirmation); all corners on dialogs       |
 | **Content Cards & Month Blocks**  | `24.dp`                             | Month photo grid outer corners, Daily Cards, Album cards, Device Folder cards                                                   |
 | **Nested Thumbnails / Sub-cards** | `16.dp`                             | E.g. `24.dp` card with `8.dp` padding, or `28.dp` sheet with `12.dp` padding                                                    |
 | **Grouped Settings / List Rows**  | `20.dp` outer / `4.dp`–`8.dp` inner | Expressive segmented card groups (first/last items rounded `20.dp`, middle gaps `2.dp`–`4.dp`)                                  |
@@ -101,7 +101,8 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
   `NavHost` while the overlay renders above it, coordinate shared-bounds visibility with
   `sharedElementWithCallerManagedVisibility` (or explicit rect/bounds capture), suppress accessibility and focus on the
   underlying `NavHost` container while the viewer is open, and expose a hoisted scroll-sync bridge to `TimelineScreen`'s
-  `timelineListState`:
+  `timelineListState` (and `DeviceFolderDetailScreen` / future `AlbumDetailScreen` grid states via
+  `scrollToMediaIfNeeded`):
     * Keep `sharedElement` modifiers inactive/bypassed during `isScrubbing` (or attach only for the active viewer item)
       so fast timeline scrubbing incurs zero shared-element registration overhead (verify against
       `TimelineScrollBenchmark.kt`).
@@ -150,7 +151,7 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 * **Visibility:** Always anchored at the bottom above `WindowInsets.navigationBars` (with ~`12.dp`–`16.dp` margin).
   **Does not hide on scroll down.** List content scrolls behind it (add bottom `contentPadding` to lists so the final
-  row can scroll above the bar).
+  row can scroll above the bar). Hidden and replaced by the selection bottom sheet when multi-selection mode is active.
 * **Main Nav Pill:**
     * Shape: `CircleShape` (stadium pill), opaque `surfaceContainerHigh` with subtle tonal elevation/shadow (`6.dp`–
       `8.dp`).
@@ -180,17 +181,18 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 ### 6.4 Timeline Grid, Month Grouping & Tile Overlays
 
-* **Month Headers:**
+* **Month Headers (`TimelineGroupingMode.BY_MONTH`):**
     * Padded generously (`horizontal = 24.dp`, `top = 16.dp`, `bottom = 10.dp`).
     * Month name in **Montserrat SemiBold**; if `year != currentYear`, show the year beside it with `16.dp` spacing in
       muted `onSurface.copy(alpha = 0.7f)`.
-* **Justified Rows & Month-Block Clipping (Web `VirtualRow.vue` Parity):**
+* **Justified Rows & Section-Block Clipping (Web `VirtualRow.vue` Parity, shared via `JustifiedMediaGrid`):**
     * `2.dp` horizontal and vertical gaps between items/rows (`ITEM_GAP = 2.dp`).
     * **No corner rounding (`0.dp`) on inner photo/video tiles.**
-    * **Outer month block corners (`24.dp`):**
-        * First row of a month: clip top-left and top-right corners to `24.dp`.
-        * Last row of a month: clip bottom-left and bottom-right corners to `24.dp`.
-        * Single-row month: all four outer corners clipped to `24.dp`.
+    * **Outer section block corners (`24.dp`)** (per month in `BY_MONTH`, or for the single continuous grid block in
+      `FLAT` collections like manual/added-order albums and relevance-ranked Search):
+        * First row of a section: clip top-left and top-right corners to `24.dp`.
+        * Last row of a section: clip bottom-left and bottom-right corners to `24.dp`.
+        * Single-row section: all four outer corners clipped to `24.dp`.
 * **Tile Corner Overlays (Restrained Photo Wall):**
     * **Top-Right — Video Indicator:** Dark translucent pill (`Color.Black.copy(alpha = 0.6f)`, `6.dp` radius,
       `horizontal = 6.dp, vertical = 2.dp` padding) with duration text (`0:14`) + play icon (`12.dp`) in white.
@@ -207,26 +209,51 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 
 ### 6.5 Right-Edge Timeline Scrubber
 
-* Positioned on the right edge with `Modifier.systemGestureExclusion()` so dragging never triggers Android predictive
-  back.
+* Positioned on the right edge of `JustifiedMediaGrid` (with `Modifier.systemGestureExclusion()` anchored to the thumb)
+  so dragging never triggers Android predictive back, and shown automatically whenever content overflows the viewport.
 * Touch strip stays active along the right edge while the visual **`52.dp` circular `surfaceContainerHigh` thumb** (with
   `UnfoldMore` icon, overhanging ~33% past the right screen edge) slides in smoothly while scrolling/dragging and hides
   after `1.5s` of inactivity.
-* While dragging:
-    * Show **year pills** (`surfaceContainerHighest`, active year highlighted in `primary`) left of the thumb so the
-      finger never obscures them, always prioritizing the newest and oldest year marks.
+* While dragging in `TimelineGroupingMode.BY_MONTH`:
+    * Show **year pills** (`surfaceContainerHighest`, active year highlighted in `primary`, offset below any
+      `leadingContent`) left of the thumb so the finger never obscures them, always prioritizing the newest and oldest
+      year marks.
     * Show the floating **Montserrat month tooltip** (`"Nov 2026"`, `primaryContainer`, asymmetric
       `RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 4.dp, bottomEnd = 4.dp)` matching web)
       anchored to the user's touch Y.
     * Trigger subtle haptic tick on drag start (`SegmentFrequentTick`) and when crossing **year** boundaries
       (`ContextClick`).
+* While dragging in `TimelineGroupingMode.FLAT`: run in thumb-only mode (no month tooltip, year pills, or
+  `FloatingDatePillOverlay`), keeping `isScrubbing` image-request gating active.
 
 ### 6.6 Multi-Selection Mode
 
-* Triggered by long-press (plus drag-across-items) on any timeline tile.
-* Top bar swaps cleanly to a contextual selection header (`×` close, selected count in Montserrat, `Select all`).
-* Bottom exposes a floating `CircleShape` contextual action pill (Share, Add to Album, Free up space / Delete) with
-  `primaryContainer` / `surfaceContainerHigh` tonal contrast.
+* Triggered by long-press (`HapticFeedbackType.LongPress`, plus drag-to-select across rows with viewport edge
+  auto-scroll) on any tile in `JustifiedMediaGrid` (shared by `TimelineScreen`, `DeviceFolderDetailScreen`, and
+  `AlbumDetailScreen`).
+* **Top Chrome:** Hides the regular top bar (`PhotosTopBar` / `FolderDetailTopBar` / `AlbumDetailTopBar` — keeping top
+  grid `contentPadding` constant via an overlay top bar on detail screens so long-pressing never shifts tiles under the
+  finger) and displays floating `CircleShape` overlays matching the viewer/timeline pill aesthetic:
+    * **Top-Left:** Floating `CircleShape` pill containing `×` (clear selection) + selected count in Montserrat (`12`).
+    * **Top-Center:** Existing floating date pill (`Today`, etc., when `supportsDateLabels`).
+    * **Top-Right:** Floating `CircleShape` `⋮` button (overflow options such as `Select all` / `Clear selection`).
+    * Do **not** render a bottom-right zoom/magnifying-glass FAB (grid pinch-to-zoom/scaling is out of scope).
+* **Bottom Sheet (Replaces `FloatingBottomNav` while selecting):** A peekable / expandable bottom sheet (`30.dp` top
+  corners, `surfaceContainerHigh`, centered drag handle pill at top, with **no** direct-share app row and **no**
+  location/map section):
+    1. **Horizontally Scrollable Action Row (top of sheet, visible in peek state):** Vertical icon-above-label items:
+        * **Share** (`Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE`)
+        * **Add to album** *(wired in Phase 5 to `AlbumPickerBottomSheet`)*
+        * **Remove from album** *(shown on `AlbumDetailScreen` when user is `Owner` or `Contributor`)*
+        * **Bin** (opens the unified deletion dialog/sheet; hidden when selection contains no owned cloud/local items,
+          e.g., unowned shared-album items, and warns on mixed selections that unowned items remain untouched)
+        * **Back up** *(conditionally shown when selection contains at least one `LOCAL_ONLY` / non-backed-up item)*
+        * **Delete from device** (shown when selection contains local items)
+        * **Reprocess** *(placeholder button)*
+    2. **"Add to album" Section (below actions when expanded):** Section header `"Add to album"` + `"View all"` action
+       and a horizontally scrollable row of square-rounded album cards (`16.dp` radius), wired in Phase 5 to editable
+       albums and the shared generic **`AlbumPickerBottomSheet`** (search input, filter chips, `New album`, and album
+       list—reused by `MediaViewerScreen`'s `Add to` button).
 
 ### 6.7 Media Viewer (`MediaViewerScreen`)
 
@@ -237,18 +264,21 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
   Mode and in `DisposableEffect` on exit). While the viewer overlay is open above `NavHost`, suppress accessibility and
   focus (`hideFromAccessibility()` / non-focusable) on the underlying `NavHost` container so TalkBack and keyboard
   focus stay inside the viewer. Ensure `BackHandler` precedence layers cleanly (`DateTimeEditDialog` /
-  `MediaInfoBottomSheet` > `MediaViewerScreen` > `MainScreen` Search).
+  `MediaInfoBottomSheet` > `MediaViewerScreen` > `MainScreen` selection / Search).
 * **Top Floating Bar & Overflow Menu:**
     * Compact `CircleShape` `Back` pill, title/date/counter pill (update counter/title text directly without
       `animateContentSize()` during pager drags so changing label widths never trigger spring relayouts mid-swipe), and
       top-right `⋮` overflow menu button using dark translucent scrims (`Color.Black.copy(alpha = 0.45f)`–`0.6f`).
     * **Top-right overflow menu items:** `About` (fallback trigger for the info sheet), `Copy` (photos only; hidden on
-      videos and missing items), `Rotate clockwise` (JPEG/PNG/WebP photos only; hidden on videos, panoramas, missing
-      items, offline `SYNCED` items, and unsupported MIME types), `Reprocess` (hidden when `missing_since != null`),
-      plus video-only `Playback speed` (opens speed selector UI) and `Loop video` toggle.
+      videos and missing items), `Rotate clockwise` (JPEG/PNG/WebP owned photos only; hidden on videos, panoramas,
+      missing items, unowned shared-album items, offline `SYNCED` items, and unsupported MIME types), `Reprocess`
+      (hidden when `missing_since != null` or unowned), `Back up` (when `LOCAL_ONLY` and not queued/active), plus
+      video-only `Playback speed` (opens speed selector UI) and `Loop video` toggle.
 * **Bottom Floating Pill:**
-    * Compact `CircleShape` pill hosting **Share**, **Add to** (album), and **Bin**—no Info button in the bottom pill
-      (Info is accessed via swipe-up or `About` in the top-right menu).
+    * Compact `CircleShape` pill hosting **Share**, **Add to** (album — enabled when online and `missing_since == null`,
+      including `LOCAL_ONLY` and unowned shared-album items), and **Bin** (hidden/disabled when unowned, e.g., another
+      user's shared-album item)—no Info button in the bottom pill (Info is accessed via swipe-up or `About` in the
+      top-right menu).
     * For videos, floating playback controls (seek bar driven by isolated position state-reads, play/pause, mute,
       quality selector) sit cleanly above the bottom action pill and fade together on tap. Video rendering uses
       `ContentFrame` + `rememberPresentationState(player, keepContentOnReset = isQualitySwitch)` (resetting the shutter
@@ -266,10 +296,11 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
       falling back to scale-to-center + fade + settle sync if dismissed mid-fling).
     * **Swipe up** (single-pointer, unzoomed `(zoomableState.zoomFraction ?: 0f) <= 0.01f`, `|dy| > |dx|`) to reveal
       the **Media Info Sheet** (`30.dp` top-rounded dark `surfaceContainerHigh` modal sheet showing capture date/time in
-      Roboto/Montserrat with an edit trigger/row, timezone label—tappable on server-backed items to edit `±HH:MM`
-      offset, matching web's `EditDateTimeCard.vue`—weather summary checking `temperature != null` and rendering night
-      icons when `is_daytime == false`, camera/lens/exposure pills, albums list, and a location card with resolved place
-      name + coordinates + `"Open in Maps"` action; embedded mini-map deferred until MapLibre is added).
+      Roboto/Montserrat with an edit trigger/row on owned items, timezone label—tappable on owned server-backed items to
+      edit `±HH:MM` offset, matching web's `EditDateTimeCard.vue`—weather summary checking `temperature != null` and
+      rendering night icons when `is_daytime == false`, camera/lens/exposure pills, clickable albums list navigating to
+      `AlbumDetailRoute` after dismissing the viewer, and a location card with resolved place name + coordinates +
+      `"Open in Maps"` action; embedded mini-map deferred until MapLibre is added).
     * **Date/Time & Timezone Edit Dialog (`28.dp` dialog):** Opens from the Info sheet's date/time or timezone row with
       Material 3 `DatePicker` + `TimePicker` (preserving the item's existing `:ss` seconds) and `±HH:MM` offset controls
       (tracking date/time vs. offset dirtiness independently), showing an inline saving spinner while updating and

@@ -1,0 +1,193 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                a.id,\n                a.owner_id,\n                a.name,\n                a.description,\n                a.thumbnail_id,\n                a.is_public,\n                a.sort_mode as \"sort_mode: AlbumSort\",\n                a.created_at,\n                a.updated_at,\n                a.media_count,\n                a.latest_media_item_timestamp,\n                a.earliest_media_item_timestamp,\n                COALESCE(ac.role, CASE WHEN a.owner_id = $1 THEN 'owner'::album_role END)\n                    as \"user_role: AlbumRole\"\n            FROM album a\n            LEFT JOIN album_collaborator ac ON a.id = ac.album_id AND ac.user_id = $1\n            WHERE a.owner_id = $1\n               OR EXISTS (\n                   SELECT 1\n                   FROM album_collaborator ac2\n                   WHERE ac2.album_id = a.id AND ac2.user_id = $1\n               )\n            ORDER BY\n                CASE WHEN $2 = 'name' AND $3 = 'ASC' THEN a.name END ASC,\n                CASE WHEN $2 = 'name' AND $3 = 'DESC' THEN a.name END DESC,\n                CASE WHEN $2 = 'updated_at' AND $3 = 'ASC' THEN a.updated_at END ASC,\n                CASE WHEN $2 = 'updated_at' AND $3 = 'DESC' THEN a.updated_at END DESC,\n                CASE WHEN $2 = 'latest_photo' AND $3 = 'ASC' THEN a.latest_media_item_timestamp END ASC NULLS LAST,\n                CASE WHEN $2 = 'latest_photo' AND $3 = 'DESC' THEN a.latest_media_item_timestamp END DESC NULLS LAST,\n                a.id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "owner_id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "thumbnail_id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "thumbnail_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "is_public",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "is_public"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "sort_mode: AlbumSort",
+        "type_info": {
+          "Custom": {
+            "name": "album_sort",
+            "kind": {
+              "Enum": [
+                "date_desc",
+                "date_asc",
+                "added_desc",
+                "added_asc",
+                "none"
+              ]
+            }
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "sort_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "media_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "media_count"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "latest_media_item_timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "latest_media_item_timestamp"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "earliest_media_item_timestamp",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "album",
+            "name": "earliest_media_item_timestamp"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "user_role: AlbumRole",
+        "type_info": {
+          "Custom": {
+            "name": "album_role",
+            "kind": {
+              "Enum": [
+                "owner",
+                "contributor",
+                "viewer"
+              ]
+            }
+          }
+        },
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "92f51e743a1bf809a4f6e1e8099c0c35752d8a5a8b972256d381d5f861d82e01"
+}

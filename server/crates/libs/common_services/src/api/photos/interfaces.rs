@@ -2,11 +2,13 @@ use crate::database::UpdateField;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GeoPhotosParams {
     pub start_date: Option<DateTime<Utc>>,
     pub end_date: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub include_timestamps: bool,
 }
 
 #[derive(Serialize, Deserialize)]

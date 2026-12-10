@@ -2,6 +2,7 @@ use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
 use axum_extra::protobuf::Protobuf;
 use common_services::api::album::interfaces::MediaItemWithAlbums;
+use common_services::api::album::service::can_view_media_item;
 use common_services::api::photos::interfaces::{
     DownloadMediaParams, GeoPhotosParams, UpdateMediaItemRequest, UpdateMediaItemResponse,
 };
@@ -10,6 +11,7 @@ use common_services::api::photos::service::{
     thumbnail_on_demand_cached, update_media_item,
 };
 use common_services::database::album_store::AlbumStore;
+use common_services::database::app_user::UserRole;
 
 use crate::api_state::ApiContext;
 use crate::auth::middlewares::user::ApiUser;
@@ -31,17 +33,20 @@ pub async fn get_full_item_handler(
     Extension(user): Extension<ApiUser>,
     Path(media_item_id): Path<String>,
 ) -> Result<Json<MediaItemWithAlbums>, AppError> {
-    let item = MediaItemStore::find_by_id(&pool, &media_item_id).await?;
-    if let Some(item) = item
-        && item.user_id == user.id
-    {
-        Ok(Json(MediaItemWithAlbums {
-            media_item: item,
-            albums: AlbumStore::list_for_media_item(&pool, user.id, &media_item_id).await?,
-        }))
-    } else {
-        Err(AppError::NotFound(media_item_id))
+    let (item, albums) = tokio::try_join!(
+        MediaItemStore::find_by_id(&pool, &media_item_id),
+        AlbumStore::list_for_media_item(&pool, user.id, &media_item_id),
+    )?;
+    let Some(item) = item else {
+        return Err(AppError::NotFound(media_item_id));
+    };
+    if item.user_id != user.id && albums.is_empty() {
+        return Err(AppError::NotFound(media_item_id));
     }
+    Ok(Json(MediaItemWithAlbums {
+        media_item: item,
+        albums,
+    }))
 }
 
 #[instrument(skip(context, user), err(Debug))]
@@ -91,7 +96,28 @@ pub async fn download_full_file_by_id(
     let item = store
         .get_rel_path_and_user_id_for_media_item(&context.pool, &media_item_id)
         .await?;
-    let user_media_folder = store.get_user_media_folder(&context.pool, user.id).await?;
+    // Unowned items are only reachable through an album the user owns or collaborates on.
+    let is_owned = item.user_id == user.id;
+    let folder_owner_id = if is_owned { user.id } else { item.user_id };
+    let user_media_folder = if !is_owned && user.role != UserRole::Admin {
+        let (can_view, folder) = tokio::try_join!(
+            can_view_media_item(&context.pool, user.id, &media_item_id),
+            async {
+                store
+                    .get_user_media_folder(&context.pool, folder_owner_id)
+                    .await
+                    .map_err(AppError::from)
+            },
+        )?;
+        if !can_view {
+            return Err(AppError::NotFound(media_item_id));
+        }
+        folder
+    } else {
+        store
+            .get_user_media_folder(&context.pool, folder_owner_id)
+            .await?
+    };
     let response = download_media_file(
         &context.settings.ingest,
         user.id,
@@ -155,9 +181,14 @@ pub async fn get_geo_photos_handler(
     Extension(user): Extension<ApiUser>,
     Query(params): Query<GeoPhotosParams>,
 ) -> Result<Protobuf<MapPhotosResponse>, AppError> {
-    let items =
-        MediaItemStore::find_all_geo_by_user_id(&pool, user.id, params.start_date, params.end_date)
-            .await?;
+    let items = MediaItemStore::find_all_geo_by_user_id(
+        &pool,
+        user.id,
+        params.start_date,
+        params.end_date,
+        params.include_timestamps,
+    )
+    .await?;
     Ok(Protobuf(MapPhotosResponse { items }))
 }
 

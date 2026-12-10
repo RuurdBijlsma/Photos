@@ -1,0 +1,246 @@
+package dev.ruurd.photos.features.folders
+
+import android.content.Intent
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.MediaSelectionController
+import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectionSummaryOf
+import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.domain.model.TimelineLayoutIndex
+import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.domain.model.uploadTileStates
+import dev.ruurd.photos.domain.repository.DeviceFolderRepository
+import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.UploadQueueStore
+import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.domain.usecase.DeleteMode
+import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
+import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
+import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@Immutable
+data class DeviceFoldersUiState(
+    val isLoading: Boolean = true,
+    val folders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
+    val isAutoBackupEnabled: Boolean = true,
+)
+
+/** Folder summaries for the Collections tab's "On this device" strip, sorted largest first. */
+class DeviceFoldersViewModel(
+    deviceFolderRepository: DeviceFolderRepository,
+    backupPreferencesSource: BackupPreferencesSource,
+) : ViewModel() {
+
+    val uiState: StateFlow<DeviceFoldersUiState> = combine(
+        deviceFolderRepository.observeFolderSummaries(),
+        backupPreferencesSource.preferences,
+    ) { folders, prefs ->
+        val sorted = folders
+            .asSequence()
+            .filter { it.itemCount > 0 }
+            .sortedWith(
+                compareByDescending<DeviceFolderSummary> { it.itemCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName },
+            )
+            .toPersistentList()
+        DeviceFoldersUiState(
+            isLoading = false,
+            folders = sorted,
+            isAutoBackupEnabled = prefs.isAutoBackupEnabled,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFoldersUiState())
+}
+
+@Immutable
+data class DeviceFolderDetailUiState(
+    val isLoading: Boolean = true,
+    val layout: TimelineLayoutIndex = TimelineLayoutIndex(),
+    val displayName: String? = null,
+    val backupEnabled: Boolean = false,
+    val isGlobalAutoBackupEnabled: Boolean = true,
+    val itemCount: Int = 0,
+    val backedUpCount: Int = 0,
+)
+
+/**
+ * One folder's justified grid. Unlike the main timeline this includes rows hidden from it (duplicate
+ * local copies and unbacked-up folders), so the folder always shows its contents.
+ */
+class DeviceFolderDetailViewModel(
+    private val bucketId: String,
+    mediaRepository: MediaRepository,
+    private val deviceFolderRepository: DeviceFolderRepository,
+    private val calculateTimelineLayoutUseCase: CalculateTimelineLayoutUseCase,
+    uploadQueueStore: UploadQueueStore,
+    dispatchers: AppDispatchers,
+    val imageRevisions: StateFlow<ImmutableMap<String, Int>> = MutableStateFlow(persistentMapOf()),
+    initialWidthPx: Int = 0,
+    initialDensity: Float = 1f,
+    backupPreferencesSource: BackupPreferencesSource? = null,
+    private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
+    private val selectionUseCase: MediaSelectionUseCase? = null,
+) : ViewModel() {
+
+    private val viewport = MutableStateFlow(
+        if (initialWidthPx > 0 && initialDensity > 0f) {
+            Viewport(widthPx = initialWidthPx, density = initialDensity)
+        } else {
+            Viewport()
+        },
+    )
+
+    /** Multi-selection lives beside [uiState] so toggling it never re-runs the layout pass. */
+    val selection = MediaSelectionController()
+
+    private val folder = deviceFolderRepository.observeAllFolders()
+        .map { folders -> folders.firstOrNull { it.bucketId == bucketId } }
+        .distinctUntilChanged()
+
+    private val globalAutoBackupEnabled = backupPreferencesSource?.preferences
+        ?.map { it.isAutoBackupEnabled }
+        ?.distinctUntilChanged()
+        ?: flowOf(true)
+
+    val uiState: StateFlow<DeviceFolderDetailUiState> = combine(
+        mediaRepository.getTimelineByBucket(bucketId)
+            .distinctUntilChanged()
+            .debounceAfterFirst(BACKGROUND_DEBOUNCE_MS),
+        viewport,
+        folder,
+        globalAutoBackupEnabled,
+    ) { media, viewport, folder, isGlobalAutoBackup ->
+        val backedUpCount = media.count { it.syncStatus == SyncStatus.SYNCED }
+        if (viewport.widthPx <= 0) {
+            DeviceFolderDetailUiState(
+                isLoading = true,
+                displayName = folder?.displayName,
+                isGlobalAutoBackupEnabled = isGlobalAutoBackup,
+                itemCount = media.size,
+                backedUpCount = backedUpCount,
+            )
+        } else {
+            DeviceFolderDetailUiState(
+                isLoading = false,
+                layout = calculateTimelineLayoutUseCase(
+                    media = media,
+                    params = TimelineLayoutParams(
+                        containerWidthPx = viewport.widthPx,
+                        density = viewport.density,
+                        desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                            viewport.widthPx / viewport.density,
+                        ),
+                    ),
+                ),
+                displayName = folder?.displayName,
+                backupEnabled = folder?.backupEnabled == true,
+                isGlobalAutoBackupEnabled = isGlobalAutoBackup,
+                itemCount = media.size,
+                backedUpCount = backedUpCount,
+            )
+        }
+    }
+        .flowOn(dispatchers.default)
+        .onEach { state ->
+            if (!state.isLoading) {
+                selection.pruneTo(state.layout.orderedMediaIds)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFolderDetailUiState())
+
+    /** Same split as the timeline: progress updates never re-run the layout pass. */
+    val uploadStates: StateFlow<ImmutableMap<String, UploadTileState>> = uploadQueueStore.observeAll()
+        .map(::uploadTileStates)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
+
+    suspend fun shareSelection(): Intent? = selectionUseCase?.share(selection.state.value.selectedIds.toList())
+
+    /** Grid callbacks; the layout lives here so the composables never handle it for selection. */
+    fun startSelection(mediaId: String) = selection.start(mediaId)
+
+    fun extendSelectionTo(mediaId: String) = selection.extendTo(mediaId, uiState.value.layout)
+
+    fun toggleSelection(mediaId: String) = selection.toggle(mediaId)
+
+    fun selectAll() = selection.selectAll(uiState.value.layout)
+
+    fun clearSelection() = selection.clear()
+
+    fun selectionSummary(): SelectionSummary = selectionSummaryOf(uiState.value.layout, selection.state.value.selectedIds)
+
+    fun backUpSelection() {
+        val ids = selection.state.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch { selectionUseCase?.backUp(ids) }
+    }
+
+    suspend fun deleteSelection(mode: DeleteMode): Result<DeleteMediaUseCase.Outcome>? {
+        val ids = selection.state.value.selectedIds.toList()
+        if (ids.isEmpty()) return null
+        val result = selectionUseCase?.delete(ids, mode)
+        selection.clear()
+        return result
+    }
+
+    fun onViewportChanged(widthPx: Int, density: Float) {
+        if (widthPx <= 0 || density <= 0f) return
+        val current = viewport.value
+        if (current.widthPx != widthPx || current.density != density) {
+            viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    fun setBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            deviceFolderRepository.setBackupEnabled(bucketId, enabled)
+            if (enabled) {
+                enqueueBackupUseCase?.enqueueAutoBackup()
+            }
+        }
+    }
+
+    private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
+
+    private companion object {
+        const val BACKGROUND_DEBOUNCE_MS = 150L
+    }
+}
+
+private fun <T> Flow<T>.debounceAfterFirst(timeoutMs: Long): Flow<T> = channelFlow {
+    var isFirst = true
+    collectLatest { value ->
+        if (isFirst) {
+            isFirst = false
+            send(value)
+        } else {
+            delay(timeoutMs)
+            send(value)
+        }
+    }
+}

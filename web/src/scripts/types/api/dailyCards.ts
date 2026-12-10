@@ -1,4 +1,4 @@
-import type { SimpleTimelineItem } from '@/scripts/types/generated/web.ts'
+import type { SimpleTimelineItem } from '@/scripts/types/generated/common.ts'
 
 export interface DailyCardResponse {
   id: number

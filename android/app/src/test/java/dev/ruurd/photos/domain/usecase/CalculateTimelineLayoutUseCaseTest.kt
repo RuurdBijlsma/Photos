@@ -3,9 +3,12 @@ package dev.ruurd.photos.domain.usecase
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.domain.model.MonthHeaderUiItem
+import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -73,9 +76,9 @@ class CalculateTimelineLayoutUseCaseTest {
         rows.forEach { row ->
             val tilesPx = row.items.sumOf { (it.widthDp * density).roundToInt() }
             assertEquals(containerWidthPx, tilesPx + (row.items.size - 1) * gapPx)
-            assertTrue(row.isFirstOfMonth == (row == rows.first()))
+            assertTrue(row.isFirstOfSection == (row == rows.first()))
         }
-        assertTrue(rows.last().isLastOfMonth)
+        assertTrue(rows.last().isLastOfSection)
     }
 
     @Test
@@ -122,7 +125,7 @@ class CalculateTimelineLayoutUseCaseTest {
     }
 
     @Test
-    fun `layout index resolves media, months and percentages`() {
+    fun `layout index resolves media, offsets, and year marks`() {
         val layout = useCase(
             listOf(square("new1", 202610), square("new2", 202610), square("old1", 202506)),
             params,
@@ -132,16 +135,16 @@ class CalculateTimelineLayoutUseCaseTest {
         assertNotNull(rowForNew2)
         assertTrue(layout.rows[rowForNew2!!] is TimelineRowUiItem)
 
-        val oldMonthIndex = layout.findIndexForDate(202506)
-        assertTrue(layout.rows[oldMonthIndex] is MonthHeaderUiItem)
+        val oldMonthIndex = layout.monthOffsets[202506]
+        assertNotNull(oldMonthIndex)
+        assertTrue(layout.rows[oldMonthIndex!!] is MonthHeaderUiItem)
 
-        assertEquals(0, layout.findRowIndexAtPercentage(0f))
-        assertEquals(layout.rows.lastIndex, layout.findRowIndexAtPercentage(1f))
-        assertTrue(layout.findRowIndexAtPercentage(0.5f) in 0..layout.rows.lastIndex)
         assertEquals(0, layout.findRowIndexAtOffsetDp(0f))
         assertEquals(layout.rows.lastIndex, layout.findRowIndexAtOffsetDp(layout.totalHeightDp))
+        assertTrue(layout.findRowIndexAtOffsetDp(layout.totalHeightDp * 0.5f) in 0..layout.rows.lastIndex)
         assertTrue(layout.yearFractions.isNotEmpty())
         assertEquals(2026, layout.yearAt(0))
+        assertNotNull(layout.monthLabelAt(0))
     }
 
     @Test
@@ -176,6 +179,56 @@ class CalculateTimelineLayoutUseCaseTest {
         assertEquals("Tue, 9 Aug 2016", singleRows[3].dateLabel)
         // Month header resolves the date label of its first row
         assertEquals("Today", singleRowLayout.dateLabelAt(0))
+    }
+
+    @Test
+    fun `flat mode emits no month headers, preserves order, and marks outer section bounds`() {
+        val flatParams = params.copy(groupingMode = TimelineGroupingMode.FLAT)
+        val items = listOf(
+            square("rel1", 202401),
+            square("rel2", 202611),
+            square("rel3", 202005),
+            square("rel4", 202610),
+        )
+
+        val layout = useCase(items, flatParams)
+        val rows = layout.rows.filterIsInstance<TimelineRowUiItem>()
+
+        assertEquals(2, layout.rows.size)
+        assertEquals(2, rows.size)
+        assertEquals(listOf("rel1", "rel2"), rows[0].items.map { it.id })
+        assertEquals(listOf("rel3", "rel4"), rows[1].items.map { it.id })
+        assertTrue(rows[0].isFirstOfSection)
+        assertFalse(rows[0].isLastOfSection)
+        assertFalse(rows[1].isFirstOfSection)
+        assertTrue(rows[1].isLastOfSection)
+        assertEquals(0f, layout.headerHeightDp, 0.01f)
+        assertEquals(0, layout.findRowIndexForMedia("rel1"))
+        assertEquals(1, layout.findRowIndexForMedia("rel4"))
+        assertFalse(layout.supportsDateLabels)
+        assertTrue(layout.yearFractions.isEmpty())
+        assertTrue(layout.monthOffsets.isEmpty())
+        assertNull(layout.yearAt(0))
+        assertNull(layout.scrubberLabelAt(0))
+        assertNull(layout.dateLabelAt(0))
+    }
+
+    @Test
+    fun `non-contiguous month runs in BY_MONTH mode keep header ids unique`() {
+        val layout = useCase(
+            listOf(
+                square("a", 200012),
+                square("b", 202505),
+                square("c", 200012),
+            ),
+            params,
+        )
+
+        val headers = layout.rows.filterIsInstance<MonthHeaderUiItem>()
+        assertEquals(3, headers.size)
+        assertEquals(headers.size, headers.map { it.id }.distinct().size)
+        assertEquals("header_200012", headers[0].id)
+        assertEquals(0, layout.monthOffsets[200012])
     }
 
     @Test

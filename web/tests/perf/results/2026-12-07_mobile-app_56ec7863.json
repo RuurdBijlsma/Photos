@@ -1,0 +1,321 @@
+{
+  "version": 2,
+  "meta": {
+    "timestamp": "2026-12-07T21:22:04.738Z",
+    "commit": "56ec78637c1915159fdc842eaf0473ad0921e8ce",
+    "branch": "mobile-app",
+    "url": "http://localhost:4173",
+    "viewport": "1920x1080",
+    "headed": true,
+    "runs": 5,
+    "scrollPxPerSec": 33000,
+    "chrome": "channel=chrome-or-chromium",
+    "user": "ruurd@example.com"
+  },
+  "metrics": {
+    "timelineLcpMs": {
+      "median": 196,
+      "values": [
+        220,
+        232,
+        192,
+        188,
+        196
+      ]
+    },
+    "exploreLcpMs": {
+      "median": 196,
+      "values": [
+        220,
+        180,
+        176,
+        204,
+        196
+      ]
+    },
+    "photoOpen": {
+      "medianOpenMs": 63,
+      "medianLcpMs": -1,
+      "values": [
+        {
+          "openMs": 184,
+          "lcpMs": -1,
+          "photoOnly": true,
+          "mediaId": "4DLgRYoQJC"
+        },
+        {
+          "openMs": 61,
+          "lcpMs": -1,
+          "photoOnly": true,
+          "mediaId": "4DLgRYoQJC"
+        },
+        {
+          "openMs": 63,
+          "lcpMs": -1,
+          "photoOnly": true,
+          "mediaId": "4DLgRYoQJC"
+        },
+        {
+          "openMs": 69,
+          "lcpMs": -1,
+          "photoOnly": true,
+          "mediaId": "4DLgRYoQJC"
+        },
+        {
+          "openMs": 55,
+          "lcpMs": -1,
+          "photoOnly": true,
+          "mediaId": "4DLgRYoQJC"
+        }
+      ]
+    },
+    "scroll": {
+      "medianFps": 175,
+      "medianP95Frame": 7.4,
+      "medianMaxFrame": 34.7,
+      "medianSpikes100": 0,
+      "values": [
+        {
+          "frames": 818,
+          "meanFps": 151,
+          "p50Frame": 5.6,
+          "p95Frame": 14.1,
+          "maxFrame": 36,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "detail": {
+            "loafSpikes": 0,
+            "itemsSeen": 1432,
+            "distancePx": 152350,
+            "wraps": 0
+          }
+        },
+        {
+          "frames": 957,
+          "meanFps": 177,
+          "p50Frame": 5.5,
+          "p95Frame": 7.3,
+          "maxFrame": 33,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "detail": {
+            "loafSpikes": 0,
+            "itemsSeen": 1521,
+            "distancePx": 162800,
+            "wraps": 0
+          }
+        },
+        {
+          "frames": 962,
+          "meanFps": 178,
+          "p50Frame": 5.6,
+          "p95Frame": 7.3,
+          "maxFrame": 31,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "detail": {
+            "loafSpikes": 0,
+            "itemsSeen": 1521,
+            "distancePx": 161700,
+            "wraps": 0
+          }
+        },
+        {
+          "frames": 802,
+          "meanFps": 148,
+          "p50Frame": 5.6,
+          "p95Frame": 7.4,
+          "maxFrame": 846.5,
+          "dropped50ms": 1,
+          "spikes100ms": 1,
+          "detail": {
+            "loafSpikes": 1,
+            "itemsSeen": 1276,
+            "distancePx": 161700,
+            "wraps": 0
+          }
+        },
+        {
+          "frames": 949,
+          "meanFps": 175,
+          "p50Frame": 5.6,
+          "p95Frame": 7.7,
+          "maxFrame": 34.7,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "detail": {
+            "loafSpikes": 0,
+            "itemsSeen": 1521,
+            "distancePx": 161700,
+            "wraps": 0
+          }
+        }
+      ],
+      "medianDistancePx": 161700,
+      "medianItemsSeen": 1521
+    },
+    "navigation": {
+      "medianFps": 181,
+      "medianP95Frame": 5.6,
+      "medianMaxFrame": 7.8,
+      "medianSpikes100": 0,
+      "values": [
+        {
+          "frames": 1283,
+          "meanFps": 170,
+          "p50Frame": 5.6,
+          "p95Frame": 5.6,
+          "maxFrame": 403.3,
+          "dropped50ms": 2,
+          "spikes100ms": 1,
+          "perRoute": {
+            "/": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 6.4
+            },
+            "/explore": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 6.3
+            },
+            "/map": {
+              "fps": 127,
+              "p95Frame": 5.6,
+              "maxFrame": 403.3
+            },
+            "/search": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.4
+            }
+          }
+        },
+        {
+          "frames": 1361,
+          "meanFps": 181,
+          "p50Frame": 5.6,
+          "p95Frame": 5.6,
+          "maxFrame": 7.8,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "perRoute": {
+            "/": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 7.8
+            },
+            "/explore": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.3
+            },
+            "/map": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.7
+            },
+            "/search": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6
+            }
+          }
+        },
+        {
+          "frames": 1361,
+          "meanFps": 181,
+          "p50Frame": 5.6,
+          "p95Frame": 5.6,
+          "maxFrame": 7.8,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "perRoute": {
+            "/": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 6.4
+            },
+            "/explore": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.3
+            },
+            "/map": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.7
+            },
+            "/search": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 7.8
+            }
+          }
+        },
+        {
+          "frames": 1359,
+          "meanFps": 181,
+          "p50Frame": 5.6,
+          "p95Frame": 5.7,
+          "maxFrame": 7.7,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "perRoute": {
+            "/": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 6.7
+            },
+            "/explore": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 5.9
+            },
+            "/map": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 7.7
+            },
+            "/search": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 7
+            }
+          }
+        },
+        {
+          "frames": 1362,
+          "meanFps": 181,
+          "p50Frame": 5.6,
+          "p95Frame": 5.6,
+          "maxFrame": 9.7,
+          "dropped50ms": 0,
+          "spikes100ms": 0,
+          "perRoute": {
+            "/": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.4
+            },
+            "/explore": {
+              "fps": 181,
+              "p95Frame": 5.7,
+              "maxFrame": 9.7
+            },
+            "/map": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.2
+            },
+            "/search": {
+              "fps": 181,
+              "p95Frame": 5.6,
+              "maxFrame": 6.4
+            }
+          }
+        }
+      ]
+    }
+  }
+}

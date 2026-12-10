@@ -67,9 +67,19 @@ pub async fn update_user_profile(
             r#"
             SELECT EXISTS(
                 SELECT 1 FROM media_item mi
-                LEFT JOIN album_media_item ami ON mi.id = ami.media_item_id
-                LEFT JOIN album a ON ami.album_id = a.id
-                WHERE mi.id = $1 AND (a.is_public = true OR mi.user_id = $2) AND mi.deleted = false
+                WHERE mi.id = $1
+                  AND mi.deleted = false
+                  AND (
+                    mi.user_id = $2
+                    OR EXISTS (
+                        SELECT 1
+                        FROM album_media_item ami
+                        JOIN album a ON a.id = ami.album_id
+                        LEFT JOIN album_collaborator ac ON ac.album_id = a.id AND ac.user_id = $2
+                        WHERE ami.media_item_id = mi.id
+                          AND (a.is_public = true OR a.owner_id = $2 OR ac.user_id IS NOT NULL)
+                    )
+                  )
             ) as "exists!"
             "#,
             aid,

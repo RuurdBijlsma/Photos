@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface AuthRepository {
     val authState: StateFlow<AuthState>
+    val isSessionActive: StateFlow<Boolean>
     val serverUrl: StateFlow<String>
 
     suspend fun setServerUrl(url: String)

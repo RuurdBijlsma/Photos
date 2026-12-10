@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import dev.ruurd.photos.domain.model.LocalMediaFile
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import kotlinx.coroutines.FlowPreview
@@ -36,6 +37,17 @@ class MediaStoreDataSource(private val context: Context) : LocalMediaStore {
     override suspend fun queryImageUris(): Set<String> = queryUris(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
 
     override suspend fun queryVideoUris(): Set<String> = queryUris(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+
+    override suspend fun existingUris(contentUris: List<String>): Set<String> = contentUris.filterTo(HashSet()) { contentUri ->
+        try {
+            contentResolver.query(contentUri.toUri(), arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                ?.use { it.count > 0 } == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     override suspend fun generation(): Long = MediaStore.getGeneration(context, MediaStore.VOLUME_EXTERNAL)
 
@@ -129,15 +141,7 @@ class MediaStoreDataSource(private val context: Context) : LocalMediaStore {
         )
     }
 
-    private fun Cursor.getLongOrNull(column: String): Long? = getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let { getLong(it) }
-
-    private fun Cursor.getIntOrNull(column: String): Int? = getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let { getInt(it) }
-
-    private fun Cursor.getStringOrNull(column: String): String? = getColumnIndex(column).takeIf { it >= 0 && !isNull(it) }?.let { getString(it) }
-
     private companion object {
-        // Column ids only: `MediaStore.MediaColumns.ORIENTATION` is deprecated and may be removed.
-        const val COLUMN_ORIENTATION = "orientation"
         const val CHANGE_DEBOUNCE_MS = 300L
 
         val BASE_PROJECTION = arrayOf(

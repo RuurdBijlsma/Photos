@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS(\n                SELECT 1 FROM media_item mi\n                WHERE mi.id = $1\n                  AND mi.deleted = false\n                  AND (\n                    mi.user_id = $2\n                    OR EXISTS (\n                        SELECT 1\n                        FROM album_media_item ami\n                        JOIN album a ON a.id = ami.album_id\n                        LEFT JOIN album_collaborator ac ON ac.album_id = a.id AND ac.user_id = $2\n                        WHERE ami.media_item_id = mi.id\n                          AND (a.is_public = true OR a.owner_id = $2 OR ac.user_id IS NOT NULL)\n                    )\n                  )\n            ) as \"exists!\"\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a5153c298943584668b4b487ad9a21c47f39fe13b88eef79282d7059f0d896d7"
+}

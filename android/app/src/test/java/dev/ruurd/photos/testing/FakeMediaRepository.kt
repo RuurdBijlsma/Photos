@@ -8,14 +8,15 @@ import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.domain.repository.MediaRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 
-/** In-memory repository mirroring the DAO semantics the use cases rely on. */
+/** In-memory repository mirroring the DAO semantics and unique constraints the use cases rely on. */
 class FakeMediaRepository : MediaRepository {
     val items = mutableMapOf<String, MediaEntity>()
 
-    /** bucket_id -> show_in_timeline, i.e. what the DAO reads from `device_folder`. */
-    val folderVisibility = mutableMapOf<String, Boolean>()
+    /** bucket_id -> backup_enabled, mirroring `device_folder.backup_enabled` in timeline & candidate queries. */
+    val folderBackupEnabled = mutableMapOf<String, Boolean>()
 
     /** Counters for tests that assert a sync does not touch the database. */
     var transactionCount = 0
@@ -23,7 +24,14 @@ class FakeMediaRepository : MediaRepository {
     var getAllCloudIdsCalls = 0
         private set
 
+    private val allItemsFlow = MutableStateFlow<List<MediaEntity>>(emptyList())
+    val allItems: StateFlow<List<MediaEntity>> get() = allItemsFlow
     private val timelineFlow = MutableStateFlow<List<TimelineMediaProjection>>(emptyList())
+
+    fun setFolderBackupEnabled(bucketId: String, enabled: Boolean) {
+        folderBackupEnabled[bucketId] = enabled
+        emitTimeline()
+    }
 
     override fun getTimelineStage1(limitMonths: Int): Flow<List<TimelineMediaProjection>> = timelineFlow.map { list ->
         val topMonths = list.asSequence()
@@ -45,7 +53,7 @@ class FakeMediaRepository : MediaRepository {
         return items.values.filter { it.localContentUri in uriSet }
     }
 
-    override suspend fun getByCloudId(cloudId: String): MediaEntity? = items.values.firstOrNull { it.cloudId == cloudId }
+    fun getByCloudId(cloudId: String): MediaEntity? = items.values.firstOrNull { it.cloudId == cloudId }
 
     override suspend fun getAllByCloudId(cloudId: String): List<MediaEntity> = items.values.filter { it.cloudId == cloudId }
 
@@ -53,6 +61,10 @@ class FakeMediaRepository : MediaRepository {
         val ids = cloudIds.toHashSet()
         return items.values.filter { it.cloudId in ids }
     }
+
+    override suspend fun getSyncedWithLocalUri(): List<MediaEntity> = items.values
+        .filter { it.syncStatus == SyncStatus.SYNCED && it.localContentUri != null }
+        .sortedBy { it.sortTimestamp }
 
     override suspend fun getLocalRows(isVideo: Boolean): List<MediaEntity> = items.values.filter { it.localContentUri != null && it.isVideo == isVideo }
 
@@ -73,19 +85,53 @@ class FakeMediaRepository : MediaRepository {
         val sizes = sizeBytes.toHashSet()
         return items.values
             .filter { it.sizeBytes in sizes && it.syncStatus == syncStatus }
-            .sortedWith(
-                compareByDescending<MediaEntity> { it.isVisibleInTimeline }
-                    .thenBy { it.id },
-            )
+            .sortedBy { it.id }
+    }
+
+    override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = allItemsFlow.map { list ->
+        list.filter { it.bucketId == bucketId }
+            .map { it.toTimelineProjection() }
+    }
+
+    override suspend fun getAutoBackupCandidates(): List<MediaEntity> = items.values
+        .filter {
+            it.syncStatus == SyncStatus.LOCAL_ONLY &&
+                !it.autoBackupSuppressed &&
+                it.bucketId?.let(folderBackupEnabled::get) == true
+        }
+        .sortedBy { it.sortTimestamp }
+
+    override suspend fun updateBlake3Hash(id: String, hash: String?) {
+        items[id]?.let { items[id] = it.copy(blake3Hash = hash) }
+    }
+
+    override suspend fun clearAutoBackupSuppressed(ids: List<String>) {
+        val targetIds = ids.toHashSet()
+        items.values
+            .filter { it.id in targetIds && it.autoBackupSuppressed }
+            .forEach { items[it.id] = it.copy(autoBackupSuppressed = false) }
+        emitTimeline()
+    }
+
+    override suspend fun suppressAutoBackup(ids: List<String>) {
+        val targetIds = ids.toHashSet()
+        items.values
+            .filter { it.id in targetIds && !it.autoBackupSuppressed }
+            .forEach { items[it.id] = it.copy(autoBackupSuppressed = true) }
+        emitTimeline()
     }
 
     override suspend fun upsert(media: MediaEntity) {
+        enforceUniqueLocalContentUri(media)
         items[media.id] = media
         emitTimeline()
     }
 
     override suspend fun upsertAll(mediaList: List<MediaEntity>) {
-        mediaList.forEach { items[it.id] = it }
+        mediaList.forEach { media ->
+            enforceUniqueLocalContentUri(media)
+            items[media.id] = media
+        }
         emitTimeline()
     }
 
@@ -104,8 +150,6 @@ class FakeMediaRepository : MediaRepository {
                     cloudId = null,
                     syncStatus = SyncStatus.LOCAL_ONLY,
                     autoBackupSuppressed = true,
-                    // Mirrors the DAO's COALESCE(device_folder.show_in_timeline, 1) subquery.
-                    isVisibleInTimeline = it.bucketId?.let(folderVisibility::get) ?: true,
                 )
             }
         emitTimeline()
@@ -121,17 +165,6 @@ class FakeMediaRepository : MediaRepository {
         emitTimeline()
     }
 
-    override suspend fun deleteByCloudId(cloudId: String) {
-        items.values.filter { it.cloudId == cloudId }.map { it.id }.forEach { items.remove(it) }
-        emitTimeline()
-    }
-
-    override suspend fun deleteByCloudIds(cloudIds: List<String>) {
-        val targetIds = cloudIds.toHashSet()
-        items.values.filter { it.cloudId in targetIds }.map { it.id }.forEach { items.remove(it) }
-        emitTimeline()
-    }
-
     override suspend fun clearAll() {
         items.clear()
         emitTimeline()
@@ -142,14 +175,27 @@ class FakeMediaRepository : MediaRepository {
         return block()
     }
 
+    private fun enforceUniqueLocalContentUri(media: MediaEntity) {
+        val uri = media.localContentUri ?: return
+        val conflict = items.values.firstOrNull { it.id != media.id && it.localContentUri == uri }
+        check(conflict == null) {
+            "UNIQUE constraint failed: media_item.local_content_uri ($uri owned by ${conflict?.id}, cannot assign to ${media.id})"
+        }
+    }
+
+    private fun isVisibleInTimeline(row: MediaEntity): Boolean = row.bucketId == null ||
+        folderBackupEnabled[row.bucketId] == true ||
+        row.syncStatus == SyncStatus.SYNCED
+
     private fun emitTimeline() {
-        timelineFlow.value = items.values
-            .filter { it.isVisibleInTimeline }
-            .sortedWith(
-                compareByDescending<MediaEntity> { it.yearMonth }
-                    .thenByDescending { it.sortTimestamp }
-                    .thenByDescending { it.id },
-            )
+        val sorted = items.values.sortedWith(
+            compareByDescending<MediaEntity> { it.yearMonth }
+                .thenByDescending { it.sortTimestamp }
+                .thenByDescending { it.id },
+        )
+        allItemsFlow.value = sorted
+        timelineFlow.value = sorted
+            .filter(::isVisibleInTimeline)
             .map { it.toTimelineProjection() }
     }
 }

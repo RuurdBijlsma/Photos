@@ -25,6 +25,20 @@ val MontserratFontFamily = FontFamily(
 
 val RobotoFontFamily = FontFamily.Default
 
+/** Tall narrow poster face for album titles over the cover hero. */
+@OptIn(ExperimentalTextApi::class)
+val BigShouldersFontFamily = FontFamily(
+    listOf(300, 400, 500, 600, 700).map { weight ->
+        Font(
+            resId = R.font.big_shoulders,
+            weight = FontWeight(weight),
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(weight),
+            ),
+        )
+    },
+)
+
 val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = MontserratFontFamily,

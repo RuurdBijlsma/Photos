@@ -141,7 +141,24 @@ pub async fn test_album_media_management(context: &TestContext) -> Result<()> {
 
     assert_eq!(response.status(), StatusCode::OK);
 
-    // 2. Remove Media from Album
+    // 2. Reset the cover to Automatic: it should pick a representative item, not go blank
+    let response = client
+        .put(format!("{base_url}/api/album/{}", album.id))
+        .json(&UpdateAlbumRequest {
+            thumbnail_id: UpdateField::SetNull,
+            ..Default::default()
+        })
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let updated_album: Album = response.json().await?;
+    assert_eq!(
+        updated_album.thumbnail_id.as_deref(),
+        Some(media_id.as_str())
+    );
+
+    // 3. Remove Media from Album
     let response = client
         .delete(format!(
             "{base_url}/api/album/{}/media/{}",
