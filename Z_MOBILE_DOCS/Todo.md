@@ -2,24 +2,7 @@
 
 Support for Android 15 and up (API level 35).
 
-### Mobile stack:
-
-Initial thoughts on libraries. not set in stone. Change if something better is available.
-
-* UI: Jetpack Compose + Compose Material 3.
-* Image Loading: Coil 3 (`coil-compose` + `coil-network-okhttp`)
-    * (Supports Compose natively, coroutines-first, customizable disk caches, and handles both `android.resource://`,
-      `content://` MediaStore URIs, and HTTP/AVIF URLs).
-* Local Database: Room
-    * (with SQLite WAL mode for fast parallel reads/writes).
-* Networking, JSON & Protobuf: Retrofit + OkHttp
-    * with the official Java/Kotlin Protobuf lite runtime (compiled from proto schemas) and `kotlinx.serialization` for
-      JSON endpoints.
-* Background Tasks: WorkManager (with CoroutineWorker) for auto-uploading and background synchronization.
-* Video Playback: Jetpack Media3 (ExoPlayer) + `media3-datasource-okhttp`.
-* Zoom/pan gestures: Telephoto (`zoomable-image-coil3`).
-
-## CORE FEATURES
+## CORE FEATURES (done ✅)
 
 * auth (login, stay logged in)
 * connectivity / sync indicator (on mobile bad internet is much more common; don't error on no internet, show subtle
@@ -56,12 +39,17 @@ Initial thoughts on libraries. not set in stone. Change if something better is a
 
 ## LATER ON
 
+### DONE
+
+* User-friendly upload status UI
+* edit media GPS location (`PUT /api/photos/{id}/item`)
+
+### TODO
+
 * "cast" button (note: API 37 requires `ACCESS_LOCAL_NETWORK` permission for local discovery)
-* generic duplicate photo removal tool across all images in a user's library (duplicate files in multiple backed-up
-  folders intentionally stay visible in the timeline until removed with a dedicated tool)
+* generic duplicate photo removal tool across all images in a user's library
 * semantic search (backend is already there), wouldn't need offline items to be searchable
 * map view (and embedded mini-map in media info sheet)
-* edit media GPS location (`PUT /api/photos/{id}/item`)
 * daily cards on front page (similar to cards in Google Photos), with notifications. Things like "On this day (1 year
   ago)", or "Cuddles and purrs" (cat pics).
 * people page, where clustered faces are shown and can be labeled, and face clusters can be joined together.
@@ -70,19 +58,18 @@ Initial thoughts on libraries. not set in stone. Change if something better is a
   album backup management, and missing media list (items that exist on DB but not on disk, can be mass deleted from DB
   there). This is not all required for mobile. Mobile is more user focused rather than server management focused.
   Settings can include only sync on Wi-Fi, only while charging, not when roaming.
-* User-friendly upload status UI
 * set as wallpaper/lock screen option
 * share photo to Ruurd Photos app to upload it (receive share intent)
 * pinch to change grid density in timeline
-* settings for theme -> switch to materialkolor theme engine
+* motion photo viewer
+* explore page (backend endpoints are there already, just about showing the data. Some tables, histograms in nice UI,
+  top visited places), includes location page where all photos/videos taken in that location are shown.
 
 ## BONUS, NOT REQUIRED
 
-* motion photo viewer
 * search offline items as well (may need design considerations early on, depends on added complexity / drawbacks)
+  * probably skipping this, too complicated. 
 * 3d panorama viewer
-* explore page (backend endpoints are there already, just about showing the data. Some tables, histograms in nice UI,
-  top visited places), includes location page where all photos/videos taken in that location are shown.
 * biometric lock for app? optionally of course
 
 ## ADMIN STUFF
@@ -92,32 +79,3 @@ even lower prio, don't want this in the app
 * activity view, where user can see how the backend is progressing during ingest
 * admin page - see background job queue, manage user accounts on server
 * manage storage - see how full the server disk is, and get possibility to clear up storage by deleting large items
-
----
-
-# Phased Implementation of CORE Features
-
-decisions:
-
-* For cloud-only photos, load the WebP/AVIF thumbnail from `GET /thumbnails/{id}/{size}p.avif` (no auth) or
-  `/api/photos/{id}/thumbnail?size={size}` when `hasThumbnails == false`, and let Coil's bounded disk cache (1 GB
-  LRU disk cache) cache what the user actually scrolls past. Keep full-resolution `/api/photos/{id}/download` files
-  in a separate ~500 MB `cacheDir/full_res_cache/` LRU directory so they never evict grid thumbnails and can be
-  reused by Share and Copy.
-* grid: justified horizontal row layout
-
-implement notes
-
-* Compose `LazyColumn` Performance:
-    * Timeline scrolling will stutter if items perform heavy formatting on the main thread. Ensure dates, timestamps,
-      and URLs are pre-computed in Room or mapped once off the main thread, never inside the Compose `@Composable` item
-      body. Pass stable lambdas/IDs.
-
-See phases 1 through 5 in `./TODO/phase_{}.md`
-
----
-
-Core work not covered in phase 1 through 5:
-
-* Map view in media info panel in media viewer
-* Browse "On device" folders - like google photos
