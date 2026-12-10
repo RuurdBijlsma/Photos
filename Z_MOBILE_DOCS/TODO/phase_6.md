@@ -31,7 +31,7 @@ Features yet to be implemented:
 dont implement
 
 * dynamic theme engine - it's good as is
-* 
+* pets, we dont support pets :(
 
 
 General note:
