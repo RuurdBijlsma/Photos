@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            id,\n            is_video,\n            has_thumbnails AS \"has_thumbnails!\",\n            duration_ms::INT AS duration_ms,\n            (width::real / height::real) AS \"ratio!\",\n            ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT AS \"sort_timestamp?\",\n            ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT\n                AS \"timezone_offset_minutes?\"\n        FROM media_item\n        WHERE user_id = $1 AND deleted = true\n        ORDER BY sort_timestamp DESC\n        ",
+  "query": "\n        SELECT\n            id,\n            is_video,\n            has_thumbnails AS \"has_thumbnails!\",\n            duration_ms::INT AS duration_ms,\n            (width::real / height::real) AS \"ratio!\"\n        FROM media_item\n        WHERE user_id = $1 AND deleted = true\n        ORDER BY sort_timestamp DESC\n        ",
   "describe": {
     "columns": [
       {
@@ -47,18 +47,6 @@
         "name": "ratio!",
         "type_info": "Float4",
         "origin": "Expression"
-      },
-      {
-        "ordinal": 5,
-        "name": "sort_timestamp?",
-        "type_info": "Int8",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 6,
-        "name": "timezone_offset_minutes?",
-        "type_info": "Int4",
-        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -71,10 +59,8 @@
       false,
       true,
       null,
-      null,
-      null,
       null
     ]
   },
-  "hash": "72bfbc6c856deafade99ae6360a44ae4f867b6a1f359642336598adc74895243"
+  "hash": "eb64af4b1aa3d219774a1ee03c8e25c175d2454e2a982201f8f714853dc92de2"
 }
