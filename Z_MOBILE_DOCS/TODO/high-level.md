@@ -1,5 +1,3 @@
-### Phase 6+: Search, Map, People, Camera & Explore Grids
-
 Features yet to be implemented:
 
 * zoom to pinch timeline scale (go to squares when zoomed out):
