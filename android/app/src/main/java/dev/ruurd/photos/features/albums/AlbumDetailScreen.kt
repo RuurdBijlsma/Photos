@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
@@ -65,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -97,10 +97,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -250,8 +252,7 @@ fun AlbumDetailScreen(
     val isDarkTheme = isSystemInDarkTheme()
     val hasHeroBehindStatusBar = album != null &&
         !isHeroScrolledAway &&
-        !reorderState.isReordering &&
-        !isEditingTitle
+        !reorderState.isReordering
 
     LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen) {
         if (window != null && !isViewerOpen) {
@@ -364,9 +365,10 @@ fun AlbumDetailScreen(
                 leadingContent = {
                     if (isEditingTitle) {
                         AlbumTitleEditorHeader(
+                            album = album,
+                            baseUrl = uiState.serverUrl,
                             titleEditState = titleEditState,
                             statusBarHeight = statusBarHeight,
-                            pendingCount = album?.pendingCount ?: 0,
                             isOnline = uiState.isOnline,
                             isOfflineNotice = uiState.isOfflineNotice,
                             onTitleChanged = viewModel::onTitleDraftChanged,
@@ -438,7 +440,7 @@ fun AlbumDetailScreen(
             )
         }
 
-        if (isHeroScrolledAway || reorderState.isReordering || isEditingTitle) {
+        if (isHeroScrolledAway || reorderState.isReordering || (isEditingTitle && album == null)) {
             AlbumTopScrim(
                 statusBarHeight = statusBarHeight,
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -692,9 +694,10 @@ fun AlbumDetailScreen(
 
 @Composable
 private fun AlbumTitleEditorHeader(
+    album: AlbumSummary?,
+    baseUrl: String,
     titleEditState: AlbumTitleEditUiState,
     statusBarHeight: Dp,
-    pendingCount: Int,
     isOnline: Boolean,
     isOfflineNotice: Boolean,
     onTitleChanged: (String) -> Unit,
@@ -704,7 +707,25 @@ private fun AlbumTitleEditorHeader(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(Unit) {
+    var textFieldValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(
+            TextFieldValue(
+                text = titleEditState.draftTitle,
+                selection = TextRange(titleEditState.draftTitle.length),
+            ),
+        )
+    }
+
+    LaunchedEffect(titleEditState.draftTitle) {
+        if (titleEditState.draftTitle != textFieldValue.text) {
+            textFieldValue = TextFieldValue(
+                text = titleEditState.draftTitle,
+                selection = TextRange(titleEditState.draftTitle.length),
+            )
+        }
+    }
+
+    LaunchedEffect(album != null) {
         withFrameNanos { }
         focusRequester.requestFocus()
         keyboardController?.show()
@@ -713,72 +734,213 @@ private fun AlbumTitleEditorHeader(
     val titleInputStyle = MaterialTheme.typography.headlineMedium.copy(
         fontSize = 26.sp,
         lineHeight = 32.sp,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = statusBarHeight + AlbumDetailTopBarHeight + 8.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedTextField(
-            value = titleEditState.draftTitle,
-            onValueChange = onTitleChanged,
-            placeholder = {
-                Text(
-                    text = "Add a title",
-                    style = titleInputStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            textStyle = titleInputStyle.copy(color = MaterialTheme.colorScheme.onBackground),
-            singleLine = true,
-            enabled = !titleEditState.isSaving,
-            isError = titleEditState.errorMessage != null,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Words,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    if (titleEditState.draftTitle.trim().isNotEmpty()) {
-                        onSubmit()
-                    }
-                },
-            ),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .focusRequester(focusRequester),
-        )
-
-        titleEditState.errorMessage?.let { error ->
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
-        }
-
-        if (pendingCount > 0) {
-            Text(
-                text = "$pendingCount uploading ${if (pendingCount == 1) "item" else "items"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            )
-        }
-
-        if (isOfflineNotice || !isOnline) {
-            AlbumInlineNotice(
-                text = "Offline — connect to the internet to save changes.",
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (album != null) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-            )
+                    .clip(
+                        RoundedCornerShape(
+                            bottomStart = PhotosRadii.Card,
+                            bottomEnd = PhotosRadii.Card,
+                        ),
+                    ),
+            ) {
+                AlbumCoverImage(
+                    album = album,
+                    baseUrl = baseUrl,
+                    heightPx = ALBUM_HERO_THUMB_HEIGHT_PX,
+                    placeholderIconSize = 64.dp,
+                    modifier = Modifier.matchParentSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.55f),
+                                0.45f to Color.Black.copy(alpha = 0.35f),
+                                1f to Color.Black.copy(alpha = 0.72f),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            top = statusBarHeight + AlbumDetailTopBarHeight + 8.dp,
+                            bottom = 16.dp,
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = textFieldValue,
+                        onValueChange = { next ->
+                            textFieldValue = next
+                            onTitleChanged(next.text)
+                        },
+                        placeholder = {
+                            Text(
+                                text = "Add a title",
+                                style = titleInputStyle,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                        },
+                        textStyle = titleInputStyle.copy(color = Color.White),
+                        singleLine = true,
+                        enabled = !titleEditState.isSaving,
+                        isError = titleEditState.errorMessage != null,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            disabledTextColor = Color.White.copy(alpha = 0.7f),
+                            cursorColor = Color.White,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.65f),
+                            focusedContainerColor = Color.Black.copy(alpha = 0.22f),
+                            unfocusedContainerColor = Color.Black.copy(alpha = 0.16f),
+                            disabledContainerColor = Color.Black.copy(alpha = 0.16f),
+                            focusedPlaceholderColor = Color.White.copy(alpha = 0.7f),
+                            unfocusedPlaceholderColor = Color.White.copy(alpha = 0.7f),
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Words,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (titleEditState.draftTitle.trim().isNotEmpty()) {
+                                    onSubmit()
+                                }
+                            },
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                    )
+                    formatAlbumDateRange(album.earliestTimestampMs, album.latestTimestampMs)?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.9f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+
+            val hasDetails = titleEditState.errorMessage != null ||
+                album.description?.isNotBlank() == true ||
+                album.pendingCount > 0 ||
+                isOfflineNotice ||
+                !isOnline
+            if (hasDetails) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    titleEditState.errorMessage?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    album.description?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (album.pendingCount > 0) {
+                        Text(
+                            text = "${album.pendingCount} uploading ${
+                                if (album.pendingCount == 1) "item" else "items"
+                            }",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (isOfflineNotice || !isOnline) {
+                        AlbumInlineNotice(
+                            text = "Offline — connect to the internet to save changes.",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = statusBarHeight + AlbumDetailTopBarHeight + 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = textFieldValue,
+                    onValueChange = { next ->
+                        textFieldValue = next
+                        onTitleChanged(next.text)
+                    },
+                    placeholder = {
+                        Text(
+                            text = "Add a title",
+                            style = titleInputStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    textStyle = titleInputStyle.copy(color = MaterialTheme.colorScheme.onBackground),
+                    singleLine = true,
+                    enabled = !titleEditState.isSaving,
+                    isError = titleEditState.errorMessage != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (titleEditState.draftTitle.trim().isNotEmpty()) {
+                                onSubmit()
+                            }
+                        },
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .focusRequester(focusRequester),
+                )
+
+                titleEditState.errorMessage?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+
+                if (isOfflineNotice || !isOnline) {
+                    AlbumInlineNotice(
+                        text = "Offline — connect to the internet to save changes.",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -1078,15 +1240,16 @@ private fun AlbumTopBar(
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var optionsMenuExpanded by remember { mutableStateOf(false) }
 
-    val circleContainerColor = if (isEditingTitle) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
+    val useOverlayStyle = !isEditingTitle || album != null
+    val circleContainerColor = if (useOverlayStyle) {
         AlbumOverlayColor
-    }
-    val circleContentColor = if (isEditingTitle) {
-        MaterialTheme.colorScheme.onSurface
     } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val circleContentColor = if (useOverlayStyle) {
         Color.White
+    } else {
+        MaterialTheme.colorScheme.onSurface
     }
 
     Row(
