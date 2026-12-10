@@ -18,6 +18,23 @@ class AlbumDtosTest {
     }
 
     @Test
+    fun `CreateAlbumRequestDto always encodes the fields the server requires`() {
+        // `encodeDefaults = false` drops defaulted fields, and the server 422s on a missing
+        // isPublic/mediaItemIds, so these must stay non-defaulting.
+        assertEquals(
+            """{"name":"Trip","isPublic":false,"mediaItemIds":[]}""",
+            json.encodeToString(
+                CreateAlbumRequestDto.serializer(),
+                CreateAlbumRequestDto(
+                    name = "Trip",
+                    isPublic = false,
+                    mediaItemIds = emptyList(),
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `UpdateAlbumRequestDto omits ignored fields and encodes SetNull explicitly`() {
         assertEquals(
             "{}",
