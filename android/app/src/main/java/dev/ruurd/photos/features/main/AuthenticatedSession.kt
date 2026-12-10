@@ -39,6 +39,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -63,8 +64,12 @@ import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumDetailScreen
 import dev.ruurd.photos.features.albums.AlbumDetailViewModel
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
+import dev.ruurd.photos.features.albums.AlbumPickerViewModel
 import dev.ruurd.photos.features.albums.AlbumsOverviewScreen
 import dev.ruurd.photos.features.albums.AlbumsViewModel
+import dev.ruurd.photos.features.albums.rememberAlbumPickerActions
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersScreen
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupOptionsScreen
@@ -155,6 +160,10 @@ internal fun AuthenticatedSession(
             key = "${userKey}_albums",
             factory = container.albumsViewModelFactory(),
         )
+        val albumPickerViewModel: AlbumPickerViewModel = viewModel(
+            key = "${userKey}_album_picker",
+            factory = container.albumPickerViewModelFactory(),
+        )
 
         val navController = rememberNavController()
         val timelineListState = rememberTimelineLazyListState()
@@ -162,6 +171,8 @@ internal fun AuthenticatedSession(
         val mainUiState by mainViewModel.uiState.collectAsState()
         val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
         val albumsUiState by albumsViewModel.uiState.collectAsState()
+        val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+        val albumPickerActions = rememberAlbumPickerActions(albumPickerViewModel)
         val currentLayout by rememberUpdatedState(timelineUiState.layout)
         val coroutineScope = rememberCoroutineScope()
         val undoSnackbarHostState = remember { SnackbarHostState() }
@@ -225,6 +236,18 @@ internal fun AuthenticatedSession(
                     source = source,
                 )
             }
+        }
+
+        fun dismissViewerAndOpenAlbum(albumId: String) {
+            val topEntry = navController.currentBackStackEntry
+            val alreadyOnAlbum = topEntry?.destination?.hasRoute<AlbumDetailRoute>() == true &&
+                topEntry.toRoute<AlbumDetailRoute>().albumId == albumId
+            hiddenMediaId = null
+            pendingFolderScrollMediaId = null
+            pendingAlbumScrollMediaId = null
+            viewerLaunch = null
+            sessionHolder.clearViewerStore()
+            if (!alreadyOnAlbum) navController.navigate(AlbumDetailRoute(albumId))
         }
 
         Box(
@@ -307,8 +330,7 @@ internal fun AuthenticatedSession(
                             timelineViewModel = timelineViewModel,
                             timelineListState = timelineListState,
                             deviceFolders = deviceFoldersUiState.folders,
-                            albums = albumsUiState.albums,
-                            isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
+                            albums = albumsUiState.albums, isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
                             hiddenTimelineMediaId = if (viewerLaunch?.source == ViewerSource.Timeline) {
                                 hiddenMediaId
                             } else {
@@ -331,6 +353,8 @@ internal fun AuthenticatedSession(
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
                             onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
                             onUndoAvailable = ::offerUndo,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
                         )
                     }
                     composable<DeviceFoldersRoute> {
@@ -371,6 +395,8 @@ internal fun AuthenticatedSession(
                             onPendingScrollHandled = { pendingFolderScrollMediaId = null },
                             isOnline = mainUiState.isOnline,
                             onUndoAvailable = ::offerUndo,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
                             onBack = { navController.popBackStack() },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
@@ -408,6 +434,8 @@ internal fun AuthenticatedSession(
                             isViewerOpen = viewerLaunch != null,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
                             onBack = { navController.popBackStack() },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
@@ -513,6 +541,9 @@ internal fun AuthenticatedSession(
                         sessionHolder.clearViewerStore()
                     },
                     onUndoAvailable = ::offerUndo,
+                    albumPickerState = albumPickerState,
+                    albumPickerActions = albumPickerActions,
+                    onOpenAlbum = ::dismissViewerAndOpenAlbum,
                 )
             }
 
@@ -578,6 +609,9 @@ private fun SessionMediaViewer(
     onActiveMediaChanged: (String) -> Unit,
     onDismissFinished: () -> Unit,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
+    onOpenAlbum: (albumId: String) -> Unit,
 ) {
     val viewerOwner = remember(userId, sessionHolder) {
         object : ViewModelStoreOwner {
@@ -605,5 +639,8 @@ private fun SessionMediaViewer(
         onActiveMediaChanged = onActiveMediaChanged,
         onUndoAvailable = onUndoAvailable,
         deleteScope = deleteScope,
+        albumPickerState = albumPickerState,
+        albumPickerActions = albumPickerActions,
+        onOpenAlbum = onOpenAlbum,
     )
 }

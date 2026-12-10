@@ -301,6 +301,16 @@ class FakeAlbumDao(
         .map { it.albumId }
         .distinct()
 
+    override suspend fun getAlbumIdsContainingCloudIds(cloudIds: List<String>): List<String> = albumMedia.values
+        .filter { it.cloudId in cloudIds }
+        .map { it.albumId }
+        .distinct()
+
+    override suspend fun getAlbumIdsContainingPendingMediaIds(mediaIds: List<String>): List<String> = pendingStore.entries.values
+        .filter { it.mediaId in mediaIds }
+        .map { it.albumId }
+        .distinct()
+
     override suspend fun deleteAlbumMediaByAlbumId(albumId: String) {
         albumMedia.keys.removeAll { it.first == albumId }
         emitAlbumMedia()
@@ -504,6 +514,8 @@ open class FakeAlbumRepository : AlbumRepository {
     ): Result<AddMediaToAlbumOutcome> = Result.success(AddMediaToAlbumOutcome())
 
     override suspend fun removeMediaFromAlbum(albumId: String, mediaIds: List<String>): Result<Unit> = Result.success(Unit)
+
+    override suspend fun albumIdsContaining(mediaIds: List<String>): Set<String> = emptySet()
 
     override suspend fun changeSortMode(albumId: String, sortMode: AlbumSort): Result<Unit> = Result.success(Unit)
 

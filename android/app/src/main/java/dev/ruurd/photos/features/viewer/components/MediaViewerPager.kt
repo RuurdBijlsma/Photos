@@ -41,6 +41,7 @@ internal fun MediaViewerPager(
     onZoomFractionChanged: (page: Int, fraction: Float) -> Unit,
     modifier: Modifier = Modifier,
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit = { _, _ -> },
+    onOpenAlbum: (albumId: String) -> Unit = {},
 ) {
     val items = uiState.items
     val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
@@ -98,6 +99,7 @@ internal fun MediaViewerPager(
                         onRequestFullRes = onRequestFullRes,
                         onZoomFractionChanged = onZoomFractionChanged,
                         onEditDateTime = onEditDateTime,
+                        onOpenAlbum = onOpenAlbum,
                     )
                 }
             }
@@ -125,6 +127,7 @@ private fun MediaViewerPageContent(
     onRequestFullRes: (TimelineMediaProjection) -> Unit,
     onZoomFractionChanged: (page: Int, fraction: Float) -> Unit,
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit,
+    onOpenAlbum: (albumId: String) -> Unit,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
     val itemLocalInfo = uiState.localInfoById[item.id]
@@ -230,6 +233,8 @@ private fun MediaViewerPageContent(
                 canEditDateTime = canEditDateTime,
                 canEditTimezone = canEditTimezone,
                 onEditDateTime = { focusTimezone -> onEditDateTime(item.id, focusTimezone) },
+                baseUrl = baseUrl,
+                onOpenAlbum = onOpenAlbum,
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
             )
@@ -315,6 +320,8 @@ private fun InlineMediaInfoPanelLayout(
     canEditDateTime: Boolean,
     canEditTimezone: Boolean,
     onEditDateTime: (focusTimezone: Boolean) -> Unit,
+    baseUrl: String,
+    onOpenAlbum: (albumId: String) -> Unit,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
 ) {
@@ -330,6 +337,8 @@ private fun InlineMediaInfoPanelLayout(
                 canEditDateTime = canEditDateTime,
                 canEditTimezone = canEditTimezone,
                 onEditDateTime = onEditDateTime,
+                baseUrl = baseUrl,
+                onOpenAlbum = onOpenAlbum,
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },

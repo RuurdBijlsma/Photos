@@ -302,6 +302,64 @@ class AlbumRepositoryImplTest {
     }
 
     @Test
+    fun `albumIdsContaining unions cloud memberships and pending additions`() = runTest(testDispatcher) {
+        val (h, repo) = createHarness()
+        h.albumDao.upsertAlbum(
+            AlbumEntity(id = "alb1", ownerId = 1, name = "Mine", sortMode = AlbumSort.DateAsc),
+        )
+        h.albumDao.upsertAlbum(
+            AlbumEntity(id = "alb2", ownerId = 1, name = "Second", sortMode = AlbumSort.DateAsc),
+        )
+        h.mediaRepo.upsertAll(
+            listOf(
+                MediaEntity(
+                    id = "local_synced",
+                    cloudId = "c1",
+                    localContentUri = "content://media/1",
+                    yearMonth = 202605,
+                    sortTimestamp = 1_000L,
+                    syncStatus = SyncStatus.SYNCED,
+                ),
+                MediaEntity(
+                    id = "local_only",
+                    cloudId = null,
+                    localContentUri = "content://media/2",
+                    yearMonth = 202605,
+                    sortTimestamp = 2_000L,
+                    syncStatus = SyncStatus.LOCAL_ONLY,
+                ),
+            ),
+        )
+        h.albumDao.upsertAlbumMedia(
+            listOf(
+                AlbumMediaItemEntity(
+                    albumId = "alb1",
+                    cloudId = "c1",
+                    position = 0,
+                    ratio = 1.5f,
+                    isVideo = false,
+                    sortTimestamp = 1_000L,
+                ),
+            ),
+        )
+        h.pendingStore.insertAllIgnore(
+            listOf(
+                PendingAlbumAdditionEntity(
+                    mediaId = "local_only",
+                    albumId = "alb2",
+                    createdAtMs = 5_000L,
+                ),
+            ),
+        )
+
+        assertEquals(
+            setOf("alb1", "alb2"),
+            repo.albumIdsContaining(listOf("local_synced", "local_only", "cloud_c9")),
+        )
+        assertEquals(emptySet<String>(), repo.albumIdsContaining(emptyList()))
+    }
+
+    @Test
     fun `observeAlbumMedia collapses duplicate synced copies and resolves unowned shared items`() = runTest(testDispatcher) {
         val (h, repo) = createHarness()
         h.albumDao.upsertAlbum(

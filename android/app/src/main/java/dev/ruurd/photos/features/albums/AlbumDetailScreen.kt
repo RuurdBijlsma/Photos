@@ -150,6 +150,8 @@ private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextSty
 @Composable
 fun AlbumDetailScreen(
     viewModel: AlbumDetailViewModel,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     albumId: String,
     onBack: () -> Unit,
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
@@ -457,6 +459,8 @@ fun AlbumDetailScreen(
                 summary = viewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
                 snackbarScope = coroutineScope,
+                albumPickerState = albumPickerState,
+                albumPickerActions = albumPickerActions,
                 onShare = viewModel::shareSelection,
                 onBackUp = viewModel::backUpSelection,
                 onDelete = viewModel::deleteSelection,

@@ -36,6 +36,9 @@ import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.DeleteOfflineException
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerBottomSheet
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
@@ -71,12 +74,15 @@ fun MediaViewerScreen(
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onPreSyncScroll: (mediaId: String) -> Unit,
     onDismissFinished: () -> Unit,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     modifier: Modifier = Modifier,
     openSourceCorners: TileCornerRadii = TileCornerRadii.Zero,
     isOnline: Boolean = true,
     onActiveMediaChanged: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     deleteScope: CoroutineScope? = null,
+    onOpenAlbum: (albumId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
@@ -107,6 +113,7 @@ fun MediaViewerScreen(
     }
     val activeLocalInfo = activeItem?.let { item -> uiState.localInfoById[item.id] }
     var showDeleteSheet by remember { mutableStateOf(false) }
+    var showAlbumPicker by remember { mutableStateOf(false) }
     val isActiveOwned = activeItem != null && uiState.isOwned(activeItem.id)
     val deleteSummary = remember(activeItem, isActiveOwned) {
         activeItem?.let { item ->
@@ -301,6 +308,7 @@ fun MediaViewerScreen(
                     if (page == pagerState.currentPage) activePageZoomFraction = fraction
                 },
                 onEditDateTime = viewModel::openDateTimeEditor,
+                onOpenAlbum = onOpenAlbum,
             )
         }
 
@@ -388,6 +396,7 @@ fun MediaViewerScreen(
                 currentLocalInfo = activeLocalInfo,
                 isShareEnabled = hasLocalOrExistingServer,
                 isCopyEnabled = hasLocalOrExistingServer,
+                isAddToEnabled = isOnline && activeDetails?.isMissing != true,
                 isRotateVisible = isRotateVisible,
                 isRotateEnabled = isRotateVisible && !isMutating,
                 isReprocessVisible = isReprocessVisible,
@@ -443,6 +452,7 @@ fun MediaViewerScreen(
                     }
                     showDeleteSheet = activeItem != null
                 },
+                onAddTo = { showAlbumPicker = true },
             )
         }
 
@@ -463,6 +473,20 @@ fun MediaViewerScreen(
                 onDelete = { mode ->
                     showDeleteSheet = false
                     deleteActiveItem(mode)
+                },
+            )
+        }
+
+        val albumPickerItem = activeItem
+        if (showAlbumPicker && albumPickerItem != null) {
+            AlbumPickerBottomSheet(
+                state = albumPickerState,
+                actions = albumPickerActions,
+                baseUrl = baseUrl,
+                mediaIds = listOf(albumPickerItem.id),
+                onDismiss = { showAlbumPicker = false },
+                onAdded = { message ->
+                    Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
                 },
             )
         }

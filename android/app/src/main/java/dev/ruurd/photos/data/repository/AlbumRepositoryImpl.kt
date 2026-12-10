@@ -406,6 +406,29 @@ class AlbumRepositoryImpl(
         }
     }
 
+    override suspend fun albumIdsContaining(mediaIds: List<String>): Set<String> = withContext(dispatchers.io) {
+        val distinctIds = mediaIds.distinct()
+        if (distinctIds.isEmpty()) return@withContext emptySet()
+
+        val rowsById = mediaRepository.getByIds(distinctIds).associateBy { it.id }
+        val cloudIds = LinkedHashSet<String>()
+        for (mediaId in distinctIds) {
+            val row = rowsById[mediaId]
+            val cloudId = row?.cloudId
+                ?: mediaId.takeIf { it.startsWith(CLOUD_ID_PREFIX) }
+                    ?.removePrefix(CLOUD_ID_PREFIX)
+                    ?.takeIf { it.isNotEmpty() }
+            if (cloudId != null) cloudIds += cloudId
+        }
+
+        val albumIds = LinkedHashSet<String>()
+        if (cloudIds.isNotEmpty()) {
+            albumIds += albumDao.getAlbumIdsContainingCloudIds(cloudIds.toList())
+        }
+        albumIds += albumDao.getAlbumIdsContainingPendingMediaIds(distinctIds)
+        albumIds
+    }
+
     override suspend fun changeSortMode(albumId: String, sortMode: AlbumSort): Result<Unit> = withContext(dispatchers.io) {
         try {
             val mediaItemIds = if (sortMode == AlbumSort.None) {

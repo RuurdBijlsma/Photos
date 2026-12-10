@@ -92,4 +92,6 @@ data class PlaceDetails(
 data class AlbumRef(
     val id: String,
     val name: String,
+    val thumbnailId: String? = null,
+    val mediaCount: Int = 0,
 )

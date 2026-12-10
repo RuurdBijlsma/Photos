@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,16 +33,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.domain.model.DetailGroupCard
 import dev.ruurd.photos.domain.model.MediaInfoFormat
 import dev.ruurd.photos.domain.model.MediaInfoUiModel
@@ -60,11 +68,30 @@ internal fun MediaAlbumPreviewRow(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
+    thumbnailId: String? = null,
+    baseUrl: String = "",
+    onClick: (() -> Unit)? = null,
 ) {
+    val model = remember(thumbnailId, baseUrl) {
+        thumbnailId?.let { id ->
+            MediaImageRequests.previewModel(
+                localContentUri = null,
+                cloudId = id,
+                isVideo = false,
+                hasThumbnails = false,
+                baseUrl = baseUrl,
+                heightPx = ALBUM_ROW_THUMB_HEIGHT_PX,
+                bypassPlatformThumbnail = false,
+            )
+        }
+    }
+    var coverFailed by remember(model) { mutableStateOf(false) }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -75,12 +102,22 @@ internal fun MediaAlbumPreviewRow(
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Outlined.PhotoLibrary,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
+            if (model != null && !coverFailed) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    onError = { coverFailed = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.PhotoLibrary,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(14.dp))
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -99,6 +136,8 @@ internal fun MediaAlbumPreviewRow(
         }
     }
 }
+
+private const val ALBUM_ROW_THUMB_HEIGHT_PX = 168
 
 @Composable
 internal fun MediaLocationSection(

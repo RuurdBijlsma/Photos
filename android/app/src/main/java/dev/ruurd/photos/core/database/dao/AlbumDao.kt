@@ -337,6 +337,12 @@ interface AlbumDao {
     @Query("SELECT DISTINCT album_id FROM album_media_item")
     suspend fun getCachedAlbumIds(): List<String>
 
+    @Query("SELECT DISTINCT album_id FROM album_media_item WHERE cloud_id IN (:cloudIds)")
+    suspend fun getAlbumIdsContainingCloudIds(cloudIds: List<String>): List<String>
+
+    @Query("SELECT DISTINCT album_id FROM pending_album_addition WHERE media_id IN (:mediaIds)")
+    suspend fun getAlbumIdsContainingPendingMediaIds(mediaIds: List<String>): List<String>
+
     @Query("DELETE FROM album_media_item WHERE album_id = :albumId")
     suspend fun deleteAlbumMediaByAlbumId(albumId: String)
 

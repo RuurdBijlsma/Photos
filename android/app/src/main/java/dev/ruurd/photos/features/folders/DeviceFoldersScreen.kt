@@ -82,6 +82,8 @@ import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
@@ -273,6 +275,8 @@ private fun DeviceFolderOverviewCard(
 @Composable
 fun DeviceFolderDetailScreen(
     viewModel: DeviceFolderDetailViewModel,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     baseUrl: String,
     onBack: () -> Unit,
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
@@ -387,6 +391,8 @@ fun DeviceFolderDetailScreen(
                 summary = viewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
                 snackbarScope = coroutineScope,
+                albumPickerState = albumPickerState,
+                albumPickerActions = albumPickerActions,
                 onShare = viewModel::shareSelection,
                 onBackUp = viewModel::backUpSelection,
                 onDelete = viewModel::deleteSelection,

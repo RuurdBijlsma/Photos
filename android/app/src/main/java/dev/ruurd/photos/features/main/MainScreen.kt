@@ -71,6 +71,8 @@ import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.folders.CollectionsTabContent
 import dev.ruurd.photos.features.main.components.AvatarMenuSheet
 import dev.ruurd.photos.features.main.components.FloatingBottomNav
@@ -95,6 +97,8 @@ fun MainScreen(
     timelineListState: LazyListState,
     deviceFolders: ImmutableList<DeviceFolderSummary>,
     albums: ImmutableList<AlbumSummary>,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     modifier: Modifier = Modifier,
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
@@ -363,6 +367,8 @@ fun MainScreen(
                 summary = timelineViewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
                 snackbarScope = coroutineScope,
+                albumPickerState = albumPickerState,
+                albumPickerActions = albumPickerActions,
                 onShare = timelineViewModel::shareSelection,
                 onBackUp = timelineViewModel::backUpSelection,
                 onDelete = timelineViewModel::deleteSelection,

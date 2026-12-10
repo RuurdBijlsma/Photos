@@ -251,7 +251,7 @@ class AlbumsViewModel(
     )
 }
 
-private fun filterAndSearchAlbums(
+internal fun filterAndSearchAlbums(
     albums: List<AlbumSummary>,
     filter: AlbumFilter,
     query: String,

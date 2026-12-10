@@ -51,6 +51,8 @@ fun MediaInfoPanel(
     canEditDateTime: Boolean = false,
     canEditTimezone: Boolean = false,
     onEditDateTime: (focusTimezone: Boolean) -> Unit = {},
+    baseUrl: String = "",
+    onOpenAlbum: (albumId: String) -> Unit = {},
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed) {
         mediaInfoUiModel(
@@ -181,7 +183,14 @@ fun MediaInfoPanel(
                     model.albums.forEach { album ->
                         MediaAlbumPreviewRow(
                             title = album.name,
-                            subtitle = "In album",
+                            subtitle = when {
+                                album.mediaCount == 1 -> "1 item"
+                                album.mediaCount > 1 -> "${album.mediaCount} items"
+                                else -> "In album"
+                            },
+                            thumbnailId = album.thumbnailId,
+                            baseUrl = baseUrl,
+                            onClick = { onOpenAlbum(album.id) },
                         )
                     }
                 }

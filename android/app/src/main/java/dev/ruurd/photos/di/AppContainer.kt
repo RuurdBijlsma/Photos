@@ -81,6 +81,7 @@ import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.albums.AlbumDetailViewModel
+import dev.ruurd.photos.features.albums.AlbumPickerViewModel
 import dev.ruurd.photos.features.albums.AlbumsViewModel
 import dev.ruurd.photos.features.auth.AuthViewModel
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
@@ -167,6 +168,7 @@ interface AppContainer {
     fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
     fun albumsViewModelFactory(): ViewModelProvider.Factory
     fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory
+    fun albumPickerViewModelFactory(): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -688,6 +690,17 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+            )
+        }
+    }
+
+    override fun albumPickerViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            AlbumPickerViewModel(
+                albumRepository = albumRepository,
+                serverUrlFlow = authRepository.serverUrl,
+                isOnlineFlow = networkMonitor.isOnline,
+                currentUserIdFlow = currentUserIdFlow,
             )
         }
     }
