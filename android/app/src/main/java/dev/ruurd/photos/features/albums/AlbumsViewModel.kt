@@ -8,6 +8,7 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
+import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
 import dev.ruurd.photos.domain.repository.AlbumRepository
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -185,6 +186,12 @@ class AlbumsViewModel(
     fun toggleViewMode() {
         isListView.value = !isListView.value
     }
+
+    suspend fun createInstantAlbum(): Result<CreateAlbumOutcome> = createAlbum(
+        name = DEFAULT_NEW_ALBUM_NAME,
+        description = null,
+        isPublic = false,
+    )
 
     suspend fun createAlbum(
         name: String,

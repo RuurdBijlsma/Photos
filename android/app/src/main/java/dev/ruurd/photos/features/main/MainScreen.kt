@@ -110,6 +110,7 @@ fun MainScreen(
     onOpenFolder: (bucketId: String) -> Unit = {},
     onViewAllFoldersClick: () -> Unit = {},
     onAlbumClick: (albumId: String) -> Unit = {},
+    onAlbumCreated: (albumId: String) -> Unit = onAlbumClick,
     onViewAllAlbumsClick: () -> Unit = {},
     onCreateAlbum: suspend (name: String, description: String?, isPublic: Boolean) -> Result<CreateAlbumOutcome> =
         { _, _, _ -> Result.failure(IllegalStateException("Album creation is unavailable.")) },
@@ -273,6 +274,10 @@ fun MainScreen(
                     onViewAllAlbumsClick = onViewAllAlbumsClick,
                     onCreateAlbum = onCreateAlbum,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
+                    onAlbumCreated = onAlbumCreated,
+                    onCreateAlbumError = { msg ->
+                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
                 )
             }
 
@@ -376,6 +381,7 @@ fun MainScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = timelineViewModel::selectAll,
                 onClear = timelineViewModel::clearSelection,
+                onAlbumCreated = onAlbumCreated,
             )
         }
 

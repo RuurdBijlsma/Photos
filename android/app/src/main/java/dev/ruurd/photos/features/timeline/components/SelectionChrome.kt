@@ -111,6 +111,7 @@ fun SelectionChrome(
     modifier: Modifier = Modifier,
     onRemoveFromAlbum: (() -> Unit)? = null,
     isRemovingFromAlbum: Boolean = false,
+    onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val state = selection.value
     if (!state.isSelectionMode) return
@@ -242,6 +243,16 @@ fun SelectionChrome(
             mediaIds = state.selectedIds.toList(),
             onDismiss = { showAlbumPicker = false },
             onAdded = ::showAddedMessage,
+            onAlbumCreated = { outcome ->
+                if (outcome.queuedLocalCount > 0) {
+                    val noun = if (outcome.queuedLocalCount == 1) "local item" else "local items"
+                    snackbarScope.launch {
+                        snackbarHostState.showSnackbar("Backing up ${outcome.queuedLocalCount} $noun")
+                    }
+                }
+                onClear()
+                onAlbumCreated(outcome.albumId)
+            },
         )
     }
 

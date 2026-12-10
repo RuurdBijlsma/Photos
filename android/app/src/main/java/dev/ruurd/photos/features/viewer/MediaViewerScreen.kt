@@ -83,6 +83,7 @@ fun MediaViewerScreen(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     deleteScope: CoroutineScope? = null,
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
@@ -487,6 +488,17 @@ fun MediaViewerScreen(
                 onDismiss = { showAlbumPicker = false },
                 onAdded = { message ->
                     Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                },
+                onAlbumCreated = { outcome ->
+                    if (outcome.queuedLocalCount > 0) {
+                        val noun = if (outcome.queuedLocalCount == 1) "local item" else "local items"
+                        Toast.makeText(
+                            appContext,
+                            "Backing up ${outcome.queuedLocalCount} $noun",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    onOpenNewAlbum(outcome.albumId)
                 },
             )
         }

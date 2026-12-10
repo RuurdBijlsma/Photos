@@ -40,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.domain.model.CreateAlbumOutcome
+import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.CancellationException
@@ -56,7 +57,7 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 
 /**
- * Shared album destination sheet for multi-select and the viewer: search, filters, inline album
+ * Shared album destination sheet for multi-select and the viewer: search, filters, instant album
  * creation, and editable albums only (owned or contributed).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,20 +70,54 @@ fun AlbumPickerBottomSheet(
     onDismiss: () -> Unit,
     onAdded: (message: String) -> Unit,
     modifier: Modifier = Modifier,
+    onAlbumCreated: (CreateAlbumOutcome) -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var isCreatingNewAlbum by remember { mutableStateOf(false) }
     var busyAlbumId by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val isBusy = isCreatingNewAlbum || busyAlbumId != null
 
     LaunchedEffect(mediaIds) {
         actions.prepare(mediaIds)
     }
 
+    fun createNewAlbum() {
+        if (isBusy || !state.isOnline) return
+        isCreatingNewAlbum = true
+        errorMessage = null
+        scope.launch {
+            try {
+                actions.createAlbum(
+                    DEFAULT_NEW_ALBUM_NAME,
+                    null,
+                    false,
+                    mediaIds,
+                ).fold(
+                    onSuccess = { outcome ->
+                        onAlbumCreated(outcome)
+                        onDismiss()
+                    },
+                    onFailure = { error ->
+                        errorMessage = if (error is IOException) {
+                            "Couldn't reach server. Try again."
+                        } else {
+                            error.message?.takeIf { it.isNotBlank() } ?: "Couldn't create album."
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                isCreatingNewAlbum = false
+            }
+        }
+    }
+
     fun pick(album: AlbumSummary) {
-        if (busyAlbumId != null || !state.isOnline) return
+        if (isBusy || !state.isOnline) return
         busyAlbumId = album.id
         errorMessage = null
         scope.launch {
@@ -109,7 +144,7 @@ fun AlbumPickerBottomSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isBusy) onDismiss() },
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = PhotosRadii.Sheet, topEnd = PhotosRadii.Sheet),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -133,7 +168,7 @@ fun AlbumPickerBottomSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = onDismiss, enabled = !isBusy) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close",
@@ -214,7 +249,7 @@ fun AlbumPickerBottomSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                            .clickable(enabled = state.isOnline) { showCreateDialog = true }
+                            .clickable(enabled = state.isOnline && !isBusy) { createNewAlbum() }
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -238,7 +273,14 @@ fun AlbumPickerBottomSheet(
                                 fontWeight = FontWeight.Medium,
                             ),
                             color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
                         )
+                        if (isCreatingNewAlbum) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
 
@@ -249,7 +291,7 @@ fun AlbumPickerBottomSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(PhotosRadii.NestedCard))
                             .clickable(
-                                enabled = state.isOnline && !isInAlbum && busyAlbumId == null,
+                                enabled = state.isOnline && !isInAlbum && !isBusy,
                             ) { pick(album) }
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -308,19 +350,6 @@ fun AlbumPickerBottomSheet(
                 )
             }
         }
-    }
-
-    if (showCreateDialog) {
-        CreateAlbumDialog(
-            onDismiss = { showCreateDialog = false },
-            onCreate = { name, description, isPublic ->
-                actions.createAlbum(name, description, isPublic, mediaIds).onSuccess { outcome ->
-                    onAdded(albumCreatedMessage(outcome))
-                    onDismiss()
-                }
-            },
-            isOnline = state.isOnline,
-        )
     }
 }
 

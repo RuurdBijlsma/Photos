@@ -1,37 +1,19 @@
 package dev.ruurd.photos.features.albums
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,10 +28,6 @@ import dev.ruurd.photos.core.database.entity.AlbumSort
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.domain.model.AlbumSummary
-import dev.ruurd.photos.ui.theme.PhotosRadii
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -178,163 +156,6 @@ fun CollaboratorAvatar(
             )
         }
     }
-}
-
-@Composable
-fun CreateAlbumDialog(
-    onDismiss: () -> Unit,
-    onCreate: suspend (name: String, description: String?, isPublic: Boolean) -> Result<*>,
-    modifier: Modifier = Modifier,
-    isOnline: Boolean = true,
-) {
-    val scope = rememberCoroutineScope()
-    var name by rememberSaveable { mutableStateOf("") }
-    var description by rememberSaveable { mutableStateOf("") }
-    var isPublic by rememberSaveable { mutableStateOf(false) }
-    var isCreating by rememberSaveable { mutableStateOf(false) }
-    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
-
-    val trimmedName = name.trim()
-
-    AlertDialog(
-        onDismissRequest = { if (!isCreating) onDismiss() },
-        shape = RoundedCornerShape(PhotosRadii.Dialog),
-        title = { Text("New album") },
-        modifier = modifier,
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        errorMessage = null
-                    },
-                    label = { Text("Album name") },
-                    singleLine = true,
-                    enabled = !isCreating,
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Description (optional)") },
-                    minLines = 2,
-                    maxLines = 4,
-                    enabled = !isCreating,
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                        .clickable(enabled = !isCreating) { isPublic = !isPublic },
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "Public link",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Anyone with the link can view",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
-                            checked = isPublic,
-                            enabled = !isCreating,
-                            onCheckedChange = { isPublic = it },
-                        )
-                    }
-                }
-
-                if (!isOnline && errorMessage == null) {
-                    Text(
-                        text = "Connect to the internet to create an album.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                errorMessage?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = trimmedName.isNotEmpty() && isOnline && !isCreating,
-                onClick = {
-                    if (trimmedName.isEmpty() || isCreating) return@Button
-                    isCreating = true
-                    errorMessage = null
-                    scope.launch {
-                        try {
-                            val result = onCreate(
-                                trimmedName,
-                                description.trim().ifEmpty { null },
-                                isPublic,
-                            )
-                            result.fold(
-                                onSuccess = { onDismiss() },
-                                onFailure = { err ->
-                                    errorMessage = when (err) {
-                                        is IOException -> "Couldn't reach server. Try again."
-
-                                        else -> err.message?.takeIf { it.isNotBlank() }
-                                            ?: "Couldn't create album."
-                                    }
-                                },
-                            )
-                        } catch (e: CancellationException) {
-                            throw e
-                        } finally {
-                            isCreating = false
-                        }
-                    }
-                },
-            ) {
-                if (isCreating) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Text("Create")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isCreating,
-            ) {
-                Text("Cancel")
-            }
-        },
-    )
 }
 
 fun AlbumSort.displayLabel(): String = when (this) {

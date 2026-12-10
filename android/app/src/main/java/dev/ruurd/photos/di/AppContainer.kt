@@ -167,7 +167,10 @@ interface AppContainer {
     fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
     fun albumsViewModelFactory(): ViewModelProvider.Factory
-    fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory
+    fun albumDetailViewModelFactory(
+        albumId: String,
+        startEditingTitle: Boolean = false,
+    ): ViewModelProvider.Factory
     fun albumPickerViewModelFactory(): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
@@ -673,7 +676,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
-    override fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory = viewModelFactory {
+    override fun albumDetailViewModelFactory(
+        albumId: String,
+        startEditingTitle: Boolean,
+    ): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             val metrics = context.resources.displayMetrics
             AlbumDetailViewModel(
@@ -690,6 +696,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+                startEditingTitle = startEditingTitle,
             )
         }
     }

@@ -91,7 +91,9 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.text.NumberFormat
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -101,11 +103,12 @@ fun AlbumsOverviewScreen(
     onBack: () -> Unit,
     onAlbumClick: (albumId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onAlbumCreated: (albumId: String) -> Unit = onAlbumClick,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var isCreatingAlbum by remember { mutableStateOf(false) }
     var searchAutoFocusPending by rememberSaveable { mutableStateOf(false) }
 
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
@@ -129,11 +132,32 @@ fun AlbumsOverviewScreen(
     }
 
     fun requestCreateAlbum() {
-        if (uiState.isOnline) {
-            showCreateDialog = true
-        } else {
+        if (!uiState.isOnline) {
             scope.launch {
                 snackbarHostState.showSnackbar("Connect to the internet to create an album.")
+            }
+            return
+        }
+        if (isCreatingAlbum) return
+        isCreatingAlbum = true
+        scope.launch {
+            try {
+                viewModel.createInstantAlbum().fold(
+                    onSuccess = { outcome -> onAlbumCreated(outcome.albumId) },
+                    onFailure = { error ->
+                        snackbarHostState.showSnackbar(
+                            if (error is IOException) {
+                                "Couldn't reach server. Try again."
+                            } else {
+                                "Couldn't create album."
+                            },
+                        )
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                isCreatingAlbum = false
             }
         }
     }
@@ -159,6 +183,7 @@ fun AlbumsOverviewScreen(
             } else {
                 AlbumsTopBar(
                     isOnline = uiState.isOnline,
+                    isCreatingAlbum = isCreatingAlbum,
                     onBack = {
                         searchAutoFocusPending = false
                         viewModel.closeSearch()
@@ -227,11 +252,13 @@ fun AlbumsOverviewScreen(
                                 if (uiState.isListView) {
                                     NewAlbumListTile(
                                         isOnline = uiState.isOnline,
+                                        isCreating = isCreatingAlbum,
                                         onClick = ::requestCreateAlbum,
                                     )
                                 } else {
                                     NewAlbumGridTile(
                                         isOnline = uiState.isOnline,
+                                        isCreating = isCreatingAlbum,
                                         onClick = ::requestCreateAlbum,
                                     )
                                 }
@@ -277,23 +304,12 @@ fun AlbumsOverviewScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
-
-    if (showCreateDialog) {
-        CreateAlbumDialog(
-            isOnline = uiState.isOnline,
-            onDismiss = { showCreateDialog = false },
-            onCreate = { name, description, isPublic ->
-                val result = viewModel.createAlbum(name, description, isPublic)
-                result.onSuccess { outcome -> onAlbumClick(outcome.albumId) }
-                result
-            },
-        )
-    }
 }
 
 @Composable
 private fun AlbumsTopBar(
     isOnline: Boolean,
+    isCreatingAlbum: Boolean,
     onBack: () -> Unit,
     onSearchClick: () -> Unit,
     onCreateClick: () -> Unit,
@@ -332,16 +348,23 @@ private fun AlbumsTopBar(
                 tint = MaterialTheme.colorScheme.onBackground,
             )
         }
-        IconButton(onClick = onCreateClick) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onBackground
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                },
-            )
+        IconButton(onClick = onCreateClick, enabled = !isCreatingAlbum) {
+            if (isCreatingAlbum) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New album",
+                    tint = if (isOnline) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    },
+                )
+            }
         }
     }
 }
@@ -668,6 +691,7 @@ private fun AlbumsSortAndLayoutRow(
 @Composable
 private fun NewAlbumGridTile(
     isOnline: Boolean,
+    isCreating: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -675,7 +699,7 @@ private fun NewAlbumGridTile(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(enabled = !isCreating, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
@@ -685,16 +709,23 @@ private fun NewAlbumGridTile(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                },
-                modifier = Modifier.size(28.dp),
-            )
+            if (isCreating) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(24.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New album",
+                    tint = if (isOnline) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
@@ -719,6 +750,7 @@ private fun NewAlbumGridTile(
 @Composable
 private fun NewAlbumListTile(
     isOnline: Boolean,
+    isCreating: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -726,7 +758,7 @@ private fun NewAlbumListTile(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = !isCreating, onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -737,16 +769,23 @@ private fun NewAlbumListTile(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                },
-                modifier = Modifier.size(24.dp),
-            )
+            if (isCreating) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New album",
+                    tint = if (isOnline) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(14.dp))
         Text(

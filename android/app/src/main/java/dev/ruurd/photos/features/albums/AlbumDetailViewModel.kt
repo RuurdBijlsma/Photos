@@ -17,6 +17,7 @@ import dev.ruurd.photos.domain.model.AlbumAccessLostException
 import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
 import dev.ruurd.photos.domain.model.AlbumHydratedMedia
 import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
@@ -97,6 +98,14 @@ data class AlbumDetailUiState(
 }
 
 @Immutable
+data class AlbumTitleEditUiState(
+    val isEditing: Boolean = false,
+    val draftTitle: String = "",
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+@Immutable
 data class AlbumReorderUiState(
     val isReordering: Boolean = false,
     val draftItems: ImmutableList<TimelineMediaProjection> = persistentListOf(),
@@ -126,6 +135,7 @@ class AlbumDetailViewModel(
     serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
+    startEditingTitle: Boolean = false,
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -147,6 +157,11 @@ class AlbumDetailViewModel(
     private val isRemovingFromAlbumState = MutableStateFlow(false)
 
     private val latestHydratedState = MutableStateFlow(AlbumHydratedMedia())
+
+    private val _titleEditState = MutableStateFlow(
+        AlbumTitleEditUiState(isEditing = startEditingTitle),
+    )
+    val titleEditState: StateFlow<AlbumTitleEditUiState> = _titleEditState.asStateFlow()
 
     private val _reorderState = MutableStateFlow(AlbumReorderUiState())
     val reorderState: StateFlow<AlbumReorderUiState> = _reorderState.asStateFlow()
@@ -296,7 +311,78 @@ class AlbumDetailViewModel(
         }
     }
 
-    fun startSelection(mediaId: String) = selection.start(mediaId)
+    fun startTitleEdit() {
+        val album = uiState.value.album ?: return
+        if (!album.isOwner || _reorderState.value.isReordering) return
+        if (!isOnlineFlow.value) {
+            _events.trySend(AlbumDetailEvent.ShowMessage("Connect to the internet to rename album."))
+            return
+        }
+        selection.clear()
+        val prefill = if (album.name == DEFAULT_NEW_ALBUM_NAME) "" else album.name
+        _titleEditState.value = AlbumTitleEditUiState(
+            isEditing = true,
+            draftTitle = prefill,
+            isSaving = false,
+            errorMessage = null,
+        )
+    }
+
+    fun onTitleDraftChanged(title: String) {
+        _titleEditState.update { state ->
+            if (!state.isEditing) state else state.copy(draftTitle = title, errorMessage = null)
+        }
+    }
+
+    fun cancelTitleEdit() {
+        if (_titleEditState.value.isSaving) return
+        _titleEditState.value = AlbumTitleEditUiState(isEditing = false)
+    }
+
+    fun submitTitleEdit() {
+        val current = _titleEditState.value
+        if (!current.isEditing || current.isSaving) return
+        val trimmed = current.draftTitle.trim()
+        if (trimmed.isEmpty()) return
+
+        if (trimmed == uiState.value.album?.name) {
+            _titleEditState.value = AlbumTitleEditUiState(isEditing = false)
+            return
+        }
+        if (!isOnlineFlow.value) {
+            _titleEditState.update {
+                it.copy(errorMessage = "Connect to the internet to save the title.")
+            }
+            return
+        }
+
+        _titleEditState.update { it.copy(isSaving = true, errorMessage = null) }
+        viewModelScope.launch {
+            albumRepository.updateAlbum(albumId = albumId, name = trimmed).fold(
+                onSuccess = {
+                    _titleEditState.value = AlbumTitleEditUiState(isEditing = false)
+                },
+                onFailure = { error ->
+                    _titleEditState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = if (error is IOException) {
+                                "Couldn't reach server."
+                            } else {
+                                error.message?.takeIf { msg -> msg.isNotBlank() }
+                                    ?: "Couldn't update album title."
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun startSelection(mediaId: String) {
+        cancelTitleEdit()
+        selection.start(mediaId)
+    }
 
     fun extendSelectionTo(mediaId: String) = selection.extendTo(mediaId, uiState.value.layout)
 
@@ -435,6 +521,7 @@ class AlbumDetailViewModel(
             )
             return
         }
+        cancelTitleEdit()
         selection.clear()
         _reorderState.value = AlbumReorderUiState(
             isReordering = true,
@@ -485,11 +572,7 @@ class AlbumDetailViewModel(
         }
     }
 
-    suspend fun updateAlbumDetails(name: String, description: String?): Result<Unit> {
-        val trimmedName = name.trim()
-        if (trimmedName.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Album name cannot be blank"))
-        }
+    suspend fun updateAlbumDescription(description: String?): Result<Unit> {
         val currentDesc = uiState.value.album?.description
         val trimmedDesc = description?.trim().orEmpty()
         val descriptionPatch = when {
@@ -498,12 +581,14 @@ class AlbumDetailViewModel(
             trimmedDesc != currentDesc -> PatchField.Value(trimmedDesc)
             else -> PatchField.Ignore
         }
+        if (descriptionPatch == PatchField.Ignore) {
+            return Result.success(Unit)
+        }
         return albumRepository.updateAlbum(
             albumId = albumId,
-            name = trimmedName,
             description = descriptionPatch,
         ).map { }.onSuccess {
-            _events.trySend(AlbumDetailEvent.ShowMessage("Album updated."))
+            _events.trySend(AlbumDetailEvent.ShowMessage("Description updated."))
         }
     }
 

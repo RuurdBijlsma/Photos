@@ -266,10 +266,8 @@ private fun DeviceFolderOverviewCard(
 }
 
 /**
- * One folder's contents rendered through [JustifiedMediaGrid], keeping the tile bounds registry,
- * hero transition, hidden-tile behaviour, floating date pill, and right-edge scrubber unified with
- * the main timeline. The top bar is an overlay over a constant top content padding, so entering
- * selection mode never shifts the grid under the finger.
+ * One folder's justified grid. Unlike the main timeline this includes rows hidden from it (duplicate
+ * local copies and unbacked-up folders), so the folder always shows its contents.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -286,6 +284,7 @@ fun DeviceFolderDetailScreen(
     onPendingScrollHandled: () -> Unit = {},
     isOnline: Boolean = true,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
@@ -400,6 +399,7 @@ fun DeviceFolderDetailScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = viewModel::selectAll,
                 onClear = viewModel::clearSelection,
+                onAlbumCreated = onAlbumCreated,
             )
         }
 

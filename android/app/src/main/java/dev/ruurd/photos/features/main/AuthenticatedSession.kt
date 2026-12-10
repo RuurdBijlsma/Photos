@@ -238,7 +238,11 @@ internal fun AuthenticatedSession(
             }
         }
 
-        fun dismissViewerAndOpenAlbum(albumId: String) {
+        fun openNewAlbum(albumId: String) {
+            navController.navigate(AlbumDetailRoute(albumId = albumId, startEditingTitle = true))
+        }
+
+        fun dismissViewerAndOpenAlbum(albumId: String, startEditingTitle: Boolean = false) {
             val topEntry = navController.currentBackStackEntry
             val alreadyOnAlbum = topEntry?.destination?.hasRoute<AlbumDetailRoute>() == true &&
                 topEntry.toRoute<AlbumDetailRoute>().albumId == albumId
@@ -247,7 +251,11 @@ internal fun AuthenticatedSession(
             pendingAlbumScrollMediaId = null
             viewerLaunch = null
             sessionHolder.clearViewerStore()
-            if (!alreadyOnAlbum) navController.navigate(AlbumDetailRoute(albumId))
+            if (!alreadyOnAlbum) {
+                navController.navigate(
+                    AlbumDetailRoute(albumId = albumId, startEditingTitle = startEditingTitle),
+                )
+            }
         }
 
         Box(
@@ -330,7 +338,8 @@ internal fun AuthenticatedSession(
                             timelineViewModel = timelineViewModel,
                             timelineListState = timelineListState,
                             deviceFolders = deviceFoldersUiState.folders,
-                            albums = albumsUiState.albums, isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
+                            albums = albumsUiState.albums,
+                            isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
                             hiddenTimelineMediaId = if (viewerLaunch?.source == ViewerSource.Timeline) {
                                 hiddenMediaId
                             } else {
@@ -348,6 +357,7 @@ internal fun AuthenticatedSession(
                             onAlbumClick = { albumId ->
                                 navController.navigate(AlbumDetailRoute(albumId))
                             },
+                            onAlbumCreated = ::openNewAlbum,
                             onViewAllAlbumsClick = { navController.navigate(AlbumsRoute) },
                             onCreateAlbum = albumsViewModel::createAlbum,
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
@@ -374,6 +384,7 @@ internal fun AuthenticatedSession(
                             onAlbumClick = { albumId ->
                                 navController.navigate(AlbumDetailRoute(albumId))
                             },
+                            onAlbumCreated = ::openNewAlbum,
                         )
                     }
                     composable<DeviceFolderDetailRoute> { backStackEntry ->
@@ -395,6 +406,7 @@ internal fun AuthenticatedSession(
                             onPendingScrollHandled = { pendingFolderScrollMediaId = null },
                             isOnline = mainUiState.isOnline,
                             onUndoAvailable = ::offerUndo,
+                            onAlbumCreated = ::openNewAlbum,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
                             onBack = { navController.popBackStack() },
@@ -409,11 +421,15 @@ internal fun AuthenticatedSession(
                         )
                     }
                     composable<AlbumDetailRoute> { backStackEntry ->
-                        val albumId = backStackEntry.toRoute<AlbumDetailRoute>().albumId
+                        val route = backStackEntry.toRoute<AlbumDetailRoute>()
+                        val albumId = route.albumId
                         val albumDetailViewModel: AlbumDetailViewModel = viewModel(
                             viewModelStoreOwner = backStackEntry,
                             key = "${userKey}_album_$albumId",
-                            factory = container.albumDetailViewModelFactory(albumId),
+                            factory = container.albumDetailViewModelFactory(
+                                albumId = albumId,
+                                startEditingTitle = route.startEditingTitle,
+                            ),
                         )
                         AlbumDetailScreen(
                             viewModel = albumDetailViewModel,
@@ -434,6 +450,7 @@ internal fun AuthenticatedSession(
                             isViewerOpen = viewerLaunch != null,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
+                            onAlbumCreated = ::openNewAlbum,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
                             onBack = { navController.popBackStack() },
@@ -543,7 +560,10 @@ internal fun AuthenticatedSession(
                     onUndoAvailable = ::offerUndo,
                     albumPickerState = albumPickerState,
                     albumPickerActions = albumPickerActions,
-                    onOpenAlbum = ::dismissViewerAndOpenAlbum,
+                    onOpenAlbum = { albumId -> dismissViewerAndOpenAlbum(albumId) },
+                    onOpenNewAlbum = { albumId ->
+                        dismissViewerAndOpenAlbum(albumId, startEditingTitle = true)
+                    },
                 )
             }
 
@@ -612,6 +632,7 @@ private fun SessionMediaViewer(
     albumPickerState: AlbumPickerUiState,
     albumPickerActions: AlbumPickerActions,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenNewAlbum: (albumId: String) -> Unit,
 ) {
     val viewerOwner = remember(userId, sessionHolder) {
         object : ViewModelStoreOwner {
@@ -642,5 +663,6 @@ private fun SessionMediaViewer(
         albumPickerState = albumPickerState,
         albumPickerActions = albumPickerActions,
         onOpenAlbum = onOpenAlbum,
+        onOpenNewAlbum = onOpenNewAlbum,
     )
 }

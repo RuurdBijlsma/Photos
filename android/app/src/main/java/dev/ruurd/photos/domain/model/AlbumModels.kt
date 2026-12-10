@@ -10,6 +10,8 @@ import kotlinx.collections.immutable.persistentListOf
 import java.time.Instant
 import java.time.OffsetDateTime
 
+const val DEFAULT_NEW_ALBUM_NAME = "Untitled"
+
 @Immutable
 data class AlbumSummary(
     val id: String,

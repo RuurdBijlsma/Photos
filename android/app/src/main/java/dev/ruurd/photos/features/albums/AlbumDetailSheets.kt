@@ -66,45 +66,32 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 
 @Composable
-fun EditAlbumDialog(
-    initialName: String,
+fun EditAlbumDescriptionDialog(
     initialDescription: String?,
     onDismiss: () -> Unit,
-    onSave: suspend (name: String, description: String?) -> Result<Unit>,
+    onSave: suspend (description: String?) -> Result<Unit>,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
     var description by rememberSaveable(initialDescription) {
         mutableStateOf(initialDescription.orEmpty())
     }
     var isSaving by rememberSaveable { mutableStateOf(false) }
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val trimmedName = name.trim()
-
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
         shape = RoundedCornerShape(PhotosRadii.Dialog),
-        title = { Text("Edit album") },
+        title = { Text("Edit description") },
         modifier = modifier,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
-                    value = name,
+                    value = description,
                     onValueChange = {
-                        name = it
+                        description = it
                         errorMessage = null
                     },
-                    label = { Text("Album name") },
-                    singleLine = true,
-                    enabled = !isSaving,
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
                     label = { Text("Description (optional)") },
                     minLines = 2,
                     maxLines = 4,
@@ -123,21 +110,21 @@ fun EditAlbumDialog(
         },
         confirmButton = {
             Button(
-                enabled = trimmedName.isNotEmpty() && !isSaving,
+                enabled = !isSaving,
                 onClick = {
-                    if (trimmedName.isEmpty() || isSaving) return@Button
+                    if (isSaving) return@Button
                     isSaving = true
                     errorMessage = null
                     scope.launch {
                         try {
-                            onSave(trimmedName, description).fold(
+                            onSave(description).fold(
                                 onSuccess = { onDismiss() },
                                 onFailure = { err ->
                                     errorMessage = if (err is IOException) {
                                         "Couldn't reach server."
                                     } else {
                                         err.message?.takeIf { it.isNotBlank() }
-                                            ?: "Couldn't update album."
+                                            ?: "Couldn't update description."
                                     }
                                 },
                             )

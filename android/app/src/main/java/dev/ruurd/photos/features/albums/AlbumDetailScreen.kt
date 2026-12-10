@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,14 +25,19 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -58,6 +64,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -75,18 +82,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -134,9 +148,9 @@ private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.0f
 private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextStyle {
     val ramp =
         (
-                (name.trim().length - ALBUM_TITLE_SHORT_CHARS) /
-                        (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS)
-                ).coerceIn(0f, 1f)
+            (name.trim().length - ALBUM_TITLE_SHORT_CHARS) /
+                (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS)
+            ).coerceIn(0f, 1f)
     val baseSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
     val fontSize = if (compactHero) baseSize * 0.65f else baseSize
     return TextStyle(
@@ -147,6 +161,7 @@ private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextSty
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AlbumDetailScreen(
     viewModel: AlbumDetailViewModel,
@@ -162,10 +177,12 @@ fun AlbumDetailScreen(
     isViewerOpen: Boolean = false,
     onShowMessage: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
     val uploadStates by viewModel.uploadStates.collectAsState()
+    val titleEditState by viewModel.titleEditState.collectAsState()
     val reorderState by viewModel.reorderState.collectAsState()
     val collaboratorSheetState by viewModel.collaboratorSheetState.collectAsState()
     val libraryProjectionState by viewModel.libraryProjectionState.collectAsState()
@@ -184,6 +201,8 @@ fun AlbumDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val collaboratorSnackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
     val currentOnShowMessage by rememberUpdatedState(onShowMessage)
     val currentOnBack by rememberUpdatedState(onBack)
@@ -191,7 +210,7 @@ fun AlbumDetailScreen(
     var showCollaborators by rememberSaveable { mutableStateOf(false) }
     var showAddPeopleMode by rememberSaveable { mutableStateOf(false) }
     var showAddMedia by rememberSaveable { mutableStateOf(false) }
-    var showEditAlbum by rememberSaveable { mutableStateOf(false) }
+    var showEditDescription by rememberSaveable { mutableStateOf(false) }
     var showCoverPicker by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
     var showPublicizeConfirmation by rememberSaveable { mutableStateOf(false) }
@@ -199,6 +218,8 @@ fun AlbumDetailScreen(
     val currentShowCollaborators by rememberUpdatedState(showCollaborators)
 
     val album = uiState.album
+    val isEditingTitle = titleEditState.isEditing && !isSelectionMode && !reorderState.isReordering
+    val canSaveTitle = titleEditState.draftTitle.trim().isNotEmpty() && !titleEditState.isSaving
     val canShareLink = album?.isOwner == true
     val canAddPhotos = album?.canEdit == true
     val canReorder = album?.canEdit == true && uiState.serverItemCount >= 2
@@ -227,7 +248,10 @@ fun AlbumDetailScreen(
 
     val window = LocalActivity.current?.window
     val isDarkTheme = isSystemInDarkTheme()
-    val hasHeroBehindStatusBar = album != null && !isHeroScrolledAway && !reorderState.isReordering
+    val hasHeroBehindStatusBar = album != null &&
+        !isHeroScrolledAway &&
+        !reorderState.isReordering &&
+        !isEditingTitle
 
     LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen) {
         if (window != null && !isViewerOpen) {
@@ -294,11 +318,17 @@ fun AlbumDetailScreen(
         }
     }
 
-    BackHandler(enabled = reorderState.isReordering || isSelectionMode) {
-        if (reorderState.isReordering) {
-            viewModel.cancelReorder()
-        } else {
-            viewModel.clearSelection()
+    BackHandler(enabled = reorderState.isReordering || isEditingTitle || isSelectionMode) {
+        when {
+            reorderState.isReordering -> viewModel.cancelReorder()
+
+            isEditingTitle -> {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                viewModel.cancelTitleEdit()
+            }
+
+            else -> viewModel.clearSelection()
         }
     }
 
@@ -332,27 +362,44 @@ fun AlbumDetailScreen(
                 isSyncing = uiState.isRefreshing,
                 hiddenMediaId = hiddenMediaId,
                 leadingContent = {
-                    album?.let {
-                        AlbumHeroHeader(
-                            album = it,
-                            collaborators = uiState.collaborators,
-                            baseUrl = uiState.serverUrl,
+                    if (isEditingTitle) {
+                        AlbumTitleEditorHeader(
+                            titleEditState = titleEditState,
                             statusBarHeight = statusBarHeight,
+                            pendingCount = album?.pendingCount ?: 0,
                             isOnline = uiState.isOnline,
                             isOfflineNotice = uiState.isOfflineNotice,
-                            onOpenPeople = {
-                                showAddPeopleMode = false
-                                showCollaborators = true
-                            },
-                            onAddPeople = {
-                                showAddPeopleMode = true
-                                showCollaborators = true
+                            onTitleChanged = viewModel::onTitleDraftChanged,
+                            onSubmit = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                viewModel.submitTitleEdit()
                             },
                         )
+                    } else {
+                        album?.let {
+                            AlbumHeroHeader(
+                                album = it,
+                                collaborators = uiState.collaborators,
+                                baseUrl = uiState.serverUrl,
+                                statusBarHeight = statusBarHeight,
+                                isOnline = uiState.isOnline,
+                                isOfflineNotice = uiState.isOfflineNotice,
+                                onTitleClick = viewModel::startTitleEdit,
+                                onOpenPeople = {
+                                    showAddPeopleMode = false
+                                    showCollaborators = true
+                                },
+                                onAddPeople = {
+                                    showAddPeopleMode = true
+                                    showCollaborators = true
+                                },
+                            )
+                        }
                     }
                 },
                 emptyContent = {
-                    if (album == null) {
+                    if (album == null && !isEditingTitle) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -391,7 +438,7 @@ fun AlbumDetailScreen(
             )
         }
 
-        if (isHeroScrolledAway || reorderState.isReordering) {
+        if (isHeroScrolledAway || reorderState.isReordering || isEditingTitle) {
             AlbumTopScrim(
                 statusBarHeight = statusBarHeight,
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -410,14 +457,36 @@ fun AlbumDetailScreen(
                 isOnline = uiState.isOnline,
                 isRefreshing = uiState.isRefreshing,
                 isChangingSort = isChangingSort,
+                isEditingTitle = isEditingTitle,
+                canSaveTitle = canSaveTitle,
+                isSavingTitle = titleEditState.isSaving,
                 onBack = onBack,
+                onSaveTitle = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    viewModel.submitTitleEdit()
+                },
                 onRefresh = viewModel::refresh,
                 onSortSelected = viewModel::changeSortMode,
-                onEdit = { showEditAlbum = true },
-                onChangeCover = { showCoverPicker = true },
+                onEditDescription = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    showEditDescription = true
+                },
+                onChangeCover = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    showCoverPicker = true
+                },
                 onTogglePublic = { album?.let { viewModel.togglePublic(!it.isPublic) } },
-                onDelete = { showDeleteConfirmation = true },
+                onDelete = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    showDeleteConfirmation = true
+                },
                 onLeave = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
                     showAddPeopleMode = false
                     showCollaborators = true
                 },
@@ -440,15 +509,25 @@ fun AlbumDetailScreen(
                 showShare = canShareLink,
                 showAddPhotos = canAddPhotos,
                 showReorder = canReorder,
-                onShare = { viewModel.sharePublicLink() },
+                onShare = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    viewModel.sharePublicLink()
+                },
                 onAddPhotos = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
                     viewModel.ensureLibraryLoadedForPicker()
                     showAddMedia = true
                 },
-                onReorder = viewModel::enterReorderMode,
+                onReorder = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    viewModel.enterReorderMode()
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                     .padding(bottom = AlbumActionPillBottomGap),
             )
         }
@@ -474,6 +553,7 @@ fun AlbumDetailScreen(
                     null
                 },
                 isRemovingFromAlbum = uiState.isRemovingFromAlbum,
+                onAlbumCreated = onAlbumCreated,
             )
         }
 
@@ -481,7 +561,7 @@ fun AlbumDetailScreen(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(
                     bottom = when {
                         isSelectionMode -> SelectionBottomSheetPeekHeight + 4.dp
@@ -533,12 +613,11 @@ fun AlbumDetailScreen(
         )
     }
 
-    if (showEditAlbum && album?.isOwner == true) {
-        EditAlbumDialog(
-            initialName = album.name,
+    if (showEditDescription && album?.isOwner == true) {
+        EditAlbumDescriptionDialog(
             initialDescription = album.description,
-            onDismiss = { showEditAlbum = false },
-            onSave = viewModel::updateAlbumDetails,
+            onDismiss = { showEditDescription = false },
+            onSave = viewModel::updateAlbumDescription,
         )
     }
 
@@ -612,6 +691,99 @@ fun AlbumDetailScreen(
 }
 
 @Composable
+private fun AlbumTitleEditorHeader(
+    titleEditState: AlbumTitleEditUiState,
+    statusBarHeight: Dp,
+    pendingCount: Int,
+    isOnline: Boolean,
+    isOfflineNotice: Boolean,
+    onTitleChanged: (String) -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    val titleInputStyle = MaterialTheme.typography.headlineMedium.copy(
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        fontWeight = FontWeight.Medium,
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = statusBarHeight + AlbumDetailTopBarHeight + 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = titleEditState.draftTitle,
+            onValueChange = onTitleChanged,
+            placeholder = {
+                Text(
+                    text = "Add a title",
+                    style = titleInputStyle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            textStyle = titleInputStyle.copy(color = MaterialTheme.colorScheme.onBackground),
+            singleLine = true,
+            enabled = !titleEditState.isSaving,
+            isError = titleEditState.errorMessage != null,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (titleEditState.draftTitle.trim().isNotEmpty()) {
+                        onSubmit()
+                    }
+                },
+            ),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .focusRequester(focusRequester),
+        )
+
+        titleEditState.errorMessage?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        }
+
+        if (pendingCount > 0) {
+            Text(
+                text = "$pendingCount uploading ${if (pendingCount == 1) "item" else "items"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        }
+
+        if (isOfflineNotice || !isOnline) {
+            AlbumInlineNotice(
+                text = "Offline — connect to the internet to save changes.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun AlbumHeroHeader(
     album: AlbumSummary,
     collaborators: ImmutableList<AlbumCollaboratorInfo>,
@@ -619,6 +791,7 @@ private fun AlbumHeroHeader(
     statusBarHeight: Dp,
     isOnline: Boolean,
     isOfflineNotice: Boolean,
+    onTitleClick: () -> Unit,
     onOpenPeople: () -> Unit,
     onAddPeople: () -> Unit,
     modifier: Modifier = Modifier,
@@ -694,6 +867,16 @@ private fun AlbumHeroHeader(
                         textAlign = TextAlign.Center,
                         maxLines = if (compactHero) 2 else 3,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (album.isOwner) {
+                                    Modifier.clickable(onClick = onTitleClick)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                     formatAlbumDateRange(album.earliestTimestampMs, album.latestTimestampMs)?.let {
                         Text(
@@ -878,10 +1061,14 @@ private fun AlbumTopBar(
     isOnline: Boolean,
     isRefreshing: Boolean,
     isChangingSort: Boolean,
+    isEditingTitle: Boolean,
+    canSaveTitle: Boolean,
+    isSavingTitle: Boolean,
     onBack: () -> Unit,
+    onSaveTitle: () -> Unit,
     onRefresh: () -> Unit,
     onSortSelected: (AlbumSort) -> Unit,
-    onEdit: () -> Unit,
+    onEditDescription: () -> Unit,
     onChangeCover: () -> Unit,
     onTogglePublic: () -> Unit,
     onDelete: () -> Unit,
@@ -891,6 +1078,17 @@ private fun AlbumTopBar(
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var optionsMenuExpanded by remember { mutableStateOf(false) }
 
+    val circleContainerColor = if (isEditingTitle) {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    } else {
+        AlbumOverlayColor
+    }
+    val circleContentColor = if (isEditingTitle) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        Color.White
+    }
+
     Row(
         modifier = modifier
             .padding(top = statusBarHeight)
@@ -898,25 +1096,62 @@ private fun AlbumTopBar(
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AlbumCircleAction(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Back",
-            onClick = onBack,
-        )
+        if (isEditingTitle) {
+            Surface(
+                shape = CircleShape,
+                color = circleContainerColor,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .clickable(enabled = canSaveTitle, onClick = onSaveTitle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSavingTitle) {
+                        CircularProgressIndicator(
+                            color = circleContentColor,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Save title",
+                            tint = if (canSaveTitle) {
+                                circleContentColor
+                            } else {
+                                circleContentColor.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        } else {
+            AlbumCircleAction(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack,
+                containerColor = circleContainerColor,
+                contentColor = circleContentColor,
+            )
+        }
         Spacer(modifier = Modifier.weight(1f))
 
         if (album != null) {
-            if (album.canEdit) {
+            if (album.canEdit && !isEditingTitle) {
                 Box {
                     if (isChangingSort) {
                         Surface(
                             shape = CircleShape,
-                            color = AlbumOverlayColor,
+                            color = circleContainerColor,
                             modifier = Modifier.size(40.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(
-                                    color = Color.White,
+                                    color = circleContentColor,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -927,6 +1162,8 @@ private fun AlbumTopBar(
                             icon = album.sortMode.menuIcon(),
                             contentDescription = "Sort: ${album.sortMode.displayLabel()}",
                             onClick = { sortMenuExpanded = true },
+                            containerColor = circleContainerColor,
+                            contentColor = circleContentColor,
                         )
                     }
                     DropdownMenu(
@@ -961,6 +1198,8 @@ private fun AlbumTopBar(
                     icon = Icons.Default.MoreVert,
                     contentDescription = "Album options",
                     onClick = { optionsMenuExpanded = true },
+                    containerColor = circleContainerColor,
+                    contentColor = circleContentColor,
                 )
                 DropdownMenu(
                     expanded = optionsMenuExpanded,
@@ -986,12 +1225,12 @@ private fun AlbumTopBar(
                     )
                     if (album.isOwner) {
                         DropdownMenuItem(
-                            text = { Text("Edit title & description") },
+                            text = { Text("Edit description") },
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                             enabled = isOnline,
                             onClick = {
                                 optionsMenuExpanded = false
-                                onEdit()
+                                onEditDescription()
                             },
                         )
                         DropdownMenuItem(

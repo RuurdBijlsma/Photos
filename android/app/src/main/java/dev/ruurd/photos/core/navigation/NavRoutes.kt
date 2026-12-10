@@ -15,7 +15,10 @@ data class DeviceFolderDetailRoute(val bucketId: String)
 data object AlbumsRoute
 
 @Serializable
-data class AlbumDetailRoute(val albumId: String)
+data class AlbumDetailRoute(
+    val albumId: String,
+    val startEditingTitle: Boolean = false,
+)
 
 @Serializable
 data object BackupSettingsRoute
