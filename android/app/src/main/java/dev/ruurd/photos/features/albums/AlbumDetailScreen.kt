@@ -2,6 +2,7 @@ package dev.ruurd.photos.features.albums
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,6 +10,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -61,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -79,13 +82,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.database.entity.AlbumSort
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
@@ -101,17 +109,17 @@ import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val AlbumDetailTopBarHeight = 64.dp
-private val AlbumActionPillHeight = 64.dp
+private val AlbumActionPillHeight = 56.dp
 private val AlbumActionPillBottomGap = 14.dp
-private val AlbumDetailStatusScrimTail = 30.dp
+private val AlbumDetailStatusScrimTail = 24.dp
 private val AlbumOverlayColor = Color.Black.copy(alpha = 0.45f)
 
 /** height / width of the cover hero, roughly matching a portrait photo crop. */
 private const val ALBUM_HERO_ASPECT_RATIO = 0.78f
+private const val ALBUM_HERO_MAX_VIEWPORT_FRACTION = 0.62f
 private const val ALBUM_HERO_THUMB_HEIGHT_PX = 1440
 
 /** Title size/weight ramp: at or below the short length it is biggest and boldest, at or above the long length smallest and lightest. */
@@ -119,13 +127,14 @@ private const val ALBUM_TITLE_SHORT_CHARS = 4f
 private const val ALBUM_TITLE_LONG_CHARS = 18f
 private const val ALBUM_TITLE_SHORT_SP = 104f
 private const val ALBUM_TITLE_LONG_SP = 76f
-private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.25f
+private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.0f
 
-private fun albumTitleStyle(name: String): TextStyle {
+private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextStyle {
     val ramp =
         ((name.trim().length - ALBUM_TITLE_SHORT_CHARS) / (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS))
             .coerceIn(0f, 1f)
-    val fontSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
+    val baseSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
+    val fontSize = if (compactHero) baseSize * 0.65f else baseSize
     return TextStyle(
         fontFamily = BigShouldersFontFamily,
         fontWeight = FontWeight((700 - 300 * ramp).roundToInt()),
@@ -144,6 +153,7 @@ fun AlbumDetailScreen(
     hiddenMediaId: String? = null,
     pendingScrollMediaId: String? = null,
     onPendingScrollHandled: () -> Unit = {},
+    isViewerOpen: Boolean = false,
     onShowMessage: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
@@ -166,6 +176,7 @@ fun AlbumDetailScreen(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val collaboratorSnackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
     val currentOnShowMessage by rememberUpdatedState(onShowMessage)
@@ -178,6 +189,8 @@ fun AlbumDetailScreen(
     var showCoverPicker by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
     var showPublicizeConfirmation by rememberSaveable { mutableStateOf(false) }
+
+    val currentShowCollaborators by rememberUpdatedState(showCollaborators)
 
     val album = uiState.album
     val canShareLink = album?.isOwner == true
@@ -206,10 +219,42 @@ fun AlbumDetailScreen(
         }
     }
 
+    val window = LocalActivity.current?.window
+    val isDarkTheme = isSystemInDarkTheme()
+    val hasHeroBehindStatusBar = album != null && !isHeroScrolledAway && !reorderState.isReordering
+
+    LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen) {
+        if (window != null && !isViewerOpen) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !isDarkTheme && !hasHeroBehindStatusBar
+        }
+    }
+
+    DisposableEffect(window, isDarkTheme) {
+        onDispose {
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !isDarkTheme
+            }
+        }
+    }
+
+    LaunchedEffect(showCollaborators) {
+        if (!showCollaborators) {
+            collaboratorSnackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is AlbumDetailEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is AlbumDetailEvent.ShowMessage -> {
+                    if (currentShowCollaborators) {
+                        collaboratorSnackbarHostState.showSnackbar(event.message)
+                    } else {
+                        snackbarHostState.showSnackbar(event.message)
+                    }
+                }
 
                 is AlbumDetailEvent.NavigateBack -> {
                     event.message?.let(currentOnShowMessage)
@@ -286,6 +331,7 @@ fun AlbumDetailScreen(
                             album = it,
                             collaborators = uiState.collaborators,
                             baseUrl = uiState.serverUrl,
+                            statusBarHeight = statusBarHeight,
                             isOnline = uiState.isOnline,
                             isOfflineNotice = uiState.isOfflineNotice,
                             onOpenPeople = {
@@ -467,6 +513,7 @@ fun AlbumDetailScreen(
             collaborators = uiState.collaborators,
             sheetState = collaboratorSheetState,
             startInAddMode = showAddPeopleMode && album.isOwner,
+            snackbarHostState = collaboratorSnackbarHostState,
             onDismiss = {
                 showCollaborators = false
                 showAddPeopleMode = false
@@ -561,12 +608,23 @@ private fun AlbumHeroHeader(
     album: AlbumSummary,
     collaborators: ImmutableList<AlbumCollaboratorInfo>,
     baseUrl: String,
+    statusBarHeight: Dp,
     isOnline: Boolean,
     isOfflineNotice: Boolean,
     onOpenPeople: () -> Unit,
     onAddPeople: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val windowSize = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val maxHeroHeight = remember(windowSize, density) {
+        if (windowSize.height > 0) {
+            with(density) { (windowSize.height * ALBUM_HERO_MAX_VIEWPORT_FRACTION).toDp() }
+        } else {
+            Dp.Unspecified
+        }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(
             modifier = Modifier
@@ -574,11 +632,16 @@ private fun AlbumHeroHeader(
                 .clip(RoundedCornerShape(bottomStart = PhotosRadii.Card, bottomEnd = PhotosRadii.Card)),
         ) {
             val widthBasedHeight = maxWidth / ALBUM_HERO_ASPECT_RATIO
-            val heroHeight = if (maxHeight.value.isFinite()) {
-                widthBasedHeight.coerceAtMost(maxHeight * 0.62f)
+            val heroHeight = if (maxHeroHeight.isSpecified) {
+                widthBasedHeight.coerceAtMost(maxHeroHeight)
             } else {
                 widthBasedHeight
             }
+            val compactHero = heroHeight < 340.dp
+            val isSharedWithOthers = album.isPublic ||
+                !album.isOwner ||
+                collaborators.any { it.role != AlbumRole.Owner }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -607,16 +670,21 @@ private fun AlbumHeroHeader(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+                        .padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            top = statusBarHeight + AlbumDetailTopBarHeight,
+                            bottom = 16.dp,
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = album.name.uppercase(),
-                        style = albumTitleStyle(album.name),
+                        style = albumTitleStyle(album.name, compactHero = compactHero),
                         color = Color.White,
                         textAlign = TextAlign.Center,
-                        maxLines = 3,
+                        maxLines = if (compactHero) 2 else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                     formatAlbumDateRange(album.earliestTimestampMs, album.latestTimestampMs)?.let {
@@ -630,6 +698,7 @@ private fun AlbumHeroHeader(
                     AlbumPeoplePill(
                         collaborators = collaborators,
                         baseUrl = baseUrl,
+                        isSharedWithOthers = isSharedWithOthers,
                         canAdd = album.isOwner,
                         onOpenPeople = onOpenPeople,
                         onAddPeople = onAddPeople,
@@ -647,7 +716,7 @@ private fun AlbumHeroHeader(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 album.description?.takeIf { it.isNotBlank() }?.let {
@@ -673,15 +742,18 @@ private fun AlbumHeroHeader(
                     )
                 }
             }
+        } else {
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
 
-/** Avatars + "Shared" and the add-collaborator button, joined into one pill. */
+/** Avatars + status label and the add-collaborator button, joined into one pill. */
 @Composable
 private fun AlbumPeoplePill(
     collaborators: ImmutableList<AlbumCollaboratorInfo>,
     baseUrl: String,
+    isSharedWithOthers: Boolean,
     canAdd: Boolean,
     onOpenPeople: () -> Unit,
     onAddPeople: () -> Unit,
@@ -719,7 +791,7 @@ private fun AlbumPeoplePill(
                     }
                 }
                 Text(
-                    text = "Shared",
+                    text = if (isSharedWithOthers) "Shared" else "Share",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                 )
@@ -949,7 +1021,7 @@ private fun AlbumActionPill(
         modifier = modifier.height(AlbumActionPillHeight),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
+            modifier = Modifier.padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1020,7 +1092,7 @@ private fun AlbumPillAction(
         icon = icon,
         contentDescription = contentDescription,
         onClick = onClick,
-        size = 48.dp,
+        size = 44.dp,
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     )
@@ -1087,14 +1159,16 @@ private fun AlbumTopScrim(
     modifier: Modifier = Modifier,
 ) {
     if (statusBarHeight <= 0.dp) return
+    val scrimColor = MaterialTheme.colorScheme.background
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(statusBarHeight + AlbumDetailStatusScrimTail)
             .background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.45f),
-                    1f to Color.Transparent,
+                    0.0f to scrimColor.copy(alpha = 0.95f),
+                    0.65f to scrimColor.copy(alpha = 0.55f),
+                    1.0f to Color.Transparent,
                 ),
             ),
     )

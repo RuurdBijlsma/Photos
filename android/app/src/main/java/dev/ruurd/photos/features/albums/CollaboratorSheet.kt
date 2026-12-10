@@ -35,6 +35,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -74,6 +76,7 @@ fun CollaboratorSheet(
     onRemoveCollaborator: (collaboratorId: Long, isSelf: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     startInAddMode: Boolean = false,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val modalState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showAddPeople by rememberSaveable { mutableStateOf(startInAddMode) }
@@ -96,215 +99,225 @@ fun CollaboratorSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = if (showAddPeople) "Add people" else "People in album",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (isOwner) {
-                    if (showAddPeople) {
-                        TextButton(onClick = { showAddPeople = false }) {
-                            Text("Done")
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = { showAddPeople = true },
-                            enabled = isOnline && !sheetState.isMutating,
-                            shape = CircleShape,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PersonAdd,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add people")
-                        }
-                    }
-                }
-            }
-
-            sheetState.errorMessage?.let { error ->
-                Surface(
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    color = MaterialTheme.colorScheme.errorContainer,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(12.dp),
+                        text = if (showAddPeople) "Add people" else "People in album",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                }
-            }
-
-            if (showAddPeople) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search users on this server") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                val filtered = remember(sheetState.candidateUsers, searchQuery) {
-                    val q = searchQuery.trim()
-                    if (q.isEmpty()) {
-                        sheetState.candidateUsers
-                    } else {
-                        sheetState.candidateUsers.filter {
-                            it.name.contains(q, ignoreCase = true)
-                        }
-                    }
-                }
-
-                when {
-                    sheetState.isLoadingUsers -> Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-
-                    filtered.isEmpty() -> Text(
-                        text = if (sheetState.candidateUsers.isEmpty()) {
-                            "Everyone on this server is already in this album."
+                    if (isOwner) {
+                        if (showAddPeople) {
+                            TextButton(onClick = { showAddPeople = false }) {
+                                Text("Done")
+                            }
                         } else {
-                            "No matching users."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 16.dp),
-                    )
-
-                    else -> LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(filtered, key = { it.id }) { user ->
-                            Surface(
-                                shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                                    .clickable(enabled = !sheetState.isMutating) {
-                                        pendingUserForRole = user
-                                    },
+                            FilledTonalButton(
+                                onClick = { showAddPeople = true },
+                                enabled = isOnline && !sheetState.isMutating,
+                                shape = CircleShape,
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    CollaboratorAvatar(
-                                        name = user.name,
-                                        avatarId = user.avatarId,
-                                        baseUrl = baseUrl,
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = user.name,
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontWeight = FontWeight.Medium,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "Add",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.PersonAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add people")
                             }
                         }
                     }
                 }
-            } else {
-                if (collaborators.isEmpty()) {
+
+                sheetState.errorMessage?.let { error ->
                     Surface(
                         shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        color = MaterialTheme.colorScheme.errorContainer,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = if (isOnline) {
-                                "No other people in this album yet."
-                            } else {
-                                "Collaborator details aren't available offline."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp),
                         )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 340.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(collaborators, key = { it.id }) { collaborator ->
-                            CollaboratorRow(
-                                collaborator = collaborator,
-                                baseUrl = baseUrl,
-                                canManage = isOwner && collaborator.role != AlbumRole.Owner,
-                                isMutating = sheetState.isMutating,
-                                isOnline = isOnline,
-                                onChangeRole = { newRole ->
-                                    onUpdateRole(collaborator.userId, newRole)
-                                },
-                                onRemove = {
-                                    onRemoveCollaborator(collaborator.id, false)
-                                },
-                            )
-                        }
                     }
                 }
 
-                if (!isOwner && selfCollaborator != null) {
-                    HorizontalDivider()
-                    OutlinedButton(
-                        onClick = { showLeaveConfirm = true },
-                        enabled = isOnline && !sheetState.isMutating,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                        shape = CircleShape,
+                if (showAddPeople) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search users on this server") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(PhotosRadii.NestedCard),
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                    )
+
+                    val filtered = remember(sheetState.candidateUsers, searchQuery) {
+                        val q = searchQuery.trim()
+                        if (q.isEmpty()) {
+                            sheetState.candidateUsers
+                        } else {
+                            sheetState.candidateUsers.filter {
+                                it.name.contains(q, ignoreCase = true)
+                            }
+                        }
+                    }
+
+                    when {
+                        sheetState.isLoadingUsers -> Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+
+                        filtered.isEmpty() -> Text(
+                            text = if (sheetState.candidateUsers.isEmpty()) {
+                                "Everyone on this server is already in this album."
+                            } else {
+                                "No matching users."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Leave album")
+
+                        else -> LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(filtered, key = { it.id }) { user ->
+                                Surface(
+                                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(PhotosRadii.NestedCard))
+                                        .clickable(enabled = !sheetState.isMutating) {
+                                            pendingUserForRole = user
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CollaboratorAvatar(
+                                            name = user.name,
+                                            avatarId = user.avatarId,
+                                            baseUrl = baseUrl,
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = user.name,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "Add",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (collaborators.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (isOnline) {
+                                    "No other people in this album yet."
+                                } else {
+                                    "Collaborator details aren't available offline."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 340.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(collaborators, key = { it.id }) { collaborator ->
+                                CollaboratorRow(
+                                    collaborator = collaborator,
+                                    baseUrl = baseUrl,
+                                    canManage = isOwner && collaborator.role != AlbumRole.Owner,
+                                    isMutating = sheetState.isMutating,
+                                    isOnline = isOnline,
+                                    onChangeRole = { newRole ->
+                                        onUpdateRole(collaborator.userId, newRole)
+                                    },
+                                    onRemove = {
+                                        onRemoveCollaborator(collaborator.id, false)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (!isOwner && selfCollaborator != null) {
+                        HorizontalDivider()
+                        OutlinedButton(
+                            onClick = { showLeaveConfirm = true },
+                            enabled = isOnline && !sheetState.isMutating,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Leave album")
+                        }
                     }
                 }
             }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
     }
 

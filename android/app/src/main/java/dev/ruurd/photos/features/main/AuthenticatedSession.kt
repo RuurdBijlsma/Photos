@@ -405,6 +405,7 @@ internal fun AuthenticatedSession(
                                 null
                             },
                             onPendingScrollHandled = { pendingAlbumScrollMediaId = null },
+                            isViewerOpen = viewerLaunch != null,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
                             onBack = { navController.popBackStack() },

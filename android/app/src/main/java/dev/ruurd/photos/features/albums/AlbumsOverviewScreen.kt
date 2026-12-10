@@ -105,6 +105,7 @@ fun AlbumsOverviewScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var searchAutoFocusPending by rememberSaveable { mutableStateOf(false) }
 
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
         .asPaddingValues()
@@ -112,6 +113,7 @@ fun AlbumsOverviewScreen(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     BackHandler(enabled = uiState.isSearchActive) {
+        searchAutoFocusPending = false
         viewModel.closeSearch()
     }
 
@@ -145,17 +147,26 @@ fun AlbumsOverviewScreen(
             if (uiState.isSearchActive) {
                 AlbumsSearchTopBar(
                     query = uiState.searchQuery,
+                    autoFocusPending = searchAutoFocusPending,
+                    onAutoFocusConsumed = { searchAutoFocusPending = false },
                     onQueryChange = viewModel::onSearchQueryChanged,
-                    onClose = viewModel::closeSearch,
+                    onClose = {
+                        searchAutoFocusPending = false
+                        viewModel.closeSearch()
+                    },
                 )
             } else {
                 AlbumsTopBar(
                     isOnline = uiState.isOnline,
                     onBack = {
+                        searchAutoFocusPending = false
                         viewModel.closeSearch()
                         onBack()
                     },
-                    onSearchClick = viewModel::openSearch,
+                    onSearchClick = {
+                        searchAutoFocusPending = true
+                        viewModel.openSearch()
+                    },
                     onCreateClick = ::requestCreateAlbum,
                 )
             }
@@ -187,7 +198,8 @@ fun AlbumsOverviewScreen(
                     onRefresh = viewModel::refresh,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    val showNewAlbumTile = uiState.searchQuery.isBlank()
+                    val showNewAlbumTile = uiState.searchQuery.isBlank() &&
+                        uiState.selectedFilter != AlbumFilter.SHARED_WITH_ME
                     val columns = if (uiState.isListView) 1 else 2
                     val verticalGap = if (uiState.isListView) 12.dp else 18.dp
 
@@ -333,6 +345,8 @@ private fun AlbumsTopBar(
 @Composable
 private fun AlbumsSearchTopBar(
     query: String,
+    autoFocusPending: Boolean,
+    onAutoFocusConsumed: () -> Unit,
     onQueryChange: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -340,8 +354,11 @@ private fun AlbumsSearchTopBar(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    LaunchedEffect(autoFocusPending) {
+        if (autoFocusPending) {
+            focusRequester.requestFocus()
+            onAutoFocusConsumed()
+        }
     }
 
     Row(
@@ -494,7 +511,7 @@ private fun AlbumsSortAndLayoutRow(
                     .clickable { sortMenuExpanded = true }
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(
                     imageVector = Icons.Default.SwapVert,
@@ -508,6 +525,20 @@ private fun AlbumsSortAndLayoutRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    imageVector = if (sortDirection == SortDirection.Desc) {
+                        Icons.Default.ArrowDownward
+                    } else {
+                        Icons.Default.ArrowUpward
+                    },
+                    contentDescription = if (sortDirection == SortDirection.Desc) {
+                        "Descending"
+                    } else {
+                        "Ascending"
+                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
                 )
             }
 

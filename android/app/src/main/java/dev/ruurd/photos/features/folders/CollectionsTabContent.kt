@@ -61,6 +61,9 @@ import dev.ruurd.photos.features.albums.CreateAlbumDialog
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 
+private val CarouselCardWidth = 106.dp
+private val CarouselCardHeight = 146.dp
+
 /**
  * Collections tab: device folders and albums, with People left as a future section.
  */
@@ -245,8 +248,8 @@ private fun AlbumCollectionCard(
 
     Box(
         modifier = modifier
-            .width(112.dp)
-            .height(154.dp)
+            .width(CarouselCardWidth)
+            .height(CarouselCardHeight)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
@@ -255,43 +258,53 @@ private fun AlbumCollectionCard(
             album = album,
             baseUrl = baseUrl,
             heightPx = ALBUM_COLLECTION_THUMB_HEIGHT_PX,
-            placeholderIconSize = 26.dp,
+            placeholderIconSize = 28.dp,
             modifier = Modifier.fillMaxSize(),
         )
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(70.dp)
+                .height(68.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.78f),
+                        0.0f to Color.Transparent,
+                        0.4f to Color.Black.copy(alpha = 0.38f),
+                        1.0f to Color.Black.copy(alpha = 0.80f),
                     ),
                 ),
         )
         Text(
             text = album.name,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+            ),
             color = Color.White,
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .align(Alignment.BottomStart)
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
         )
         if (album.isPublic || shared) {
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.45f),
-                modifier = Modifier.align(Alignment.TopEnd).padding(7.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp),
             ) {
                 Icon(
                     imageVector = if (album.isPublic) Icons.Outlined.Public else Icons.Outlined.Group,
                     contentDescription = if (album.isPublic) "Public album" else "Shared album",
                     tint = Color.White,
-                    modifier = Modifier.padding(5.dp).size(14.dp),
+                    modifier = Modifier
+                        .padding(5.dp)
+                        .size(14.dp),
                 )
             }
         }
@@ -396,8 +409,8 @@ private fun DeviceFolderCard(
 
     Box(
         modifier = modifier
-            .width(102.dp)
-            .height(140.dp)
+            .width(CarouselCardWidth)
+            .height(CarouselCardHeight)
             .clip(cardShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),

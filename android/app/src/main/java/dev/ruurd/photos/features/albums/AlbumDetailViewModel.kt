@@ -142,6 +142,7 @@ class AlbumDetailViewModel(
         persistentListOf(),
     )
     private val isRefreshingState = MutableStateFlow(false)
+    private val isInitialRefreshPendingState = MutableStateFlow(isOnlineFlow.value)
     private val isOfflineNoticeState = MutableStateFlow(false)
     private val isRemovingFromAlbumState = MutableStateFlow(false)
 
@@ -161,15 +162,21 @@ class AlbumDetailViewModel(
     private val _events = Channel<AlbumDetailEvent>(Channel.BUFFERED)
     val events: Flow<AlbumDetailEvent> = _events.receiveAsFlow()
 
-    private val statusCombine = combine(
+    private val refreshActivityFlow = combine(
         isRefreshingState,
+        isInitialRefreshPendingState,
+    ) { refreshing, initialPending -> refreshing to initialPending }
+
+    private val statusCombine = combine(
+        refreshActivityFlow,
         isOfflineNoticeState,
         isRemovingFromAlbumState,
         collaboratorsState,
         isOnlineFlow,
-    ) { refreshing, offlineNotice, removing, collaborators, isOnline ->
+    ) { (refreshing, initialPending), offlineNotice, removing, collaborators, isOnline ->
         StatusSnapshot(
             isRefreshing = refreshing,
+            isInitialRefreshPending = initialPending,
             isOfflineNotice = offlineNotice,
             isRemoving = removing,
             collaborators = collaborators,
@@ -228,7 +235,7 @@ class AlbumDetailViewModel(
                 ),
             )
             AlbumDetailUiState(
-                isLoading = album == null && status.isRefreshing,
+                isLoading = album == null && (status.isRefreshing || status.isInitialRefreshPending),
                 isRefreshing = status.isRefreshing,
                 album = album,
                 collaborators = status.collaborators,
@@ -264,8 +271,13 @@ class AlbumDetailViewModel(
             isOnlineFlow
                 .collect { online ->
                     if (online) {
-                        refreshInternal()
+                        try {
+                            refreshInternal()
+                        } finally {
+                            isInitialRefreshPendingState.value = false
+                        }
                     } else {
+                        isInitialRefreshPendingState.value = false
                         isOfflineNoticeState.value = true
                     }
                 }
@@ -407,6 +419,12 @@ class AlbumDetailViewModel(
     }
 
     fun enterReorderMode() {
+        if (!isOnlineFlow.value) {
+            _events.trySend(
+                AlbumDetailEvent.ShowMessage("Connect to the internet to reorder items."),
+            )
+            return
+        }
         val hydrated = latestHydratedState.value
         val serverItems = hydrated.items.filter {
             it.cloudId != null && it.id !in hydrated.pendingMediaIds
@@ -543,14 +561,14 @@ class AlbumDetailViewModel(
             _events.trySend(AlbumDetailEvent.ShareLink(link, album.name))
             return
         }
-        if (!confirmedMakePublic) {
-            _events.trySend(AlbumDetailEvent.ConfirmSharePublicLink)
-            return
-        }
         if (!isOnlineFlow.value) {
             _events.trySend(
                 AlbumDetailEvent.ShowMessage("Connect to the internet to enable the public link."),
             )
+            return
+        }
+        if (!confirmedMakePublic) {
+            _events.trySend(AlbumDetailEvent.ConfirmSharePublicLink)
             return
         }
         viewModelScope.launch {
@@ -757,6 +775,7 @@ class AlbumDetailViewModel(
 
     private data class StatusSnapshot(
         val isRefreshing: Boolean,
+        val isInitialRefreshPending: Boolean,
         val isOfflineNotice: Boolean,
         val isRemoving: Boolean,
         val collaborators: ImmutableList<AlbumCollaboratorInfo>,
