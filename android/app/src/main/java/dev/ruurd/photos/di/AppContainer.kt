@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.useWriterConnection
 import androidx.work.WorkerFactory
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
@@ -593,8 +594,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             imageLoader
         }
         applicationScope.launch(dispatchers.io) {
-            // Touching the open helper is what actually opens SQLite; the builder alone is lazy.
-            database.openHelper.writableDatabase
+            // Opening a connection is what actually opens SQLite; the builder alone is lazy.
+            database.useWriterConnection { }
         }
     }
 

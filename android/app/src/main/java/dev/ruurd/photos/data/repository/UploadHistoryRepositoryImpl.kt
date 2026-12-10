@@ -1,6 +1,7 @@
 package dev.ruurd.photos.data.repository
 
-import androidx.room.withTransaction
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.UploadHistoryDao
@@ -25,17 +26,21 @@ class UploadHistoryRepositoryImpl(
         .flowOn(dispatchers.io)
 
     override suspend fun record(entry: UploadHistoryEntity) {
-        database.withTransaction {
-            uploadHistoryDao.insert(entry)
-            uploadHistoryDao.trimToLatest(UploadHistoryStore.DEFAULT_HISTORY_LIMIT)
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                uploadHistoryDao.insert(entry)
+                uploadHistoryDao.trimToLatest(UploadHistoryStore.DEFAULT_HISTORY_LIMIT)
+            }
         }
     }
 
     override suspend fun recordAll(entries: List<UploadHistoryEntity>) {
         if (entries.isEmpty()) return
-        database.withTransaction {
-            uploadHistoryDao.insertAll(entries)
-            uploadHistoryDao.trimToLatest(UploadHistoryStore.DEFAULT_HISTORY_LIMIT)
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                uploadHistoryDao.insertAll(entries)
+                uploadHistoryDao.trimToLatest(UploadHistoryStore.DEFAULT_HISTORY_LIMIT)
+            }
         }
     }
 

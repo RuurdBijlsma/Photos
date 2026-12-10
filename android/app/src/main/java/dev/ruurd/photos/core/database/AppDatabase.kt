@@ -5,7 +5,9 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import dev.ruurd.photos.core.database.dao.AlbumDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
@@ -19,6 +21,7 @@ import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.PendingAlbumAdditionEntity
 import dev.ruurd.photos.core.database.entity.UploadHistoryEntity
 import dev.ruurd.photos.core.database.entity.UploadQueueEntity
+import kotlinx.coroutines.Dispatchers
 
 @Database(
     entities = [
@@ -53,8 +56,8 @@ abstract class AppDatabase : RoomDatabase() {
          * `SessionManager.latestSyncTimestamp` stays non-zero, leaving a silently empty timeline.
          */
         val MIGRATION_2_3: Migration = object : Migration(2, 3) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `upload_queue` (
                         `media_id` TEXT NOT NULL,
@@ -74,7 +77,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_upload_queue_status_is_manual_created_at_ms`
                     ON `upload_queue` (`status`, `is_manual`, `created_at_ms`)
@@ -84,9 +87,9 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         val MIGRATION_3_4: Migration = object : Migration(3, 4) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `upload_queue` ADD COLUMN `file_name` TEXT")
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE `upload_queue` ADD COLUMN `file_name` TEXT")
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `upload_history` (
                         `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -104,7 +107,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_upload_history_completed_at_ms`
                     ON `upload_history` (`completed_at_ms`)
@@ -114,8 +117,8 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         val MIGRATION_4_5: Migration = object : Migration(4, 5) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `media_item_new` (
                         `id` TEXT NOT NULL,
@@ -139,7 +142,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     INSERT INTO `media_item_new` (
                         `id`, `cloud_id`, `local_content_uri`, `bucket_id`, `bucket_name`,
@@ -155,40 +158,40 @@ abstract class AppDatabase : RoomDatabase() {
                     FROM `media_item`
                     """.trimIndent(),
                 )
-                db.execSQL("DROP TABLE `media_item`")
-                db.execSQL("ALTER TABLE `media_item_new` RENAME TO `media_item`")
-                db.execSQL(
+                connection.execSQL("DROP TABLE `media_item`")
+                connection.execSQL("ALTER TABLE `media_item_new` RENAME TO `media_item`")
+                connection.execSQL(
                     """
                     CREATE UNIQUE INDEX IF NOT EXISTS `index_media_item_local_content_uri`
                     ON `media_item` (`local_content_uri`)
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_media_item_cloud_id`
                     ON `media_item` (`cloud_id`)
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_media_item_size_bytes`
                     ON `media_item` (`size_bytes`)
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_media_item_bucket_id`
                     ON `media_item` (`bucket_id`)
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_media_item_year_month_sort_timestamp_id`
                     ON `media_item` (`year_month` DESC, `sort_timestamp` DESC, `id` DESC)
                     """.trimIndent(),
                 )
 
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `device_folder_new` (
                         `bucket_id` TEXT NOT NULL,
@@ -199,7 +202,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     INSERT INTO `device_folder_new` (
                         `bucket_id`, `display_name`, `relative_path`, `backup_enabled`
@@ -209,14 +212,14 @@ abstract class AppDatabase : RoomDatabase() {
                     FROM `device_folder`
                     """.trimIndent(),
                 )
-                db.execSQL("DROP TABLE `device_folder`")
-                db.execSQL("ALTER TABLE `device_folder_new` RENAME TO `device_folder`")
+                connection.execSQL("DROP TABLE `device_folder`")
+                connection.execSQL("ALTER TABLE `device_folder_new` RENAME TO `device_folder`")
             }
         }
 
         val MIGRATION_5_6: Migration = object : Migration(5, 6) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `album` (
                         `id` TEXT NOT NULL,
@@ -236,7 +239,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `album_media_item` (
                         `album_id` TEXT NOT NULL,
@@ -253,19 +256,19 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_album_media_item_album_id_position`
                     ON `album_media_item` (`album_id`, `position`)
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_album_media_item_cloud_id`
                     ON `album_media_item` (`cloud_id`)
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `pending_album_addition` (
                         `media_id` TEXT NOT NULL,
@@ -276,7 +279,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     """.trimIndent(),
                 )
-                db.execSQL(
+                connection.execSQL(
                     """
                     CREATE INDEX IF NOT EXISTS `index_pending_album_addition_album_id`
                     ON `pending_album_addition` (`album_id`)
@@ -293,6 +296,8 @@ abstract class AppDatabase : RoomDatabase() {
             .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
             .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .fallbackToDestructiveMigration(dropAllTables = true)
+            .setDriver(BundledSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.IO)
             .build()
     }
 }

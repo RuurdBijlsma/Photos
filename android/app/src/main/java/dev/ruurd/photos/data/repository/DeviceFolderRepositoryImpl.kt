@@ -1,6 +1,7 @@
 package dev.ruurd.photos.data.repository
 
-import androidx.room.withTransaction
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
@@ -28,15 +29,19 @@ class DeviceFolderRepositoryImpl(
 
     override suspend fun upsertAll(folders: List<DeviceFolderEntity>) = deviceFolderDao.upsertAll(folders)
 
-    override suspend fun setBackupEnabled(bucketId: String, enabled: Boolean) = database.withTransaction {
-        applyBackupEnabled(bucketId, enabled)
+    override suspend fun setBackupEnabled(bucketId: String, enabled: Boolean) = database.useWriterConnection { transactor ->
+        transactor.immediateTransaction {
+            applyBackupEnabled(bucketId, enabled)
+        }
     }
 
     override suspend fun updateFolderBackups(updates: Map<String, Boolean>) {
         if (updates.isEmpty()) return
-        database.withTransaction {
-            for ((bucketId, enabled) in updates) {
-                applyBackupEnabled(bucketId, enabled)
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                for ((bucketId, enabled) in updates) {
+                    applyBackupEnabled(bucketId, enabled)
+                }
             }
         }
     }
