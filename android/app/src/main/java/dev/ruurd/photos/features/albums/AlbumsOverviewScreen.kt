@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
@@ -174,7 +175,7 @@ fun AlbumsOverviewScreen(
             AlbumsFilterRow(
                 selectedFilter = uiState.selectedFilter,
                 onSelectFilter = viewModel::selectFilter,
-                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
             )
 
             AlbumsSortAndLayoutRow(
@@ -201,7 +202,7 @@ fun AlbumsOverviewScreen(
                     val showNewAlbumTile = uiState.searchQuery.isBlank() &&
                         uiState.selectedFilter != AlbumFilter.SHARED_WITH_ME
                     val columns = if (uiState.isListView) 1 else 2
-                    val verticalGap = if (uiState.isListView) 12.dp else 18.dp
+                    val verticalGap = if (uiState.isListView) 12.dp else 20.dp
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
@@ -209,10 +210,10 @@ fun AlbumsOverviewScreen(
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = 4.dp,
+                            top = 6.dp,
                             bottom = navBarBottom + 24.dp,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(verticalGap),
                     ) {
                         if (!uiState.isOnline || uiState.isOfflineNotice) {
@@ -301,7 +302,7 @@ private fun AlbumsTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -315,7 +316,10 @@ private fun AlbumsTopBar(
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = "Albums",
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -364,7 +368,7 @@ private fun AlbumsSearchTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -423,21 +427,44 @@ private fun AlbumsFilterRow(
     onSelectFilter: (AlbumFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val filters = AlbumFilter.entries
     Row(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AlbumFilter.entries.forEach { filter ->
+        filters.forEachIndexed { index, filter ->
             val selected = filter == selectedFilter
-            val cornerRadius by animateDpAsState(
-                targetValue = if (selected) 18.dp else 10.dp,
-                label = "album_filter_corner",
+            val isFirst = index == 0
+            val isLast = index == filters.lastIndex
+
+            val outerRadius = FILTER_CHIP_OUTER_RADIUS
+            val innerRadius = FILTER_CHIP_INNER_RADIUS
+            val topStart by animateDpAsState(
+                targetValue = if (selected || isFirst) outerRadius else innerRadius,
+                label = "album_filter_top_start",
             )
-            val shape = RoundedCornerShape(cornerRadius)
+            val bottomStart by animateDpAsState(
+                targetValue = if (selected || isFirst) outerRadius else innerRadius,
+                label = "album_filter_bottom_start",
+            )
+            val topEnd by animateDpAsState(
+                targetValue = if (selected || isLast) outerRadius else innerRadius,
+                label = "album_filter_top_end",
+            )
+            val bottomEnd by animateDpAsState(
+                targetValue = if (selected || isLast) outerRadius else innerRadius,
+                label = "album_filter_bottom_end",
+            )
+            val shape = RoundedCornerShape(
+                topStart = topStart,
+                topEnd = topEnd,
+                bottomEnd = bottomEnd,
+                bottomStart = bottomStart,
+            )
             val containerColor = if (selected) {
                 MaterialTheme.colorScheme.secondaryContainer
             } else {
@@ -453,14 +480,14 @@ private fun AlbumsFilterRow(
                 shape = shape,
                 color = containerColor,
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(FILTER_CHIP_HEIGHT)
                     .clip(shape)
                     .clickable { onSelectFilter(filter) },
             ) {
                 Row(
                     modifier = Modifier.padding(
-                        start = if (selected) 12.dp else 16.dp,
-                        end = 16.dp,
+                        start = if (selected) 14.dp else 18.dp,
+                        end = 18.dp,
                     ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -476,6 +503,7 @@ private fun AlbumsFilterRow(
                     Text(
                         text = filter.label,
                         style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                         color = contentColor,
@@ -501,7 +529,7 @@ private fun AlbumsSortAndLayoutRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
@@ -509,7 +537,7 @@ private fun AlbumsSortAndLayoutRow(
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable { sortMenuExpanded = true }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -521,7 +549,10 @@ private fun AlbumsSortAndLayoutRow(
                 )
                 Text(
                     text = sortField.displayLabel(),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -668,7 +699,12 @@ private fun NewAlbumGridTile(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "New album",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = if (isOnline) {
                 MaterialTheme.colorScheme.onBackground
             } else {
@@ -715,7 +751,12 @@ private fun NewAlbumListTile(
         Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = "New album",
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = if (isOnline) {
                 MaterialTheme.colorScheme.onBackground
             } else {
@@ -783,7 +824,12 @@ private fun AlbumGridCard(
 
         Text(
             text = album.name,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -793,7 +839,11 @@ private fun AlbumGridCard(
 
         Text(
             text = albumCountSubtitle(album.effectiveMediaCount, isShared),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.1.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -834,14 +884,23 @@ private fun AlbumListRow(
         ) {
             Text(
                 text = album.name,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = 0.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = albumCountSubtitle(album.effectiveMediaCount, isShared),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    letterSpacing = 0.1.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -934,5 +993,9 @@ private fun AlbumsEmptyMessage(
 private fun albumCountSubtitle(count: Int, isShared: Boolean): String {
     val formattedCount = NumberFormat.getIntegerInstance().format(count)
     val unit = if (count == 1) "item" else "items"
-    return if (isShared) "$formattedCount $unit · Shared" else "$formattedCount $unit"
+    return if (isShared) "$formattedCount $unit • Shared" else "$formattedCount $unit"
 }
+
+private val FILTER_CHIP_HEIGHT = 40.dp
+private val FILTER_CHIP_OUTER_RADIUS = 20.dp
+private val FILTER_CHIP_INNER_RADIUS = 8.dp

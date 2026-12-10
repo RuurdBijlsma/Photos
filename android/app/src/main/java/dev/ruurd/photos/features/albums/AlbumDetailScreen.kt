@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -92,6 +93,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.database.entity.AlbumSort
@@ -112,8 +114,8 @@ import kotlinx.collections.immutable.toImmutableSet
 import kotlin.math.roundToInt
 
 private val AlbumDetailTopBarHeight = 64.dp
-private val AlbumActionPillHeight = 56.dp
-private val AlbumActionPillBottomGap = 14.dp
+private val AlbumActionPillHeight = 64.dp
+private val AlbumActionPillBottomGap = 16.dp
 private val AlbumDetailStatusScrimTail = 24.dp
 private val AlbumOverlayColor = Color.Black.copy(alpha = 0.45f)
 
@@ -131,8 +133,10 @@ private const val ALBUM_TITLE_LINE_HEIGHT_RATIO = 1.0f
 
 private fun albumTitleStyle(name: String, compactHero: Boolean = false): TextStyle {
     val ramp =
-        ((name.trim().length - ALBUM_TITLE_SHORT_CHARS) / (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS))
-            .coerceIn(0f, 1f)
+        (
+            (name.trim().length - ALBUM_TITLE_SHORT_CHARS) /
+                (ALBUM_TITLE_LONG_CHARS - ALBUM_TITLE_SHORT_CHARS)
+            ).coerceIn(0f, 1f)
     val baseSize = ALBUM_TITLE_SHORT_SP + (ALBUM_TITLE_LONG_SP - ALBUM_TITLE_SHORT_SP) * ramp
     val fontSize = if (compactHero) baseSize * 0.65f else baseSize
     return TextStyle(
@@ -748,7 +752,7 @@ private fun AlbumHeroHeader(
     }
 }
 
-/** Avatars + status label and the add-collaborator button, joined into one pill. */
+/** Split pill: collaborator status/avatars on the left and add-collaborator on the right. */
 @Composable
 private fun AlbumPeoplePill(
     collaborators: ImmutableList<AlbumCollaboratorInfo>,
@@ -759,62 +763,103 @@ private fun AlbumPeoplePill(
     onAddPeople: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = CircleShape,
-        color = AlbumOverlayColor,
+    val pillContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.80f)
+    val pillContentColor = MaterialTheme.colorScheme.onSurface
+    val avatarRingColor = MaterialTheme.colorScheme.surfaceContainerHigh
+
+    val mainShape = if (canAdd) {
+        RoundedCornerShape(
+            topStart = 22.dp,
+            bottomStart = 22.dp,
+            topEnd = 8.dp,
+            bottomEnd = 8.dp,
+        )
+    } else {
+        CircleShape
+    }
+    val addShape = RoundedCornerShape(
+        topStart = 8.dp,
+        bottomStart = 8.dp,
+        topEnd = 22.dp,
+        bottomEnd = 22.dp,
+    )
+
+    Row(
         modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = mainShape,
+            color = pillContainerColor,
+            modifier = Modifier.height(42.dp),
+        ) {
             Row(
                 modifier = Modifier
-                    .clip(CircleShape)
+                    .clip(mainShape)
                     .clickable(onClick = onOpenPeople)
-                    .padding(start = 10.dp, end = if (canAdd) 12.dp else 14.dp, top = 5.dp, bottom = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(
+                        start = if (collaborators.isEmpty()) 14.dp else 8.dp,
+                        end = 14.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (collaborators.isEmpty()) {
                     Icon(
                         imageVector = Icons.Outlined.Group,
                         contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
+                        tint = pillContentColor,
+                        modifier = Modifier.size(18.dp),
                     )
                 } else {
-                    collaborators.take(3).forEach { collaborator ->
-                        CollaboratorAvatar(
-                            name = collaborator.name,
-                            avatarId = collaborator.avatarId,
-                            baseUrl = baseUrl,
-                            size = 24.dp,
-                        )
+                    val visible = collaborators.take(3)
+                    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                        visible.forEachIndexed { index, collaborator ->
+                            Box(
+                                modifier = Modifier
+                                    .zIndex((visible.size - index).toFloat())
+                                    .border(1.5.dp, avatarRingColor, CircleShape),
+                            ) {
+                                CollaboratorAvatar(
+                                    name = collaborator.name,
+                                    avatarId = collaborator.avatarId,
+                                    baseUrl = baseUrl,
+                                    size = 28.dp,
+                                )
+                            }
+                        }
                     }
                 }
                 Text(
                     text = if (isSharedWithOthers) "Shared" else "Share",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = pillContentColor,
                 )
             }
-            if (canAdd) {
+        }
+
+        if (canAdd) {
+            Surface(
+                shape = addShape,
+                color = pillContainerColor,
+                modifier = Modifier.height(42.dp),
+            ) {
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
-                        .height(22.dp)
-                        .background(Color.White.copy(alpha = 0.24f)),
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
+                        .clip(addShape)
                         .clickable(onClick = onAddPeople)
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                        .padding(start = 12.dp, end = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Default.PersonAdd,
                         contentDescription = "Add collaborator",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
+                        tint = pillContentColor,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -1015,14 +1060,13 @@ private fun AlbumActionPill(
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
         shadowElevation = 8.dp,
         modifier = modifier.height(AlbumActionPillHeight),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (showShare) {
@@ -1057,6 +1101,7 @@ private fun AlbumCircleAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
+    iconSize: Dp = size * 0.55f,
     containerColor: Color = AlbumOverlayColor,
     contentColor: Color = Color.White,
 ) {
@@ -1076,7 +1121,7 @@ private fun AlbumCircleAction(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = contentColor,
-                modifier = Modifier.size(size * 0.55f),
+                modifier = Modifier.size(iconSize),
             )
         }
     }
@@ -1092,7 +1137,8 @@ private fun AlbumPillAction(
         icon = icon,
         contentDescription = contentDescription,
         onClick = onClick,
-        size = 44.dp,
+        size = 52.dp,
+        iconSize = 24.dp,
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
     )
