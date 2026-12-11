@@ -23,6 +23,10 @@ Features yet to be implemented:
   * cameras
   * people
 * settings page
+* daily cards
+  * In timeline
+  * daily cards viewer
+  * location estimatr game
 
 ---
 
