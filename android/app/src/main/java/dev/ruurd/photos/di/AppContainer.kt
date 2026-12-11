@@ -592,6 +592,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             okHttpClient
             photosApiService
             imageLoader
+            // Coil 3's DiskLruCache reads its 1 GB journal lazily on first openSnapshot/openEditor;
+            // force that here so the first cloud image on Collections doesn't stall behind it.
+            runCatching { imageLoader.diskCache?.openSnapshot(DISK_CACHE_WARMUP_KEY)?.close() }
         }
         applicationScope.launch(dispatchers.io) {
             // Opening a connection is what actually opens SQLite; the builder alone is lazy.
@@ -805,5 +808,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             scope = applicationScope,
             dispatchers = dispatchers,
         )
+    }
+
+    private companion object {
+        const val DISK_CACHE_WARMUP_KEY = "__disk_cache_warmup__"
     }
 }

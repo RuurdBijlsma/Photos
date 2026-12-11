@@ -40,6 +40,7 @@ fun AlbumCoverImage(
     modifier: Modifier = Modifier,
     heightPx: Int = ALBUM_COVER_THUMB_HEIGHT_PX,
     placeholderIconSize: Dp = 32.dp,
+    bypassPlatformThumbnail: Boolean = heightPx > ALBUM_COVER_THUMB_HEIGHT_PX,
 ) {
     val effectiveThumbId = album.effectiveThumbnailId
     val model = remember(
@@ -54,29 +55,35 @@ fun AlbumCoverImage(
         album.pendingCoverHasThumbnails,
         baseUrl,
         heightPx,
+        bypassPlatformThumbnail,
     ) {
         when {
-            effectiveThumbId != null -> MediaImageRequests.previewModel(
-                localContentUri = album.coverLocalContentUri,
-                cloudId = effectiveThumbId,
-                isVideo = album.coverIsVideo == true,
-                hasThumbnails = album.coverHasThumbnails == true,
-                baseUrl = baseUrl,
-                heightPx = heightPx,
-                bypassPlatformThumbnail = false,
-            )
+            effectiveThumbId != null -> {
+                val isVideo = album.coverIsVideo == true
+                MediaImageRequests.previewModel(
+                    localContentUri = album.coverLocalContentUri,
+                    cloudId = effectiveThumbId,
+                    isVideo = isVideo,
+                    hasThumbnails = album.coverHasThumbnails == true,
+                    baseUrl = baseUrl,
+                    heightPx = minOf(heightPx, MediaImageRequests.previewHeightPx(isVideo)),
+                    bypassPlatformThumbnail = bypassPlatformThumbnail && !isVideo,
+                )
+            }
 
             album.pendingCount > 0 &&
-                (album.pendingCoverLocalUri != null || album.pendingCoverCloudId != null) ->
+                (album.pendingCoverLocalUri != null || album.pendingCoverCloudId != null) -> {
+                val isVideo = album.pendingCoverIsVideo == true
                 MediaImageRequests.previewModel(
                     localContentUri = album.pendingCoverLocalUri,
                     cloudId = album.pendingCoverCloudId,
-                    isVideo = album.pendingCoverIsVideo == true,
+                    isVideo = isVideo,
                     hasThumbnails = album.pendingCoverHasThumbnails == true,
                     baseUrl = baseUrl,
-                    heightPx = heightPx,
-                    bypassPlatformThumbnail = false,
+                    heightPx = minOf(heightPx, MediaImageRequests.previewHeightPx(isVideo)),
+                    bypassPlatformThumbnail = bypassPlatformThumbnail && !isVideo,
                 )
+            }
 
             else -> null
         }
