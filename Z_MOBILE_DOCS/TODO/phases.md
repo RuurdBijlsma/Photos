@@ -2,6 +2,36 @@
 
 High-level implementation plan for the remaining features from `high-level.md`.
 
+
+---
+
+Before any of this, we probably have to refactor the media viewer. Currently, the following doesn't happen much, but
+with
+the items added in these phases, it will occur more:
+
+* in media viewer whether access from timeline or somewhere else, I might press on the link to the album that this media
+  item is in, or the person, or the map, or the camera, etc.
+* when i then do the back gesture from the newly opened album/map/person/etc. page, I go back to the timeline, not the
+  media viewer. this is incorrect currently.
+* it _should_ go back to the media viewer, from which you can go back to the timeline again, or wherever you came from
+  originally. This is how it currently works on web
+
+Not sure what kind of change is required for this, but I see this as a phase 0 (phase 5.5?.. doesn't matter), I want to
+have a good foundation for this. Navigation through the app should be fluid and as the user would expect. back brings
+you to where you were, same as the web frontend.
+
+---
+
+We also need a phase for adding "Find similar images", which calls search with one or more images, to find similar
+ones
+
+---
+
+other media viewer note: there needs to be some way to go from media viewer to the timeline, but only if the media
+viewer wasnt spawned from the timeline. In web this is implemented by being able to click the datetime (at the top), if
+you click it from a non-timeline origin, it takes you to the timeline to the proper position in the timeline for that
+photo.
+
 ## Explicit Exclusions
 
 - **Dynamic theme engine:** Keep existing Android Material 3 dynamic color (`dynamicLightColorScheme` /
@@ -42,12 +72,13 @@ High-level implementation plan for the remaining features from `high-level.md`.
 
 ## Phase 7: Collections — People, Cameras & Bin
 
+i think we can split off people to a phase after this, it's more complex than the others.
+
 - [ ] **Collections tab updates (`CollectionsTabContent`):**
     - Rename `"People and pets"` to `"People"` and wire the people carousel + `"View all"`.
     - Add `"Cameras"` and `"Bin"` entries/sections in Collections (and optionally link `"Bin"` from `AvatarMenuSheet`).
 - [ ] **People (`GET /api/people`, `GET /api/people/{id}`):**
-    - People overview grid (`PersonInfo` face thumbnails, names, photo counts) with search/filter for named vs. unnamed
-      clusters.
+    - People overview grid (`PersonInfo` face thumbnails, names, photo counts) show named first, then unnamed.
     - Person detail screen using `JustifiedMediaGrid` (`BY_MONTH`) + `ViewerSource`.
     - Rename person (`PATCH /api/people/{id}`), merge duplicate person clusters (`POST /api/people/{id}/merge`), and
       unmerge (`POST /api/people/{id}/unmerge`).
@@ -60,10 +91,19 @@ High-level implementation plan for the remaining features from `high-level.md`.
     - Bin screen showing soft-deleted server items with multi-select support.
     - Actions to **Restore** items back to the library or **Delete permanently** (single and batch), triggering timeline
       delta sync / Room updates so restored items reappear immediately.
+    - current bug in web -> /item media item info is not available for deleted items, so viewing them in the regular
+      viewer is buggy. Perhaps we can just allow the /item endpoint to return info for deleted items as well, unless
+      there's a reason not to do this. Haven't looked deeply into this.
 
 ---
 
 ## Phase 8: Search & Filters
+
+similar functionality to web.
+
+in the search suggestions, if a PERSON is clicked, take user to that person page, not search. same for album and
+location. on regular search (pressing submit on keyboard or something), even if the query matches a
+person/location/album name, then do search with that query.
 
 - [ ] **Wire `MainDestination.SEARCH` (`GET /api/search`, `/api/search/suggestions`, `/api/search/params`):**
     - Search bar with live autocomplete suggestions (`SEARCH`, `ALBUM`, `PERSON`, `LOCATION`) and random suggestion
@@ -71,7 +111,7 @@ High-level implementation plan for the remaining features from `high-level.md`.
     - Sort mode toggle between **Relevancy** (`TimelineGroupingMode.FLAT`) and **Date** (`BY_MONTH` / chronological).
 - [ ] **Search Filters (Web Parity):**
     - Filter sheet / chips populated via `GET /api/search/params`:
-        - **Start & end datetime** range picker
+        - **Start & end datetime** range picker (see web for pretty implementation of this)
         - **People** multi-select (with optional match-all-faces toggle)
         - **Country** multi-select
         - **Media type** (`All`, `Photo`, `Video`, `Panorama`)
@@ -85,9 +125,9 @@ High-level implementation plan for the remaining features from `high-level.md`.
 ## Phase 9: Map & Viewer Info Mini-Map
 
 TODO: is maplibre the best map type? What about other options / a more native android map? Idk what's available. Do want
-to keep it free for self-hosters though.
+to keep it free for self-hosters though. Perhaps with the web's custom usage of maplibre maplibre is the best choice.
 
-lets add the link to the map page in explore tab, as the first item under places.
+let's add the link to the map page in explore tab, as the first item under places.
 
 ---
 
@@ -95,7 +135,8 @@ lets add the link to the map page in explore tab, as the first item under places
     - Integrate MapLibre Android SDK (with map style matching the app's light/dark theme).
 - [ ] **Full Map Screen (`GET /api/photos/geo?includeTimestamps=true`):**
     - Display geotagged library items with marker clustering and heatmap toggle.
-    - Date range filter bar to scope visible map items.
+    - Date range filter bar to scope visible map items. (same date range picker component could be used as the one from
+      search possibly)
     - Expandable bottom sheet listing photos in the current viewport or selected cluster using `JustifiedMediaGrid` (
       `BY_MONTH`) and `ViewerSource.Map`.
 - [ ] **Media Viewer Info Sheet Mini-Map:**
@@ -109,12 +150,28 @@ lets add the link to the map page in explore tab, as the first item under places
 - [ ] **Wire `MainDestination.EXPLORE` (Web `ExploreView` parity):**
     - **Visited Places** section (`GET /api/explore/locations`) linking to Location detail pages.
     - **Activity Histograms** (`GET /api/explore/histograms`: hour of day, day of week, week of year charts).
-    - **Explore Table / Highlights** (`GET /api/explore/table` with sortable metadata facets such as temperature,
-      altitude, ISO, aperture, focal length, and file size) with tap-to-view support.
+    - deliberately left out: the table to explore photos/videos to sort by weather/temp/gps etc. Mobile does not need
+      this
 - [ ] **Location Detail Screen (`GET /api/explore/locations/{locationKey}`):**
     - Include `sort_timestamp` and `timezone_offset_minutes` on `LocationMediaItem` (or reuse `SimpleTimelineItem`) in
       `common.proto` so location grids render with `JustifiedMediaGrid` (`BY_MONTH`), `TimelineScrubber`, and
       `ViewerSource.Location`.
+        - similar UI as the web version, top part is map showing the area, including dots for the photos. overlayed is
+          text with the location name, with below that the higher admin location names, and the amount of items
+        - example:
+            - Urk
+            - Flevoland, The Netherlands
+            - 20 items
+        - You can then press Flevoland as a link to visit the flevoland location screen
+        - or The Netherlands as a link to visit the netherlands location
+        - on the map the user may click the little dots to visit the place where that dot is. Example:
+            - when on the flevoland page
+            - click the dot in lelystad
+            - the map zooms to lelystad, the page content changes to lelystad place location details screen
+        - example 2:
+            - when on italy page
+            - click on a dot in cagliary
+            - page becomes the cagliary location page, map zooms to show cagliary
 
 ---
 
