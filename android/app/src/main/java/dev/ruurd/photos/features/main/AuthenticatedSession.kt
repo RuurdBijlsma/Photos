@@ -258,6 +258,20 @@ internal fun AuthenticatedSession(
             }
         }
 
+        fun offerAlbumAdded(albumId: String, message: String) {
+            coroutineScope.launch {
+                undoSnackbarHostState.currentSnackbarData?.dismiss()
+                val result = undoSnackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = "View",
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    dismissViewerAndOpenAlbum(albumId)
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -406,6 +420,9 @@ internal fun AuthenticatedSession(
                             onPendingScrollHandled = { pendingFolderScrollMediaId = null },
                             isOnline = mainUiState.isOnline,
                             onUndoAvailable = ::offerUndo,
+                            onOpenAlbum = { albumId ->
+                                navController.navigate(AlbumDetailRoute(albumId))
+                            },
                             onAlbumCreated = ::openNewAlbum,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
@@ -450,6 +467,11 @@ internal fun AuthenticatedSession(
                             isViewerOpen = viewerLaunch != null,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
+                            onOpenAlbum = { targetAlbumId ->
+                                if (targetAlbumId != albumId) {
+                                    navController.navigate(AlbumDetailRoute(targetAlbumId))
+                                }
+                            },
                             onAlbumCreated = ::openNewAlbum,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
@@ -564,6 +586,7 @@ internal fun AuthenticatedSession(
                     onOpenNewAlbum = { albumId ->
                         dismissViewerAndOpenAlbum(albumId, startEditingTitle = true)
                     },
+                    onAlbumAdded = ::offerAlbumAdded,
                 )
             }
 
@@ -633,6 +656,7 @@ private fun SessionMediaViewer(
     albumPickerActions: AlbumPickerActions,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
+    onAlbumAdded: (albumId: String, message: String) -> Unit,
 ) {
     val viewerOwner = remember(userId, sessionHolder) {
         object : ViewModelStoreOwner {
@@ -664,5 +688,6 @@ private fun SessionMediaViewer(
         albumPickerActions = albumPickerActions,
         onOpenAlbum = onOpenAlbum,
         onOpenNewAlbum = onOpenNewAlbum,
+        onAlbumAdded = onAlbumAdded,
     )
 }

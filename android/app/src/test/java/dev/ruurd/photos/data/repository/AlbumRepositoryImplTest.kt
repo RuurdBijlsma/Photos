@@ -302,13 +302,13 @@ class AlbumRepositoryImplTest {
     }
 
     @Test
-    fun `albumIdsContaining unions cloud memberships and pending additions`() = runTest(testDispatcher) {
+    fun `albumIdsContaining returns only albums containing all selected items`() = runTest(testDispatcher) {
         val (h, repo) = createHarness()
         h.albumDao.upsertAlbum(
-            AlbumEntity(id = "alb1", ownerId = 1, name = "Mine", sortMode = AlbumSort.DateAsc),
+            AlbumEntity(id = "alb1", ownerId = 1, name = "Both", sortMode = AlbumSort.DateAsc),
         )
         h.albumDao.upsertAlbum(
-            AlbumEntity(id = "alb2", ownerId = 1, name = "Second", sortMode = AlbumSort.DateAsc),
+            AlbumEntity(id = "alb2", ownerId = 1, name = "Partial", sortMode = AlbumSort.DateAsc),
         )
         h.mediaRepo.upsertAll(
             listOf(
@@ -330,6 +330,7 @@ class AlbumRepositoryImplTest {
                 ),
             ),
         )
+        // alb1 contains c1 (cloud) + local_only (pending); alb2 only contains local_only (pending).
         h.albumDao.upsertAlbumMedia(
             listOf(
                 AlbumMediaItemEntity(
@@ -346,17 +347,97 @@ class AlbumRepositoryImplTest {
             listOf(
                 PendingAlbumAdditionEntity(
                     mediaId = "local_only",
+                    albumId = "alb1",
+                    createdAtMs = 5_000L,
+                ),
+                PendingAlbumAdditionEntity(
+                    mediaId = "local_only",
                     albumId = "alb2",
                     createdAtMs = 5_000L,
                 ),
             ),
         )
 
+        // Both items are in alb1; alb2 only has one of them so it must remain addable.
+        assertEquals(setOf("alb1"), repo.albumIdsContaining(listOf("local_synced", "local_only")))
+        // Single item in both albums matches both.
+        assertEquals(setOf("alb1", "alb2"), repo.albumIdsContaining(listOf("local_only")))
+        // Including an item in neither album returns empty so every album can receive it.
         assertEquals(
-            setOf("alb1", "alb2"),
+            emptySet<String>(),
             repo.albumIdsContaining(listOf("local_synced", "local_only", "cloud_c9")),
         )
         assertEquals(emptySet<String>(), repo.albumIdsContaining(emptyList()))
+    }
+
+    @Test
+    fun `addMediaToAlbum skips items already in album and adds remaining items`() = runTest(testDispatcher) {
+        val (h, repo) = createHarness()
+        h.api.albumMediaResponse = { successfulAlbumResponse("alb1", mediaIds = listOf("c1", "c2")) }
+        h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album"))
+        h.mediaRepo.upsertAll(
+            listOf(
+                MediaEntity(
+                    id = "cloud_c1",
+                    cloudId = "c1",
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                MediaEntity(
+                    id = "cloud_c2",
+                    cloudId = "c2",
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                MediaEntity(
+                    id = "local_existing_pending",
+                    localContentUri = "content://media/p1",
+                    syncStatus = SyncStatus.LOCAL_ONLY,
+                ),
+                MediaEntity(
+                    id = "local_new",
+                    localContentUri = "content://media/p2",
+                    syncStatus = SyncStatus.LOCAL_ONLY,
+                ),
+            ),
+        )
+        h.albumDao.upsertAlbumMedia(
+            listOf(AlbumMediaItemEntity("alb1", "c1", position = 0, ratio = 1f, isVideo = false)),
+        )
+        h.pendingStore.insertAllIgnore(
+            listOf(PendingAlbumAdditionEntity("local_existing_pending", "alb1", 1_000L)),
+        )
+
+        val outcome = repo.addMediaToAlbum(
+            albumId = "alb1",
+            mediaIds = listOf("cloud_c1", "cloud_c2", "local_existing_pending", "local_new"),
+        ).getOrThrow()
+
+        assertEquals(1, outcome.addedCloudCount)
+        assertEquals(1, outcome.queuedLocalCount)
+        assertEquals(listOf("alb1" to listOf("c2")), h.api.addedMediaCalls)
+        assertEquals(
+            setOf("local_existing_pending", "local_new"),
+            h.pendingStore.getByAlbumId("alb1").map { it.mediaId }.toSet(),
+        )
+        assertEquals(setOf("local_new"), h.uploadQueue.rows.keys)
+        assertEquals(1, h.scheduler.manualEnqueues)
+    }
+
+    @Test
+    fun `addMediaToAlbum returns zero counts without hitting network when all items are already in album`() = runTest(testDispatcher) {
+        val (h, repo) = createHarness()
+        h.albumDao.upsertAlbum(AlbumEntity(id = "alb1", ownerId = 1, name = "Album"))
+        h.mediaRepo.upsert(
+            MediaEntity(id = "cloud_c1", cloudId = "c1", syncStatus = SyncStatus.CLOUD_ONLY),
+        )
+        h.albumDao.upsertAlbumMedia(
+            listOf(AlbumMediaItemEntity("alb1", "c1", position = 0, ratio = 1f, isVideo = false)),
+        )
+
+        val outcome = repo.addMediaToAlbum("alb1", listOf("cloud_c1")).getOrThrow()
+
+        assertEquals(0, outcome.addedCloudCount)
+        assertEquals(0, outcome.queuedLocalCount)
+        assertTrue(h.api.addedMediaCalls.isEmpty())
     }
 
     @Test

@@ -179,6 +179,7 @@ fun AlbumDetailScreen(
     isViewerOpen: Boolean = false,
     onShowMessage: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    onOpenAlbum: (albumId: String) -> Unit = {},
     onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -555,6 +556,7 @@ fun AlbumDetailScreen(
                     null
                 },
                 isRemovingFromAlbum = uiState.isRemovingFromAlbum,
+                onOpenAlbum = onOpenAlbum,
                 onAlbumCreated = onAlbumCreated,
             )
         }

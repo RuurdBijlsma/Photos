@@ -284,6 +284,7 @@ fun DeviceFolderDetailScreen(
     onPendingScrollHandled: () -> Unit = {},
     isOnline: Boolean = true,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    onOpenAlbum: (albumId: String) -> Unit = {},
     onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -399,6 +400,7 @@ fun DeviceFolderDetailScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = viewModel::selectAll,
                 onClear = viewModel::clearSelection,
+                onOpenAlbum = onOpenAlbum,
                 onAlbumCreated = onAlbumCreated,
             )
         }

@@ -381,6 +381,7 @@ fun MainScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = timelineViewModel::selectAll,
                 onClear = timelineViewModel::clearSelection,
+                onOpenAlbum = onAlbumClick,
                 onAlbumCreated = onAlbumCreated,
             )
         }

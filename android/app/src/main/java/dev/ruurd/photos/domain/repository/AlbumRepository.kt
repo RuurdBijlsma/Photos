@@ -62,7 +62,7 @@ interface AlbumRepository {
         mediaIds: List<String>,
     ): Result<Unit>
 
-    /** Album ids that already contain any of [mediaIds] (server or pending additions). */
+    /** Album ids that already contain all of [mediaIds] (server or pending additions). */
     suspend fun albumIdsContaining(mediaIds: List<String>): Set<String>
 
     suspend fun changeSortMode(albumId: String, sortMode: AlbumSort): Result<Unit>

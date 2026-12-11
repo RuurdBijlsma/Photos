@@ -28,7 +28,7 @@ data class AlbumPickerUiState(
     val editableAlbums: ImmutableList<AlbumSummary> = persistentListOf(),
     val selectedFilter: AlbumFilter = AlbumFilter.ALL,
     val query: String = "",
-    /** Album ids that already contain at least one of the media ids passed to [AlbumPickerViewModel.prepare]. */
+    /** Album ids that already contain all of the media ids passed to [AlbumPickerViewModel.prepare]. */
     val containingAlbumIds: Set<String> = emptySet(),
     val isOnline: Boolean = true,
     val serverUrl: String = "",
@@ -90,7 +90,7 @@ class AlbumPickerViewModel(
         query.value = value
     }
 
-    /** Resolves which albums already hold any of [mediaIds]; call when the sheet opens. */
+    /** Resolves which albums already contain all of [mediaIds]; call when the sheet opens. */
     fun prepare(mediaIds: List<String>) {
         if (mediaIds.isEmpty()) {
             containingAlbumIds.value = emptySet()
@@ -143,10 +143,15 @@ class AlbumPickerViewModel(
     )
 }
 
-internal fun albumAddedMessage(outcome: AddMediaToAlbumOutcome): String = if (outcome.queuedLocalCount > 0) {
-    "Added to album (backing up ${outcome.queuedLocalCount} local items)"
-} else {
-    "Added to album."
+internal fun albumAddedMessage(outcome: AddMediaToAlbumOutcome): String = when {
+    outcome.queuedLocalCount > 0 -> {
+        val noun = if (outcome.queuedLocalCount == 1) "local item" else "local items"
+        "Added to album (backing up ${outcome.queuedLocalCount} $noun)"
+    }
+
+    outcome.addedCloudCount == 0 -> "Already in album"
+
+    else -> "Added to album"
 }
 
 /**

@@ -68,7 +68,7 @@ fun AlbumPickerBottomSheet(
     baseUrl: String,
     mediaIds: List<String>,
     onDismiss: () -> Unit,
-    onAdded: (message: String) -> Unit,
+    onAdded: (albumId: String, message: String) -> Unit,
     modifier: Modifier = Modifier,
     onAlbumCreated: (CreateAlbumOutcome) -> Unit = {},
 ) {
@@ -124,7 +124,7 @@ fun AlbumPickerBottomSheet(
             try {
                 actions.addToAlbum(album.id, mediaIds).fold(
                     onSuccess = { outcome ->
-                        onAdded(albumAddedMessage(outcome))
+                        onAdded(album.id, albumAddedMessage(outcome))
                         onDismiss()
                     },
                     onFailure = { error ->

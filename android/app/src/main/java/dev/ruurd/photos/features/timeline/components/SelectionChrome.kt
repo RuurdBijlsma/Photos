@@ -45,7 +45,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -111,6 +113,7 @@ fun SelectionChrome(
     modifier: Modifier = Modifier,
     onRemoveFromAlbum: (() -> Unit)? = null,
     isRemovingFromAlbum: Boolean = false,
+    onOpenAlbum: ((albumId: String) -> Unit)? = null,
     onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val state = selection.value
@@ -186,9 +189,19 @@ fun SelectionChrome(
         }
     }
 
-    fun showAddedMessage(message: String) {
-        snackbarScope.launch { snackbarHostState.showSnackbar(message) }
+    fun showAddedMessage(albumId: String, message: String) {
         onClear()
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (onOpenAlbum != null) "View" else null,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onOpenAlbum?.invoke(albumId)
+            }
+        }
     }
 
     fun addToAlbum(album: AlbumSummary) {
@@ -196,7 +209,7 @@ fun SelectionChrome(
         if (mediaIds.isEmpty()) return
         snackbarScope.launch {
             albumPickerActions.addToAlbum(album.id, mediaIds).fold(
-                onSuccess = { outcome -> showAddedMessage(albumAddedMessage(outcome)) },
+                onSuccess = { outcome -> showAddedMessage(album.id, albumAddedMessage(outcome)) },
                 onFailure = { snackbarHostState.showSnackbar("Couldn't add to album.") },
             )
         }
