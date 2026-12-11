@@ -1,4 +1,4 @@
-Features yet to be implemented:
+Features to be implemented:
 
 * zoom to pinch timeline scale (go to squares when zoomed out):
   * small squares
