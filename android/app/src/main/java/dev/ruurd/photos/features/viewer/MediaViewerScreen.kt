@@ -152,12 +152,16 @@ fun MediaViewerScreen(
 
                 result.isFailure -> "Couldn't delete this item."
 
-                outcome == null || (
-                    outcome.deletedCloudIds.isEmpty() &&
-                        outcome.removedMediaIds.isEmpty() &&
-                        outcome.deviceDeletedMediaIds.isEmpty()
-                    ) ->
-                    "Nothing was deleted."
+                outcome == null -> "Nothing was deleted."
+
+                outcome.deletedCloudIds.isEmpty() &&
+                    outcome.removedMediaIds.isEmpty() &&
+                    outcome.deviceDeletedMediaIds.isEmpty() ->
+                    if (outcome.skippedMediaIds.isNotEmpty()) {
+                        "Nothing was deleted. It's still uploading or being edited."
+                    } else {
+                        "Nothing was deleted."
+                    }
 
                 outcome.cancelled -> "Deletion was cancelled."
 

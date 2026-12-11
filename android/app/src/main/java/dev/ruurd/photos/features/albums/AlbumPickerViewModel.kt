@@ -13,6 +13,8 @@ import dev.ruurd.photos.domain.repository.AlbumRepository
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +50,7 @@ class AlbumPickerViewModel(
     private val filter = MutableStateFlow(AlbumFilter.ALL)
     private val query = MutableStateFlow("")
     private val containingAlbumIds = MutableStateFlow<Set<String>>(emptySet())
+    private var prepareJob: Job? = null
 
     private val viewControls = combine(filter, query) { selected, text -> selected to text }
 
@@ -92,13 +95,17 @@ class AlbumPickerViewModel(
 
     /** Resolves which albums already contain all of [mediaIds]; call when the sheet opens. */
     fun prepare(mediaIds: List<String>) {
-        if (mediaIds.isEmpty()) {
-            containingAlbumIds.value = emptySet()
-            return
-        }
-        viewModelScope.launch {
+        // The sheet outlives its openings (session-scoped ViewModel), so start each one clean.
+        prepareJob?.cancel()
+        filter.value = AlbumFilter.ALL
+        query.value = ""
+        containingAlbumIds.value = emptySet()
+        if (mediaIds.isEmpty()) return
+        prepareJob = viewModelScope.launch {
             containingAlbumIds.value = try {
                 albumRepository.albumIdsContaining(mediaIds)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptySet()
             }

@@ -76,7 +76,7 @@ fun AlbumReorderGrid(
     excludedPendingCount: Int,
     baseUrl: String,
     contentPadding: PaddingValues,
-    onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit,
+    onMoveItem: (fromId: String, toId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
@@ -87,6 +87,9 @@ fun AlbumReorderGrid(
     // Blocks swapping back with the just-displaced tile while animateItem() slides it out from
     // under the pointer, preventing swap ping-pong.
     var blockedSwapKey by remember { mutableStateOf<Any?>(null) }
+    // Holder, not state: keeps the dragged tile's last measured offset while auto-scroll briefly
+    // unmounts it, instead of snapping the translation back to Offset.Zero.
+    val lastDraggedOffset = remember { arrayOf(Offset.Zero) }
     val draggedTileOffset by remember(gridState, draggedId) {
         derivedStateOf {
             val id = draggedId ?: return@derivedStateOf Offset.Zero
@@ -94,7 +97,8 @@ fun AlbumReorderGrid(
                 .firstOrNull { it.key == id }
                 ?.offset
                 ?.toOffset()
-                ?: Offset.Zero
+                ?.also { lastDraggedOffset[0] = it }
+                ?: lastDraggedOffset[0]
         }
     }
 
@@ -108,7 +112,7 @@ fun AlbumReorderGrid(
     fun trySwapAtPointer(pointer: Offset) {
         val id = draggedId ?: return
         val visible = gridState.layoutInfo.visibleItemsInfo
-        val active = visible.firstOrNull { it.key == id } ?: return
+        if (visible.none { it.key == id }) return
         val blocked = blockedSwapKey
         if (blocked != null) {
             val blockedInfo = visible.firstOrNull { it.key == blocked }
@@ -121,18 +125,20 @@ fun AlbumReorderGrid(
                 info.key != blockedSwapKey &&
                 info.bounds().contains(pointer)
         }
-        if (hovered != null && hovered.index != active.index) {
-            blockedSwapKey = hovered.key
-            // The lazy grid pins the first visible item's key across list changes, so moving that
-            // item (the top tile) down scrolls the grid a whole row, which slides a new tile under
-            // a stationary finger and repeats until the drag is cancelled. Re-requesting the
-            // current position applies it on the next measure and clears that key.
-            val pinnedIndex = gridState.firstVisibleItemIndex
-            val pinnedOffset = gridState.firstVisibleItemScrollOffset
-            currentOnMove(active.index, hovered.index)
-            gridState.requestScrollToItem(pinnedIndex, pinnedOffset)
-            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-        }
+        // layoutInfo indices lag behind a move until the next measure, and pointer events arrive
+        // several times per frame, so hand the ids to the owner and let it resolve the positions
+        // against its current list.
+        val hoveredId = hovered?.key as? String ?: return
+        blockedSwapKey = hovered.key
+        // The lazy grid pins the first visible item's key across list changes, so moving that
+        // item (the top tile) down scrolls the grid a whole row, which slides a new tile under
+        // a stationary finger and repeats until the drag is cancelled. Re-requesting the
+        // current position applies it on the next measure and clears that key.
+        val pinnedIndex = gridState.firstVisibleItemIndex
+        val pinnedOffset = gridState.firstVisibleItemScrollOffset
+        currentOnMove(id, hoveredId)
+        gridState.requestScrollToItem(pinnedIndex, pinnedOffset)
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
     }
 
     LaunchedEffect(draggedId) {
@@ -212,6 +218,7 @@ fun AlbumReorderGrid(
                             draggedId = key
                             blockedSwapKey = null
                             touchOffsetInTile = startOffset - hit.offset.toOffset()
+                            lastDraggedOffset[0] = hit.offset.toOffset()
                             pointerInGrid = startOffset
                             autoScrollStepPx = 0f
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)

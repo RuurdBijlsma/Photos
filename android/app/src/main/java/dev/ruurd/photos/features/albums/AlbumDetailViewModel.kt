@@ -530,13 +530,13 @@ class AlbumDetailViewModel(
         )
     }
 
-    fun moveReorderItem(fromIndex: Int, toIndex: Int) {
-        if (fromIndex == toIndex) return
+    fun moveReorderItem(fromId: String, toId: String) {
+        if (fromId == toId) return
         _reorderState.update { state ->
             if (!state.isReordering || state.isSaving) return@update state
-            if (fromIndex !in state.draftItems.indices || toIndex !in state.draftItems.indices) {
-                return@update state
-            }
+            val fromIndex = state.draftItems.indexOfFirst { it.id == fromId }
+            val toIndex = state.draftItems.indexOfFirst { it.id == toId }
+            if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return@update state
             val mutable = state.draftItems.toMutableList()
             val moved = mutable.removeAt(fromIndex)
             mutable.add(toIndex, moved)

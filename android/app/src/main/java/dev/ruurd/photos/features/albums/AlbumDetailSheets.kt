@@ -336,7 +336,7 @@ fun AddMediaToAlbumSheet(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    var selectedIds by rememberSaveable { mutableStateOf(emptySet<String>()) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 

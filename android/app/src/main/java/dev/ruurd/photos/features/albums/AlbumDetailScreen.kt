@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -127,6 +128,7 @@ import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val AlbumDetailTopBarHeight = 64.dp
@@ -226,7 +228,7 @@ fun AlbumDetailScreen(
     val canShareLink = album?.isOwner == true
     val canAddPhotos = album?.canEdit == true
     val canReorder = album?.canEdit == true && uiState.serverItemCount >= 2
-    val showActionPill = !isSelectionMode && !reorderState.isReordering &&
+    val showActionPill = !isSelectionMode && !reorderState.isReordering && !isEditingTitle &&
         (canShareLink || canAddPhotos || canReorder)
     val listContentPadding = PaddingValues(
         // The cover hero draws under the status bar, so the list itself starts at the top edge.
@@ -281,11 +283,14 @@ fun AlbumDetailScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is AlbumDetailEvent.ShowMessage -> {
-                    if (currentShowCollaborators) {
-                        collaboratorSnackbarHostState.showSnackbar(event.message)
+                    val hostState = if (currentShowCollaborators) {
+                        collaboratorSnackbarHostState
                     } else {
-                        snackbarHostState.showSnackbar(event.message)
+                        snackbarHostState
                     }
+                    // showSnackbar suspends until the snackbar is dismissed; launching it keeps
+                    // NavigateBack/ShareLink events flowing while a message is on screen.
+                    coroutineScope.launch { hostState.showSnackbar(event.message) }
                 }
 
                 is AlbumDetailEvent.NavigateBack -> {
@@ -423,6 +428,18 @@ fun AlbumDetailScreen(
                                 }
                             }
                         }
+                    } else if (
+                        album != null &&
+                        !uiState.isOnline &&
+                        uiState.hydratedItems.isEmpty() &&
+                        album.mediaCount > 0
+                    ) {
+                        Text(
+                            text = "Connect to the internet to load this album's items.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     } else {
                         Text(
                             text = "This album has no items yet.",
@@ -468,6 +485,11 @@ fun AlbumDetailScreen(
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     viewModel.submitTitleEdit()
+                },
+                onCancelTitleEdit = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    viewModel.cancelTitleEdit()
                 },
                 onRefresh = viewModel::refresh,
                 onSortSelected = viewModel::changeSortMode,
@@ -1230,6 +1252,7 @@ private fun AlbumTopBar(
     isSavingTitle: Boolean,
     onBack: () -> Unit,
     onSaveTitle: () -> Unit,
+    onCancelTitleEdit: () -> Unit,
     onRefresh: () -> Unit,
     onSortSelected: (AlbumSort) -> Unit,
     onEditDescription: () -> Unit,
@@ -1262,35 +1285,44 @@ private fun AlbumTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isEditingTitle) {
-            Surface(
-                shape = CircleShape,
-                color = circleContainerColor,
-                modifier = Modifier.size(40.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .clickable(enabled = canSaveTitle, onClick = onSaveTitle),
-                    contentAlignment = Alignment.Center,
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AlbumCircleAction(
+                    icon = Icons.Default.Close,
+                    contentDescription = "Cancel title edit",
+                    onClick = onCancelTitleEdit,
+                    containerColor = circleContainerColor,
+                    contentColor = circleContentColor,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = circleContainerColor,
+                    modifier = Modifier.size(40.dp),
                 ) {
-                    if (isSavingTitle) {
-                        CircularProgressIndicator(
-                            color = circleContentColor,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Save title",
-                            tint = if (canSaveTitle) {
-                                circleContentColor
-                            } else {
-                                circleContentColor.copy(alpha = 0.38f)
-                            },
-                            modifier = Modifier.size(22.dp),
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .clickable(enabled = canSaveTitle, onClick = onSaveTitle),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSavingTitle) {
+                            CircularProgressIndicator(
+                                color = circleContentColor,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Save title",
+                                tint = if (canSaveTitle) {
+                                    circleContentColor
+                                } else {
+                                    circleContentColor.copy(alpha = 0.38f)
+                                },
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }

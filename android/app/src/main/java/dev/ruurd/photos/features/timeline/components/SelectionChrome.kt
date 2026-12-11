@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -167,13 +166,16 @@ fun SelectionChrome(
                         onUndoAvailable(outcome)
                         return@launch
                     }
+                    val nothingDeleted = outcome.deletedCloudIds.isEmpty() &&
+                        outcome.removedMediaIds.isEmpty() &&
+                        outcome.deviceDeletedMediaIds.isEmpty()
                     when {
                         outcome.cancelled -> "Deletion was cancelled."
 
-                        outcome.deletedCloudIds.isEmpty() &&
-                            outcome.removedMediaIds.isEmpty() &&
-                            outcome.deviceDeletedMediaIds.isEmpty() ->
-                            "Nothing was deleted."
+                        nothingDeleted && outcome.skippedMediaIds.isNotEmpty() ->
+                            "Nothing was deleted. Items are still uploading or being edited."
+
+                        nothingDeleted -> "Nothing was deleted."
 
                         mode == DeleteMode.DEVICE_ONLY -> "Deleted from this device."
 
@@ -507,12 +509,6 @@ private fun SelectionActionSheet(
                         onClick = onDeleteFromDevice,
                     )
                 }
-                // Placeholder until batch reprocess exists on the server.
-                SelectionAction(
-                    icon = Icons.Default.Refresh,
-                    label = "Reprocess",
-                    onClick = {},
-                )
             }
 
             AnimatedVisibility(
