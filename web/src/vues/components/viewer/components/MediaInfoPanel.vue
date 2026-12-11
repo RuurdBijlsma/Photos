@@ -106,6 +106,17 @@ const cameraDisplayName = computed(() => {
   return `${make} ${model}`
 })
 
+const cameraLink = computed(() => {
+  const cs = props.mediaItem?.camera_settings
+  const make = cs?.camera_make?.trim()
+  const rawModel = cs?.camera_model?.trim()
+  if (!make || !rawModel || make === '--' || make.toLowerCase() === 'unknown') return null
+  // Same normalization as the camera list, which strips a trailing "(...)" from the model.
+  const model = rawModel.replace(/\s*\(.*\)$/, '')
+  if (!model) return null
+  return `/camera/${encodeURIComponent(make)}/${encodeURIComponent(model)}`
+})
+
 const fileTypeLabel = computed(() => {
   const mime = props.mediaItem?.media_features?.mime_type
   if (!mime) return null
@@ -394,7 +405,10 @@ const showCameraSection = computed(() => {
           class="camera-header"
           v-if="cameraDisplayName || fileTypeLabel || featureBadges.length > 0"
         >
-          <span class="camera-model" v-if="cameraDisplayName">{{ cameraDisplayName }}</span>
+          <router-link v-if="cameraLink" :to="cameraLink" class="camera-model camera-link">{{
+            cameraDisplayName
+          }}</router-link>
+          <span class="camera-model" v-else-if="cameraDisplayName">{{ cameraDisplayName }}</span>
           <span class="lens-info no-lens" v-else>No camera info</span>
           <div class="camera-badges">
             <span v-for="badge in featureBadges" :key="badge" class="feature-badge">{{
@@ -634,6 +648,15 @@ const showCameraSection = computed(() => {
 .camera-model {
   font-size: 15px;
   font-weight: 600;
+}
+
+.camera-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.camera-link:hover {
+  text-decoration: underline;
 }
 
 .camera-badges {

@@ -84,6 +84,7 @@ i think we can split off people to a phase after this, it's more complex than th
       unmerge (`POST /api/people/{id}/unmerge`).
     - long press -> drag/drop to merge people on view all persons page
     - on the person view, allow unmerge. similar to how web does it. See web implementation
+    - we may have to alter backend to include persons that are in a photo in the full media item response, dont remember
 - [ ] **Cameras (`GET /api/camera`, `GET /api/camera/{make}/{model}`):**
     - Cameras overview list/grid showing make, model, photo count, and cover thumbnail.
     - Camera detail screen using `JustifiedMediaGrid` (`BY_MONTH`) + `ViewerSource`.
