@@ -32,6 +32,19 @@ viewer wasnt spawned from the timeline. In web this is implemented by being able
 you click it from a non-timeline origin, it takes you to the timeline to the proper position in the timeline for that
 photo.
 
+---
+
+also needed: notifications at some frequency for the daily cards things, like google also has. So perhaps once a day a
+notification (settings for frequency): "On this day - 1 year ago" and if you click it opens the daily card viewer for
+that. Notification could also be to play location estimatr, or to view a named cluster ("Exploring ancient ruins", "
+Kayaking on the river", "Cuddles and purrs", etc.). notification should include thumbnail of daily card.
+
+---
+
+Add way to set as default gallery app, and open from camera. is this even possible? If so, add it. Assuming it is
+possible: do we need to support the locked state camera has? Where user doesnt unlock phone, opens camera, takes photos,
+then views in gallery, but isnt able to view photos taken before.
+
 ## Explicit Exclusions
 
 - **Dynamic theme engine:** Keep existing Android Material 3 dynamic color (`dynamicLightColorScheme` /
@@ -149,10 +162,15 @@ let's add the link to the map page in explore tab, as the first item under place
 ## Phase 10: Explore & Location Pages
 
 - [ ] **Wire `MainDestination.EXPLORE` (Web `ExploreView` parity):**
-    - **Visited Places** section (`GET /api/explore/locations`) linking to Location detail pages.
     - **Activity Histograms** (`GET /api/explore/histograms`: hour of day, day of week, week of year charts).
-    - deliberately left out: the table to explore photos/videos to sort by weather/temp/gps etc. Mobile does not need
-      this
+    - sortable table to browse photos by weather/gps/etc. same as frontend
+    - if you can think of something else fun to put here, it's a bit empty right now. Perhaps a link to endless location
+      estimatr
+
+## Phase 10.5 Collection -> places
+
+- **Visited Places** section (`GET /api/explore/locations`) linking to Location detail pages. (actually this goes under
+  collections, not explore)
 - [ ] **Location Detail Screen (`GET /api/explore/locations/{locationKey}`):**
     - Include `sort_timestamp` and `timezone_offset_minutes` on `LocationMediaItem` (or reuse `SimpleTimelineItem`) in
       `common.proto` so location grids render with `JustifiedMediaGrid` (`BY_MONTH`), `TimelineScrubber`, and
@@ -176,7 +194,12 @@ let's add the link to the map page in explore tab, as the first item under place
 
 ---
 
-## Phase 11: Daily Cards & Location Estimatr
+## Phase 11: Daily Cards
+
+updates:
+daily cards dont need to be dismissable from timeline
+
+daily card viewer can be full screen
 
 - [ ] **Timeline Daily Cards Carousel (`GET /api/daily-cards`):**
     - Render a horizontal card strip at the top of `TimelineScreen` (matching `Style_and_Layout.md` §6.3) with card
@@ -184,7 +207,12 @@ let's add the link to the map page in explore tab, as the first item under place
     - Validate media / handle `cluster`, `on_this_day`, `person_through_the_years`, and `estimatr` card types.
 - [ ] **Daily Collection Viewer:**
     - Full-screen story-style slideshow viewer (segmented top progress bars, tap left/right to navigate, hold/tap to
-      pause, video playback) with a scrollable `JustifiedMediaGrid` below and viewer launch support.
+      pause, video playback). add some way to view the bottom info sheet of media viewer here. (i dont know how
+      difficult/complex this, so if too complex then dont add)
+- [ ] location estimatr placeholder for now
+
+## Phase 11.5: location estimatr
+
 - [ ] **Location Estimatr Game (`estimatr` card type):**
     - Native Compose + MapLibre guessing game: inspect the photo, place a pin on the world map, submit guess, view
       distance/score against the actual location, and track multi-round completion.
@@ -192,6 +220,18 @@ let's add the link to the map page in explore tab, as the first item under place
 ---
 
 ## Phase 12: App Settings Screen
+
+first, clean up current avatarmenusheet items, currently there's "Free up space" and "Backup settings", and "sync
+library now".
+
+I believe sync library now is obsolete (pull to refresh is same?)
+backup settings & free up space can both be in a settings page somewhere.
+settings page should probably be extended from current "backup settings" because they are pretty improtant settings, and
+the upload status thing there is useful, shouldnt be too hidden.
+
+actually, the whole avatar menu sheet can be removed and we can just have a page open as soon as you click avatar menu.
+Doesnt need to be called settings, it's also things like view account, log out, storage use (see how web shows storage
+use), free up space button, upload status, and of course backup settings
 
 - [ ] **Settings Screen (`SettingsRoute`, linked from `AvatarMenuSheet`):**
     - **Timeline & Display:** Default grid scale/density preference (synced with Phase 6 pinch scale).
