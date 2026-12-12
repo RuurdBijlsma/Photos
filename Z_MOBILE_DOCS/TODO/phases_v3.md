@@ -13,7 +13,10 @@ current Android (`android/`), backend (`server/`), and web (`web/`) codebases.
   `"People"`).
 - **Server Large & Blurry storage review (`StorageReviewView`):** Keep web-only (mobile includes only the Server Storage
   Overview summary).
-- **Biometric app lock:** Explicitly excluded (not planned for the Android app).
+- **Biometric app lock:** Explicitly left out (not planned for the Android app).
+- **Generic duplicate photo removal tool:** Explicitly left out (not planned for the Android app).
+- **Visual search from an arbitrary picked image (`POST /api/search/image`):** Left out on mobile (use **"Find similar
+  images"** on backed-up library items instead).
 - **Uploaded & processed media scope:** **Search, Find Similar, People, Cameras, Map, Places, Explore, Daily Cards,
   Location Estimatr, and Bin** operate on **uploaded & server-processed media only**. `LOCAL_ONLY` items (or items
   still awaiting server ingest/analysis) do not appear in those views until backed up and processed.
@@ -48,7 +51,7 @@ current Android (`android/`), backend (`server/`), and web (`web/`) codebases.
 visible-grid drag-to-dismiss or predictive back.)*
 
 - [ ] **Stackable viewer overlay (`AuthenticatedSession.kt`, `SessionViewModelStoreHolder.kt`):**
-    - Replace the single `viewerLaunch` slot, single `hiddenMediaId`, single `pending*ScrollMediaId` fields, and single
+    - Replace the single `viewerLaunch` slot, single `hiddenMediaId`, separate `pending*ScrollMediaId` fields, and single
       `viewerStore` in `SessionViewModelStoreHolder` with a per-`NavBackStackEntry` viewer state stack (`entryId ->
       ViewerLaunchRequest` + `Map<String, ViewModelStore>`).
     - Survive configuration changes / process death per entry while clearing stale `sourceRect` bounds on restore or if
@@ -225,15 +228,17 @@ visible-grid drag-to-dismiss or predictive back.)*
     - Add **"Add location"** (when no coordinates exist) and **"Edit"** / **"Remove location"** actions in
       `MediaLocationSection` for owned items (gated on `missing_since == null`, `isOwned`, and not actively uploading in
       `upload_queue`, matching `EditMediaDateTimeUseCase` guards).
-    - Interactive MapLibre pin-picker dialog/sheet (search/pan/tap to place pin, or clear location) calling
-      `PUT /api/photos/{cloudId}/item` with `UpdateMediaItemRequestDto(gps = PatchField.Value(GpsEditDto(...))` or
-      `PatchField.SetNull)` (note `cloudId` does not change, thumbnails are preserved, and `exiftool` rewrites GPS on
-      disk).
-    - For `SYNCED` photos (`!isVideo`), obtain `MediaStore.createWriteRequest` and overwrite the local copy via
-      `LocalFileOverwriteHelper` so `size_bytes` and BLAKE3 stay identical to the server (skipping file overwrite for
-      `SYNCED` videos); evict `full_res_cache`, `share_cache`, and `MediaDetailsRepository`, then trigger
-      `MediaRefreshCoordinator` delta sync. (For `LOCAL_ONLY` JPEG/PNG/WebP photos, write coordinates via
-      `ExifInterface.setLatLong` + `MediaScannerConnection.scanFile` if offline editing is enabled.)
+    - Interactive MapLibre pin-picker dialog/sheet (search/pan/tap to place pin, or clear location):
+        - **`CLOUD_ONLY` & `SYNCED`:** Call `PUT /api/photos/{cloudId}/item` with `UpdateMediaItemRequestDto(gps =
+          PatchField.Value(GpsEditDto(...))` or `PatchField.SetNull)` (note `cloudId` does not change, thumbnails are
+          preserved, and `exiftool` rewrites GPS on disk). For `SYNCED` photos (`!isVideo`), obtain
+          `MediaStore.createWriteRequest` and overwrite the local copy via `LocalFileOverwriteHelper` so `size_bytes` and
+          BLAKE3 stay identical to the server (skipping file overwrite for `SYNCED` videos); evict `full_res_cache`,
+          `share_cache`, and `MediaDetailsRepository`, then trigger `MediaRefreshCoordinator` delta sync.
+        - **`LOCAL_ONLY`:** Restricted to `ExifInterface`-writable photo MIME types (`JPEG`, `PNG`, `WebP` — disabled
+          for `LOCAL_ONLY` videos & `HEIC`/`AVIF`/`GIF` until backed up). Obtain `MediaStore.createWriteRequest`, write
+          GPS tags via `ExifInterface.setLatLong` (or clear GPS EXIF attributes on remove) + `saveAttributes()`, await
+          `MediaScannerConnection.scanFile`, update `sizeBytes`, and reset `blake3Hash = null` in Room.
 
 ---
 
@@ -328,27 +333,23 @@ visible-grid drag-to-dismiss or predictive back.)*
 
 ---
 
-## Phase 15: Account, Unified Settings & Duplicate Removal
+## Phase 15: Account & Unified Settings Page
 
 - [ ] **Replace `AvatarMenuSheet` with one consistent `AccountSettingsRoute` (`MainScreen.kt`,
   `AuthenticatedSession.kt`):**
     - Remove `AvatarMenuSheet.kt`; tapping the top-right user avatar navigates directly to **`AccountSettingsRoute`**.
-    - Keep `AccountSettingsScreen` as the single top-level settings hub, linking into existing focused sub-screens
-      (`BackupOptionsRoute`, `BackupDeviceFoldersRoute`, `UploadActivityRoute`, `FreeUpSpaceRoute`) without
-      duplicating toggles between `AccountSettingsScreen` and `BackupSettingsScreen` (retire/fold `BackupSettingsScreen`
-      into this hierarchy so there is one consistent flow).
+    - Keep `AccountSettingsScreen` as the single top-level Account & Settings hub, linking into focused sub-pages
+      (`BackupOptionsRoute`, `BackupDeviceFoldersRoute`, `UploadActivityRoute`, `FreeUpSpaceRoute`) without duplicating
+      controls between `AccountSettingsScreen` and `BackupSettingsScreen` (retire/fold `BackupSettingsScreen` into this
+      unified hierarchy).
 - [ ] **Account & Sync section:**
     - User avatar, name, email, server URL, live connection status (`NetworkMonitor` / `SyncState`), and **Sign Out**.
     - Remove the redundant `"Sync Library Now"` button (pull-to-refresh handles delta sync) and provide **Force full
       resync** (`syncNow(forceFullSnapshot = true)`) for out-of-sync recovery.
-- [ ] **Backup, Device Storage & Duplicate Removal:**
-    - Master auto-backup toggle + live upload status summary card linking to `UploadActivityRoute`.
-    - Sub-page entries for **Backup options & folders** (`BackupOptionsRoute` / `BackupDeviceFoldersRoute`), **Mobile
-      data / Charging** constraints, and **Free up space** (`FreeUpSpaceRoute`).
-    - **Duplicate Photo Removal (`DuplicateReviewRoute`):** Scan for duplicate copies across the library (e.g.,
-      duplicate `SYNCED` / `LOCAL_ONLY` files sharing a `cloudId` or `blake3Hash`, plus optional server-side hash
-      duplicates), group duplicates with smart "keep one" selection, and delete redundant copies safely through
-      `DeleteMediaUseCase`.
+- [ ] **Backup & Device Storage section:**
+    - Master auto-backup toggle, live upload status summary card linking to `UploadActivityRoute`, `"Back up now"` /
+      `"Retry"`, **Backup options & device folders** (`BackupOptionsRoute` / `BackupDeviceFoldersRoute`), **Mobile data /
+      While charging** constraints, and **Free up space** (`FreeUpSpaceRoute`).
 - [ ] **Server Storage Overview (`GET /api/storage/summary`):**
     - Move `StorageSummaryResponse` into `common.proto`.
     - Display server media folder and app-data disk usage overview (explicitly omitting Large & Blurry review screens,
@@ -374,26 +375,33 @@ visible-grid drag-to-dismiss or predictive back.)*
         - For `LOCAL_ONLY` / `SYNCED` items: parse Android XMP (`MotionPhoto` / `MicroVideoOffset`) and feed the
           embedded MP4 byte range to `ExoPlayer` via a custom `MediaDataSource` (falling back to server `motion.mp4`
           when `SYNCED` if XMP parsing is unavailable).
-- [ ] **3D Panoramas (`MediaViewerScreen`, `GET /api/photos/{id}/pano-config`):**
-    - Evaluate and implement interactive 360°/equirectangular/cubemap panorama viewing when `use_panorama_viewer == true`
-      using `FullMediaItemDto.panoramaConfig` (or `GET /api/photos/{cloudId}/pano-config`), toggling between flat zoom
-      and 3D panorama mode cleanly inside `MediaViewerPager`.
+- [ ] **3D Panoramas (`MediaViewerScreen`, `GET /api/photos/{id}/pano-config` — Native OpenGL ES / Filament only):**
+    - Attempt a native **OpenGL ES / Filament** equirectangular/cubemap panorama renderer using
+      `FullMediaItemDto.panoramaConfig` / `GET /api/photos/{cloudId}/pano-config` (explicitly **no `WebView`**),
+      toggling between flat zoom and 3D mode inside `MediaViewerPager`.
+    - *Scope fallback:* If native OpenGL ES / Filament panorama rendering proves overly complex or unreliable for
+      cubemap/tile configs, drop 3D panorama mode and continue rendering panoramas as standard zoomable photos.
 
 ---
 
 ## Phase 17: Google Cast
 
-*(Uploaded/streamable media + local relay support; API 37 `ACCESS_LOCAL_NETWORK` permission is already declared in
-`AndroidManifest.xml`.)*
+*(Supports local and cloud media via a phone-hosted LAN HTTP proxy; `ACCESS_LOCAL_NETWORK` permission for API 37 is
+already declared in `AndroidManifest.xml`.)*
 
-- [ ] **Cast SDK & MediaRouter integration:**
-    - Add Cast button to `MediaViewerScreen` chrome (and optionally top bar when a Cast receiver is active on the LAN).
-    - Support casting still photos and videos with remote play/pause/seek controls, queue advance when swiping in the
-      viewer, and graceful disconnect/background handling.
-- [ ] **Authenticated & local media delivery to receiver:**
-    - Because Cast receivers cannot use the app's `OkHttpClient` cookies and cannot read Android `content://` URIs
-      directly, wire a secure delivery path (short-lived signed Cast media URLs on the server for `CLOUD_ONLY` items
-      and/or a lightweight authenticated LAN HTTP proxy on the phone for `LOCAL_ONLY` & `SYNCED` items).
+- [ ] **Cast SDK & MediaRouter integration (`play-services-cast-framework`, `media3-cast`):**
+    - Guard Cast initialization with `GoogleApiAvailability` (`ConnectionResult.SUCCESS`) so devices without Google Play
+      Services gracefully hide the Cast button and never crash.
+    - Add Cast button to `MediaViewerScreen` chrome (and optionally top bar while an active Cast session is running).
+    - Support casting still photos and videos with remote play/pause/seek controls, syncing active viewer swipes to the
+      receiver, and handling disconnects cleanly.
+- [ ] **Phone-hosted LAN HTTP media proxy:**
+    - Serve Cast-compatible streams from a lightweight authenticated/token-protected LAN HTTP server on the phone
+      backed by `ContentResolver` (for `LOCAL_ONLY` / `SYNCED`) and the shared `OkHttpClient` (for `CLOUD_ONLY` —
+      handling session cookies, Tailscale/VPN routing, and self-signed TLS transparently, using Cast-compatible JPEG
+      photos via `/api/photos/{id}/thumbnail?size=1440` or `/download` and Range-proxied video).
+    - *(Optional later optimization: short-lived signed Cast URLs on the server for direct server-to-receiver `CLOUD_ONLY`
+      video streaming.)*
 
 ---
 
@@ -416,6 +424,7 @@ visible-grid drag-to-dismiss or predictive back.)*
 - [ ] **Receive Share-to-Upload (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`):**
     - Register share-target `<intent-filter>`s for `image/*` and `video/*` so users can share media from other apps to
       Ruurd Photos to back it up via `UploadWorker` / TUS upload.
-    - Persist incoming shared URIs safely before the caller's temporary URI grant expires (either importing into
-      `MediaStore` so `ScanLocalMediaUseCase` indexes them naturally, or adding staged-upload support exempt from
-      `UploadQueueDao.pruneOrphaned`).
+    - Copy incoming shared URIs immediately into **private app staging** (`filesDir/shared_uploads/`) before the
+      caller's temporary read grant expires (avoiding duplicate gallery copies in `MediaStore`), exempt staged-share
+      queue rows from `UploadQueueDao.pruneOrphaned`, support staged `file://` reads in `Blake3Hasher` /
+      `TusUploadClient`, and delete the staged file once upload/reconciliation completes (or when cancelled/cleared).
