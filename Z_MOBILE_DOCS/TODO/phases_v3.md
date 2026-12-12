@@ -55,23 +55,29 @@ visible-grid drag-to-dismiss or predictive back.)*
       `viewerStore` in `SessionViewModelStoreHolder` with a per-`NavBackStackEntry` viewer state stack (`entryId ->
       ViewerLaunchRequest` + `Map<String, ViewModelStore>`).
     - Survive configuration changes / process death per entry while clearing stale `sourceRect` bounds on restore or if
-      the underlying grid scrolled while away.
+      the underlying grid scrolled while away (falling back to scale-to-center + fade when `TimelineTileBoundsRegistry`
+      does not have attached bounds for the restored entry's grid).
     - When navigating out of `MediaViewerScreen` to another route (`AlbumDetailRoute`, `PersonDetailRoute`,
       `CameraDetailRoute`, `LocationDetailRoute`, `MapRoute`, `Search`), **suspend** the current `NavBackStackEntry`'s
       viewer state instead of calling `viewerLaunch = null` and `clearViewerStore()`.
     - When pressing **Back** from that pushed destination, `NavHost` pops back to the spawning `NavBackStackEntry` and
-      immediately restores its viewer overlay at the active `mediaId` (supporting multi-hop chains like
-      `Timeline → Viewer → Album → Viewer → Person → Back → Viewer → Album → Back → Viewer → Timeline`).
+      restores its viewer overlay at the active `mediaId` (supporting multi-hop chains like
+      `Timeline → Viewer → Album → Viewer → Person → Back → Viewer → Album → Back → Viewer → Timeline`). Coordinate
+      the overlay restore with `NavHost` `visibleEntries` / pop-transition completion (or fade the restored viewer in
+      smoothly) so the fullscreen viewer does not snap over the exiting route mid-animation.
     - Clear a viewer `ViewModelStore` only when its viewer is actually dismissed (or its owning `NavBackStackEntry` is
       popped).
 - [ ] **Preserve predictive back end-to-end:**
     - Keep `NavHost`'s `predictivePopEnterTransition` / `predictivePopExitTransition` active for all pushed routes (
       returning into the restored viewer cleanly).
-    - Replace `BackHandler` in `MediaViewerScreen.kt` with `PredictiveBackHandler` so system edge-back gestures
-      interactively shrink/fade `MediaViewerScreen` over the live underlying grid and cancel smoothly if aborted.
+    - Keep `BackHandler(enabled = transition.isInfoPanelActive)` above `PredictiveBackHandler` (which is gated on
+      `!transition.isInfoPanelActive && uiState.dateTimeEditState == null && !transition.isClosing`) so edge-back
+      closes the inline `MediaInfoPanel` first, and otherwise interactively shrinks/fades `MediaViewerScreen` over the
+      live underlying grid and cancels smoothly if aborted.
 - [ ] **Jump to Timeline (`ViewerTopBar.kt`):**
-    - When `source != ViewerSource.Timeline`, make the top-center date/time pill in `ViewerTopBar` tappable (with a
-      subtle visual cue such as a small chevron/underline).
+    - When `source != ViewerSource.Timeline` **and** the active item exists in the main timeline
+      (`TimelineProjectionStore`, excluding unowned shared-album items and unbacked-up local folders), make the
+      top-center date/time pill in `ViewerTopBar` tappable (with a subtle visual cue such as a small chevron/underline).
     - Tapping it **pops back to root `MainRoute`** (`navController.popBackStack<MainRoute>(inclusive = false)`), clears
       the viewer stack, clears any active selection mode on `TimelineViewModel`, switches `MainViewModel` to
       `MainDestination.PHOTOS`, and scrolls/highlights the active `mediaId` in `timelineListState`.
@@ -82,15 +88,18 @@ visible-grid drag-to-dismiss or predictive back.)*
 
 - [ ] **Pinch-to-zoom timeline grid scale (`JustifiedMediaGrid`, `CalculateTimelineLayoutUseCase`):**
     - Support two-finger pinch gestures on `JustifiedMediaGrid` (starting with `TimelineScreen`, disabled during active
-      `isSelectionMode` or `isScrubbing`) to step smoothly between 4 scale modes:
+      `isSelectionMode` or `isScrubbing`, and coordinating multi-pointer detection with `LazyColumn` scroll and
+      single-finger `LongPress` drag-to-select so pinch never triggers selection) to step smoothly between 4 scale
+      modes:
         1. **Small squares** (compact uniform square grid, higher column count)
         2. **Normal squares** (larger uniform square grid)
         3. **Justified small** (dense justified rows — current default)
         4. **Justified big** (tall justified rows)
     - Extend `CalculateTimelineLayoutUseCase` / `TimelineLayoutParams` with a square-grid partitioning mode alongside
-      justified rows (keeping `TimelineListItem` / `TimelineRowUiItem` structure, `2.dp` gaps, and `24.dp` outer
-      month/section block corners intact), match `thumbnailTargetHeightPx` to actual square tile size so small squares
-      don't over-fetch `720p` thumbnails, and invalidate stale `TimelineTileBoundsRegistry` bounds across mode switches.
+      justified rows (keeping `TimelineListItem` / `TimelineRowUiItem` structure, `2.dp` gaps, equal column widths on
+      incomplete final rows with `flushToWidth = false`, and clean `24.dp` outer month/section block corners on partial
+      rows), match `thumbnailTargetHeightPx` to actual square tile size so small squares don't over-fetch `720p`
+      thumbnails, and invalidate stale `TimelineTileBoundsRegistry` bounds across mode switches.
     - Persist the chosen grid scale in DataStore and anchor scroll position on the focal visible media item across mode
       transitions.
 - [ ] **Shared remote-collection viewer plumbing:**
@@ -100,12 +109,13 @@ visible-grid drag-to-dismiss or predictive back.)*
 - [ ] **Edit user caption (`MediaInfoPanel.kt`, `PUT /api/photos/{cloudId}/item`):**
     - Add an editable caption row/dialog in `MediaInfoPanel` for owned server-backed items (tapping existing caption or
       `"Add a caption…"` when empty), reusing `UpdateMediaItemRequestDto.userCaption: PatchField<String>` (`SetNull`
-      when cleared) and invalidating `MediaDetailsRepository` (`userCaption` is DB-only on the server, so `cloudId` and
-      local file bytes remain untouched).
+      when cleared or blank) and invalidating `MediaDetailsRepository` (`userCaption` is DB-only on the server, so
+      `cloudId` and local file bytes remain untouched).
 - [ ] **Set as wallpaper / lock screen (`MediaViewerScreen`, `ViewerTopBar.kt`):**
     - Add **"Use as"** / **"Set as wallpaper"** to `MediaViewerScreen`'s overflow menu for still photos (hidden for
-      videos and `missing_since != null`), staging via `share_cache` + `FileProvider` and launching
-      `WallpaperManager.getCropAndSetWallpaperIntent(uri)` (with `Intent.ACTION_ATTACH_DATA` fallback).
+      videos and `missing_since != null`), staging via `share_cache` + `FileProvider` (with
+      `FLAG_GRANT_READ_URI_PERMISSION`) and launching `WallpaperManager.getCropAndSetWallpaperIntent(uri)` inside a
+      `try/catch` (with `Intent.ACTION_ATTACH_DATA` chooser fallback if unsupported for formats like `AVIF`/`HEIC`).
 
 ---
 
@@ -116,7 +126,8 @@ visible-grid drag-to-dismiss or predictive back.)*
       items (`deleted = true`) still return metadata **when `item.user_id == user.id`** (while keeping them hidden from
       non-owner shared-album collaborators), fixing the `/item` `404` bug in Bin for both Android and Web
       (`ViewPhoto.vue`). (`cached_store().get_rel_path_and_user_id_for_media_item`, `/download`, and `/video` already
-      omit `deleted = false`.)
+      omit `deleted = false`; note `get_pano_config` on `photos_public_router` also calls `find_by_id`, and keeping
+      deleted panorama configs reachable by ID is accepted since they hold no sensitive data.)
     - Populate `sort_timestamp` and `timezone_offset_minutes` in `trash/service.rs::get_trash_items`
       (`SimpleTimelineItem`) so trashed items display accurate local capture timestamps in `ViewerTopBar` /
       `MediaInfoPanel`.
@@ -132,9 +143,10 @@ visible-grid drag-to-dismiss or predictive back.)*
 - [ ] **Bin (`GET /api/trash`, `POST /api/trash/restore`, `DELETE /api/trash/hard-delete`):**
     - Build `BinScreen` (`BinRoute`) listing soft-deleted server items with `JustifiedMediaGrid`
       (`TimelineGroupingMode.FLAT`, matching server `sort_timestamp DESC` order), an **"Empty Bin"** header action
-      (with confirmation, matching `BinView.vue`), `SelectionChrome` multi-select, and `ViewerSource.Bin` (hiding
-      library mutations like `Add to album`, `Rotate`, `Reprocess`, `Edit date/time/location`, `Copy`, and `Share` while
-      exposing **Restore** and **Delete permanently**).
+      (with confirmation, matching `BinView.vue`), `SelectionChrome` multi-select, and `ViewerSource.Bin` (adding
+      viewer capability gating in `MediaViewerScreen` to hide library mutations like `Add to album`, `Rotate`,
+      `Reprocess`, `Edit date/time/location/caption`, `Copy`, and `Share` while exposing **Restore** and **Delete
+      permanently**).
     - Support single and batch **Restore** and **Delete permanently** (with confirmation), syncing restored/purged items
       back to Room via `MediaRefreshCoordinator` / `SyncTimelineUseCase` so restored items reappear in the timeline
       immediately (and re-linking reverted `LOCAL_ONLY` copies cleanly).
@@ -151,7 +163,11 @@ visible-grid drag-to-dismiss or predictive back.)*
 - [ ] **Backend enrichment (`GET /api/photos/{id}/item`):**
     - Move `PersonInfo`, `ListPeopleResponse`, `FullPersonMediaResponse` into `common.proto`.
     - Enrich `MediaItemWithAlbums` / `get_full_item_handler` with recognized **people** in the photo (`id`, `name`,
-      `face_thumb_id`) so `MediaInfoPanel` can display clickable person chips that open `PersonDetailRoute`.
+      `face_thumb_id`) so `MediaInfoPanel` can display clickable person chips that open `PersonDetailRoute`, and
+      invalidate `MediaDetailsRepository` cache after person rename, merge, or unmerge so cached `/item` details never
+      show stale names or IDs.
+    - Fix `PersonStore::list_by_user_id` / `find_by_id` to exclude soft-deleted media (`mi.deleted = false` alongside
+      `va.deleted = false`) so `PersonInfo.photo_count` matches `get_person_media_items`.
 - [ ] **People overview (`PeopleRoute`, `GET /api/people`):**
     - Sort and group matching `PeopleLibrary.vue`: **Named** people first (no section header), then **Unnamed** section,
       sorted by `photo_count DESC` within each.
@@ -185,6 +201,8 @@ visible-grid drag-to-dismiss or predictive back.)*
     - Sort mode toggle between **Relevancy** (`TimelineGroupingMode.FLAT`) and **Date**
       (`TimelineGroupingMode.BY_MONTH`, sorting items contiguously by `(yearMonth, sortTimestamp, id) DESC` using the
       `sort_timestamp` & `timezone_offset_minutes` fields already populated by `search_variants.rs`).
+    - Paginate results (`limit`/`offset`, noting `basic_search_media` defaults to `100` / max `1000` and
+      `advanced_search_media` / `filter_only_search_media` / `search_by_media_items` default to `100` / max `500`).
 - [ ] **Search filters (Web parity via `GET /api/search/params`):**
     - Filter sheet / chips for:
         - **Start & end datetime** range picker
@@ -193,9 +211,12 @@ visible-grid drag-to-dismiss or predictive back.)*
         - **Media type** (`All`, `Photo`, `Video`, `Panorama`)
         - **Exclude query** (`negativeQuery`)
 - [ ] **Find similar images (`GET /api/search/media-items/{mediaItemIds}`):**
-    - Add **"Find similar images"** to `MediaViewerScreen`'s top-right `⋮` menu (for cloud-backed items) and
-      `SelectionChrome` multi-select action row, launching `Search` pre-seeded in similarity mode (`mode = similar`,
-      `ids = ...`) against `/api/search/media-items/{media_item_ids}` with filter/sort support.
+    - Add **"Find similar images"** to `MediaViewerScreen`'s top-right `⋮` menu (for cloud-backed items with
+      `hasThumbnails == true`, matching web's proxy for analysis completion) and `SelectionChrome` multi-select action
+      row, launching `Search` pre-seeded in similarity mode (`mode = similar`, `ids = ...`) against
+      `/api/search/media-items/{media_item_ids}` with filter/sort support. Handle HTTP `500`/missing-embedding failures
+      gracefully (and optionally return `400`/`404` or empty results on the server when `visual_analysis` embeddings
+      aren't ready yet).
 - [ ] **Viewer & multi-select integration:**
     - Open search and find-similar results in `MediaViewerScreen` (`ViewerSource.Search`) with full `SelectionChrome`
       actions (Share, Add to album, Bin, Find similar).
@@ -208,8 +229,10 @@ visible-grid drag-to-dismiss or predictive back.)*
 
 - [ ] **MapLibre Android SDK setup:**
     - Integrate **MapLibre Android SDK** (keeping self-hosting 100% free with zero API keys).
-    - Configure map styles matching `web/src/vues/components/map/BaseMap.vue` (OpenFreeMap Liberty for light mode,
-      VersaTiles Eclipse/Dark for dark mode, plus optional satellite/terrain style toggle).
+    - Configure map styles matching the working styles in `web/src/vues/components/map/BaseMap.vue`: OpenFreeMap
+      `LIBERTY` for light mode, VersaTiles Eclipse (`DARK_COLORFUL`) for dark mode, and Google raster `SATELLITE`
+      (`mt0-3.google.com/vt/lyrs=s`, omitting Stadia Maps styles such as `TERRAIN`/`WATERCOLOR`/`DARK` that require a
+      paid API key off-localhost and omitting MapLibre GL JS `terrain` DEM config).
 - [ ] **Map entry points:**
     - Add a **Places** section in `CollectionsTabContent` with **Map** as the first entry card (`MapRoute`).
     - Also add a **Map** entry card/link inside the **Explore** tab (`MainDestination.EXPLORE`).
@@ -223,22 +246,30 @@ visible-grid drag-to-dismiss or predictive back.)*
 - [ ] **Media Info Panel mini-map (`MediaInfoSections.kt`):**
     - Embed a compact MapLibre mini-map card inside `MediaLocationSection` when `latitude`/`longitude` are present,
       keeping `"Open in Maps"` (`geo:` intent) and tapping the mini-map card to navigate into `MapRoute(lat, lon)`
-      centered on that photo (pushing cleanly onto the Phase 5.5 navigation stack).
+      centered on that photo (pushing cleanly onto the Phase 5.5 navigation stack). Do not keep live MapLibre GL
+      contexts mounted on offscreen `HorizontalPager` neighbors (`beyondViewportPageCount = 1`) or let map gestures
+      fight `viewerVerticalGestures` (e.g., render a static/snapshot preview or attach a non-interactive `MapView` only
+      when `settledPage == pageIndex && transition.isInfoPanelActive`).
 - [ ] **GPS location editing (`EditMediaLocationUseCase`, `MediaInfoSections.kt`):**
     - Add **"Add location"** (when no coordinates exist) and **"Edit"** / **"Remove location"** actions in
       `MediaLocationSection` for owned items (gated on `missing_since == null`, `isOwned`, and not actively uploading in
-      `upload_queue`, matching `EditMediaDateTimeUseCase` guards).
+      `upload_queue`, matching `EditMediaDateTimeUseCase` guards; also guard `LOCAL_ONLY` GPS UI/editing when
+      `ACCESS_MEDIA_LOCATION` is missing so OS-stripped EXIF does not falsely look locationless).
     - Interactive MapLibre pin-picker dialog/sheet (search/pan/tap to place pin, or clear location):
-        - **`CLOUD_ONLY` & `SYNCED`:** Call `PUT /api/photos/{cloudId}/item` with `UpdateMediaItemRequestDto(gps =
-          PatchField.Value(GpsEditDto(...))` or `PatchField.SetNull)` (note `cloudId` does not change, thumbnails are
-          preserved, and `exiftool` rewrites GPS on disk). For `SYNCED` photos (`!isVideo`), obtain
-          `MediaStore.createWriteRequest` and overwrite the local copy via `LocalFileOverwriteHelper` so `size_bytes` and
-          BLAKE3 stay identical to the server (skipping file overwrite for `SYNCED` videos); evict `full_res_cache`,
-          `share_cache`, and `MediaDetailsRepository`, then trigger `MediaRefreshCoordinator` delta sync.
+        - **`CLOUD_ONLY` & `SYNCED`:** For `SYNCED` photos (`!isVideo`), obtain `MediaStore.createWriteRequest` **before**
+          calling `PUT /api/photos/{cloudId}/item` (matching `RotateMediaUseCase` and `EditMediaDateTimeUseCase`), then
+          call `PUT` with `UpdateMediaItemRequestDto(gps = PatchField.Value(GpsEditDto(...))` or `PatchField.SetNull)`
+          (note `cloudId` does not change, thumbnails are preserved, and `exiftool` rewrites GPS on disk). Overwrite the
+          `SYNCED` local photo copy via `LocalFileOverwriteHelper` so `size_bytes` and BLAKE3 stay identical to the
+          server (skipping file overwrite for `SYNCED` videos); evict `full_res_cache`, `share_cache`, and
+          `MediaDetailsRepository`, then trigger `MediaRefreshCoordinator` delta sync.
         - **`LOCAL_ONLY`:** Restricted to `ExifInterface`-writable photo MIME types (`JPEG`, `PNG`, `WebP` — disabled
           for `LOCAL_ONLY` videos & `HEIC`/`AVIF`/`GIF` until backed up). Obtain `MediaStore.createWriteRequest`, write
-          GPS tags via `ExifInterface.setLatLong` (or clear GPS EXIF attributes on remove) + `saveAttributes()`, await
-          `MediaScannerConnection.scanFile`, update `sizeBytes`, and reset `blake3Hash = null` in Room.
+          GPS tags via `ExifInterface.setLatLong` (or on remove, explicitly clear `TAG_GPS_LATITUDE`,
+          `TAG_GPS_LATITUDE_REF`, `TAG_GPS_LONGITUDE`, `TAG_GPS_LONGITUDE_REF`, `TAG_GPS_ALTITUDE`,
+          `TAG_GPS_ALTITUDE_REF`, `TAG_GPS_DATESTAMP`, `TAG_GPS_TIMESTAMP`, and `TAG_GPS_PROCESSING_METHOD` to `null`) +
+          `saveAttributes()`, await `MediaScannerConnection.scanFile`, update `sizeBytes`, and reset `blake3Hash = null`
+          in Room.
 
 ---
 
@@ -251,22 +282,28 @@ visible-grid drag-to-dismiss or predictive back.)*
     - Move `VisitedLocation`, `LocationMediaItem`, and `LocationDetailsResponse` into `common.proto`.
     - Add `optional int64 sort_timestamp` and `optional sint32 timezone_offset_minutes` to `LocationMediaItem` and
       populate both in `server/.../api/explore/locations.rs::get_location`. Sort results newest-first
-      `(yearMonth, sortTimestamp, id) DESC` (note `locations.rs` currently queries `ORDER BY m.sort_timestamp, m.id`
-      ascending) so location grids support `BY_MONTH` grouping, date scrubbing, and offline viewer titles.
+      `(yearMonth, sortTimestamp, id) DESC` (confirming whether updating `locations.rs`'s `ORDER BY m.sort_timestamp,
+      m.id` to `DESC` is also desired for Web's `LocationView.vue`, or sorting client-side) so location grids support
+      `BY_MONTH` grouping, date scrubbing, and offline viewer titles.
     - Render the **Visited Places** carousel/overview under `Collections → Places` (after the Map entry card).
     - Build `LocationDetailScreen` (`LocationDetailRoute(locationKey)`) matching `LocationView.vue`:
         - Top header combining a MapLibre map of photo dots in the area with overlaid location title, clickable
-          higher-admin context links (`admin1:<country>:<name>`, `country:<code>`), and item count.
-        - Tapping a dot on the map zooms/navigates directly into that sub-location's `LocationDetailRoute` (e.g.,
-          tapping a dot in Lelystad while viewing Flevoland navigates to Lelystad).
+          higher-admin context links (`admin1:<UPPER_COUNTRY>:<name>`, `country:<UPPER_COUNTRY>`), and item count.
+        - Tapping a dot on the map maps numeric `LocationMediaItem.location_id` to `place:<id>` and zooms/navigates
+          directly into that sub-location's `LocationDetailRoute` (e.g., tapping a dot in Lelystad while viewing
+          Flevoland navigates to Lelystad).
         - Below the header: `JustifiedMediaGrid` (`BY_MONTH`), `SelectionChrome`, and
           `ViewerSource.Location(locationKey)`.
 - [ ] **Explore tab (`MainDestination.EXPLORE`):**
     - Build **Activity Histograms** (`GET /api/explore/histograms`: hour of day, day of week, week of year charts).
+    - Add `ratio`, `sort_timestamp`, and `timezone_offset_minutes` to `ExploreMediaItem`
+      (`server/.../api/explore/interfaces.rs` & `service.rs::get_explore_table`) so items returned by
+      `GET /api/explore/table` can hydrate `TimelineMediaProjection` and size `HeroImageOverlay` cleanly.
     - Build a mobile-friendly **Explore Browser** (`GET /api/explore/table`): sortable card/list browser with sort
       chips (temperature, wind, precipitation, ISO, aperture, focal length, altitude, file size) where tapping an item
       opens `MediaViewerScreen` (`ViewerSource.Explore`).
-    - Include entry cards to **Map** (`MapRoute`) and **Endless Location Estimatr** (Phase 13).
+    - Include an entry card to **Map** (`MapRoute`) (adding the **Endless Location Estimatr** entry card in Phase 13
+      once Estimatr is implemented).
 
 ---
 
@@ -280,14 +317,17 @@ visible-grid drag-to-dismiss or predictive back.)*
       `GET /api/daily-cards` hides those cards from other devices.
     - Update `get_daily_cards` to stamp `card_date = target_date, shown = true` when picking dateless cards for
       `target_date`, and skip picking additional dateless cards for any `card_type` that already has cards assigned to
-      `target_date`. Nightly cleanup (`DELETE ... WHERE card_date < today`) continues to purge old days while keeping
-      Web, Android foreground, and Android notification checks consistent.
+      `target_date` (noting that if a dateless `card_type` rolls `false` on `chance`, a subsequent call will re-roll).
+      Nightly cleanup (`DELETE ... WHERE card_date < today`) continues to purge old days while keeping Web, Android
+      foreground, and Android notification checks consistent.
 - [ ] **Room Daily Cards cache (`daily_card` table):**
     - Cache `GET /api/daily-cards?date=YYYY-MM-DD` in Room by date (mirroring `web/.../dailyCardStore.ts`), cleaning
       expired dates and calling `POST /api/daily-cards/validate-media` when online to filter out deleted items.
 - [ ] **Timeline Daily Cards carousel (`TimelineScreen.kt`, `Style_and_Layout.md §6.3`):**
     - Render a horizontal `LazyRow` at the top of `TimelineScreen` above the first month header for `on_this_day`,
-      `cluster`, `person_through_the_years`, and `estimatr` cards (**without** a `×` dismiss button).
+      `cluster`, `person_through_the_years`, and `estimatr` cards (**without** a `×` dismiss button), resolving
+      `thumbnailMediaItemId`'s `hasThumbnails` from Room / embedded `payload` items (or `/api/photos/{id}/thumbnail`
+      fallback, since `DailyCardResponse` omits `hasThumbnails`).
 - [ ] **Full-screen Daily Collection Viewer (`DailyViewerRoute(cardId)`):**
     - Story-style full-screen slideshow for `on_this_day`, `cluster`, and `person_through_the_years` cards: segmented
       top progress bars, tap left/right to navigate, hold/tap to pause, smooth video playback, and an expandable
@@ -306,8 +346,8 @@ visible-grid drag-to-dismiss or predictive back.)*
     - Add an endless round-generator endpoint (e.g., `GET /api/daily-cards/estimatr/rounds?count=5`) so Endless mode
       works cleanly on both Android and Web while client apps keep round/score state locally.
 - [ ] **Location Estimatr UI (`LocationEstimatrScreen`):**
-    - Support both daily `estimatr` cards (`DailyViewerRoute`) and **Endless Location Estimatr** (launched from
-      `Explore`, fetching fresh batches of rounds continuously).
+    - Support both daily `estimatr` cards (`DailyViewerRoute`) and **Endless Location Estimatr** (adding the entry card
+      in `Explore` and fetching fresh batches of rounds continuously).
     - Interactive MapLibre guessing map: inspect/zoom photo, place guess pin, submit guess, reveal actual location +
       great-circle distance line & round score, and view final multi-round summary (for daily cards) or running
       score/streak (for endless mode).
@@ -329,7 +369,8 @@ visible-grid drag-to-dismiss or predictive back.)*
       `"On this day · 1 year ago"`, cluster title `"Exploring ancient ruins"`, or `"Location Estimatr"`).
 - [ ] **Deep link handling (`MainActivity.kt`, `AuthenticatedSession.kt`):**
     - Tapping a notification opens `MainActivity` with the target `cardId` and navigates straight into
-      `DailyViewerRoute(cardId)` (falling back gracefully if the user is signed out or the card expired).
+      `DailyViewerRoute(cardId)` (looking up the card from Phase 12's Room `daily_card` cache so cold-start launches
+      work cleanly, and falling back gracefully if the user is signed out or the card expired).
 
 ---
 
@@ -337,11 +378,12 @@ visible-grid drag-to-dismiss or predictive back.)*
 
 - [ ] **Replace `AvatarMenuSheet` with one consistent `AccountSettingsRoute` (`MainScreen.kt`,
   `AuthenticatedSession.kt`):**
-    - Remove `AvatarMenuSheet.kt`; tapping the top-right user avatar navigates directly to **`AccountSettingsRoute`**.
+    - Remove `AvatarMenuSheet.kt`, `MainUiState.isAvatarMenuOpen`, and `BackupSettingsRoute` (retiring/folding
+      `BackupSettingsScreen` into this unified hierarchy); tapping the top-right user avatar navigates directly to
+      **`AccountSettingsRoute`**.
     - Keep `AccountSettingsScreen` as the single top-level Account & Settings hub, linking into focused sub-pages
       (`BackupOptionsRoute`, `BackupDeviceFoldersRoute`, `UploadActivityRoute`, `FreeUpSpaceRoute`) without duplicating
-      controls between `AccountSettingsScreen` and `BackupSettingsScreen` (retire/fold `BackupSettingsScreen` into this
-      unified hierarchy).
+      controls between `AccountSettingsScreen` and `BackupSettingsScreen`.
 - [ ] **Account & Sync section:**
     - User avatar, name, email, server URL, live connection status (`NetworkMonitor` / `SyncState`), and **Sign Out**.
     - Remove the redundant `"Sync Library Now"` button (pull-to-refresh handles delta sync) and provide **Force full
@@ -353,7 +395,8 @@ visible-grid drag-to-dismiss or predictive back.)*
 - [ ] **Server Storage Overview (`GET /api/storage/summary`):**
     - Move `StorageSummaryResponse` into `common.proto`.
     - Display server media folder and app-data disk usage overview (explicitly omitting Large & Blurry review screens,
-      which remain web-only).
+      which remain web-only; note `media_folder_size_bytes` and `app_data_folder_size_bytes` reflect global server disk
+      usage across all users).
 - [ ] **App Preferences & Local Caches:**
     - Default timeline grid scale (synced with Phase 6 pinch-to-zoom).
     - Default cloud video quality (Wi-Fi vs. metered), playback speed, loop toggle (synced with `VideoPreferencesStore`),
@@ -370,15 +413,18 @@ visible-grid drag-to-dismiss or predictive back.)*
     - Extend `FullMediaItemDto` (`MediaFeaturesDto`) to deserialize `is_motion_photo` and
       `motion_photo_presentation_timestamp` (already selected by `MediaItemStore::find_by_id`).
     - Play Motion Photo video in `MediaViewerScreen` when enabled (and via hold/toggle pill on the still frame):
-        - For `CLOUD_ONLY` items: stream `${BASE_URL}/thumbnails/{cloudId}/motion.mp4` (`mediaItemService.getMotionVideo`),
-          stopping cleanly at `motion_photo_presentation_timestamp` (or `duration / 2` if unset).
+        - For `CLOUD_ONLY` items: stream `${BASE_URL}/thumbnails/{cloudId}/motion.mp4` (`mediaItemService.getMotionVideo`)
+          only when `item.hasThumbnails == true` (handling HTTP `404` silently since `generate_motion_thumbs` may return
+          `false` without producing `motion.mp4`), converting `motion_photo_presentation_timestamp` from **microseconds**
+          to **milliseconds** (`ts / 1_000L`, or stopping at `duration / 2` if unset).
         - For `LOCAL_ONLY` / `SYNCED` items: parse Android XMP (`MotionPhoto` / `MicroVideoOffset`) and feed the
           embedded MP4 byte range to `ExoPlayer` via a custom `MediaDataSource` (falling back to server `motion.mp4`
-          when `SYNCED` if XMP parsing is unavailable).
-- [ ] **3D Panoramas (`MediaViewerScreen`, `GET /api/photos/{id}/pano-config` — Native OpenGL ES / Filament only):**
+          when `SYNCED` and `hasThumbnails == true` if XMP parsing is unavailable).
+- [ ] **3D Panoramas (`MediaViewerScreen`, `FullMediaItemDto.panoramaConfig` — Native OpenGL ES / Filament only):**
     - Attempt a native **OpenGL ES / Filament** equirectangular/cubemap panorama renderer using
-      `FullMediaItemDto.panoramaConfig` / `GET /api/photos/{cloudId}/pano-config` (explicitly **no `WebView`**),
-      toggling between flat zoom and 3D mode inside `MediaViewerPager`.
+      `FullMediaItemDto.panoramaConfig` (already included in `/api/photos/{cloudId}/item`, with `/pano-config` as
+      fallback if needed; explicitly **no `WebView`**), toggling between flat zoom and 3D mode inside
+      `MediaViewerPager`.
     - *Scope fallback:* If native OpenGL ES / Filament panorama rendering proves overly complex or unreliable for
       cubemap/tile configs, drop 3D panorama mode and continue rendering panoramas as standard zoomable photos.
 

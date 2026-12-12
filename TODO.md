@@ -22,6 +22,7 @@
 * Make selecting photos work better on mobile
 * Fix Card collection viewer on mobile
 * make location estimatr work with mobile
+* web & watercolor dont work on non-localhost, remove them
 
 # SERVER
 
