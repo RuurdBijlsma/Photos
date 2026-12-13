@@ -50,48 +50,48 @@ current Android (`android/`), backend (`server/`), and web (`web/`) codebases.
 *(Pre-Phase 6 foundation so deep links out of `MediaViewerScreen` behave identically to web without breaking
 visible-grid drag-to-dismiss or predictive back.)*
 
-- [ ] **Stackable viewer overlay (`AuthenticatedSession.kt`, `SessionViewModelStoreHolder.kt`):**
-    - Replace the single `viewerLaunch` slot, single `hiddenMediaId`, separate `pending*ScrollMediaId` fields, and single
-      `viewerStore` in `SessionViewModelStoreHolder` with a per-`NavBackStackEntry` viewer state stack (`entryId ->
-      ViewerLaunchRequest` + `Map<String, ViewModelStore>`).
-    - Survive configuration changes / process death per entry while clearing stale `sourceRect` bounds on restore or if
-      the underlying grid scrolled while away (falling back to scale-to-center + fade when `TimelineTileBoundsRegistry`
-      does not have attached bounds for the restored entry's grid), and drop unrecoverable ephemeral remote viewer
-      entries gracefully after process death unless route/query parameters can reconstruct them.
-    - When navigating out of `MediaViewerScreen` to another route (`AlbumDetailRoute`, `PersonDetailRoute`,
-      `CameraDetailRoute`, `LocationDetailRoute`, `MapRoute`, `Search`), **suspend** the current `NavBackStackEntry`'s
-      viewer state instead of calling `viewerLaunch = null` and `clearViewerStore()`, and scope `isViewerOpen` on each
-      screen (`MainScreen`, `DeviceFolderDetailScreen`, `AlbumDetailScreen`, etc.) strictly to whether that entry's
-      viewer is currently active rather than suspended.
-    - When pressing **Back** from that pushed destination, `NavHost` pops back to the spawning
-      `NavBackStackEntry` and restores its viewer overlay at the active `mediaId` (supporting multi-hop chains like
-      `Timeline → Viewer → Album → Viewer → Person → Back → Viewer → Album → Back → Viewer → Timeline`). Clear
-      `sourceRect` and add an explicit `animateOnAppear: Boolean = true` flag on `ViewerHeroTransition` (because
-      `fallbackFadeIn` otherwise starts at `0f` when `sourceRect == null`) so restored suspended viewers skip
-      `playOpening()` / `fallbackFadeIn` (`hasFinishedOpening = true`, `fallbackFadeIn = 1f`), coordinating the restore
-      with `NavHost` `visibleEntries` / pop-transition completion so the fullscreen viewer does not replay the hero
-      fly-in or snap over the exiting route mid-animation. Also ensure suspending a viewer pauses/clears `ExoPlayer`
-      and restores system bars via `DisposableEffect`, then re-applies viewer bars on restore.
-    - Clear a viewer `ViewModelStore` only when its viewer is actually dismissed (or its owning `NavBackStackEntry` is
-      popped).
+- [ ] **Per-destination stackable viewer overlay (`AuthenticatedSession.kt`, `SessionViewModelStoreHolder.kt`):**
+    - Move `SessionMediaViewer` from the single overlay above `NavHost` into a shared per-destination `ViewerHost`
+      wrapper inside each viewer-capable `composable<...>` destination (keeping `MediaWriteConsent`,
+      `MediaDeleteConsent`, and `SnackbarHost` at the session root), and replace the global `viewerLaunch` /
+      `hiddenMediaId` / `pending*ScrollMediaId` slots and single `viewerStore` in `SessionViewModelStoreHolder` with a
+      per-`NavBackStackEntry` state stack (`entryId -> ViewerLaunchRequest` + `Map<String, ViewModelStore>`, pruning
+      popped entries as `currentBackStack` updates).
+    - Survive configuration changes / process death per entry (`animateOnAppear = false` on restore, keeping `mediaId`
+      synced across ID redirects while suspended, clearing stale `sourceRect` bounds, falling back to scale-to-center +
+      fade when `TimelineTileBoundsRegistry` has no attached bounds, and dropping unrecoverable ephemeral remote sources
+      in Phase 6+).
+    - When navigating out of `MediaViewerScreen` (`AlbumDetailRoute`, `PersonDetailRoute`, `CameraDetailRoute`,
+      `LocationDetailRoute`, `MapRoute`, `Search`), **suspend** that `NavBackStackEntry`'s viewer state (except the
+      same-route guard, which clears only that `entryId`) and scope `isViewerOpen`, `hiddenMediaId`, and
+      `pendingScrollMediaId` per entry (clearing `pendingScrollMediaId` even if `scrollToMediaIfNeeded` returns
+      `false`).
+    - Because each destination owns its own viewer inside `NavHost`, predictive pop smoothly reveals the suspended
+      viewer behind the exiting screen with zero grid flash or snap (`Timeline → Viewer → Album → Viewer → ...`). Gate
+      `VideoPlayerPage` auto-play and `ViewerSystemBarsEffect` on `isTopEntry` (`entry.id == currentBackStackEntry?.id`)
+      so suspended videos don't play or flip system bars mid-pop, and add `animateOnAppear: Boolean = true` on
+      `ViewerHeroTransition` (`hasFinishedOpening = true`, `openProgress = 1f`, `fallbackFadeIn = 1f`, `playOpening()`
+      no-op when `false`).
+    - Clear a viewer `ViewModelStore` only when its viewer is dismissed or its owning `NavBackStackEntry` is popped.
 - [ ] **Preserve predictive back end-to-end:**
     - Keep `NavHost`'s `predictivePopEnterTransition` / `predictivePopExitTransition` active for all pushed routes (
-      returning into the restored viewer cleanly).
-    - Replace `MediaViewerScreen`'s `BackHandler` with `BackHandler(enabled = transition.isInfoPanelActive)` (plus
-      `DateTimeEditDialog` guard) above `PredictiveBackHandler` (gated on
-      `!transition.isInfoPanelActive && uiState.dateTimeEditState == null && !transition.isClosing`) so edge-back
-      closes the inline `MediaInfoPanel` first, and otherwise interactively shrinks/fades `MediaViewerScreen` over the
-      live underlying grid and cancels smoothly if aborted.
+      revealing the suspended viewer underneath cleanly).
+    - Replace `MediaViewerScreen`'s `BackHandler` with `DateTimeEditDialog` + `BackHandler(enabled =
+      transition.isInfoPanelActive)` above `PredictiveBackHandler` (gated on `!transition.isInfoPanelActive &&
+      uiState.dateTimeEditState == null && !transition.isClosing`), adding explicit `BackEventCompat.progress`-driven
+      scale/offset/backdrop fields on `ViewerDragState` / `MediaViewerTransitionState` (since `ViewerDragState`
+      currently derives them solely from `distanceY`) so horizontal edge-back interactively shrinks/fades over the live
+      grid, transitions straight into `startClosing(...)` on commit, and settles back cleanly on `CancellationException`.
 - [ ] **Jump to Timeline (`ViewerTopBar.kt`):**
-    - When `source != ViewerSource.Timeline` **and** the active item exists in the main timeline
-      (`TimelineProjectionStore`, excluding unowned shared-album items and unbacked-up local folders), make the
-      top-center date/time pill in `ViewerTopBar` tappable (with a subtle visual cue such as a small chevron/underline;
-      keep the no-op `.clickable` absorber when disabled so pill taps never toggle chrome).
+    - When `source != ViewerSource.Timeline` **and** the active item exists in the main timeline (via an O(1)
+      `Set<String>` mapped on `Dispatchers.Default` from `TimelineProjectionStore`, excluding unowned shared-album items
+      and unbacked-up local folders), make the top-center date/time pill in `ViewerTopBar` tappable (ellipsizing
+      `topTitle` cleanly beside a trailing indicator icon, keeping the no-op `.clickable` absorber when disabled).
     - Tapping it **pops back to root `MainRoute`** (`navController.popBackStack<MainRoute>(inclusive = false)`), clears
       the viewer stack, clears any active selection mode on `TimelineViewModel`, switches `MainViewModel` to
-      `MainDestination.PHOTOS`, and sets a `pendingTimelineScrollMediaId` consumed inside `MainScreen` /
-      `TimelineScreen` once `timelineUiState.layout` contains that ID (since `timelineListState` is unattached whenever
-      `MainDestination != PHOTOS`).
+      `MainDestination.PHOTOS`, and sets a `pendingTimelineScrollMediaId` consumed inside `MainScreen` (alongside
+      `topBarVisibility.reveal()`)—never clearing it on Stage 1 of `ObserveTimelineUseCase` while
+      `TimelineProjectionStore` is `Loaded` and still contains `mediaId`.
 
 ---
 
