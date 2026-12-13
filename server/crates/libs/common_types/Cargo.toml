@@ -5,16 +5,16 @@ edition = "2024"
 build = "build.rs"
 
 [dependencies]
-sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-native-tls", "postgres", "chrono", "macros", "json", "uuid"] }
-serde = { version = "1.0.229", features = ["derive"] }
-prost = "0.14.4"
-url = "2.5.8"
+sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-native-tls", "postgres", "chrono", "macros", "json", "uuid"] }
+serde = { version = "1.0.230", features = ["derive"] }
+prost = "0.14.6"
+url = "2.5.9"
 face_id = "0.6.0"
 object_detector = { version = "0.6.0" }
 
 [build-dependencies]
-prost-build = "0.14.4"
-protox = { version = "0.9.1" }
+prost-build = "0.14.6"
+protox = { version = "0.10.0" }
 
 [features]
 load-dynamic = ["face_id/load-dynamic", "object_detector/load-dynamic"] # -> Load ONNXRuntime dynamically instead of statically

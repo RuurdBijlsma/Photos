@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Weather {
     pub temperature: Option<f32>,
-    pub dew_point: Option<f32>,
     pub relative_humidity: Option<i32>,
     pub precipitation: Option<f32>,
     pub snow: Option<i32>,
@@ -31,9 +30,6 @@ impl From<WeatherInfo> for Weather {
             temperature: hourly
                 .as_ref()
                 .and_then(|h| h.temperature.map(|t| t as f32)),
-            dew_point: hourly
-                .as_ref()
-                .and_then(|h| h.dew_point.map(|dp| dp as f32)),
             relative_humidity: hourly.as_ref().and_then(|h| h.relative_humidity),
             precipitation: hourly
                 .as_ref()
