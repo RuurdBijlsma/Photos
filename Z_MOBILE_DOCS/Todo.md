@@ -47,7 +47,7 @@ Support for Android 15 and up (API level 35).
 ### TODO
 
 * "cast" button (note: API 37 requires `ACCESS_LOCAL_NETWORK` permission for local discovery)
-* generic duplicate photo removal tool across all images in a user's library
+* ~~generic duplicate photo removal tool across all images in a user's library~~ *(excluded per `TODO/phases.md`)*
 * semantic search (backend is already there), wouldn't need offline items to be searchable
 * map view (and embedded mini-map in media info sheet)
 * daily cards on front page (similar to cards in Google Photos), with notifications. Things like "On this day (1 year
@@ -70,7 +70,7 @@ Support for Android 15 and up (API level 35).
 * search offline items as well (may need design considerations early on, depends on added complexity / drawbacks)
   * probably skipping this, too complicated. 
 * 3d panorama viewer
-* biometric lock for app? optionally of course
+* ~~biometric lock for app? optionally of course~~ *(excluded per `TODO/phases.md`)*
 
 ## ADMIN STUFF
 
