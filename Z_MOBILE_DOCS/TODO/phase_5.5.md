@@ -84,23 +84,34 @@ across multi-hop chains (`Timeline → Viewer → Album → Viewer → ...`).
     entries are composed simultaneously. Pass `isTopEntry = (entry.id == currentBackStackEntry?.id)` into
     `SessionMediaViewer`:
     * Gate `VideoPlayerPage` attachment/auto-play on `isTopEntry` so a suspended video does not start playing audio at
-      5% of a predictive-back swipe before commit.
+      5% of a predictive-back swipe before commit, **and** pause/stop playback (`videoController.pause()` or
+      `stopAndClear()`) in `LaunchedEffect(isTopEntry)` when `!isTopEntry` so audio stops immediately on an outward
+      push instead of continuing for the 300ms exit transition until `RememberViewerVideoController` disposes.
     * Gate `PredictiveBackHandler`, `BackHandler`, and `viewerVerticalGestures` on `isTopEntry` so a suspended viewer
       cannot intercept back events or touch gestures during transitions.
     * Gate `ViewerSystemBarsEffect` updates (`onViewerShown`, `onChromeVisibilityChanged`,
       `onInfoPanelAppearanceChanged`) on `isTopEntry` (moving `onViewerShown()` out of unconditional `DisposableEffect`
-      startup into `LaunchedEffect(isTopEntry, systemBars)`), and in `ViewerSystemBarsEffect`'s `DisposableEffect`
-      `onDispose` only call `systemBars.restoreForTimeline()` when `currentIsTopEntry` is still true—preventing an
+      startup into `LaunchedEffect(isTopEntry, systemBars)`). When `isTopEntry` transitions to `false` (suspending under
+      a pushed route), restore `isAppearanceLightNavigationBars = !isDarkTheme` and ensure `statusBars()` are shown so
+      destinations like `AlbumDetailScreen` (which never touch `isAppearanceLightNavigationBars`) don't inherit white
+      navigation bar icons in Light Mode after `Add to → New album`; and in `ViewerSystemBarsEffect`'s `DisposableEffect`
+      `onDispose`, only call `systemBars.restoreForTimeline()` when `currentIsTopEntry` is still true—preventing an
       unmounting suspended viewer from overwriting `AlbumDetailScreen`'s dark hero status bars 300ms after pushing out
-      or after a cancelled predictive-back preview. Likewise, ensure `AlbumDetailScreen`'s `DisposableEffect`
-      `onDispose` skips resetting `isAppearanceLightStatusBars` when the restored top entry has an open viewer.
+      or after a cancelled predictive-back preview. Likewise, pass a session-level `isTopEntryViewerOpen` (derived from
+      `currentBackStackEntry?.id in viewerStack`, distinct from `AlbumDetailScreen`'s per-entry `isViewerOpen`) so
+      `AlbumDetailScreen`'s `DisposableEffect` `onDispose` skips resetting `isAppearanceLightStatusBars` when popping
+      back to a suspended viewer.
   * **Restoring without hero fly-in replay:**
     * Add `val animateOnAppear: Boolean = true` to `ViewerLaunchRequest`, `MediaViewerTransitionState`, and
-      `ViewerHeroTransition`, and key `SessionMediaViewer` / `rememberMediaViewerTransitionState` cleanly on
-      `entryId` and `animateOnAppear`.
-    * When `animateOnAppear == false` (restored from suspension, rotation, or process death where `sourceRect == null`),
-      initialize `ViewerHeroTransition` with `hasFinishedOpening = true`, `openProgress = 1f`, and `fallbackFadeIn = 1f`
-      and early-return in `ViewerHeroTransition.playOpening()` so neither `playOpening()` nor `fallbackFadeIn` runs.
+      `ViewerHeroTransition`. Key `SessionMediaViewer` and `rememberMediaViewerTransitionState` strictly on **`entryId`**
+      (never `animateOnAppear` or `openSourceRect`), passing `initialAnimateOnAppear` and `initialOpenSourceRect` as
+      initialization-only parameters (or latching `hasValidOpenSource` at creation)—otherwise mutating `viewerStack` to
+      `animateOnAppear = false` and `sourceRect = null` on push would destroy `MediaViewerTransitionState` and snap
+      `MediaInfoPanel` closed on frame 1 of the 300ms exit transition.
+    * When `animateOnAppear == false` (restored after unmount, configuration change, or process death where
+      `sourceRect == null`), initialize `ViewerHeroTransition` with `hasFinishedOpening = true`, `openProgress = 1f`,
+      and `fallbackFadeIn = 1f` and early-return in `ViewerHeroTransition.playOpening()` so neither `playOpening()` nor
+      `fallbackFadeIn` runs.
     * Verify `MediaViewerViewModel` restores at `uiState.initialIndex` for its retained `activeMediaId` (including after
       process death when `DeviceFolderProjectionSource` or `AlbumProjectionSource` transitions from `Loading` to
       `Loaded`) without flashing page `0`, and verify `MediaViewerTransitionState.startClosing()` checks
@@ -132,15 +143,19 @@ gesturing back inside `MediaViewerScreen` itself.
        uiState.dateTimeEditState == null && !transition.isClosing)` to animate the inline `MediaInfoPanel` closed
        (`transition.requestCloseInfoPanel()`) without closing the viewer.
     3. **Viewer Dismiss (`PredictiveBackHandler`):** Guard with `PredictiveBackHandler(enabled = isTopEntry &&
-       !transition.isInfoPanelActive && uiState.dateTimeEditState == null && !transition.isClosing)`:
+       !transition.isOpeningHero && !transition.isInfoPanelActive && uiState.dateTimeEditState == null &&
+       !transition.isClosing)` (keeping a plain `BackHandler` fallback during `transition.isOpeningHero` so
+       `MediaViewerPager` at `pagerAlpha == 0f` never conflicts with `HeroImageOverlay`).
        * **Predictive-back state on `ViewerDragState` / `MediaViewerTransitionState`:** `ViewerDragState` currently
          derives `scale`, `backdropAlpha`, and `chromeAlpha` purely from `distanceY` (`offset.y.coerceAtLeast(0f)`),
-         which stays near `0` during a horizontal edge swipe. Add explicit predictive-back fields (`predictiveProgress`,
-         `predictiveOffset`, `predictiveScale`, `predictiveBackdropAlpha`, `predictiveChromeAlpha`) driven directly by
-         `BackEventCompat.progress`, `swipeEdge`, and vertical touch movement—exposed via `MediaViewerTransitionState`
-         methods (which owns `boundsRegistry` and `startClosing`)—so the viewer shrinks, shifts, fades backdrop/chrome
-         (`ViewerChromeOverlay`), and disables `MediaViewerPager` horizontal scrolling (`isPagerScrollEnabled`)
-         proportionally over the live underlying grid.
+         which stays near `0` during a horizontal edge swipe. Add explicit predictive-back fields (`isPredictiveBacking`,
+         `predictiveProgress`, `predictiveOffset`, `predictiveScale`, `predictiveBackdropAlpha`,
+         `predictiveChromeAlpha`) driven directly by `BackEventCompat.progress`, `swipeEdge`, and vertical touch
+         movement—exposed via `MediaViewerTransitionState` methods (which owns `boundsRegistry` and `startClosing`)—so
+         the viewer shrinks, shifts, fades backdrop/chrome (`ViewerChromeOverlay`), disables `MediaViewerPager`
+         horizontal scrolling (`isPagerScrollEnabled`), and marks `VideoPlayerPage`'s `isDragging` (`transition.isDragging
+         || transition.isDraggingInfo || transition.isPredictiveBacking`) so arriving `/item` updates cannot un-pause
+         playback mid-gesture.
        * Pause video playback (`videoController.pause()`) as the predictive back gesture begins (`progress` collection
          starts), hide the target tile (`onHiddenTimelineMediaChanged(activeItem.id)`) only when `boundsRegistry` has
          attached bounds, and keep system bars in viewer mode until the gesture commits.
@@ -148,9 +163,12 @@ gesturing back inside `MediaViewerScreen` itself.
          releaseBackdropAlpha)` into `transition.startClosing(releaseOffset, releaseScale, releaseBackdropAlpha)`,
          restoring `systemBars.restoreForTimeline()`, flushing pending rotation, and completing the spring flight to the
          origin tile (or scale-to-center fade-out + `onPreSyncScroll`).
-       * **On `CancellationException` (gesture aborted):** Smoothly settle predictive-back state back to resting scale
-         `1f`, `Offset.Zero`, `chromeAlpha = 1f`, and `backdropAlpha = 1f`, and clear `onHiddenTimelineMediaChanged(null)`
-         without dismissing the viewer.
+       * **On `CancellationException` (gesture aborted):** Because `PredictiveBackHandler`'s own coroutine scope is
+         already cancelled, launch the spring-back settle animation on `ViewerDragState`'s `scope` inside `catch (e:
+         CancellationException)` (then rethrow `e`) to smoothly settle predictive-back state back to resting scale `1f`,
+         `Offset.Zero`, `chromeAlpha = 1f`, and `backdropAlpha = 1f`, and clear `onHiddenTimelineMediaChanged(null)` only
+         in the settle completion callback (matching `ViewerDragState.settleBack`) so the hidden tile doesn't pop back
+         behind a still-shrunk viewer.
   * Verify `PredictiveBackHandler` does not conflict with `viewerVerticalGestures` (`PointerEventPass.Main`),
     `HorizontalPager`, or `TimelineScrubber`'s `systemGestureExclusion()`.
 
@@ -167,18 +185,19 @@ to that exact item in the main Photos timeline, clearing the navigation and view
     * When `source != ViewerSource.Timeline`, pass `mainTimelineProjectionSource: TimelineProjectionSource?` (omitted /
       `null` for `Timeline` viewers), call `mainTimelineProjectionSource?.ensureStarted()` in `init` (defensive after a
       prior sign-out `reset()`), and map its `TimelineProjectionState.Loaded.items` on `dispatchers.default` into a
-      `Set<String>` of IDs (avoiding O(N) main-thread scans across 50k+ items on page swipes). Mark
-      `canJumpToTimeline = true` only when the active item's ID (or resolved redirect) is present in that set—naturally
-      excluding unowned shared-album items, unbacked-up `LOCAL_ONLY` folder items, and soft-deleted Bin items.
+      ViewModel-private `Set<String>` of IDs (avoiding O(N) main-thread scans across 50k+ items on page swipes without
+      bloating `MediaViewerUiState` with a 50k-entry `Set`). Mark `canJumpToTimeline = true` only when the active item's
+      ID (or resolved redirect) is present in that set—naturally excluding unowned shared-album items, unbacked-up
+      `LOCAL_ONLY` folder items, and soft-deleted Bin items.
 * **Tappable Date/Time Pill (`ViewerTopBar.kt`, `ViewerChromeOverlay.kt`):**
   * Pass `canJumpToTimeline: Boolean` and `onJumpToTimeline: () -> Unit` into `ViewerChromeOverlay` → `ViewerTopBar`.
   * When `canJumpToTimeline` is true:
     * Wrap the existing `Column` (`topTitle` + optional `topSubtitle`, with `Modifier.weight(1f, fill = false)` on the
       `Column` and `maxLines = 1, overflow = TextOverflow.Ellipsis` on both texts) and a compact trailing cue icon
-      (e.g. `KeyboardArrowDown` / `OpenInNew`) inside a `Row(verticalAlignment = Alignment.CenterVertically)` so
-      two-line pills stay aligned and long titles ellipsize cleanly without clipping the icon or using
-      `animateContentSize()`. Use `Surface(onClick = onJumpToTimeline, shape = CircleShape, ...)` (or `.clip(CircleShape)`
-      before `.clickable`) so the touch ripple clips cleanly to the pill.
+      (e.g. `Icons.AutoMirrored.Filled.KeyboardArrowRight` or `OpenInNew`) inside a
+      `Row(verticalAlignment = Alignment.CenterVertically)` so two-line pills stay aligned and long titles ellipsize
+      cleanly without clipping the icon or using `animateContentSize()`. Use `Surface(onClick = onJumpToTimeline, shape =
+      CircleShape, ...)` (or `.clip(CircleShape)` before `.clickable`) so the touch ripple clips cleanly to the pill.
   * When `canJumpToTimeline` is false:
     * Retain the existing no-op `.clickable(indication = null, onClick = {})` absorber so taps on the pill never fall
       through to `ZoomableAsyncImage`'s chrome toggle.
@@ -192,7 +211,8 @@ to that exact item in the main Photos timeline, clearing the navigation and view
     3. Pop `navController` back to root `MainRoute` (`navController.popBackStack<MainRoute>(inclusive = false)`).
     4. Switch `MainViewModel` to `MainDestination.PHOTOS` (`mainViewModel.onTabSelected(MainNavTab.PHOTOS)`).
     5. Set `pendingTimelineScrollMediaId = mediaId` passed down to `MainScreen` (alongside `mainProjectionState` from
-       `container.timelineProjectionStore.state`).
+       `container.timelineProjectionStore.state`), resolving any active redirect via
+       `container.mediaRefreshCoordinator.resolveRedirect(mediaId) ?: mediaId`.
   * Consume `pendingTimelineScrollMediaId` directly inside `MainScreen` when `uiState.destination ==
     MainDestination.PHOTOS` (where `timelineListState`, `timelineUiState`, and `topBarVisibility` all live;
     `timelineListState` is unattached whenever `MainDestination != PHOTOS`):
