@@ -94,6 +94,7 @@ export interface Weather {
   peak_wind_gust?: number
   pressure?: number
   sunshine_minutes?: number
+  cloud_cover?: number
   condition?: string
   sunrise?: string
   sunset?: string
