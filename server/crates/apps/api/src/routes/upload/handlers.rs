@@ -35,7 +35,7 @@ pub async fn get_upload_jwt(
     let access_token = encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(settings.secrets.jwt.as_ref()),
+        &EncodingKey::from_secret(settings.secrets.jwt.as_ref()).map_err(Into::<AppError>::into)?,
     )
     .map_err(Into::<AppError>::into)?;
 

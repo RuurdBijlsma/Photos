@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                INSERT INTO weather (\n                    media_item_id, temperature, relative_humidity, precipitation, snow,\n                    wind_direction, wind_speed, peak_wind_gust, pressure, sunshine_minutes,\n                    condition, sunrise, sunset, dawn, dusk, is_daytime\n                )\n                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Float4",
+        "Int4",
+        "Float4",
+        "Int4",
+        "Int4",
+        "Float4",
+        "Float4",
+        "Float4",
+        "Int4",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Timestamptz",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9c666919961839f8248cd76319bf62f77ecbde6c5b62297e29ccabefd8029876"
+}

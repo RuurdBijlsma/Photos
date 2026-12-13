@@ -86,7 +86,6 @@ export interface Gps {
 
 export interface Weather {
   temperature?: number
-  dew_point?: number
   relative_humidity?: number
   precipitation?: number
   snow?: number

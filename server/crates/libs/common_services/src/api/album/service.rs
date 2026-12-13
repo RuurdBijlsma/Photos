@@ -509,7 +509,7 @@ pub async fn generate_invite(
     let token = encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(jwt_secret.as_ref()),
+        &EncodingKey::from_secret(jwt_secret.as_ref())?,
     )?;
 
     Ok(token)

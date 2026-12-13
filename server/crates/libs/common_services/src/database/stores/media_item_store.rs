@@ -410,7 +410,7 @@ impl MediaItemStore {
                     wind_direction, wind_speed, peak_wind_gust, pressure, sunshine_minutes,
                     condition, sunrise, sunset, dawn, dusk, is_daytime
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
                 "#,
                 id,
                 weather_info.temperature,
