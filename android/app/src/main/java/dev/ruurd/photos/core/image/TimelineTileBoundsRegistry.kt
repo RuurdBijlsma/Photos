@@ -39,45 +39,34 @@ fun lerp(
  * Rect/matrix allocations) and resolves [boundsInRoot] on demand when opening or dismissing the
  * media viewer.
  *
- * The same media id can be placed by two grids at once (predictive back composes the album or
- * folder grid and the timeline together), so every id keeps a stack of registrations. Unregistering
- * the top one falls back to the tile still composed underneath instead of dropping the id.
+ * Each viewer-capable `NavBackStackEntry` owns its own registry instance, so each tile id maps
+ * directly to a single [Entry] without per-tile list allocations.
  */
 class TimelineTileBoundsRegistry {
     private class Entry(val coords: LayoutCoordinates, val corners: TileCornerRadii)
 
-    private val entries = HashMap<String, MutableList<Entry>>()
+    private val entries = HashMap<String, Entry>()
 
     fun register(
         id: String,
         layoutCoordinates: LayoutCoordinates,
         cornerRadii: TileCornerRadii = TileCornerRadii.Zero,
     ) {
-        val stack = entries.getOrPut(id) { ArrayList(1) }
-        val existing = stack.indexOfFirst { it.coords === layoutCoordinates }
-        if (existing >= 0) {
-            stack[existing] = Entry(layoutCoordinates, cornerRadii)
-        } else {
-            stack.add(Entry(layoutCoordinates, cornerRadii))
+        val existing = entries[id]
+        if (existing != null && existing.coords === layoutCoordinates && existing.corners == cornerRadii) {
+            return
         }
+        entries[id] = Entry(layoutCoordinates, cornerRadii)
     }
 
     fun unregister(id: String, layoutCoordinates: LayoutCoordinates? = null) {
-        if (layoutCoordinates == null) {
+        if (layoutCoordinates == null || entries[id]?.coords === layoutCoordinates) {
             entries.remove(id)
-            return
         }
-        val stack = entries[id] ?: return
-        stack.removeAll { it.coords === layoutCoordinates }
-        if (stack.isEmpty()) entries.remove(id)
     }
 
     fun boundsInRoot(id: String): Rect? {
-        val coords = entries[id]?.lastAttached()?.coords
-        if (coords == null) {
-            entries.remove(id)
-            return null
-        }
+        val coords = entries[id]?.coords ?: return null
         if (!coords.isAttached) {
             entries.remove(id)
             return null
@@ -85,23 +74,23 @@ class TimelineTileBoundsRegistry {
         return coords.boundsInRoot()
     }
 
-    fun cornerRadii(id: String): TileCornerRadii = entries[id]?.lastAttached()?.corners ?: TileCornerRadii.Zero
+    fun cornerRadii(id: String): TileCornerRadii {
+        val entry = entries[id] ?: return TileCornerRadii.Zero
+        if (!entry.coords.isAttached) {
+            entries.remove(id)
+            return TileCornerRadii.Zero
+        }
+        return entry.corners
+    }
 
     /**
      * Id of the placed tile containing [pointInRoot], for drag-to-select hit-testing. Only composed
      * (visible + cached) tiles are registered, so this never walks the whole layout.
      */
     fun mediaIdAt(pointInRoot: Offset): String? {
-        for ((id, stack) in entries) {
-            val coords = stack.lastAttached()?.coords ?: continue
-            if (coords.boundsInRoot().contains(pointInRoot)) return id
-        }
-        return null
-    }
-
-    private fun MutableList<Entry>.lastAttached(): Entry? {
-        for (index in indices.reversed()) {
-            if (this[index].coords.isAttached) return this[index]
+        for ((id, entry) in entries) {
+            val coords = entry.coords
+            if (coords.isAttached && coords.boundsInRoot().contains(pointInRoot)) return id
         }
         return null
     }

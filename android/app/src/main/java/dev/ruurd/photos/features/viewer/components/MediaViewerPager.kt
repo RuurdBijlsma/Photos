@@ -208,6 +208,7 @@ private fun MediaViewerPageContent(
                         fullResFile = uiState.fullResFiles[item.id],
                         forceCloudSource = isLocalOverwriteFailed,
                         isInfoPanelRequested = isCurrentPage && transition.isInfoPanelRequested,
+                        isTopEntry = isTopEntry,
                         onFullResRequested = { onRequestFullRes(item) },
                         onZoomFractionChanged = { fraction -> onZoomFractionChanged(page, fraction) },
                         onHdrStateChanged = { hasPreviewGainmap, hasSubSamplingLayer ->

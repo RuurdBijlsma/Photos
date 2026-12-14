@@ -76,13 +76,14 @@ internal fun ViewerPagerBindingEffects(
     onSettledPage: (String) -> Unit,
     onPageZoomReset: () -> Unit,
     onReconnectRetry: () -> Unit,
+    isTopEntry: Boolean = true,
 ) {
     val currentItems by rememberUpdatedState(items)
     val currentActiveId by rememberUpdatedState(activeMediaId)
 
     var wasOnline by remember { mutableStateOf(isOnline) }
-    LaunchedEffect(isOnline) {
-        if (isOnline && !wasOnline) {
+    LaunchedEffect(isOnline, isTopEntry) {
+        if (isTopEntry && isOnline && !wasOnline) {
             onReconnectRetry()
         }
         wasOnline = isOnline
@@ -129,7 +130,8 @@ internal fun ViewerPagerBindingEffects(
             }
     }
 
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, isTopEntry) {
+        if (!isTopEntry) return@LaunchedEffect
         snapshotFlow {
             if (currentItems.isEmpty()) {
                 null

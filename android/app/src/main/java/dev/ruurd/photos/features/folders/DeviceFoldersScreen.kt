@@ -85,6 +85,7 @@ import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
+import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
@@ -282,6 +283,7 @@ fun DeviceFolderDetailScreen(
     hiddenMediaId: String? = null,
     pendingScrollMediaId: String? = null,
     onPendingScrollHandled: () -> Unit = {},
+    pendingScrollSignal: PendingScrollSignal? = null,
     isOnline: Boolean = true,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
@@ -319,6 +321,21 @@ fun DeviceFolderDetailScreen(
             leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
         )
         currentOnPendingScrollHandled()
+    }
+
+    if (pendingScrollSignal != null) {
+        val latestLayout by rememberUpdatedState(layout)
+        LaunchedEffect(pendingScrollSignal, uiState.isLoading) {
+            if (uiState.isLoading) return@LaunchedEffect
+            pendingScrollSignal.requests.collect { mediaId ->
+                listState.scrollToMediaIfNeeded(
+                    mediaId = mediaId,
+                    layout = latestLayout,
+                    leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
+                )
+                pendingScrollSignal.clear()
+            }
+        }
     }
 
     Box(

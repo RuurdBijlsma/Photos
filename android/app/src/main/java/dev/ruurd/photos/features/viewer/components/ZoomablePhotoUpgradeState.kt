@@ -46,6 +46,7 @@ internal fun rememberPhotoZoomUpgradeState(
     isInfoPanelRequested: Boolean,
     onFullResRequested: () -> Unit,
     onZoomFractionChanged: (Float) -> Unit,
+    isTopEntry: Boolean = true,
 ): ZoomablePhotoUpgradeState {
     val zoomSpec = remember { ZoomSpec(maxZoomFactor = MAX_ZOOM_FACTOR) }
     val previewZoomableState = rememberZoomableState(zoomSpec = zoomSpec)
@@ -129,8 +130,8 @@ internal fun rememberPhotoZoomUpgradeState(
         }
     }
 
-    // Keep N ± 1 offscreen neighbors and opening transitions on lightweight previews; upgrade to
-    // full-res after settling or immediately on zoom.
+    // Keep N ± 1 offscreen neighbors, opening transitions, and background predictive-back peeks on
+    // lightweight previews; upgrade to full-res after settling or immediately on zoom.
     LaunchedEffect(
         item.id,
         imageRevision,
@@ -144,12 +145,13 @@ internal fun rememberPhotoZoomUpgradeState(
         isActivePage,
         isOffscreen,
         isOpeningTransition,
+        isTopEntry,
     ) {
         if (isOffscreen) {
             isUpgradedToFullRes = false
             return@LaunchedEffect
         }
-        if (isOpeningTransition) {
+        if (isOpeningTransition || !isTopEntry) {
             return@LaunchedEffect
         }
         if (isActivePage && !item.isVideo && isPreviewZoomed) {

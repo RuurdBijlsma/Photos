@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,6 +97,7 @@ fun MediaViewerScreen(
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
+    onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
@@ -185,7 +187,11 @@ fun MediaViewerScreen(
     }
 
     DisposableEffect(viewModel) {
-        onDispose { viewModel.flushPendingRotation() }
+        viewModel.setActive(true)
+        onDispose {
+            viewModel.flushPendingRotation()
+            viewModel.setActive(false)
+        }
     }
 
     var activePageZoomFraction by remember { mutableFloatStateOf(0f) }
@@ -254,6 +260,19 @@ fun MediaViewerScreen(
         onActiveMediaChanged = onActiveMediaChanged,
     )
 
+    val isOpaqueBackdrop = remember(transition) {
+        derivedStateOf {
+            transition.closingState == null &&
+                !transition.isOpeningHero &&
+                !transition.isDragging &&
+                transition.backdropAlpha >= OPAQUE_BACKDROP_THRESHOLD
+        }
+    }
+    DisposableEffect(isOpaqueBackdrop, onRegisterOpaqueCheck) {
+        onRegisterOpaqueCheck { isOpaqueBackdrop.value }
+        onDispose { onRegisterOpaqueCheck(null) }
+    }
+
     ViewerPagerBindingEffects(
         pagerState = pagerState,
         items = items,
@@ -265,6 +284,7 @@ fun MediaViewerScreen(
         onSettledPage = viewModel::onSettledPage,
         onPageZoomReset = { activePageZoomFraction = 0f },
         onReconnectRetry = viewModel::retryActiveItemIfNeeded,
+        isTopEntry = isTopEntry,
     )
 
     ViewerPreSyncScrollEffect(
@@ -272,8 +292,14 @@ fun MediaViewerScreen(
         items = items,
         isClosing = { transition.isClosing },
         onPreSyncScroll = onPreSyncScroll,
+        isTopEntry = isTopEntry,
     )
-    ViewerPrefetchEffect(pagerState = pagerState, items = items, baseUrl = baseUrl)
+    ViewerPrefetchEffect(
+        pagerState = pagerState,
+        items = items,
+        baseUrl = baseUrl,
+        isTopEntry = isTopEntry,
+    )
 
     BackHandler(enabled = isTopEntry) {
         when {
@@ -565,3 +591,4 @@ fun MediaViewerScreen(
 
 private const val CHROME_FADE_MS = 180
 private const val INFO_PANEL_FADE_MS = 90
+private const val OPAQUE_BACKDROP_THRESHOLD = 0.999f

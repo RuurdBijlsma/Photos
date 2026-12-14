@@ -119,6 +119,7 @@ import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
+import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
@@ -178,6 +179,7 @@ fun AlbumDetailScreen(
     hiddenMediaId: String? = null,
     pendingScrollMediaId: String? = null,
     onPendingScrollHandled: () -> Unit = {},
+    pendingScrollSignal: PendingScrollSignal? = null,
     isViewerOpen: Boolean = false,
     isTopEntryViewerOpen: Boolean = false,
     skipStatusBarRestoreOnDispose: Boolean = false,
@@ -331,6 +333,21 @@ fun AlbumDetailScreen(
             leadingItemCount = ALBUM_DETAIL_LEADING_ITEM_COUNT,
         )
         currentOnPendingScrollHandled()
+    }
+
+    if (pendingScrollSignal != null) {
+        val latestLayout by rememberUpdatedState(uiState.layout)
+        LaunchedEffect(pendingScrollSignal, uiState.isLoading) {
+            if (uiState.isLoading) return@LaunchedEffect
+            pendingScrollSignal.requests.collect { mediaId ->
+                listState.scrollToMediaIfNeeded(
+                    mediaId = mediaId,
+                    layout = latestLayout,
+                    leadingItemCount = ALBUM_DETAIL_LEADING_ITEM_COUNT,
+                )
+                pendingScrollSignal.clear()
+            }
+        }
     }
 
     BackHandler(enabled = reorderState.isReordering || isEditingTitle || isSelectionMode) {

@@ -33,6 +33,7 @@ import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,7 +56,7 @@ class MediaViewerViewModel(
     private val dispatchers: AppDispatchers,
     videoPreferencesStore: VideoPreferencesSource = InMemoryVideoPreferencesSource(),
     isUnmeteredWithoutDataSaverProvider: () -> Boolean = { true },
-    mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
+    private val mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
     mediaMutationRepository: MediaMutationRepository? = null,
     rotateMediaUseCase: RotateMediaUseCase? = null,
     editMediaDateTimeUseCase: EditMediaDateTimeUseCase? = null,
@@ -140,6 +141,7 @@ class MediaViewerViewModel(
 
     private var hasUserToggledChrome = false
     private var hasResolvedInitialChrome = false
+    private var observerJob: Job? = null
 
     init {
         timelineProjectionStore.ensureStarted()
@@ -152,78 +154,102 @@ class MediaViewerViewModel(
             )
         }
 
-        videoStateCoordinator.observePreferences()
-        observeCoordinatorFlows()
-        observeUploadTransfers()
-        observeUnownedMediaIds()
         seedInitialProjection()
-        observeProjectionUpdates()
+        startObservers()
+    }
 
-        if (mediaRefreshCoordinator != null) {
-            viewModelScope.launch {
-                mediaRefreshCoordinator.changedCloudIds.collect(metadataLoader::invalidateCloudIds)
-            }
-            viewModelScope.launch {
-                mediaRefreshCoordinator.redirectedMediaIds.collect { (oldId, newId) ->
-                    rotationCoordinator.recordRedirect(oldId, newId)
-                    var itemToReload: TimelineMediaProjection? = null
-                    _uiState.update { current ->
-                        itemToReload = null
-                        if (current.activeMediaId != oldId) {
-                            current
-                        } else {
-                            val newIdx = current.items.indexOfFirst { it.id == newId }
-                            if (newIdx >= 0) {
-                                val newItem = current.items[newIdx]
-                                if (needsActiveInfoReload(current, newItem, idChanged = true)) {
-                                    itemToReload = newItem
-                                }
-                                current.copy(activeMediaId = newId, initialIndex = newIdx)
-                            } else {
+    /**
+     * Pauses projection/Room/coordinator collectors when this viewer is suspended behind pushed
+     * routes so subscription-scoped sources (`AlbumProjectionSource`, `DeviceFolderProjectionSource`)
+     * can release their Room queries and unmounted ViewModels stop scanning projection lists.
+     */
+    fun setActive(active: Boolean) {
+        if (active) {
+            if (observerJob?.isActive == true) return
+            timelineProjectionStore.ensureStarted()
+            metadataLoader.evictStaleDetails(mediaDetailsRepository)
+            startObservers()
+        } else {
+            observerJob?.cancel()
+            observerJob = null
+            metadataLoader.cancelNonEssentialWork()
+        }
+    }
+
+    private fun startObservers() {
+        observerJob?.cancel()
+        observerJob = viewModelScope.launch {
+            videoStateCoordinator.observePreferences(this)
+            observeCoordinatorFlows(this)
+            observeUploadTransfers(this)
+            observeUnownedMediaIds(this)
+            observeProjectionUpdates(this)
+            mediaRefreshCoordinator?.let { coordinator ->
+                launch {
+                    coordinator.changedCloudIds.collect(metadataLoader::invalidateCloudIds)
+                }
+                launch {
+                    coordinator.redirectedMediaIds.collect { (oldId, newId) ->
+                        rotationCoordinator.recordRedirect(oldId, newId)
+                        var itemToReload: TimelineMediaProjection? = null
+                        _uiState.update { current ->
+                            itemToReload = null
+                            if (current.activeMediaId != oldId) {
                                 current
+                            } else {
+                                val newIdx = current.items.indexOfFirst { it.id == newId }
+                                if (newIdx >= 0) {
+                                    val newItem = current.items[newIdx]
+                                    if (needsActiveInfoReload(current, newItem, idChanged = true)) {
+                                        itemToReload = newItem
+                                    }
+                                    current.copy(activeMediaId = newId, initialIndex = newIdx)
+                                } else {
+                                    current
+                                }
                             }
                         }
+                        itemToReload?.let(metadataLoader::loadActiveItemInfo)
                     }
-                    itemToReload?.let(metadataLoader::loadActiveItemInfo)
                 }
             }
         }
     }
 
-    private fun observeCoordinatorFlows() {
-        viewModelScope.launch {
+    private fun observeCoordinatorFlows(scope: CoroutineScope) {
+        scope.launch {
             rotationCoordinator.mutatingIdsSource.collect { ids ->
                 _uiState.update { it.copy(mutatingIds = ids.toPersistentSet()) }
             }
         }
-        viewModelScope.launch {
+        scope.launch {
             rotationCoordinator.staleOverwriteSource.collect { ids ->
                 _uiState.update { it.copy(localOverwriteFailedIds = ids.toPersistentSet()) }
             }
         }
-        viewModelScope.launch {
+        scope.launch {
             rotationCoordinator.imageRevisionsSource.collect { revisions ->
                 _uiState.update { it.copy(imageRevisionById = revisions) }
             }
         }
     }
 
-    private fun observeUploadTransfers() {
+    private fun observeUploadTransfers(scope: CoroutineScope) {
         val store = uploadQueueStore ?: return
-        viewModelScope.launch {
+        scope.launch {
             store.observeActiveTransferMediaIds().collect { ids ->
                 _uiState.update { it.copy(activeTransferIds = ids.toPersistentSet()) }
             }
         }
-        viewModelScope.launch {
+        scope.launch {
             store.observeQueuedOrActiveMediaIds().collect { ids ->
                 _uiState.update { it.copy(queuedOrActiveIds = ids.toPersistentSet()) }
             }
         }
     }
 
-    private fun observeUnownedMediaIds() {
-        viewModelScope.launch {
+    private fun observeUnownedMediaIds(scope: CoroutineScope) {
+        scope.launch {
             timelineProjectionStore.unownedMediaIds.collect { ids ->
                 _uiState.update { it.copy(unownedMediaIds = ids.toPersistentSet()) }
             }
@@ -309,8 +335,8 @@ class MediaViewerViewModel(
         }
     }
 
-    private fun observeProjectionUpdates() {
-        viewModelScope.launch(dispatchers.default) {
+    private fun observeProjectionUpdates(scope: CoroutineScope) {
+        scope.launch(dispatchers.default) {
             timelineProjectionStore.state.collectLatest { state ->
                 if (state !is TimelineProjectionState.Loaded) return@collectLatest
                 val latestUnowned = timelineProjectionStore.unownedMediaIds.value.toPersistentSet()

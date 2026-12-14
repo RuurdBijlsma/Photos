@@ -55,6 +55,36 @@ internal class ViewerMetadataLoader(
         settleJob = null
     }
 
+    /** Stops background settle prefetches and full-res downloads while the viewer is unmounted. */
+    fun cancelNonEssentialWork() {
+        settleJob?.cancel()
+        settleJob = null
+        currentItemInfoJob?.cancel()
+        currentItemInfoJob = null
+        cancelFullResExcept(activeCloudId = null)
+    }
+
+    /** Drops details evicted from [mediaDetailsRepository] while this viewer was suspended. */
+    fun evictStaleDetails(mediaDetailsRepository: MediaDetailsRepository) {
+        var activeToReload: TimelineMediaProjection? = null
+        uiState.update { current ->
+            val staleIds = current.detailsById.entries
+                .filter { (_, details) -> mediaDetailsRepository.peek(details.cloudId) == null }
+                .map { it.key }
+                .toSet()
+            if (staleIds.isEmpty()) return@update current
+            if (current.activeMediaId in staleIds) {
+                activeToReload = current.items.firstOrNull { it.id == current.activeMediaId }
+            }
+            current.copy(
+                detailsById = current.detailsById.filterKeys { it !in staleIds }.toPersistentMap(),
+                loadingDetailsIds = current.loadingDetailsIds.filter { it !in staleIds }.toPersistentSet(),
+                failedDetailsIds = current.failedDetailsIds.filter { it !in staleIds }.toPersistentSet(),
+            )
+        }
+        activeToReload?.let(::loadActiveItemInfo)
+    }
+
     fun onSettledPage(
         mediaId: String,
         hasLocalOverwriteFailure: (String) -> Boolean,
