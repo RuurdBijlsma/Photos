@@ -217,6 +217,8 @@ internal fun AuthenticatedSession(
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentTopEntryId = currentBackStackEntry?.id
         val isTopEntryViewerOpen = currentTopEntryId != null && currentTopEntryId in viewerStack
+        val isTopEntryAlbumDetail =
+            currentBackStackEntry?.destination?.hasRoute<AlbumDetailRoute>() == true
 
         LaunchedEffect(navController, sessionHolder) {
             navController.currentBackStack.collect { entries ->
@@ -279,7 +281,8 @@ internal fun AuthenticatedSession(
             startEditingTitle: Boolean = false,
         ) {
             val topEntry = navController.currentBackStackEntry
-            val alreadyOnAlbum = topEntry?.destination?.hasRoute<AlbumDetailRoute>() == true &&
+            if (topEntry == null || topEntry.id != sourceEntryId) return
+            val alreadyOnAlbum = topEntry.destination.hasRoute<AlbumDetailRoute>() &&
                 topEntry.toRoute<AlbumDetailRoute>().albumId == albumId
             hiddenMediaByEntry = hiddenMediaByEntry - sourceEntryId
             if (alreadyOnAlbum) {
@@ -641,6 +644,9 @@ internal fun AuthenticatedSession(
                             },
                             isViewerOpen = isEntryViewerOpen,
                             isTopEntryViewerOpen = isTopEntryViewerOpen,
+                            skipStatusBarRestoreOnDispose = currentTopEntryId != null &&
+                                currentTopEntryId != entryId &&
+                                isTopEntryAlbumDetail,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
                             onOpenAlbum = { targetAlbumId ->

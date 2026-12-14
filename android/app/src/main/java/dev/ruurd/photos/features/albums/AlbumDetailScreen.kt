@@ -180,6 +180,7 @@ fun AlbumDetailScreen(
     onPendingScrollHandled: () -> Unit = {},
     isViewerOpen: Boolean = false,
     isTopEntryViewerOpen: Boolean = false,
+    skipStatusBarRestoreOnDispose: Boolean = false,
     onShowMessage: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
@@ -260,6 +261,7 @@ fun AlbumDetailScreen(
 
     val currentIsViewerOpen by rememberUpdatedState(isViewerOpen)
     val currentIsTopEntryViewerOpen by rememberUpdatedState(isTopEntryViewerOpen)
+    val currentSkipStatusBarRestoreOnDispose by rememberUpdatedState(skipStatusBarRestoreOnDispose)
 
     LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen, isTopEntryViewerOpen) {
         if (window != null && !isViewerOpen && !isTopEntryViewerOpen) {
@@ -270,7 +272,11 @@ fun AlbumDetailScreen(
 
     DisposableEffect(window, isDarkTheme) {
         onDispose {
-            if (window != null && !currentIsViewerOpen && !currentIsTopEntryViewerOpen) {
+            if (window != null &&
+                !currentIsViewerOpen &&
+                !currentIsTopEntryViewerOpen &&
+                !currentSkipStatusBarRestoreOnDispose
+            ) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = !isDarkTheme
             }
