@@ -310,16 +310,15 @@ fun DeviceFolderDetailScreen(
         viewModel.clearSelection()
     }
 
-    LaunchedEffect(pendingScrollMediaId, layout) {
+    LaunchedEffect(pendingScrollMediaId, layout, uiState.isLoading) {
         val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
-        if (listState.scrollToMediaIfNeeded(
-                mediaId = mediaId,
-                layout = layout,
-                leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
-            )
-        ) {
-            currentOnPendingScrollHandled()
-        }
+        if (uiState.isLoading) return@LaunchedEffect
+        listState.scrollToMediaIfNeeded(
+            mediaId = mediaId,
+            layout = layout,
+            leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
+        )
+        currentOnPendingScrollHandled()
     }
 
     Box(

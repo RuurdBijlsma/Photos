@@ -139,6 +139,7 @@ interface AppContainer {
     val imageLoader: ImageLoader
     val memoryCacheKeyRegistry: MemoryCacheKeyRegistry
     val mediaImageRevisions: MediaImageRevisions
+    val mediaRefreshCoordinator: MediaRefreshCoordinator
     val mediaWriteConsent: MediaWriteConsent
     val mediaDeleteConsent: MediaDeleteConsent
     val timelineProjectionStore: TimelineProjectionSource
@@ -482,7 +483,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    private val mediaRefreshCoordinator: MediaRefreshCoordinator by lazy {
+    override val mediaRefreshCoordinator: MediaRefreshCoordinator by lazy {
         DefaultMediaRefreshCoordinator(
             mediaDetailsRepository = mediaDetailsRepository,
             fullResFileCache = fullResFileCache,

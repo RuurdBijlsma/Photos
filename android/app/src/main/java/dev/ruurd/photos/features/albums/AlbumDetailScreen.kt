@@ -179,6 +179,7 @@ fun AlbumDetailScreen(
     pendingScrollMediaId: String? = null,
     onPendingScrollHandled: () -> Unit = {},
     isViewerOpen: Boolean = false,
+    isTopEntryViewerOpen: Boolean = false,
     onShowMessage: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
@@ -257,8 +258,11 @@ fun AlbumDetailScreen(
         !isHeroScrolledAway &&
         !reorderState.isReordering
 
-    LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen) {
-        if (window != null && !isViewerOpen) {
+    val currentIsViewerOpen by rememberUpdatedState(isViewerOpen)
+    val currentIsTopEntryViewerOpen by rememberUpdatedState(isTopEntryViewerOpen)
+
+    LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen, isTopEntryViewerOpen) {
+        if (window != null && !isViewerOpen && !isTopEntryViewerOpen) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.isAppearanceLightStatusBars = !isDarkTheme && !hasHeroBehindStatusBar
         }
@@ -266,7 +270,7 @@ fun AlbumDetailScreen(
 
     DisposableEffect(window, isDarkTheme) {
         onDispose {
-            if (window != null) {
+            if (window != null && !currentIsViewerOpen && !currentIsTopEntryViewerOpen) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = !isDarkTheme
             }
@@ -315,14 +319,12 @@ fun AlbumDetailScreen(
     LaunchedEffect(pendingScrollMediaId, uiState.layout, uiState.isLoading) {
         val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
         if (uiState.isLoading) return@LaunchedEffect
-        if (listState.scrollToMediaIfNeeded(
-                mediaId = mediaId,
-                layout = uiState.layout,
-                leadingItemCount = ALBUM_DETAIL_LEADING_ITEM_COUNT,
-            )
-        ) {
-            currentOnPendingScrollHandled()
-        }
+        listState.scrollToMediaIfNeeded(
+            mediaId = mediaId,
+            layout = uiState.layout,
+            leadingItemCount = ALBUM_DETAIL_LEADING_ITEM_COUNT,
+        )
+        currentOnPendingScrollHandled()
     }
 
     BackHandler(enabled = reorderState.isReordering || isEditingTitle || isSelectionMode) {

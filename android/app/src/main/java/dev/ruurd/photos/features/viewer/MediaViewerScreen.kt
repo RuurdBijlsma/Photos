@@ -85,6 +85,9 @@ fun MediaViewerScreen(
     albumPickerState: AlbumPickerUiState,
     albumPickerActions: AlbumPickerActions,
     modifier: Modifier = Modifier,
+    entryId: String = "",
+    isTopEntry: Boolean = true,
+    animateOnAppear: Boolean = true,
     openSourceCorners: TileCornerRadii = TileCornerRadii.Zero,
     isOnline: Boolean = true,
     onActiveMediaChanged: (String) -> Unit = {},
@@ -198,6 +201,12 @@ fun MediaViewerScreen(
         onCloudVideoError = viewModel::onCloudVideoError,
     )
 
+    LaunchedEffect(isTopEntry, videoController) {
+        if (!isTopEntry) {
+            videoController.stopAndClear()
+        }
+    }
+
     val transition = rememberMediaViewerTransitionState(
         pagerState = pagerState,
         openSourceRect = openSourceRect,
@@ -209,6 +218,8 @@ fun MediaViewerScreen(
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
+        entryId = entryId,
+        animateOnAppear = animateOnAppear,
         onVerticalDragStart = videoController::pause,
         onClosingStart = viewModel::flushPendingRotation,
         systemBars = systemBars,
@@ -216,6 +227,7 @@ fun MediaViewerScreen(
 
     ViewerSystemBarsEffect(
         systemBars = systemBars,
+        isTopEntry = isTopEntry,
         isChromeVisible = uiState.isChromeVisible,
         isClosing = transition.isClosing,
         isInfoVisible = transition.shouldShowInfoPanel,
@@ -223,7 +235,7 @@ fun MediaViewerScreen(
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
     )
 
-    val isHdrCoordinatorActive = !transition.isOpeningHero && !transition.isClosing
+    val isHdrCoordinatorActive = isTopEntry && !transition.isOpeningHero && !transition.isClosing
     SideEffect {
         hdrCoordinator.isViewerActive = isHdrCoordinatorActive
         if (isHdrCoordinatorActive) {
@@ -263,7 +275,7 @@ fun MediaViewerScreen(
     )
     ViewerPrefetchEffect(pagerState = pagerState, items = items, baseUrl = baseUrl)
 
-    BackHandler {
+    BackHandler(enabled = isTopEntry) {
         when {
             uiState.dateTimeEditState != null -> viewModel.dismissDateTimeEditor()
             transition.isInfoPanelActive -> transition.requestCloseInfoPanel()
@@ -296,7 +308,13 @@ fun MediaViewerScreen(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged(transition::onSizeChanged)
-            .viewerVerticalGestures(transition),
+            .then(
+                if (isTopEntry) {
+                    Modifier.viewerVerticalGestures(transition)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -322,19 +340,21 @@ fun MediaViewerScreen(
                 onZoomFractionChanged = { page, fraction ->
                     if (page == pagerState.currentPage) activePageZoomFraction = fraction
                 },
+                isTopEntry = isTopEntry,
                 onEditDateTime = viewModel::openDateTimeEditor,
                 onOpenAlbum = onOpenAlbum,
             )
         }
 
-        if (transition.isOpeningHero && openSourceRect != null) {
+        val openingRect = transition.openSourceRect
+        if (transition.isOpeningHero && openingRect != null) {
             val openingItem = items.firstOrNull { it.id == uiState.activeMediaId }
                 ?: items.getOrNull(pagerState.currentPage)
             if (openingItem != null) {
                 HeroImageOverlay(
                     item = openingItem,
                     baseUrl = baseUrl,
-                    rect = transition.openingRect(openSourceRect, openingItem),
+                    rect = transition.openingRect(openingRect, openingItem),
                     alpha = 1f,
                     cornerRadii = transition.openingCornerRadii(),
                     fullResFile = uiState.fullResFiles[openingItem.id],

@@ -49,6 +49,7 @@ internal class MediaViewerTransitionState(
     initialSize: IntSize,
     initialOpenSourceRect: Rect?,
     initialOpenSourceCorners: TileCornerRadii,
+    initialAnimateOnAppear: Boolean = true,
     private val systemBars: ViewerSystemBars,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onPreSyncScroll: (String) -> Unit,
@@ -59,10 +60,19 @@ internal class MediaViewerTransitionState(
         memoryCacheKeyRegistry = memoryCacheKeyRegistry,
         sheetCornerOverlapPx = metrics.sheetCornerOverlapPx,
     )
+    private val animateOnAppear: Boolean = initialAnimateOnAppear
+    internal val openSourceRect: Rect? = if (initialAnimateOnAppear) initialOpenSourceRect else null
+    internal val openSourceCorners: TileCornerRadii = if (initialAnimateOnAppear) {
+        initialOpenSourceCorners
+    } else {
+        TileCornerRadii.Zero
+    }
     private val hero = ViewerHeroTransition(
-        initiallyHasOpenSource = initialOpenSourceRect != null &&
+        initiallyHasOpenSource = initialAnimateOnAppear &&
+            initialOpenSourceRect != null &&
             initialSize.width > 0 &&
             initialSize.height > 0,
+        animateOnAppear = initialAnimateOnAppear,
     )
     internal val panel = ViewerInfoPanelState(scope, geometry, metrics)
     internal val drag = ViewerDragState(scope)
@@ -76,8 +86,6 @@ internal class MediaViewerTransitionState(
     internal var items: ImmutableList<TimelineMediaProjection> = persistentListOf()
     internal var activeMediaId: String = ""
     internal var isZoomed: Boolean = false
-    internal var openSourceRect: Rect? = initialOpenSourceRect
-    internal var openSourceCorners: TileCornerRadii = initialOpenSourceCorners
     internal var onHiddenTimelineMediaChanged: (String?) -> Unit = onHiddenTimelineMediaChanged
     internal var onPreSyncScroll: (String) -> Unit = onPreSyncScroll
     internal var onDismissFinished: () -> Unit = onDismissFinished
@@ -123,7 +131,10 @@ internal class MediaViewerTransitionState(
     }
 
     val hasValidOpenSource: Boolean
-        get() = openSourceRect != null && viewerSize.width > 0 && viewerSize.height > 0
+        get() = animateOnAppear &&
+            openSourceRect != null &&
+            viewerSize.width > 0 &&
+            viewerSize.height > 0
 
     val isOpeningHero: Boolean
         get() = hasValidOpenSource && !hero.hasFinishedOpening && hero.closingState == null
@@ -344,6 +355,8 @@ internal fun rememberMediaViewerTransitionState(
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onPreSyncScroll: (String) -> Unit,
     onDismissFinished: () -> Unit,
+    entryId: String = "",
+    animateOnAppear: Boolean = true,
     onVerticalDragStart: () -> Unit = {},
     onClosingStart: () -> Unit = {},
     systemBars: ViewerSystemBars = rememberViewerSystemBars(),
@@ -359,6 +372,7 @@ internal fun rememberMediaViewerTransitionState(
     }
 
     val state = remember(
+        entryId,
         scope,
         imageLoader,
         memoryCacheKeyRegistry,
@@ -376,6 +390,7 @@ internal fun rememberMediaViewerTransitionState(
             initialSize = containerSize,
             initialOpenSourceRect = openSourceRect,
             initialOpenSourceCorners = openSourceCorners,
+            initialAnimateOnAppear = animateOnAppear,
             systemBars = systemBars,
             onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
             onPreSyncScroll = onPreSyncScroll,
@@ -390,8 +405,6 @@ internal fun rememberMediaViewerTransitionState(
         state.items = items
         state.activeMediaId = activeMediaId
         state.isZoomed = isZoomed
-        state.openSourceRect = openSourceRect
-        state.openSourceCorners = openSourceCorners
         state.onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged
         state.onPreSyncScroll = onPreSyncScroll
         state.onDismissFinished = onDismissFinished

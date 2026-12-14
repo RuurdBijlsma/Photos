@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
@@ -102,10 +104,9 @@ internal fun AuthenticatedSession(
             override val viewModelStore: ViewModelStore = sessionHolder.storeForUser(user.id)
         }
     }
-    val boundsRegistry = remember(user.id) { TimelineTileBoundsRegistry() }
 
-    // Hosted above the viewer overlay so dismissing the viewer while MediaStore.createWriteRequest
-    // is visible never drops the activity result callback.
+    // Hosted above NavHost so dismissing a viewer while MediaStore.createWriteRequest or
+    // createDeleteRequest is visible never drops the activity result callback.
     val writeConsentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
     ) { result ->
@@ -141,7 +142,6 @@ internal fun AuthenticatedSession(
     CompositionLocalProvider(
         LocalViewModelStoreOwner provides sessionOwner,
         LocalMemoryCacheKeyRegistry provides container.memoryCacheKeyRegistry,
-        LocalTimelineTileBoundsRegistry provides boundsRegistry,
     ) {
         val userKey = "user_${user.id}"
         val mainViewModel: MainViewModel = viewModel(
@@ -208,13 +208,40 @@ internal fun AuthenticatedSession(
         }
 
         var rootContainerSize by remember { mutableStateOf(IntSize.Zero) }
-        var viewerLaunch by rememberSaveable(user.id, stateSaver = ViewerLaunchRequestSaver) {
-            mutableStateOf<ViewerLaunchRequest?>(null)
+        var viewerStack by rememberSaveable(user.id, stateSaver = ViewerLaunchStackSaver) {
+            mutableStateOf<Map<String, ViewerLaunchRequest>>(emptyMap())
         }
-        var hiddenMediaId by remember { mutableStateOf<String?>(null) }
-        // The folder and album grids own their own list states, so the viewer asks them to scroll.
-        var pendingFolderScrollMediaId by remember { mutableStateOf<String?>(null) }
-        var pendingAlbumScrollMediaId by remember { mutableStateOf<String?>(null) }
+        var hiddenMediaByEntry by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var pendingScrollByEntry by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+        val currentBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentTopEntryId = currentBackStackEntry?.id
+        val isTopEntryViewerOpen = currentTopEntryId != null && currentTopEntryId in viewerStack
+
+        LaunchedEffect(navController, sessionHolder) {
+            navController.currentBackStack.collect { entries ->
+                // Ignore the initial empty emission before NavHost attaches its restored graph.
+                if (entries.isEmpty()) return@collect
+                val activeIds = entries.mapTo(HashSet(entries.size)) { it.id }
+                sessionHolder.pruneViewerStores(activeIds)
+                viewerStack = viewerStack.filterKeys { it in activeIds }
+                hiddenMediaByEntry = hiddenMediaByEntry.filterKeys { it in activeIds }
+                pendingScrollByEntry = pendingScrollByEntry.filterKeys { it in activeIds }
+            }
+        }
+
+        LaunchedEffect(container) {
+            container.mediaRefreshCoordinator.redirectedMediaIds.collect { (oldId, newId) ->
+                if (oldId == newId) return@collect
+                val resolvedNewId = container.mediaRefreshCoordinator.resolveRedirect(newId) ?: newId
+                viewerStack = viewerStack.mapValues { (_, req) ->
+                    if (req.mediaId == oldId) req.copy(mediaId = resolvedNewId) else req
+                }
+                pendingScrollByEntry = pendingScrollByEntry.mapValues { (_, id) ->
+                    if (id == oldId) resolvedNewId else id
+                }
+            }
+        }
 
         fun syncTimelineToMedia(mediaId: String) {
             coroutineScope.launch {
@@ -223,17 +250,21 @@ internal fun AuthenticatedSession(
         }
 
         fun openViewer(
+            entryId: String,
             mediaId: String,
             sourceRect: Rect?,
             sourceCorners: TileCornerRadii,
             source: ViewerSource,
         ) {
-            if (viewerLaunch == null) {
-                viewerLaunch = ViewerLaunchRequest(
-                    mediaId = mediaId,
-                    sourceRect = sourceRect,
-                    sourceCorners = sourceCorners,
-                    source = source,
+            if (entryId !in viewerStack) {
+                viewerStack = viewerStack + (
+                    entryId to ViewerLaunchRequest(
+                        mediaId = mediaId,
+                        sourceRect = sourceRect,
+                        sourceCorners = sourceCorners,
+                        source = source,
+                        animateOnAppear = true,
+                    )
                 )
             }
         }
@@ -242,23 +273,36 @@ internal fun AuthenticatedSession(
             navController.navigate(AlbumDetailRoute(albumId = albumId, startEditingTitle = true))
         }
 
-        fun dismissViewerAndOpenAlbum(albumId: String, startEditingTitle: Boolean = false) {
+        fun openAlbumFromViewer(
+            sourceEntryId: String,
+            albumId: String,
+            startEditingTitle: Boolean = false,
+        ) {
             val topEntry = navController.currentBackStackEntry
             val alreadyOnAlbum = topEntry?.destination?.hasRoute<AlbumDetailRoute>() == true &&
                 topEntry.toRoute<AlbumDetailRoute>().albumId == albumId
-            hiddenMediaId = null
-            pendingFolderScrollMediaId = null
-            pendingAlbumScrollMediaId = null
-            viewerLaunch = null
-            sessionHolder.clearViewerStore()
-            if (!alreadyOnAlbum) {
+            hiddenMediaByEntry = hiddenMediaByEntry - sourceEntryId
+            if (alreadyOnAlbum) {
+                pendingScrollByEntry = pendingScrollByEntry - sourceEntryId
+                viewerStack = viewerStack - sourceEntryId
+                sessionHolder.clearViewerStore(sourceEntryId)
+            } else {
+                viewerStack[sourceEntryId]?.let { currentLaunch ->
+                    viewerStack = viewerStack + (
+                        sourceEntryId to currentLaunch.copy(
+                            sourceRect = null,
+                            sourceCorners = TileCornerRadii.Zero,
+                            animateOnAppear = false,
+                        )
+                    )
+                }
                 navController.navigate(
                     AlbumDetailRoute(albumId = albumId, startEditingTitle = startEditingTitle),
                 )
             }
         }
 
-        fun offerAlbumAdded(albumId: String, message: String) {
+        fun offerAlbumAdded(sourceEntryId: String, albumId: String, message: String) {
             coroutineScope.launch {
                 undoSnackbarHostState.currentSnackbarData?.dismiss()
                 val result = undoSnackbarHostState.showSnackbar(
@@ -267,7 +311,7 @@ internal fun AuthenticatedSession(
                     duration = SnackbarDuration.Short,
                 )
                 if (result == SnackbarResult.ActionPerformed) {
-                    dismissViewerAndOpenAlbum(albumId)
+                    openAlbumFromViewer(sourceEntryId, albumId)
                 }
             }
         }
@@ -277,76 +321,110 @@ internal fun AuthenticatedSession(
                 .fillMaxSize()
                 .onSizeChanged { rootContainerSize = it },
         ) {
-            // NavHost container (MainScreen root + pushed routes).
-            // Suppress accessibility and focus while viewer overlay is open.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (viewerLaunch != null) {
-                            Modifier
-                                .semantics { hideFromAccessibility() }
-                                .focusProperties { canFocus = false }
-                        } else {
-                            Modifier
-                        },
-                    ),
+            NavHost(
+                navController = navController,
+                startDestination = MainRoute,
+                modifier = Modifier.fillMaxSize(),
+                enterTransition = {
+                    slideIntoContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                        animationSpec = tween(NAV_TRANSITION_MS),
+                    )
+                },
+                exitTransition = {
+                    slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                        animationSpec = tween(NAV_TRANSITION_MS),
+                        targetOffset = { it / 4 },
+                    )
+                },
+                popEnterTransition = {
+                    slideIntoContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.End,
+                        animationSpec = tween(NAV_TRANSITION_MS),
+                        initialOffset = { it / 4 },
+                    )
+                },
+                popExitTransition = {
+                    slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.End,
+                        animationSpec = tween(NAV_TRANSITION_MS),
+                    )
+                },
+                predictivePopEnterTransition = { swipeEdge ->
+                    val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
+                        AnimatedContentTransitionScope.SlideDirection.Left
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.Right
+                    }
+                    slideIntoContainer(
+                        towards = direction,
+                        animationSpec = tween(NAV_TRANSITION_MS),
+                        initialOffset = { it / 4 },
+                    )
+                },
+                predictivePopExitTransition = { swipeEdge ->
+                    val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
+                        AnimatedContentTransitionScope.SlideDirection.Left
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.Right
+                    }
+                    slideOutOfContainer(
+                        towards = direction,
+                        animationSpec = tween(NAV_TRANSITION_MS),
+                    )
+                },
             ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = MainRoute,
-                    modifier = Modifier.fillMaxSize(),
-                    enterTransition = {
-                        slideIntoContainer(
-                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                            animationSpec = tween(NAV_TRANSITION_MS),
-                        )
-                    },
-                    exitTransition = {
-                        slideOutOfContainer(
-                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
-                            animationSpec = tween(NAV_TRANSITION_MS),
-                            targetOffset = { it / 4 },
-                        )
-                    },
-                    popEnterTransition = {
-                        slideIntoContainer(
-                            towards = AnimatedContentTransitionScope.SlideDirection.End,
-                            animationSpec = tween(NAV_TRANSITION_MS),
-                            initialOffset = { it / 4 },
-                        )
-                    },
-                    popExitTransition = {
-                        slideOutOfContainer(
-                            towards = AnimatedContentTransitionScope.SlideDirection.End,
-                            animationSpec = tween(NAV_TRANSITION_MS),
-                        )
-                    },
-                    predictivePopEnterTransition = { swipeEdge ->
-                        val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
-                            AnimatedContentTransitionScope.SlideDirection.Left
-                        } else {
-                            AnimatedContentTransitionScope.SlideDirection.Right
-                        }
-                        slideIntoContainer(
-                            towards = direction,
-                            animationSpec = tween(NAV_TRANSITION_MS),
-                            initialOffset = { it / 4 },
-                        )
-                    },
-                    predictivePopExitTransition = { swipeEdge ->
-                        val direction = if (swipeEdge == BackEventCompat.EDGE_RIGHT) {
-                            AnimatedContentTransitionScope.SlideDirection.Left
-                        } else {
-                            AnimatedContentTransitionScope.SlideDirection.Right
-                        }
-                        slideOutOfContainer(
-                            towards = direction,
-                            animationSpec = tween(NAV_TRANSITION_MS),
-                        )
-                    },
-                ) {
-                    composable<MainRoute> {
+                composable<MainRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollMediaId = pendingScrollByEntry[entryId],
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            hiddenMediaByEntry = if (mediaId != null) {
+                                hiddenMediaByEntry + (entryId to mediaId)
+                            } else {
+                                hiddenMediaByEntry - entryId
+                            }
+                        },
+                        onPreSyncScroll = { mediaId -> syncTimelineToMedia(mediaId) },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack[entryId]?.let { current ->
+                                if (current.mediaId != activeId) {
+                                    viewerStack = viewerStack + (
+                                        entryId to current.copy(mediaId = activeId)
+                                    )
+                                }
+                            }
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry = hiddenMediaByEntry - entryId
+                            pendingScrollByEntry = pendingScrollByEntry - entryId
+                            viewerStack = viewerStack - entryId
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
+                        onOpenNewAlbum = { albumId ->
+                            openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
+                        },
+                        onAlbumAdded = { albumId, message ->
+                            offerAlbumAdded(entryId, albumId, message)
+                        },
+                    ) { _, entryHiddenMediaId, _ ->
                         MainScreen(
                             viewModel = mainViewModel,
                             timelineViewModel = timelineViewModel,
@@ -354,13 +432,15 @@ internal fun AuthenticatedSession(
                             deviceFolders = deviceFoldersUiState.folders,
                             albums = albumsUiState.albums,
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
-                            hiddenTimelineMediaId = if (viewerLaunch?.source == ViewerSource.Timeline) {
-                                hiddenMediaId
-                            } else {
-                                null
-                            },
+                            hiddenTimelineMediaId = entryHiddenMediaId,
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
-                                openViewer(mediaId, sourceRect, sourceCorners, ViewerSource.Timeline)
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Timeline,
+                                )
                             },
                             onOpenFolder = { bucketId ->
                                 navController.navigate(DeviceFolderDetailRoute(bucketId))
@@ -381,43 +461,93 @@ internal fun AuthenticatedSession(
                             albumPickerActions = albumPickerActions,
                         )
                     }
-                    composable<DeviceFoldersRoute> {
-                        DeviceFoldersOverviewScreen(
-                            uiState = deviceFoldersUiState,
-                            baseUrl = mainUiState.serverUrl,
-                            onBack = { navController.popBackStack() },
-                            onFolderClick = { bucketId ->
-                                navController.navigate(DeviceFolderDetailRoute(bucketId))
-                            },
-                        )
-                    }
-                    composable<AlbumsRoute> {
-                        AlbumsOverviewScreen(
-                            viewModel = albumsViewModel,
-                            onBack = { navController.popBackStack() },
-                            onAlbumClick = { albumId ->
-                                navController.navigate(AlbumDetailRoute(albumId))
-                            },
-                            onAlbumCreated = ::openNewAlbum,
-                        )
-                    }
-                    composable<DeviceFolderDetailRoute> { backStackEntry ->
-                        val bucketId = backStackEntry.toRoute<DeviceFolderDetailRoute>().bucketId
-                        val detailViewModel: DeviceFolderDetailViewModel = viewModel(
-                            viewModelStoreOwner = backStackEntry,
-                            key = "${userKey}_folder_$bucketId",
-                            factory = container.deviceFolderDetailViewModelFactory(bucketId),
-                        )
+                }
+                composable<DeviceFoldersRoute> {
+                    DeviceFoldersOverviewScreen(
+                        uiState = deviceFoldersUiState,
+                        baseUrl = mainUiState.serverUrl,
+                        onBack = { navController.popBackStack() },
+                        onFolderClick = { bucketId ->
+                            navController.navigate(DeviceFolderDetailRoute(bucketId))
+                        },
+                    )
+                }
+                composable<AlbumsRoute> {
+                    AlbumsOverviewScreen(
+                        viewModel = albumsViewModel,
+                        onBack = { navController.popBackStack() },
+                        onAlbumClick = { albumId ->
+                            navController.navigate(AlbumDetailRoute(albumId))
+                        },
+                        onAlbumCreated = ::openNewAlbum,
+                    )
+                }
+                composable<DeviceFolderDetailRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val bucketId = backStackEntry.toRoute<DeviceFolderDetailRoute>().bucketId
+                    val detailViewModel: DeviceFolderDetailViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_folder_$bucketId",
+                        factory = container.deviceFolderDetailViewModelFactory(bucketId),
+                    )
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollMediaId = pendingScrollByEntry[entryId],
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            hiddenMediaByEntry = if (mediaId != null) {
+                                hiddenMediaByEntry + (entryId to mediaId)
+                            } else {
+                                hiddenMediaByEntry - entryId
+                            }
+                        },
+                        onPreSyncScroll = { mediaId ->
+                            pendingScrollByEntry = pendingScrollByEntry + (entryId to mediaId)
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack[entryId]?.let { current ->
+                                if (current.mediaId != activeId) {
+                                    viewerStack = viewerStack + (
+                                        entryId to current.copy(mediaId = activeId)
+                                    )
+                                }
+                            }
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry = hiddenMediaByEntry - entryId
+                            pendingScrollByEntry = pendingScrollByEntry - entryId
+                            viewerStack = viewerStack - entryId
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
+                        onOpenNewAlbum = { albumId ->
+                            openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
+                        },
+                        onAlbumAdded = { albumId, message ->
+                            offerAlbumAdded(entryId, albumId, message)
+                        },
+                    ) { _, entryHiddenMediaId, entryPendingScrollMediaId ->
                         DeviceFolderDetailScreen(
                             viewModel = detailViewModel,
                             baseUrl = mainUiState.serverUrl,
-                            hiddenMediaId = if (viewerLaunch?.source == ViewerSource.DeviceFolder(bucketId)) {
-                                hiddenMediaId
-                            } else {
-                                null
+                            hiddenMediaId = entryHiddenMediaId,
+                            pendingScrollMediaId = entryPendingScrollMediaId,
+                            onPendingScrollHandled = {
+                                pendingScrollByEntry = pendingScrollByEntry - entryId
                             },
-                            pendingScrollMediaId = pendingFolderScrollMediaId,
-                            onPendingScrollHandled = { pendingFolderScrollMediaId = null },
                             isOnline = mainUiState.isOnline,
                             onUndoAvailable = ::offerUndo,
                             onOpenAlbum = { albumId ->
@@ -429,6 +559,7 @@ internal fun AuthenticatedSession(
                             onBack = { navController.popBackStack() },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
+                                    entryId,
                                     mediaId,
                                     sourceRect,
                                     sourceCorners,
@@ -437,34 +568,79 @@ internal fun AuthenticatedSession(
                             },
                         )
                     }
-                    composable<AlbumDetailRoute> { backStackEntry ->
-                        val route = backStackEntry.toRoute<AlbumDetailRoute>()
-                        val albumId = route.albumId
-                        val albumDetailViewModel: AlbumDetailViewModel = viewModel(
-                            viewModelStoreOwner = backStackEntry,
-                            key = "${userKey}_album_$albumId",
-                            factory = container.albumDetailViewModelFactory(
-                                albumId = albumId,
-                                startEditingTitle = route.startEditingTitle,
-                            ),
-                        )
+                }
+                composable<AlbumDetailRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val route = backStackEntry.toRoute<AlbumDetailRoute>()
+                    val albumId = route.albumId
+                    val albumDetailViewModel: AlbumDetailViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_album_$albumId",
+                        factory = container.albumDetailViewModelFactory(
+                            albumId = albumId,
+                            startEditingTitle = route.startEditingTitle,
+                        ),
+                    )
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollMediaId = pendingScrollByEntry[entryId],
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            hiddenMediaByEntry = if (mediaId != null) {
+                                hiddenMediaByEntry + (entryId to mediaId)
+                            } else {
+                                hiddenMediaByEntry - entryId
+                            }
+                        },
+                        onPreSyncScroll = { mediaId ->
+                            pendingScrollByEntry = pendingScrollByEntry + (entryId to mediaId)
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack[entryId]?.let { current ->
+                                if (current.mediaId != activeId) {
+                                    viewerStack = viewerStack + (
+                                        entryId to current.copy(mediaId = activeId)
+                                    )
+                                }
+                            }
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry = hiddenMediaByEntry - entryId
+                            pendingScrollByEntry = pendingScrollByEntry - entryId
+                            viewerStack = viewerStack - entryId
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenNewAlbum = { targetAlbumId ->
+                            openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
+                        },
+                        onAlbumAdded = { targetAlbumId, message ->
+                            offerAlbumAdded(entryId, targetAlbumId, message)
+                        },
+                    ) { isEntryViewerOpen, entryHiddenMediaId, entryPendingScrollMediaId ->
                         AlbumDetailScreen(
                             viewModel = albumDetailViewModel,
                             albumId = albumId,
-                            hiddenMediaId = if (viewerLaunch?.source == ViewerSource.Album(albumId)) {
-                                hiddenMediaId
-                            } else {
-                                null
+                            hiddenMediaId = entryHiddenMediaId,
+                            pendingScrollMediaId = entryPendingScrollMediaId,
+                            onPendingScrollHandled = {
+                                pendingScrollByEntry = pendingScrollByEntry - entryId
                             },
-                            pendingScrollMediaId = if (
-                                viewerLaunch?.source == ViewerSource.Album(albumId)
-                            ) {
-                                pendingAlbumScrollMediaId
-                            } else {
-                                null
-                            },
-                            onPendingScrollHandled = { pendingAlbumScrollMediaId = null },
-                            isViewerOpen = viewerLaunch != null,
+                            isViewerOpen = isEntryViewerOpen,
+                            isTopEntryViewerOpen = isTopEntryViewerOpen,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
                             onOpenAlbum = { targetAlbumId ->
@@ -478,6 +654,7 @@ internal fun AuthenticatedSession(
                             onBack = { navController.popBackStack() },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
+                                    entryId,
                                     mediaId,
                                     sourceRect,
                                     sourceCorners,
@@ -486,108 +663,63 @@ internal fun AuthenticatedSession(
                             },
                         )
                     }
-                    composable<BackupSettingsRoute> {
-                        val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
-                            key = "${userKey}_backup_settings",
-                            factory = container.backupSettingsViewModelFactory(),
-                        )
-                        BackupSettingsScreen(
-                            viewModel = backupSettingsViewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenBackupOptions = { navController.navigate(BackupOptionsRoute) },
-                            onOpenUploadActivity = { navController.navigate(UploadActivityRoute) },
-                            onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
-                        )
-                    }
-                    composable<BackupOptionsRoute> {
-                        val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
-                            key = "${userKey}_backup_options",
-                            factory = container.backupSettingsViewModelFactory(),
-                        )
-                        BackupOptionsScreen(
-                            viewModel = backupSettingsViewModel,
-                            onBack = { navController.popBackStack() },
-                            onOpenDeviceFolders = {
-                                navController.navigate(BackupDeviceFoldersRoute)
-                            },
-                        )
-                    }
-                    composable<BackupDeviceFoldersRoute> { backStackEntry ->
-                        val backupDeviceFoldersViewModel: BackupDeviceFoldersViewModel = viewModel(
-                            viewModelStoreOwner = backStackEntry,
-                            factory = container.backupDeviceFoldersViewModelFactory(),
-                        )
-                        BackupDeviceFoldersScreen(
-                            viewModel = backupDeviceFoldersViewModel,
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
-                    composable<UploadActivityRoute> { backStackEntry ->
-                        val uploadActivityViewModel: UploadActivityViewModel = viewModel(
-                            viewModelStoreOwner = backStackEntry,
-                            factory = container.uploadActivityViewModelFactory(),
-                        )
-                        UploadActivityScreen(
-                            viewModel = uploadActivityViewModel,
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
-                    composable<FreeUpSpaceRoute> { backStackEntry ->
-                        val freeUpSpaceViewModel: FreeUpSpaceViewModel = viewModel(
-                            viewModelStoreOwner = backStackEntry,
-                            factory = container.freeUpSpaceViewModelFactory(),
-                        )
-                        FreeUpSpaceScreen(
-                            viewModel = freeUpSpaceViewModel,
-                            onBack = { navController.popBackStack() },
-                        )
-                    }
                 }
-            }
-
-            // MediaViewerScreen translucent overlay above NavHost
-            val launch = viewerLaunch
-            if (launch != null) {
-                SessionMediaViewer(
-                    container = container,
-                    sessionHolder = sessionHolder,
-                    userId = user.id,
-                    userKey = userKey,
-                    viewerMediaId = launch.mediaId,
-                    source = launch.source,
-                    baseUrl = mainUiState.serverUrl,
-                    isOnline = mainUiState.isOnline,
-                    openSourceRect = launch.sourceRect,
-                    openSourceCorners = launch.sourceCorners,
-                    containerSize = rootContainerSize,
-                    deleteScope = coroutineScope,
-                    onHiddenMediaChanged = { hiddenMediaId = it },
-                    onPreSyncScroll = { mediaId ->
-                        when (launch.source) {
-                            ViewerSource.Timeline -> syncTimelineToMedia(mediaId)
-                            is ViewerSource.DeviceFolder -> pendingFolderScrollMediaId = mediaId
-                            is ViewerSource.Album -> pendingAlbumScrollMediaId = mediaId
-                        }
-                    },
-                    onActiveMediaChanged = { activeId ->
-                        viewerLaunch = viewerLaunch?.copy(mediaId = activeId)
-                    },
-                    onDismissFinished = {
-                        hiddenMediaId = null
-                        pendingFolderScrollMediaId = null
-                        pendingAlbumScrollMediaId = null
-                        viewerLaunch = null
-                        sessionHolder.clearViewerStore()
-                    },
-                    onUndoAvailable = ::offerUndo,
-                    albumPickerState = albumPickerState,
-                    albumPickerActions = albumPickerActions,
-                    onOpenAlbum = { albumId -> dismissViewerAndOpenAlbum(albumId) },
-                    onOpenNewAlbum = { albumId ->
-                        dismissViewerAndOpenAlbum(albumId, startEditingTitle = true)
-                    },
-                    onAlbumAdded = ::offerAlbumAdded,
-                )
+                composable<BackupSettingsRoute> {
+                    val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
+                        key = "${userKey}_backup_settings",
+                        factory = container.backupSettingsViewModelFactory(),
+                    )
+                    BackupSettingsScreen(
+                        viewModel = backupSettingsViewModel,
+                        onBack = { navController.popBackStack() },
+                        onOpenBackupOptions = { navController.navigate(BackupOptionsRoute) },
+                        onOpenUploadActivity = { navController.navigate(UploadActivityRoute) },
+                        onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
+                    )
+                }
+                composable<BackupOptionsRoute> {
+                    val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
+                        key = "${userKey}_backup_options",
+                        factory = container.backupSettingsViewModelFactory(),
+                    )
+                    BackupOptionsScreen(
+                        viewModel = backupSettingsViewModel,
+                        onBack = { navController.popBackStack() },
+                        onOpenDeviceFolders = {
+                            navController.navigate(BackupDeviceFoldersRoute)
+                        },
+                    )
+                }
+                composable<BackupDeviceFoldersRoute> { backStackEntry ->
+                    val backupDeviceFoldersViewModel: BackupDeviceFoldersViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        factory = container.backupDeviceFoldersViewModelFactory(),
+                    )
+                    BackupDeviceFoldersScreen(
+                        viewModel = backupDeviceFoldersViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<UploadActivityRoute> { backStackEntry ->
+                    val uploadActivityViewModel: UploadActivityViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        factory = container.uploadActivityViewModelFactory(),
+                    )
+                    UploadActivityScreen(
+                        viewModel = uploadActivityViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<FreeUpSpaceRoute> { backStackEntry ->
+                    val freeUpSpaceViewModel: FreeUpSpaceViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        factory = container.freeUpSpaceViewModelFactory(),
+                    )
+                    FreeUpSpaceScreen(
+                        viewModel = freeUpSpaceViewModel,
+                        onBack = { navController.popBackStack() },
+                    )
+                }
             }
 
             SnackbarHost(
@@ -604,20 +736,141 @@ internal fun AuthenticatedSession(
 private const val NAV_TRANSITION_MS = 300
 
 /**
+ * Hosts a viewer-capable destination alongside its own [TimelineTileBoundsRegistry] and per-entry
+ * [SessionMediaViewer], so outward navigation suspends the viewer inside its NavBackStackEntry
+ * and predictive back reveals it together with its underlying grid.
+ */
+@Composable
+private fun ViewerHost(
+    entryId: String,
+    isTopEntry: Boolean,
+    viewerLaunch: ViewerLaunchRequest?,
+    hiddenMediaId: String?,
+    pendingScrollMediaId: String?,
+    container: AppContainer,
+    sessionHolder: SessionViewModelStoreHolder,
+    userId: Int,
+    userKey: String,
+    baseUrl: String,
+    isOnline: Boolean,
+    containerSize: IntSize,
+    deleteScope: CoroutineScope,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
+    onHiddenMediaChanged: (String?) -> Unit,
+    onPreSyncScroll: (mediaId: String) -> Unit,
+    onActiveMediaChanged: (String) -> Unit,
+    onDismissFinished: () -> Unit,
+    onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
+    onOpenAlbum: (albumId: String) -> Unit,
+    onOpenNewAlbum: (albumId: String) -> Unit,
+    onAlbumAdded: (albumId: String, message: String) -> Unit,
+    content: @Composable (
+        isViewerOpen: Boolean,
+        hiddenMediaId: String?,
+        pendingScrollMediaId: String?,
+    ) -> Unit,
+) {
+    val boundsRegistry = remember(entryId) { TimelineTileBoundsRegistry() }
+    val isViewerOpen = viewerLaunch != null
+
+    CompositionLocalProvider(LocalTimelineTileBoundsRegistry provides boundsRegistry) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (isViewerOpen) {
+                            Modifier
+                                .semantics { hideFromAccessibility() }
+                                .focusProperties { canFocus = false }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                content(isViewerOpen, hiddenMediaId, pendingScrollMediaId)
+            }
+
+            if (viewerLaunch != null) {
+                key(entryId) {
+                    SessionMediaViewer(
+                        entryId = entryId,
+                        isTopEntry = isTopEntry,
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = userId,
+                        userKey = userKey,
+                        viewerMediaId = viewerLaunch.mediaId,
+                        source = viewerLaunch.source,
+                        animateOnAppear = viewerLaunch.animateOnAppear,
+                        baseUrl = baseUrl,
+                        isOnline = isOnline,
+                        openSourceRect = viewerLaunch.sourceRect,
+                        openSourceCorners = viewerLaunch.sourceCorners,
+                        containerSize = containerSize,
+                        deleteScope = deleteScope,
+                        onHiddenMediaChanged = onHiddenMediaChanged,
+                        onPreSyncScroll = onPreSyncScroll,
+                        onActiveMediaChanged = onActiveMediaChanged,
+                        onDismissFinished = onDismissFinished,
+                        onUndoAvailable = onUndoAvailable,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onOpenAlbum = onOpenAlbum,
+                        onOpenNewAlbum = onOpenNewAlbum,
+                        onAlbumAdded = onAlbumAdded,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * The item the viewer was opened from, plus the timeline tile it flew out of. The bounds only
- * describe this composition's tiles, so only the media id is saved: after process death the viewer
- * reopens with a plain fade instead of trusting a stale tile rect.
+ * describe this composition's tiles, so only the entry id, media id, and source are saved: after
+ * configuration changes or process death the viewer reopens directly without replaying a fade-in.
  */
 private data class ViewerLaunchRequest(
     val mediaId: String,
     val sourceRect: Rect? = null,
     val sourceCorners: TileCornerRadii = TileCornerRadii.Zero,
     val source: ViewerSource = ViewerSource.Timeline,
+    val animateOnAppear: Boolean = true,
 )
 
-private val ViewerLaunchRequestSaver: Saver<ViewerLaunchRequest?, List<String>> = Saver(
-    save = { request -> request?.let { arrayListOf(it.mediaId, it.source.encode()) } },
-    restore = { saved -> ViewerLaunchRequest(mediaId = saved[0], source = decodeViewerSource(saved[1])) },
+private val ViewerLaunchStackSaver: Saver<Map<String, ViewerLaunchRequest>, List<String>> = Saver(
+    save = { stack ->
+        ArrayList<String>(stack.size * 3).apply {
+            stack.forEach { (entryId, request) ->
+                add(entryId)
+                add(request.mediaId)
+                add(request.source.encode())
+            }
+        }
+    },
+    restore = { saved ->
+        buildMap {
+            var i = 0
+            while (i + 2 < saved.size) {
+                val entryId = saved[i]
+                val mediaId = saved[i + 1]
+                val source = decodeViewerSource(saved[i + 2])
+                if (source != null) {
+                    put(
+                        entryId,
+                        ViewerLaunchRequest(
+                            mediaId = mediaId,
+                            source = source,
+                            animateOnAppear = false,
+                        ),
+                    )
+                }
+                i += 3
+            }
+        }
+    },
 )
 
 private fun ViewerSource.encode(): String = when (this) {
@@ -626,21 +879,25 @@ private fun ViewerSource.encode(): String = when (this) {
     is ViewerSource.Album -> "album:$albumId"
 }
 
-private fun decodeViewerSource(encoded: String): ViewerSource = when {
+private fun decodeViewerSource(encoded: String): ViewerSource? = when {
+    encoded == "timeline" -> ViewerSource.Timeline
     encoded.startsWith("folder:") -> ViewerSource.DeviceFolder(encoded.removePrefix("folder:"))
     encoded.startsWith("album:") -> ViewerSource.Album(encoded.removePrefix("album:"))
-    else -> ViewerSource.Timeline
+    else -> null
 }
 
-/** The viewer gets its own per-user store so reopening it always starts from the clicked item. */
+/** Each NavBackStackEntry gets its own viewer store so multi-hop stacks keep independent state. */
 @Composable
 private fun SessionMediaViewer(
+    entryId: String,
+    isTopEntry: Boolean,
     container: AppContainer,
     sessionHolder: SessionViewModelStoreHolder,
     userId: Int,
     userKey: String,
     viewerMediaId: String,
     source: ViewerSource,
+    animateOnAppear: Boolean,
     baseUrl: String,
     isOnline: Boolean,
     openSourceRect: Rect?,
@@ -658,15 +915,15 @@ private fun SessionMediaViewer(
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
 ) {
-    val viewerOwner = remember(userId, sessionHolder) {
+    val viewerOwner = remember(userId, entryId, sessionHolder) {
         object : ViewModelStoreOwner {
             override val viewModelStore: ViewModelStore =
-                sessionHolder.viewerStoreForUser(userId)
+                sessionHolder.viewerStoreForEntry(userId, entryId)
         }
     }
     val viewerViewModel: MediaViewerViewModel = viewModel(
         viewModelStoreOwner = viewerOwner,
-        key = "${userKey}_viewer",
+        key = "${userKey}_viewer_$entryId",
         factory = container.mediaViewerViewModelFactory(viewerMediaId, source),
     )
 
@@ -681,6 +938,9 @@ private fun SessionMediaViewer(
         onHiddenTimelineMediaChanged = onHiddenMediaChanged,
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
+        entryId = entryId,
+        isTopEntry = isTopEntry,
+        animateOnAppear = animateOnAppear,
         onActiveMediaChanged = onActiveMediaChanged,
         onUndoAvailable = onUndoAvailable,
         deleteScope = deleteScope,
