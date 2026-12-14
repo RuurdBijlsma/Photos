@@ -71,6 +71,7 @@ import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
@@ -81,6 +82,7 @@ import dev.ruurd.photos.features.main.components.FloatingBottomNavHeight
 import dev.ruurd.photos.features.main.components.MainNavTab
 import dev.ruurd.photos.features.main.components.PhotosTopBar
 import dev.ruurd.photos.features.main.components.PhotosTopBarHeight
+import dev.ruurd.photos.features.main.components.TopBarVisibilityState
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
 import dev.ruurd.photos.features.timeline.TimelineScreen
@@ -106,6 +108,9 @@ fun MainScreen(
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
     pendingScrollSignal: PendingScrollSignal? = null,
+    pendingTimelineScrollMediaId: String? = null,
+    mainProjectionState: TimelineProjectionState = TimelineProjectionState.Loading,
+    onPendingTimelineScrollHandled: () -> Unit = {},
     onMediaClick: (
         mediaId: String,
         sourceRect: Rect?,
@@ -247,6 +252,18 @@ fun MainScreen(
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
     val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
     val hideTopBar = uiState.destination == MainDestination.PHOTOS && topBarVisibility.hidden
+
+    if (pendingTimelineScrollMediaId != null) {
+        TimelineJumpScrollEffect(
+            timelineViewModel = timelineViewModel,
+            timelineListState = timelineListState,
+            topBarVisibility = topBarVisibility,
+            destination = uiState.destination,
+            mainProjectionState = mainProjectionState,
+            pendingMediaId = pendingTimelineScrollMediaId,
+            onHandled = onPendingTimelineScrollHandled,
+        )
+    }
 
     Box(
         modifier = modifier
@@ -435,6 +452,36 @@ private fun TimelinePendingScrollEffect(
                 layout = latestLayout,
             )
             pendingScrollSignal.clear()
+        }
+    }
+}
+
+@Composable
+private fun TimelineJumpScrollEffect(
+    timelineViewModel: TimelineViewModel,
+    timelineListState: LazyListState,
+    topBarVisibility: TopBarVisibilityState,
+    destination: MainDestination,
+    mainProjectionState: TimelineProjectionState,
+    pendingMediaId: String,
+    onHandled: () -> Unit,
+) {
+    val timelineUiState by timelineViewModel.uiState.collectAsState()
+    LaunchedEffect(
+        pendingMediaId,
+        destination,
+        timelineUiState.layout,
+        timelineUiState.isLoading,
+        mainProjectionState,
+    ) {
+        if (destination != MainDestination.PHOTOS || timelineUiState.isLoading) return@LaunchedEffect
+        topBarVisibility.reveal()
+        val scrolled = timelineListState.scrollToMediaIfNeeded(
+            mediaId = pendingMediaId,
+            layout = timelineUiState.layout,
+        )
+        if (scrolled || isPendingTimelineScrollMissing(pendingMediaId, mainProjectionState)) {
+            onHandled()
         }
     }
 }

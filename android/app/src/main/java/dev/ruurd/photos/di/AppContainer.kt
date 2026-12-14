@@ -788,6 +788,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 deleteMediaUseCase = deleteMediaUseCase,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
+                mainTimelineProjectionSource = timelineProjectionStore.takeUnless { source == ViewerSource.Timeline },
             )
         }
     }

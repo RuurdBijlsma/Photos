@@ -41,6 +41,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
@@ -69,6 +71,11 @@ class MediaViewerViewModel(
     isOnlineProvider: () -> Boolean = { true },
     /** Application-scoped coroutine scope, so a commit survives the viewer being dismissed. */
     appScope: CoroutineScope? = null,
+    /**
+     * The main Photos timeline projection, passed only for non-Timeline viewers: an item that is
+     * reachable there can be jumped to from the viewer's top pill.
+     */
+    private val mainTimelineProjectionSource: TimelineProjectionSource? = null,
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -143,8 +150,12 @@ class MediaViewerViewModel(
     private var hasResolvedInitialChrome = false
     private var observerJob: Job? = null
 
+    /** IDs of the main timeline, so eligibility is an O(1) lookup instead of an O(N) scan. */
+    private val mainTimelineIds = MutableStateFlow<Set<String>>(emptySet())
+
     init {
         timelineProjectionStore.ensureStarted()
+        startMainTimelineTracking()
 
         _uiState.update {
             it.copy(
@@ -210,10 +221,41 @@ class MediaViewerViewModel(
                             }
                         }
                         itemToReload?.let(metadataLoader::loadActiveItemInfo)
+                        refreshCanJumpToTimeline()
                     }
                 }
             }
         }
+    }
+
+    private fun startMainTimelineTracking() {
+        val source = mainTimelineProjectionSource ?: return
+        source.ensureStarted()
+        viewModelScope.launch(dispatchers.default) {
+            source.state.collectLatest { state ->
+                if (state !is TimelineProjectionState.Loaded) return@collectLatest
+                mainTimelineIds.value = state.items.mapTo(HashSet(state.items.size)) { it.id }
+                refreshCanJumpToTimeline()
+            }
+        }
+        viewModelScope.launch {
+            _uiState.map { it.activeMediaId }.distinctUntilChanged()
+                .collect { refreshCanJumpToTimeline() }
+        }
+    }
+
+    private fun refreshCanJumpToTimeline() {
+        val activeId = _uiState.value.activeMediaId
+        val canJump = mainTimelineProjectionSource != null && isInMainTimeline(activeId)
+        _uiState.update { if (it.canJumpToTimeline == canJump) it else it.copy(canJumpToTimeline = canJump) }
+    }
+
+    private fun isInMainTimeline(mediaId: String): Boolean {
+        val ids = mainTimelineIds.value
+        if (ids.isEmpty()) return false
+        if (mediaId in ids) return true
+        val redirectedId = rotationCoordinator.resolveRedirectChain(mediaId) ?: return false
+        return redirectedId in ids
     }
 
     private fun observeCoordinatorFlows(scope: CoroutineScope) {

@@ -90,6 +90,7 @@ import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
+import dev.ruurd.photos.features.main.components.MainNavTab
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
@@ -213,6 +214,7 @@ internal fun AuthenticatedSession(
         }
         val hiddenMediaByEntry = remember { mutableStateMapOf<String, String>() }
         val pendingScrollSignals = remember { HashMap<String, PendingScrollSignal>() }
+        var pendingTimelineScrollMediaId by remember { mutableStateOf<String?>(null) }
 
         fun pendingScrollSignalFor(entryId: String): PendingScrollSignal = pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
 
@@ -285,6 +287,20 @@ internal fun AuthenticatedSession(
                     AlbumDetailRoute(albumId = albumId, startEditingTitle = startEditingTitle),
                 )
             }
+        }
+
+        fun jumpToTimeline(mediaId: String) {
+            val resolvedId = container.mediaRefreshCoordinator.resolveRedirect(mediaId) ?: mediaId
+            sessionHolder.clearAllViewerStores()
+            viewerStack.clear()
+            hiddenMediaByEntry.clear()
+            pendingScrollSignals.values.forEach(PendingScrollSignal::clear)
+            pendingScrollSignals.clear()
+            timelineViewModel.clearSelection()
+            mainViewModel.setAvatarMenuOpen(false)
+            mainViewModel.onTabSelected(MainNavTab.PHOTOS)
+            navController.popBackStack<MainRoute>(inclusive = false)
+            pendingTimelineScrollMediaId = resolvedId
         }
 
         fun offerAlbumAdded(sourceEntryId: String, albumId: String, message: String) {
@@ -366,6 +382,7 @@ internal fun AuthenticatedSession(
                     val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
                     val albumsUiState by albumsViewModel.uiState.collectAsState()
                     val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val mainProjectionState by container.timelineProjectionStore.state.collectAsState()
                     ViewerHost(
                         entryId = entryId,
                         isTopEntry = entryId == currentTopEntryId,
@@ -405,6 +422,7 @@ internal fun AuthenticatedSession(
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
                         },
+                        onJumpToTimeline = ::jumpToTimeline,
                     ) { _, entryHiddenMediaId, pendingScrollSignal ->
                         MainScreen(
                             viewModel = mainViewModel,
@@ -415,6 +433,9 @@ internal fun AuthenticatedSession(
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
                             hiddenTimelineMediaId = entryHiddenMediaId,
                             pendingScrollSignal = pendingScrollSignal,
+                            pendingTimelineScrollMediaId = pendingTimelineScrollMediaId,
+                            mainProjectionState = mainProjectionState,
+                            onPendingTimelineScrollHandled = { pendingTimelineScrollMediaId = null },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
                                     entryId,
@@ -515,6 +536,7 @@ internal fun AuthenticatedSession(
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
                         },
+                        onJumpToTimeline = ::jumpToTimeline,
                     ) { _, entryHiddenMediaId, pendingScrollSignal ->
                         DeviceFolderDetailScreen(
                             viewModel = detailViewModel,
@@ -598,6 +620,7 @@ internal fun AuthenticatedSession(
                         onAlbumAdded = { targetAlbumId, message ->
                             offerAlbumAdded(entryId, targetAlbumId, message)
                         },
+                        onJumpToTimeline = ::jumpToTimeline,
                     ) { isEntryViewerOpen, entryHiddenMediaId, pendingScrollSignal ->
                         AlbumDetailScreen(
                             viewModel = albumDetailViewModel,
@@ -740,6 +763,7 @@ private fun ViewerHost(
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
+    onJumpToTimeline: (mediaId: String) -> Unit,
     content: @Composable (
         isViewerOpen: Boolean,
         hiddenMediaId: String?,
@@ -802,6 +826,7 @@ private fun ViewerHost(
                         onOpenNewAlbum = onOpenNewAlbum,
                         onAlbumAdded = onAlbumAdded,
                         onRegisterOpaqueCheck = { check -> opaqueViewerCheck = check },
+                        onJumpToTimeline = onJumpToTimeline,
                     )
                 }
             }
@@ -874,6 +899,11 @@ private class ViewerStackState(
     fun remove(entryId: String) {
         latestMediaIds.remove(entryId)
         requests.remove(entryId)
+    }
+
+    fun clear() {
+        latestMediaIds.clear()
+        requests.clear()
     }
 
     fun prune(activeIds: Set<String>) {
@@ -973,6 +1003,7 @@ private fun SessionMediaViewer(
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
+    onJumpToTimeline: (mediaId: String) -> Unit,
 ) {
     val viewerOwner = remember(userId, entryId, sessionHolder) {
         object : ViewModelStoreOwner {
@@ -1009,5 +1040,6 @@ private fun SessionMediaViewer(
         onOpenNewAlbum = onOpenNewAlbum,
         onAlbumAdded = onAlbumAdded,
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,
+        onJumpToTimeline = onJumpToTimeline,
     )
 }

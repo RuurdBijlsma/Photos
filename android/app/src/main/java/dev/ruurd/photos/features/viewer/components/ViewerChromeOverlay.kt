@@ -58,6 +58,8 @@ fun ViewerChromeOverlay(
     onRetryLocalOverwrite: () -> Unit = {},
     onDelete: () -> Unit = {},
     videoChromeState: ViewerVideoChromeState? = null,
+    canJumpToTimeline: Boolean = false,
+    onJumpToTimeline: () -> Unit = {},
 ) {
     // Ignoring visibility keeps the top bar anchored when statusBars() animates back in on tap.
     val statusBarPadding = WindowInsets.statusBarsIgnoringVisibility
@@ -102,6 +104,8 @@ fun ViewerChromeOverlay(
             onRotate = onRotate,
             onReprocess = onReprocess,
             onBackUp = onBackUp,
+            canJumpToTimeline = canJumpToTimeline,
+            onJumpToTimeline = onJumpToTimeline,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusBarPadding + 6.dp, start = 8.dp, end = 8.dp),

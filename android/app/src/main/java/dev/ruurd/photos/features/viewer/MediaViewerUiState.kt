@@ -75,6 +75,8 @@ data class MediaViewerUiState(
     val unownedMediaIds: ImmutableSet<String> = persistentSetOf(),
     /** Active date/time & timezone edit dialog state, if open. */
     val dateTimeEditState: DateTimeEditState? = null,
+    /** True when the active item is reachable in the main Photos timeline. */
+    val canJumpToTimeline: Boolean = false,
 ) {
     val activeDetails: MediaDetails?
         get() = detailsById[activeMediaId]

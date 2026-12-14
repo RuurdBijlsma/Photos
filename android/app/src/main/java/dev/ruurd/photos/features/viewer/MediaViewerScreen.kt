@@ -101,6 +101,7 @@ fun MediaViewerScreen(
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
+    onJumpToTimeline: (mediaId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
@@ -547,6 +548,8 @@ fun MediaViewerScreen(
                     showDeleteSheet = activeItem != null
                 },
                 onAddTo = { showAlbumPicker = true },
+                canJumpToTimeline = uiState.canJumpToTimeline,
+                onJumpToTimeline = { activeItem?.let { onJumpToTimeline(it.id) } },
             )
         }
 
