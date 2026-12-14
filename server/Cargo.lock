@@ -4326,9 +4326,9 @@ dependencies = [
 
 [[package]]
 name = "media_analyzer"
-version = "0.10.8"
+version = "0.10.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2addbbc2231086ee272906a62121aec822b1b613386c7b832f01354f58a5550a"
+checksum = "0442d1d12d547144bb118760d7ca293fec0b99c02fc1382b5f17c58e2dda2bf2"
 dependencies = [
  "blake3",
  "bon",
@@ -4366,9 +4366,9 @@ dependencies = [
 
 [[package]]
 name = "meteostat"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0c1e1854253a1ecc663c8dca93fed8c5abb329ea7079b7898552ee0687f877d"
+checksum = "21a844b1c4f01ea958a1b597a5db32a2199380488338ae19f1ec40a424da153e"
 dependencies = [
  "async-compression",
  "bon",
