@@ -43,6 +43,8 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -94,6 +96,7 @@ import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListSta
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -211,8 +214,7 @@ internal fun AuthenticatedSession(
         val hiddenMediaByEntry = remember { mutableStateMapOf<String, String>() }
         val pendingScrollSignals = remember { HashMap<String, PendingScrollSignal>() }
 
-        fun pendingScrollSignalFor(entryId: String): PendingScrollSignal =
-            pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
+        fun pendingScrollSignalFor(entryId: String): PendingScrollSignal = pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
 
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentTopEntryId = currentBackStackEntry?.id
@@ -220,7 +222,7 @@ internal fun AuthenticatedSession(
             currentBackStackEntry?.destination?.hasRoute<AlbumDetailRoute>() == true
 
         LaunchedEffect(navController, sessionHolder) {
-            navController.currentBackStack.collect { entries ->
+            navController.viewerPruneEntries().collect { entries ->
                 // Ignore the initial empty emission before NavHost attaches its restored graph.
                 if (entries.isEmpty()) return@collect
                 val activeIds = entries.mapTo(HashSet(entries.size)) { it.id }
@@ -700,6 +702,14 @@ internal fun AuthenticatedSession(
 }
 
 private const val NAV_TRANSITION_MS = 300
+
+/**
+ * The full back stack, including entries whose viewer is suspended under a pushed route.
+ * Navigation 2.10 only exposes it as a `@RestrictTo` API; [NavController.visibleEntries] would drop
+ * suspended entries and clear their viewer state.
+ */
+@Suppress("RestrictedApi")
+private fun NavController.viewerPruneEntries(): StateFlow<List<NavBackStackEntry>> = currentBackStack
 
 /**
  * Hosts a viewer-capable destination alongside its own [TimelineTileBoundsRegistry] and per-entry

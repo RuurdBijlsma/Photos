@@ -2,7 +2,9 @@ package dev.ruurd.photos.features.viewer
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -64,6 +66,7 @@ import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -302,12 +305,41 @@ fun MediaViewerScreen(
         isTopEntry = isTopEntry,
     )
 
-    BackHandler(enabled = isTopEntry) {
-        when {
-            uiState.dateTimeEditState != null -> viewModel.dismissDateTimeEditor()
-            transition.isInfoPanelActive -> transition.requestCloseInfoPanel()
-            !transition.isClosing -> transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
+    // Back precedence: date/time dialog, then the inline info panel, then the viewer itself.
+    BackHandler(enabled = isTopEntry && uiState.dateTimeEditState != null) {
+        viewModel.dismissDateTimeEditor()
+    }
+    BackHandler(
+        enabled = isTopEntry && transition.isInfoPanelActive &&
+            uiState.dateTimeEditState == null && !transition.isClosing,
+    ) {
+        transition.requestCloseInfoPanel()
+    }
+    PredictiveBackHandler(
+        enabled = isTopEntry && !transition.isOpeningHero && !transition.isInfoPanelActive &&
+            uiState.dateTimeEditState == null && !transition.isClosing,
+    ) { progress ->
+        try {
+            progress.collect { event ->
+                if (!transition.isPredictiveBacking) {
+                    val shiftSign =
+                        if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                    transition.beginPredictiveBack(shiftSign)
+                }
+                transition.updatePredictiveBack(event.progress)
+            }
+            transition.commitPredictiveBack()
+        } catch (e: CancellationException) {
+            transition.cancelPredictiveBack()
+            throw e
         }
+    }
+    // The hero is flying in and owns the surface; a plain handler keeps the system gesture out.
+    BackHandler(
+        enabled = isTopEntry && transition.isOpeningHero &&
+            uiState.dateTimeEditState == null && !transition.isInfoPanelActive,
+    ) {
+        transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
     }
 
     val chromeVisibilityAlpha by animateFloatAsState(

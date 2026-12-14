@@ -143,7 +143,15 @@ internal class MediaViewerTransitionState(
 
     val isDragging: Boolean get() = drag.isDragging
 
-    val dragOffset: Offset get() = drag.offset
+    val isPredictiveBacking: Boolean get() = drag.isPredictiveBacking
+
+    val dragOffset: Offset
+        get() {
+            if (!drag.isPredictiveBacking) return drag.offset
+            // Follow the gesture: a left-edge swipe pushes the viewer to the right.
+            val shift = drag.predictiveProgress * viewerSize.width * PREDICTIVE_BACK_SHIFT_FRACTION
+            return Offset(drag.predictiveShiftSign * shift, 0f)
+        }
 
     val viewerScale: Float
         get() = if (panel.isOpenAnyAmount) 1f else drag.scale
@@ -266,6 +274,37 @@ internal class MediaViewerTransitionState(
     }
 
     fun resetInfoPanelImmediate() = panel.resetImmediate()
+
+    /** Starts an interactive predictive-back dismiss; [shiftSign] is `+1f` for a left-edge swipe. */
+    fun beginPredictiveBack(shiftSign: Float) {
+        if (isClosing || isOpeningHero || panel.isOpenAnyAmount) return
+        onVerticalDragStart()
+        drag.beginPredictiveBack(shiftSign)
+        // Only hide the tile when it is actually on screen, otherwise the grid would jump.
+        val activeItem = currentActiveItem
+        if (activeItem != null && boundsRegistry.boundsInRoot(activeItem.id) != null) {
+            onHiddenTimelineMediaChanged(activeItem.id)
+        }
+    }
+
+    fun updatePredictiveBack(progress: Float) = drag.updatePredictiveBack(progress)
+
+    /** Flies from the released predictive-back frame to the origin tile. */
+    fun commitPredictiveBack() {
+        if (isClosing) return
+        val releaseOffset = dragOffset
+        val releaseScale = drag.predictiveScale
+        val releaseBackdropAlpha = drag.predictiveBackdropAlpha
+        drag.endPredictiveBack()
+        startClosing(releaseOffset, releaseScale, releaseBackdropAlpha)
+    }
+
+    /** Spring-back for an aborted gesture; PredictiveBackHandler's own scope is cancelled by then. */
+    fun cancelPredictiveBack() {
+        drag.settleBackFromPredictiveBack {
+            if (!drag.isDragging && !isClosing) onHiddenTimelineMediaChanged(null)
+        }
+    }
 
     fun startClosing(
         releaseOffset: Offset,
@@ -415,3 +454,6 @@ internal fun rememberMediaViewerTransitionState(
 
     return state
 }
+
+/** How far the viewer slides sideways at full predictive-back progress, as a share of its width. */
+private const val PREDICTIVE_BACK_SHIFT_FRACTION = 0.08f

@@ -46,7 +46,7 @@ internal fun MediaViewerPager(
 ) {
     val items = uiState.items
     val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
-        !transition.isDraggingInfo && !transition.isOpeningHero
+        !transition.isDraggingInfo && !transition.isOpeningHero && !transition.isPredictiveBacking
 
     Box(
         modifier = modifier
@@ -306,7 +306,8 @@ private fun VideoPageSlot(
         isSettledPage = isSettledPage,
         isClosing = transition.isClosing,
         isInfoPanelActive = transition.isInfoPanelActive,
-        isDragging = transition.isDragging || transition.isDraggingInfo,
+        isDragging = transition.isDragging || transition.isDraggingInfo ||
+            transition.isPredictiveBacking,
         videoController = videoController,
         resolvedSource = resolvedSource,
         errorReason = uiState.videoErrorById[item.id],
