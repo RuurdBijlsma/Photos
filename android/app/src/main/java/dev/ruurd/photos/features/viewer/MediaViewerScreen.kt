@@ -258,6 +258,7 @@ fun MediaViewerScreen(
         videoController = videoController,
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onActiveMediaChanged = onActiveMediaChanged,
+        isTopEntry = isTopEntry,
     )
 
     val isOpaqueBackdrop = remember(transition) {

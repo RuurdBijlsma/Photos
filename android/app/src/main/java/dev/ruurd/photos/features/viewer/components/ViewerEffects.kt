@@ -26,6 +26,7 @@ internal fun ViewerTransitionEffects(
     videoController: ViewerVideoController,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onActiveMediaChanged: (String) -> Unit,
+    isTopEntry: Boolean = true,
 ) {
     val currentOnHiddenChanged by rememberUpdatedState(onHiddenTimelineMediaChanged)
     val currentOnActiveMediaChanged by rememberUpdatedState(onActiveMediaChanged)
@@ -56,8 +57,8 @@ internal fun ViewerTransitionEffects(
     LaunchedEffect(isZoomed) {
         if (isZoomed && transition.isInfoPanelActive) transition.requestCloseInfoPanel()
     }
-    LaunchedEffect(isActiveItemMissing) {
-        if (isActiveItemMissing && !transition.isClosing) {
+    LaunchedEffect(isTopEntry, isActiveItemMissing) {
+        if (isTopEntry && isActiveItemMissing && !transition.isClosing) {
             transition.resetInfoPanelImmediate()
             transition.startClosing(Offset.Zero, 1f, 1f)
         }

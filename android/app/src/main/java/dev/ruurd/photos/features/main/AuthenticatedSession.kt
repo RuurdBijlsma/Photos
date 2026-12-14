@@ -91,7 +91,6 @@ import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
-import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -210,6 +209,10 @@ internal fun AuthenticatedSession(
             ViewerStackState()
         }
         val hiddenMediaByEntry = remember { mutableStateMapOf<String, String>() }
+        val pendingScrollSignals = remember { HashMap<String, PendingScrollSignal>() }
+
+        fun pendingScrollSignalFor(entryId: String): PendingScrollSignal =
+            pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
 
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentTopEntryId = currentBackStackEntry?.id
@@ -223,6 +226,7 @@ internal fun AuthenticatedSession(
                 val activeIds = entries.mapTo(HashSet(entries.size)) { it.id }
                 sessionHolder.pruneViewerStores(activeIds)
                 viewerStack.prune(activeIds)
+                pendingScrollSignals.keys.retainAll(activeIds)
                 if (hiddenMediaByEntry.keys.any { it !in activeIds }) {
                     hiddenMediaByEntry.keys.retainAll(activeIds)
                 }
@@ -234,15 +238,7 @@ internal fun AuthenticatedSession(
                 if (oldId == newId) return@collect
                 val resolvedNewId = container.mediaRefreshCoordinator.resolveRedirect(newId) ?: newId
                 viewerStack.redirectMedia(oldId, resolvedNewId)
-            }
-        }
-
-        fun syncTimelineToMedia(mediaId: String) {
-            coroutineScope.launch {
-                timelineListState.scrollToMediaIfNeeded(
-                    mediaId = mediaId,
-                    layout = timelineViewModel.uiState.value.layout,
-                )
+                pendingScrollSignals.values.forEach { it.replacePending(oldId, resolvedNewId) }
             }
         }
 
@@ -253,6 +249,7 @@ internal fun AuthenticatedSession(
             sourceCorners: TileCornerRadii,
             source: ViewerSource,
         ) {
+            if (navController.currentBackStackEntry?.id != entryId) return
             viewerStack.open(
                 entryId = entryId,
                 mediaId = mediaId,
@@ -277,6 +274,7 @@ internal fun AuthenticatedSession(
                 topEntry.toRoute<AlbumDetailRoute>().albumId == albumId
             hiddenMediaByEntry.remove(sourceEntryId)
             if (alreadyOnAlbum) {
+                pendingScrollSignals[sourceEntryId]?.clear()
                 viewerStack.remove(sourceEntryId)
                 sessionHolder.clearViewerStore(sourceEntryId)
             } else {
@@ -371,6 +369,7 @@ internal fun AuthenticatedSession(
                         isTopEntry = entryId == currentTopEntryId,
                         viewerLaunch = viewerStack[entryId],
                         hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
                         container = container,
                         sessionHolder = sessionHolder,
                         userId = user.id,
@@ -388,7 +387,6 @@ internal fun AuthenticatedSession(
                                 hiddenMediaByEntry.remove(entryId)
                             }
                         },
-                        onPreSyncScroll = { mediaId -> syncTimelineToMedia(mediaId) },
                         onActiveMediaChanged = { activeId ->
                             viewerStack.updateActiveMediaId(entryId, activeId)
                         },
@@ -405,7 +403,7 @@ internal fun AuthenticatedSession(
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
                         },
-                    ) { _, entryHiddenMediaId, _ ->
+                    ) { _, entryHiddenMediaId, pendingScrollSignal ->
                         MainScreen(
                             viewModel = mainViewModel,
                             timelineViewModel = timelineViewModel,
@@ -414,6 +412,7 @@ internal fun AuthenticatedSession(
                             albums = albumsUiState.albums,
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
                             hiddenTimelineMediaId = entryHiddenMediaId,
+                            pendingScrollSignal = pendingScrollSignal,
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
                                     entryId,
@@ -480,6 +479,7 @@ internal fun AuthenticatedSession(
                         isTopEntry = entryId == currentTopEntryId,
                         viewerLaunch = viewerStack[entryId],
                         hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
                         container = container,
                         sessionHolder = sessionHolder,
                         userId = user.id,
@@ -562,6 +562,7 @@ internal fun AuthenticatedSession(
                         isTopEntry = entryId == currentTopEntryId,
                         viewerLaunch = viewerStack[entryId],
                         hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
                         container = container,
                         sessionHolder = sessionHolder,
                         userId = user.id,
@@ -711,6 +712,7 @@ private fun ViewerHost(
     isTopEntry: Boolean,
     viewerLaunch: ViewerLaunchRequest?,
     hiddenMediaId: String?,
+    pendingScrollSignal: PendingScrollSignal,
     container: AppContainer,
     sessionHolder: SessionViewModelStoreHolder,
     userId: Int,
@@ -728,7 +730,6 @@ private fun ViewerHost(
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
-    onPreSyncScroll: ((mediaId: String) -> Unit)? = null,
     content: @Composable (
         isViewerOpen: Boolean,
         hiddenMediaId: String?,
@@ -736,15 +737,8 @@ private fun ViewerHost(
     ) -> Unit,
 ) {
     val boundsRegistry = remember(entryId) { TimelineTileBoundsRegistry() }
-    val pendingScrollSignal = remember(entryId) { PendingScrollSignal() }
     var opaqueViewerCheck by remember(entryId) { mutableStateOf<(() -> Boolean)?>(null) }
     val isViewerOpen = viewerLaunch != null
-
-    LaunchedEffect(isViewerOpen, pendingScrollSignal) {
-        if (!isViewerOpen) {
-            pendingScrollSignal.clear()
-        }
-    }
 
     CompositionLocalProvider(LocalTimelineTileBoundsRegistry provides boundsRegistry) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -788,7 +782,7 @@ private fun ViewerHost(
                         containerSize = containerSize,
                         deleteScope = deleteScope,
                         onHiddenMediaChanged = onHiddenMediaChanged,
-                        onPreSyncScroll = onPreSyncScroll ?: pendingScrollSignal::request,
+                        onPreSyncScroll = pendingScrollSignal::request,
                         onActiveMediaChanged = onActiveMediaChanged,
                         onDismissFinished = onDismissFinished,
                         onUndoAvailable = onUndoAvailable,
@@ -881,11 +875,7 @@ private class ViewerStackState(
     }
 
     fun redirectMedia(oldId: String, resolvedNewId: String) {
-        for ((entryId, id) in latestMediaIds) {
-            if (id == oldId) {
-                latestMediaIds[entryId] = resolvedNewId
-            }
-        }
+        latestMediaIds.replaceAll { _, id -> if (id == oldId) resolvedNewId else id }
         val matchingEntries = requests.entries
             .filter { (_, req) -> req.mediaId == oldId }
             .map { it.key to it.value }

@@ -281,8 +281,6 @@ fun DeviceFolderDetailScreen(
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
     modifier: Modifier = Modifier,
     hiddenMediaId: String? = null,
-    pendingScrollMediaId: String? = null,
-    onPendingScrollHandled: () -> Unit = {},
     pendingScrollSignal: PendingScrollSignal? = null,
     isOnline: Boolean = true,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
@@ -298,7 +296,6 @@ fun DeviceFolderDetailScreen(
         .asPaddingValues()
         .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -310,17 +307,6 @@ fun DeviceFolderDetailScreen(
 
     BackHandler(enabled = isSelectionMode) {
         viewModel.clearSelection()
-    }
-
-    LaunchedEffect(pendingScrollMediaId, layout, uiState.isLoading) {
-        val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
-        if (uiState.isLoading) return@LaunchedEffect
-        listState.scrollToMediaIfNeeded(
-            mediaId = mediaId,
-            layout = layout,
-            leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
-        )
-        currentOnPendingScrollHandled()
     }
 
     if (pendingScrollSignal != null) {

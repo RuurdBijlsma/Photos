@@ -9,6 +9,7 @@ import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +63,13 @@ internal class ViewerMetadataLoader(
         currentItemInfoJob?.cancel()
         currentItemInfoJob = null
         cancelFullResExcept(activeCloudId = null)
+        uiState.update { current ->
+            if (current.loadingDetailsIds.isEmpty()) {
+                current
+            } else {
+                current.copy(loadingDetailsIds = persistentSetOf())
+            }
+        }
     }
 
     /** Drops details evicted from [mediaDetailsRepository] while this viewer was suspended. */

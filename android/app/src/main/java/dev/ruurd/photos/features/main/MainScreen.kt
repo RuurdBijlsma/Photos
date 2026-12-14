@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,8 +85,10 @@ import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
 import dev.ruurd.photos.features.timeline.TimelineScreen
 import dev.ruurd.photos.features.timeline.TimelineViewModel
+import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
+import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
 
@@ -102,6 +105,7 @@ fun MainScreen(
     modifier: Modifier = Modifier,
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
+    pendingScrollSignal: PendingScrollSignal? = null,
     onMediaClick: (
         mediaId: String,
         sourceRect: Rect?,
@@ -161,6 +165,15 @@ fun MainScreen(
 
     BackHandler(enabled = isPhotosSelectionMode) {
         timelineViewModel.clearSelection()
+    }
+
+    if (pendingScrollSignal != null) {
+        TimelinePendingScrollEffect(
+            timelineViewModel = timelineViewModel,
+            timelineListState = timelineListState,
+            isPhotosDestination = uiState.destination == MainDestination.PHOTOS,
+            pendingScrollSignal = pendingScrollSignal,
+        )
     }
 
     LaunchedEffect(Unit) {
@@ -401,6 +414,27 @@ fun MainScreen(
                 onBackupSettingsClick = onOpenBackupSettings,
                 onFreeUpSpaceClick = onOpenFreeUpSpace,
             )
+        }
+    }
+}
+
+@Composable
+private fun TimelinePendingScrollEffect(
+    timelineViewModel: TimelineViewModel,
+    timelineListState: LazyListState,
+    isPhotosDestination: Boolean,
+    pendingScrollSignal: PendingScrollSignal,
+) {
+    val timelineUiState by timelineViewModel.uiState.collectAsState()
+    val latestLayout by rememberUpdatedState(timelineUiState.layout)
+    LaunchedEffect(pendingScrollSignal, isPhotosDestination, timelineUiState.isLoading) {
+        if (!isPhotosDestination || timelineUiState.isLoading) return@LaunchedEffect
+        pendingScrollSignal.requests.collect { mediaId ->
+            timelineListState.scrollToMediaIfNeeded(
+                mediaId = mediaId,
+                layout = latestLayout,
+            )
+            pendingScrollSignal.clear()
         }
     }
 }

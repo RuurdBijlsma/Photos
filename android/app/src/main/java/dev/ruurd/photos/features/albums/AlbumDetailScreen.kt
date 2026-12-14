@@ -177,8 +177,6 @@ fun AlbumDetailScreen(
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
     modifier: Modifier = Modifier,
     hiddenMediaId: String? = null,
-    pendingScrollMediaId: String? = null,
-    onPendingScrollHandled: () -> Unit = {},
     pendingScrollSignal: PendingScrollSignal? = null,
     isViewerOpen: Boolean = false,
     isTopEntryViewerOpen: Boolean = false,
@@ -212,7 +210,6 @@ fun AlbumDetailScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
     val currentOnShowMessage by rememberUpdatedState(onShowMessage)
     val currentOnBack by rememberUpdatedState(onBack)
 
@@ -322,17 +319,6 @@ fun AlbumDetailScreen(
                 }
             }
         }
-    }
-
-    LaunchedEffect(pendingScrollMediaId, uiState.layout, uiState.isLoading) {
-        val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
-        if (uiState.isLoading) return@LaunchedEffect
-        listState.scrollToMediaIfNeeded(
-            mediaId = mediaId,
-            layout = uiState.layout,
-            leadingItemCount = ALBUM_DETAIL_LEADING_ITEM_COUNT,
-        )
-        currentOnPendingScrollHandled()
     }
 
     if (pendingScrollSignal != null) {
