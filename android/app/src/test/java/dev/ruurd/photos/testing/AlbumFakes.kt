@@ -1,7 +1,9 @@
 package dev.ruurd.photos.testing
 
+import dev.ruurd.photos.core.database.dao.AlbumCloudMembership
 import dev.ruurd.photos.core.database.dao.AlbumCloudRemovalCount
 import dev.ruurd.photos.core.database.dao.AlbumDao
+import dev.ruurd.photos.core.database.dao.AlbumPendingMembership
 import dev.ruurd.photos.core.database.dao.AlbumSummaryRow
 import dev.ruurd.photos.core.database.dao.FlushablePendingAlbumAddition
 import dev.ruurd.photos.core.database.dao.HydratedAlbumMediaRow
@@ -301,6 +303,14 @@ class FakeAlbumDao(
         .map { it.albumId }
         .distinct()
 
+    override suspend fun getAlbumMembershipsForCloudIds(cloudIds: List<String>): List<AlbumCloudMembership> = albumMedia.values
+        .filter { it.cloudId in cloudIds }
+        .map { AlbumCloudMembership(albumId = it.albumId, cloudId = it.cloudId) }
+
+    override suspend fun getPendingMembershipsForMediaIds(mediaIds: List<String>): List<AlbumPendingMembership> = pendingStore.entries.values
+        .filter { it.mediaId in mediaIds }
+        .map { AlbumPendingMembership(albumId = it.albumId, mediaId = it.mediaId) }
+
     override suspend fun deleteAlbumMediaByAlbumId(albumId: String) {
         albumMedia.keys.removeAll { it.first == albumId }
         emitAlbumMedia()
@@ -504,6 +514,8 @@ open class FakeAlbumRepository : AlbumRepository {
     ): Result<AddMediaToAlbumOutcome> = Result.success(AddMediaToAlbumOutcome())
 
     override suspend fun removeMediaFromAlbum(albumId: String, mediaIds: List<String>): Result<Unit> = Result.success(Unit)
+
+    override suspend fun albumIdsContaining(mediaIds: List<String>): Set<String> = emptySet()
 
     override suspend fun changeSortMode(albumId: String, sortMode: AlbumSort): Result<Unit> = Result.success(Unit)
 

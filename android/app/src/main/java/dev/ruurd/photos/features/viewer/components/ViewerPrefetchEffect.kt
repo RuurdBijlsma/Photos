@@ -24,13 +24,15 @@ fun ViewerPrefetchEffect(
     pagerState: PagerState,
     items: ImmutableList<TimelineMediaProjection>,
     baseUrl: String,
+    isTopEntry: Boolean = true,
 ) {
     val currentItems by rememberUpdatedState(items)
     val context = LocalContext.current
     val imageLoader = SingletonImageLoader.get(context)
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
 
-    LaunchedEffect(pagerState, baseUrl, imageLoader, memoryCacheKeyRegistry) {
+    LaunchedEffect(pagerState, baseUrl, imageLoader, memoryCacheKeyRegistry, isTopEntry) {
+        if (!isTopEntry) return@LaunchedEffect
         snapshotFlow {
             if (currentItems.isEmpty()) null else pagerState.settledPage to currentItems
         }
@@ -73,12 +75,14 @@ fun ViewerPreSyncScrollEffect(
     items: ImmutableList<TimelineMediaProjection>,
     isClosing: () -> Boolean,
     onPreSyncScroll: (String) -> Unit,
+    isTopEntry: Boolean = true,
 ) {
     val currentItems by rememberUpdatedState(items)
     val currentIsClosing by rememberUpdatedState(isClosing)
     val currentOnPreSyncScroll by rememberUpdatedState(onPreSyncScroll)
 
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, isTopEntry) {
+        if (!isTopEntry) return@LaunchedEffect
         snapshotFlow {
             if (currentItems.isEmpty()) null else pagerState.settledPage
         }

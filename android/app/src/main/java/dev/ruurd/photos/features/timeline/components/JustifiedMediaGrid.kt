@@ -20,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -58,7 +59,12 @@ import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.features.main.components.PullToRefreshState
 import dev.ruurd.photos.features.main.components.pullToRefresh
 import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -92,6 +98,34 @@ suspend fun LazyListState.scrollToMediaIfNeeded(
         scrollToItem(listIndex)
     }
     return true
+}
+
+/**
+ * Non-recomposition scroll-sync channel between a hosted viewer and its underlying detail grid,
+ * avoiding root-level Compose state invalidations whenever a settled page changes.
+ */
+@Stable
+class PendingScrollSignal {
+    private val _requests = MutableSharedFlow<String>(
+        replay = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val requests: SharedFlow<String> = _requests.asSharedFlow()
+
+    fun request(mediaId: String) {
+        _requests.tryEmit(mediaId)
+    }
+
+    fun replacePending(oldId: String, newId: String) {
+        if (_requests.replayCache.firstOrNull() == oldId) {
+            _requests.tryEmit(newId)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun clear() {
+        _requests.resetReplayCache()
+    }
 }
 
 /**

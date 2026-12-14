@@ -82,7 +82,10 @@ import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
+import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
@@ -264,24 +267,25 @@ private fun DeviceFolderOverviewCard(
 }
 
 /**
- * One folder's contents rendered through [JustifiedMediaGrid], keeping the tile bounds registry,
- * hero transition, hidden-tile behaviour, floating date pill, and right-edge scrubber unified with
- * the main timeline. The top bar is an overlay over a constant top content padding, so entering
- * selection mode never shifts the grid under the finger.
+ * One folder's justified grid. Unlike the main timeline this includes rows hidden from it (duplicate
+ * local copies and unbacked-up folders), so the folder always shows its contents.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeviceFolderDetailScreen(
     viewModel: DeviceFolderDetailViewModel,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     baseUrl: String,
     onBack: () -> Unit,
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
     modifier: Modifier = Modifier,
     hiddenMediaId: String? = null,
-    pendingScrollMediaId: String? = null,
-    onPendingScrollHandled: () -> Unit = {},
+    pendingScrollSignal: PendingScrollSignal? = null,
     isOnline: Boolean = true,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    onOpenAlbum: (albumId: String) -> Unit = {},
+    onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
@@ -292,7 +296,6 @@ fun DeviceFolderDetailScreen(
         .asPaddingValues()
         .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val currentOnPendingScrollHandled by rememberUpdatedState(onPendingScrollHandled)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -306,15 +309,18 @@ fun DeviceFolderDetailScreen(
         viewModel.clearSelection()
     }
 
-    LaunchedEffect(pendingScrollMediaId, layout) {
-        val mediaId = pendingScrollMediaId ?: return@LaunchedEffect
-        if (listState.scrollToMediaIfNeeded(
-                mediaId = mediaId,
-                layout = layout,
-                leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
-            )
-        ) {
-            currentOnPendingScrollHandled()
+    if (pendingScrollSignal != null) {
+        val latestLayout by rememberUpdatedState(layout)
+        LaunchedEffect(pendingScrollSignal, uiState.isLoading) {
+            if (uiState.isLoading) return@LaunchedEffect
+            pendingScrollSignal.requests.collect { mediaId ->
+                listState.scrollToMediaIfNeeded(
+                    mediaId = mediaId,
+                    layout = latestLayout,
+                    leadingItemCount = DETAIL_HEADER_ITEM_COUNT,
+                )
+                pendingScrollSignal.clear()
+            }
         }
     }
 
@@ -387,6 +393,8 @@ fun DeviceFolderDetailScreen(
                 summary = viewModel::selectionSummary,
                 snackbarHostState = snackbarHostState,
                 snackbarScope = coroutineScope,
+                albumPickerState = albumPickerState,
+                albumPickerActions = albumPickerActions,
                 onShare = viewModel::shareSelection,
                 onBackUp = viewModel::backUpSelection,
                 onDelete = viewModel::deleteSelection,
@@ -394,6 +402,8 @@ fun DeviceFolderDetailScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = viewModel::selectAll,
                 onClear = viewModel::clearSelection,
+                onOpenAlbum = onOpenAlbum,
+                onAlbumCreated = onAlbumCreated,
             )
         }
 

@@ -95,7 +95,14 @@ internal fun MediaItemWithAlbumsDto.toDomain(cloudId: String): MediaDetails {
         weather = item.weather?.let { WeatherDetails(it.temperature, it.condition, it.windSpeed, it.isDaytime) },
         place = item.toPlace(),
         albums = albums.mapNotNull { ref ->
-            ref.name.takeIf { it.isNotBlank() }?.let { AlbumRef(id = ref.id, name = it) }
+            ref.name.takeIf { it.isNotBlank() }?.let {
+                AlbumRef(
+                    id = ref.id,
+                    name = it,
+                    thumbnailId = ref.thumbnailId,
+                    mediaCount = ref.mediaCount,
+                )
+            }
         },
     )
 }

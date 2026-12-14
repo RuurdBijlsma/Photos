@@ -33,10 +33,12 @@ fun ViewerChromeOverlay(
     currentLocalInfo: LocalMediaInfo?,
     isShareEnabled: Boolean,
     isCopyEnabled: Boolean,
+    isAddToEnabled: Boolean,
     onBack: () -> Unit,
     onAbout: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit,
+    onAddTo: () -> Unit,
     modifier: Modifier = Modifier,
     backButtonAlpha: Float = alpha,
     isSharing: Boolean = false,
@@ -56,6 +58,8 @@ fun ViewerChromeOverlay(
     onRetryLocalOverwrite: () -> Unit = {},
     onDelete: () -> Unit = {},
     videoChromeState: ViewerVideoChromeState? = null,
+    canJumpToTimeline: Boolean = false,
+    onJumpToTimeline: () -> Unit = {},
 ) {
     // Ignoring visibility keeps the top bar anchored when statusBars() animates back in on tap.
     val statusBarPadding = WindowInsets.statusBarsIgnoringVisibility
@@ -100,6 +104,8 @@ fun ViewerChromeOverlay(
             onRotate = onRotate,
             onReprocess = onReprocess,
             onBackUp = onBackUp,
+            canJumpToTimeline = canJumpToTimeline,
+            onJumpToTimeline = onJumpToTimeline,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusBarPadding + 6.dp, start = 8.dp, end = 8.dp),
@@ -122,10 +128,12 @@ fun ViewerChromeOverlay(
                 isRetryingLocalOverwrite = isRetryingLocalOverwrite,
                 isShareEnabled = isShareEnabled,
                 isSharing = isSharing,
+                isAddToEnabled = isAddToEnabled,
                 isDeleteVisible = isDeleteVisible,
                 isDeleteEnabled = isDeleteEnabled,
                 onRetryLocalOverwrite = onRetryLocalOverwrite,
                 onShare = onShare,
+                onAddTo = onAddTo,
                 onDelete = onDelete,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

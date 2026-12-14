@@ -85,12 +85,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.text.NumberFormat
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -100,11 +103,12 @@ fun AlbumsOverviewScreen(
     onBack: () -> Unit,
     onAlbumClick: (albumId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onAlbumCreated: (albumId: String) -> Unit = onAlbumClick,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var isCreatingAlbum by remember { mutableStateOf(false) }
     var searchAutoFocusPending by rememberSaveable { mutableStateOf(false) }
 
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
@@ -128,11 +132,32 @@ fun AlbumsOverviewScreen(
     }
 
     fun requestCreateAlbum() {
-        if (uiState.isOnline) {
-            showCreateDialog = true
-        } else {
+        if (!uiState.isOnline) {
             scope.launch {
                 snackbarHostState.showSnackbar("Connect to the internet to create an album.")
+            }
+            return
+        }
+        if (isCreatingAlbum) return
+        isCreatingAlbum = true
+        scope.launch {
+            try {
+                viewModel.createInstantAlbum().fold(
+                    onSuccess = { outcome -> onAlbumCreated(outcome.albumId) },
+                    onFailure = { error ->
+                        snackbarHostState.showSnackbar(
+                            if (error is IOException) {
+                                "Couldn't reach server. Try again."
+                            } else {
+                                "Couldn't create album."
+                            },
+                        )
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                isCreatingAlbum = false
             }
         }
     }
@@ -158,6 +183,7 @@ fun AlbumsOverviewScreen(
             } else {
                 AlbumsTopBar(
                     isOnline = uiState.isOnline,
+                    isCreatingAlbum = isCreatingAlbum,
                     onBack = {
                         searchAutoFocusPending = false
                         viewModel.closeSearch()
@@ -174,7 +200,7 @@ fun AlbumsOverviewScreen(
             AlbumsFilterRow(
                 selectedFilter = uiState.selectedFilter,
                 onSelectFilter = viewModel::selectFilter,
-                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
             )
 
             AlbumsSortAndLayoutRow(
@@ -201,7 +227,7 @@ fun AlbumsOverviewScreen(
                     val showNewAlbumTile = uiState.searchQuery.isBlank() &&
                         uiState.selectedFilter != AlbumFilter.SHARED_WITH_ME
                     val columns = if (uiState.isListView) 1 else 2
-                    val verticalGap = if (uiState.isListView) 12.dp else 18.dp
+                    val verticalGap = if (uiState.isListView) 12.dp else 20.dp
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
@@ -209,10 +235,10 @@ fun AlbumsOverviewScreen(
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = 4.dp,
+                            top = 6.dp,
                             bottom = navBarBottom + 24.dp,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(verticalGap),
                     ) {
                         if (!uiState.isOnline || uiState.isOfflineNotice) {
@@ -226,11 +252,13 @@ fun AlbumsOverviewScreen(
                                 if (uiState.isListView) {
                                     NewAlbumListTile(
                                         isOnline = uiState.isOnline,
+                                        isCreating = isCreatingAlbum,
                                         onClick = ::requestCreateAlbum,
                                     )
                                 } else {
                                     NewAlbumGridTile(
                                         isOnline = uiState.isOnline,
+                                        isCreating = isCreatingAlbum,
                                         onClick = ::requestCreateAlbum,
                                     )
                                 }
@@ -276,23 +304,12 @@ fun AlbumsOverviewScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
-
-    if (showCreateDialog) {
-        CreateAlbumDialog(
-            isOnline = uiState.isOnline,
-            onDismiss = { showCreateDialog = false },
-            onCreate = { name, description, isPublic ->
-                val result = viewModel.createAlbum(name, description, isPublic)
-                result.onSuccess { outcome -> onAlbumClick(outcome.albumId) }
-                result
-            },
-        )
-    }
 }
 
 @Composable
 private fun AlbumsTopBar(
     isOnline: Boolean,
+    isCreatingAlbum: Boolean,
     onBack: () -> Unit,
     onSearchClick: () -> Unit,
     onCreateClick: () -> Unit,
@@ -301,7 +318,7 @@ private fun AlbumsTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -315,7 +332,10 @@ private fun AlbumsTopBar(
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = "Albums",
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -328,16 +348,23 @@ private fun AlbumsTopBar(
                 tint = MaterialTheme.colorScheme.onBackground,
             )
         }
-        IconButton(onClick = onCreateClick) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onBackground
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                },
-            )
+        IconButton(onClick = onCreateClick, enabled = !isCreatingAlbum) {
+            if (isCreatingAlbum) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New album",
+                    tint = if (isOnline) {
+                        MaterialTheme.colorScheme.onBackground
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    },
+                )
+            }
         }
     }
 }
@@ -364,7 +391,7 @@ private fun AlbumsSearchTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -423,21 +450,44 @@ private fun AlbumsFilterRow(
     onSelectFilter: (AlbumFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val filters = AlbumFilter.entries
     Row(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AlbumFilter.entries.forEach { filter ->
+        filters.forEachIndexed { index, filter ->
             val selected = filter == selectedFilter
-            val cornerRadius by animateDpAsState(
-                targetValue = if (selected) 18.dp else 10.dp,
-                label = "album_filter_corner",
+            val isFirst = index == 0
+            val isLast = index == filters.lastIndex
+
+            val outerRadius = FILTER_CHIP_OUTER_RADIUS
+            val innerRadius = FILTER_CHIP_INNER_RADIUS
+            val topStart by animateDpAsState(
+                targetValue = if (selected || isFirst) outerRadius else innerRadius,
+                label = "album_filter_top_start",
             )
-            val shape = RoundedCornerShape(cornerRadius)
+            val bottomStart by animateDpAsState(
+                targetValue = if (selected || isFirst) outerRadius else innerRadius,
+                label = "album_filter_bottom_start",
+            )
+            val topEnd by animateDpAsState(
+                targetValue = if (selected || isLast) outerRadius else innerRadius,
+                label = "album_filter_top_end",
+            )
+            val bottomEnd by animateDpAsState(
+                targetValue = if (selected || isLast) outerRadius else innerRadius,
+                label = "album_filter_bottom_end",
+            )
+            val shape = RoundedCornerShape(
+                topStart = topStart,
+                topEnd = topEnd,
+                bottomEnd = bottomEnd,
+                bottomStart = bottomStart,
+            )
             val containerColor = if (selected) {
                 MaterialTheme.colorScheme.secondaryContainer
             } else {
@@ -453,14 +503,14 @@ private fun AlbumsFilterRow(
                 shape = shape,
                 color = containerColor,
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(FILTER_CHIP_HEIGHT)
                     .clip(shape)
                     .clickable { onSelectFilter(filter) },
             ) {
                 Row(
                     modifier = Modifier.padding(
-                        start = if (selected) 12.dp else 16.dp,
-                        end = 16.dp,
+                        start = if (selected) 14.dp else 18.dp,
+                        end = 18.dp,
                     ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -476,6 +526,7 @@ private fun AlbumsFilterRow(
                     Text(
                         text = filter.label,
                         style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                         color = contentColor,
@@ -501,7 +552,7 @@ private fun AlbumsSortAndLayoutRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
@@ -509,7 +560,7 @@ private fun AlbumsSortAndLayoutRow(
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable { sortMenuExpanded = true }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -521,7 +572,10 @@ private fun AlbumsSortAndLayoutRow(
                 )
                 Text(
                     text = sortField.displayLabel(),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -637,6 +691,7 @@ private fun AlbumsSortAndLayoutRow(
 @Composable
 private fun NewAlbumGridTile(
     isOnline: Boolean,
+    isCreating: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -644,7 +699,7 @@ private fun NewAlbumGridTile(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(enabled = !isCreating, onClick = onClick),
     ) {
         Box(
             modifier = Modifier
@@ -654,21 +709,33 @@ private fun NewAlbumGridTile(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                },
-                modifier = Modifier.size(28.dp),
-            )
+            if (isCreating) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(24.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New album",
+                    tint = if (isOnline) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier.size(28.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "New album",
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = if (isOnline) {
                 MaterialTheme.colorScheme.onBackground
             } else {
@@ -683,6 +750,7 @@ private fun NewAlbumGridTile(
 @Composable
 private fun NewAlbumListTile(
     isOnline: Boolean,
+    isCreating: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -690,7 +758,7 @@ private fun NewAlbumListTile(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = !isCreating, onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -701,21 +769,33 @@ private fun NewAlbumListTile(
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = "New album",
-                tint = if (isOnline) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                },
-                modifier = Modifier.size(24.dp),
-            )
+            if (isCreating) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "New album",
+                    tint = if (isOnline) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                    },
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = "New album",
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = if (isOnline) {
                 MaterialTheme.colorScheme.onBackground
             } else {
@@ -783,7 +863,12 @@ private fun AlbumGridCard(
 
         Text(
             text = album.name,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.sp,
+                fontWeight = FontWeight.Normal,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -793,7 +878,11 @@ private fun AlbumGridCard(
 
         Text(
             text = albumCountSubtitle(album.effectiveMediaCount, isShared),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.1.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -834,14 +923,23 @@ private fun AlbumListRow(
         ) {
             Text(
                 text = album.name,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = 16.sp,
+                    lineHeight = 20.sp,
+                    letterSpacing = 0.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = albumCountSubtitle(album.effectiveMediaCount, isShared),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    letterSpacing = 0.1.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -934,5 +1032,9 @@ private fun AlbumsEmptyMessage(
 private fun albumCountSubtitle(count: Int, isShared: Boolean): String {
     val formattedCount = NumberFormat.getIntegerInstance().format(count)
     val unit = if (count == 1) "item" else "items"
-    return if (isShared) "$formattedCount $unit · Shared" else "$formattedCount $unit"
+    return if (isShared) "$formattedCount $unit • Shared" else "$formattedCount $unit"
 }
+
+private val FILTER_CHIP_HEIGHT = 40.dp
+private val FILTER_CHIP_OUTER_RADIUS = 20.dp
+private val FILTER_CHIP_INNER_RADIUS = 8.dp

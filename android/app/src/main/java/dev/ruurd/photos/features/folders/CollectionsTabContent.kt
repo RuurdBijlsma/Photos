@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,10 +57,13 @@ import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
+import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
 import dev.ruurd.photos.features.albums.AlbumCoverImage
-import dev.ruurd.photos.features.albums.CreateAlbumDialog
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.io.IOException
 
 private val CarouselCardWidth = 106.dp
 private val CarouselCardHeight = 146.dp
@@ -81,8 +85,36 @@ fun CollectionsTabContent(
     onCreateAlbum: suspend (name: String, description: String?, isPublic: Boolean) -> Result<CreateAlbumOutcome>,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
+    onAlbumCreated: (albumId: String) -> Unit = onAlbumClick,
+    onCreateAlbumError: (String) -> Unit = {},
 ) {
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var isCreatingAlbum by remember { mutableStateOf(false) }
+
+    fun createInstantAlbum() {
+        if (!isOnline || isCreatingAlbum) return
+        isCreatingAlbum = true
+        scope.launch {
+            try {
+                onCreateAlbum(DEFAULT_NEW_ALBUM_NAME, null, false).fold(
+                    onSuccess = { outcome -> onAlbumCreated(outcome.albumId) },
+                    onFailure = { error ->
+                        onCreateAlbumError(
+                            if (error is IOException) {
+                                "Couldn't reach server. Try again."
+                            } else {
+                                "Couldn't create album."
+                            },
+                        )
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                isCreatingAlbum = false
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -144,19 +176,26 @@ fun CollectionsTabContent(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
                 IconButton(
-                    onClick = { showCreateDialog = true },
-                    enabled = isOnline,
+                    onClick = ::createInstantAlbum,
+                    enabled = isOnline && !isCreatingAlbum,
                     modifier = Modifier.size(36.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Create album",
-                        tint = if (isOnline) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        },
-                    )
+                    if (isCreatingAlbum) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Create album",
+                            tint = if (isOnline) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            },
+                        )
+                    }
                 }
             }
             if (albums.isEmpty()) {
@@ -167,18 +206,25 @@ fun CollectionsTabContent(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                        .clickable(enabled = isOnline) { showCreateDialog = true },
+                        .clickable(enabled = isOnline && !isCreatingAlbum) { createInstantAlbum() },
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoLibrary,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        if (isCreatingAlbum) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoLibrary,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -223,16 +269,6 @@ fun CollectionsTabContent(
                 text = "People and pets will appear here in a later update.",
             )
         }
-    }
-
-    if (showCreateDialog) {
-        CreateAlbumDialog(
-            isOnline = isOnline,
-            onDismiss = { showCreateDialog = false },
-            onCreate = { name, description, isPublic ->
-                onCreateAlbum(name, description, isPublic).onSuccess { onAlbumClick(it.albumId) }
-            },
-        )
     }
 }
 

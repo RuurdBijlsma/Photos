@@ -16,13 +16,10 @@ use url::Url;
 /// Parses an invite token to extract the claims, including the remote server URL.
 /// This function verifies the signature and should be used by the server that issued the token.
 pub fn extract_token_claims(token: &str, jwt_secret: &str) -> Result<AlbumShareClaims> {
-    decode::<AlbumShareClaims>(
-        token,
-        &DecodingKey::from_secret(jwt_secret.as_ref()),
-        &Validation::default(),
-    )
-    .map(|t| t.claims)
-    .map_err(Into::into)
+    let key = DecodingKey::from_secret(jwt_secret.as_ref())?;
+    decode::<AlbumShareClaims>(token, &key, &Validation::default())
+        .map(|t| t.claims)
+        .map_err(Into::into)
 }
 
 /// Parses an invite token without verifying the signature.

@@ -58,12 +58,17 @@ data class UserAlbumDto(
     val userRole: AlbumRole? = null,
 )
 
+/**
+ * All fields except [description] are required: the shared Json instance uses
+ * `encodeDefaults = false`, so a defaulted field would be dropped from the body and the server
+ * rejects the request (it requires `isPublic` and `mediaItemIds`).
+ */
 @Serializable
 data class CreateAlbumRequestDto(
     val name: String,
     val description: String? = null,
-    val isPublic: Boolean = false,
-    val mediaItemIds: List<String> = emptyList(),
+    val isPublic: Boolean,
+    val mediaItemIds: List<String>,
 )
 
 /**

@@ -38,6 +38,7 @@ import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.FakeShareFileStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1892,6 +1893,128 @@ class MediaViewerViewModelTest {
         store.stop()
     }
 
+    @Test
+    fun `canJumpToTimeline stays false for timeline viewers even when the item is in the grid`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1")
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `canJumpToTimeline is true for a folder viewer item that is in the main timeline`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1")
+        val mainTimeline = FakeProjectionSource()
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mainTimelineProjectionSource = mainTimeline,
+        )
+        runCurrent()
+
+        // Main timeline still loading: nothing proves the item is reachable yet.
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+        assertEquals(1, mainTimeline.ensureStartedCount)
+
+        mainTimeline.emit("cloud_c1")
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.canJumpToTimeline)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `canJumpToTimeline is false for unowned shared and unbacked-up local items`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_shared", "local_1")
+        val mainTimeline = FakeProjectionSource()
+        mainTimeline.emit("cloud_owned")
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_shared",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mainTimelineProjectionSource = mainTimeline,
+        )
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+
+        viewModel.onPageChanged("local_1")
+        runCurrent()
+
+        assertEquals("local_1", viewModel.uiState.value.activeMediaId)
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `canJumpToTimeline resolves an id redirect against the main timeline`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_old")
+        val mainTimeline = FakeProjectionSource()
+        mainTimeline.emit("cloud_new")
+        val fullResStore = FakeFullResFileStore()
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            scope = backgroundScope,
+        )
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_old",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = fullResStore,
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mainTimelineProjectionSource = mainTimeline,
+        )
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+
+        coordinator.onItemIdRedirected(oldMediaId = "cloud_old", newMediaId = "cloud_new")
+        runCurrent()
+
+        assertEquals("cloud_old", viewModel.uiState.value.activeMediaId)
+        assertTrue(viewModel.uiState.value.canJumpToTimeline)
+
+        viewModel.viewModelScope.cancel()
+    }
+
     private suspend fun rotationRepository(): FakeMediaRepository {
         val repo = FakeMediaRepository()
         repo.upsertAll(
@@ -2167,4 +2290,33 @@ private class FakeRotationOverwriteHelper(
         contentUri: String,
         fileName: String?,
     ): Long? = overwriteResult
+}
+
+private class FakeProjectionSource : TimelineProjectionSource {
+    private val stateFlow = MutableStateFlow<TimelineProjectionState>(TimelineProjectionState.Loading)
+    override val state: StateFlow<TimelineProjectionState> = stateFlow
+    var ensureStartedCount = 0
+        private set
+
+    override fun ensureStarted() {
+        ensureStartedCount++
+    }
+
+    fun emit(vararg ids: String) {
+        stateFlow.value = TimelineProjectionState.Loaded(
+            ids.map { id ->
+                TimelineMediaProjection(
+                    id = id,
+                    cloudId = id.removePrefix("cloud_").takeIf { id.startsWith("cloud_") },
+                    localContentUri = null,
+                    yearMonth = 202611,
+                    ratio = 1f,
+                    isVideo = false,
+                    durationMs = null,
+                    hasThumbnails = true,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                )
+            }.toPersistentList(),
+        )
+    }
 }

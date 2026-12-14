@@ -2,18 +2,27 @@ package dev.ruurd.photos.features.viewer
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -22,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -29,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.image.TileCornerRadii
@@ -36,6 +47,9 @@ import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.DeleteOfflineException
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerBottomSheet
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
@@ -52,6 +66,7 @@ import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -71,12 +86,22 @@ fun MediaViewerScreen(
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onPreSyncScroll: (mediaId: String) -> Unit,
     onDismissFinished: () -> Unit,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     modifier: Modifier = Modifier,
+    entryId: String = "",
+    isTopEntry: Boolean = true,
+    animateOnAppear: Boolean = true,
     openSourceCorners: TileCornerRadii = TileCornerRadii.Zero,
     isOnline: Boolean = true,
     onActiveMediaChanged: (String) -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     deleteScope: CoroutineScope? = null,
+    onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
+    onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
+    onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
+    onJumpToTimeline: (mediaId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val items = uiState.items
@@ -84,6 +109,7 @@ fun MediaViewerScreen(
     val appContext = context.applicationContext
     val actionScope = rememberCoroutineScope()
     val effectiveDeleteScope = deleteScope ?: actionScope
+    val localSnackbarHostState = remember { SnackbarHostState() }
     val systemBars = rememberViewerSystemBars()
     val hdrCoordinator = remember(systemBars) { ViewerHdrCoordinator(systemBars) }
     val currentItems by rememberUpdatedState(items)
@@ -107,6 +133,7 @@ fun MediaViewerScreen(
     }
     val activeLocalInfo = activeItem?.let { item -> uiState.localInfoById[item.id] }
     var showDeleteSheet by remember { mutableStateOf(false) }
+    var showAlbumPicker by remember { mutableStateOf(false) }
     val isActiveOwned = activeItem != null && uiState.isOwned(activeItem.id)
     val deleteSummary = remember(activeItem, isActiveOwned) {
         activeItem?.let { item ->
@@ -134,12 +161,16 @@ fun MediaViewerScreen(
 
                 result.isFailure -> "Couldn't delete this item."
 
-                outcome == null || (
-                    outcome.deletedCloudIds.isEmpty() &&
-                        outcome.removedMediaIds.isEmpty() &&
-                        outcome.deviceDeletedMediaIds.isEmpty()
-                    ) ->
-                    "Nothing was deleted."
+                outcome == null -> "Nothing was deleted."
+
+                outcome.deletedCloudIds.isEmpty() &&
+                    outcome.removedMediaIds.isEmpty() &&
+                    outcome.deviceDeletedMediaIds.isEmpty() ->
+                    if (outcome.skippedMediaIds.isNotEmpty()) {
+                        "Nothing was deleted. It's still uploading or being edited."
+                    } else {
+                        "Nothing was deleted."
+                    }
 
                 outcome.cancelled -> "Deletion was cancelled."
 
@@ -160,7 +191,11 @@ fun MediaViewerScreen(
     }
 
     DisposableEffect(viewModel) {
-        onDispose { viewModel.flushPendingRotation() }
+        viewModel.setActive(true)
+        onDispose {
+            viewModel.flushPendingRotation()
+            viewModel.setActive(false)
+        }
     }
 
     var activePageZoomFraction by remember { mutableFloatStateOf(0f) }
@@ -176,6 +211,12 @@ fun MediaViewerScreen(
         onCloudVideoError = viewModel::onCloudVideoError,
     )
 
+    LaunchedEffect(isTopEntry, videoController) {
+        if (!isTopEntry) {
+            videoController.stopAndClear()
+        }
+    }
+
     val transition = rememberMediaViewerTransitionState(
         pagerState = pagerState,
         openSourceRect = openSourceRect,
@@ -187,6 +228,8 @@ fun MediaViewerScreen(
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onPreSyncScroll = onPreSyncScroll,
         onDismissFinished = onDismissFinished,
+        entryId = entryId,
+        animateOnAppear = animateOnAppear,
         onVerticalDragStart = videoController::pause,
         onClosingStart = viewModel::flushPendingRotation,
         systemBars = systemBars,
@@ -194,6 +237,7 @@ fun MediaViewerScreen(
 
     ViewerSystemBarsEffect(
         systemBars = systemBars,
+        isTopEntry = isTopEntry,
         isChromeVisible = uiState.isChromeVisible,
         isClosing = transition.isClosing,
         isInfoVisible = transition.shouldShowInfoPanel,
@@ -201,7 +245,7 @@ fun MediaViewerScreen(
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
     )
 
-    val isHdrCoordinatorActive = !transition.isOpeningHero && !transition.isClosing
+    val isHdrCoordinatorActive = isTopEntry && !transition.isOpeningHero && !transition.isClosing
     SideEffect {
         hdrCoordinator.isViewerActive = isHdrCoordinatorActive
         if (isHdrCoordinatorActive) {
@@ -218,7 +262,21 @@ fun MediaViewerScreen(
         videoController = videoController,
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onActiveMediaChanged = onActiveMediaChanged,
+        isTopEntry = isTopEntry,
     )
+
+    val isOpaqueBackdrop = remember(transition) {
+        derivedStateOf {
+            transition.closingState == null &&
+                !transition.isOpeningHero &&
+                !transition.isDragging &&
+                transition.backdropAlpha >= OPAQUE_BACKDROP_THRESHOLD
+        }
+    }
+    DisposableEffect(isOpaqueBackdrop, onRegisterOpaqueCheck) {
+        onRegisterOpaqueCheck { isOpaqueBackdrop.value }
+        onDispose { onRegisterOpaqueCheck(null) }
+    }
 
     ViewerPagerBindingEffects(
         pagerState = pagerState,
@@ -231,6 +289,7 @@ fun MediaViewerScreen(
         onSettledPage = viewModel::onSettledPage,
         onPageZoomReset = { activePageZoomFraction = 0f },
         onReconnectRetry = viewModel::retryActiveItemIfNeeded,
+        isTopEntry = isTopEntry,
     )
 
     ViewerPreSyncScrollEffect(
@@ -238,15 +297,50 @@ fun MediaViewerScreen(
         items = items,
         isClosing = { transition.isClosing },
         onPreSyncScroll = onPreSyncScroll,
+        isTopEntry = isTopEntry,
     )
-    ViewerPrefetchEffect(pagerState = pagerState, items = items, baseUrl = baseUrl)
+    ViewerPrefetchEffect(
+        pagerState = pagerState,
+        items = items,
+        baseUrl = baseUrl,
+        isTopEntry = isTopEntry,
+    )
 
-    BackHandler {
-        when {
-            uiState.dateTimeEditState != null -> viewModel.dismissDateTimeEditor()
-            transition.isInfoPanelActive -> transition.requestCloseInfoPanel()
-            !transition.isClosing -> transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
+    // Back precedence: date/time dialog, then the inline info panel, then the viewer itself.
+    BackHandler(enabled = isTopEntry && uiState.dateTimeEditState != null) {
+        viewModel.dismissDateTimeEditor()
+    }
+    BackHandler(
+        enabled = isTopEntry && transition.isInfoPanelActive &&
+            uiState.dateTimeEditState == null && !transition.isClosing,
+    ) {
+        transition.requestCloseInfoPanel()
+    }
+    PredictiveBackHandler(
+        enabled = isTopEntry && !transition.isOpeningHero && !transition.isInfoPanelActive &&
+            uiState.dateTimeEditState == null && !transition.isClosing,
+    ) { progress ->
+        try {
+            progress.collect { event ->
+                if (!transition.isPredictiveBacking) {
+                    val shiftSign =
+                        if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                    transition.beginPredictiveBack(shiftSign)
+                }
+                transition.updatePredictiveBack(event.progress)
+            }
+            transition.commitPredictiveBack()
+        } catch (e: CancellationException) {
+            transition.cancelPredictiveBack()
+            throw e
         }
+    }
+    // The hero is flying in and owns the surface; a plain handler keeps the system gesture out.
+    BackHandler(
+        enabled = isTopEntry && transition.isOpeningHero &&
+            uiState.dateTimeEditState == null && !transition.isInfoPanelActive,
+    ) {
+        transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
     }
 
     val chromeVisibilityAlpha by animateFloatAsState(
@@ -274,7 +368,13 @@ fun MediaViewerScreen(
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged(transition::onSizeChanged)
-            .viewerVerticalGestures(transition),
+            .then(
+                if (isTopEntry) {
+                    Modifier.viewerVerticalGestures(transition)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -300,18 +400,21 @@ fun MediaViewerScreen(
                 onZoomFractionChanged = { page, fraction ->
                     if (page == pagerState.currentPage) activePageZoomFraction = fraction
                 },
+                isTopEntry = isTopEntry,
                 onEditDateTime = viewModel::openDateTimeEditor,
+                onOpenAlbum = onOpenAlbum,
             )
         }
 
-        if (transition.isOpeningHero && openSourceRect != null) {
+        val openingRect = transition.openSourceRect
+        if (transition.isOpeningHero && openingRect != null) {
             val openingItem = items.firstOrNull { it.id == uiState.activeMediaId }
                 ?: items.getOrNull(pagerState.currentPage)
             if (openingItem != null) {
                 HeroImageOverlay(
                     item = openingItem,
                     baseUrl = baseUrl,
-                    rect = transition.openingRect(openSourceRect, openingItem),
+                    rect = transition.openingRect(openingRect, openingItem),
                     alpha = 1f,
                     cornerRadii = transition.openingCornerRadii(),
                     fullResFile = uiState.fullResFiles[openingItem.id],
@@ -388,6 +491,7 @@ fun MediaViewerScreen(
                 currentLocalInfo = activeLocalInfo,
                 isShareEnabled = hasLocalOrExistingServer,
                 isCopyEnabled = hasLocalOrExistingServer,
+                isAddToEnabled = isOnline && activeDetails?.isMissing != true,
                 isRotateVisible = isRotateVisible,
                 isRotateEnabled = isRotateVisible && !isMutating,
                 isReprocessVisible = isReprocessVisible,
@@ -443,6 +547,19 @@ fun MediaViewerScreen(
                     }
                     showDeleteSheet = activeItem != null
                 },
+                onAddTo = { showAlbumPicker = true },
+                canJumpToTimeline = uiState.canJumpToTimeline,
+                onJumpToTimeline = { activeItem?.let { onJumpToTimeline(it.id) } },
+            )
+        }
+
+        if (onAlbumAdded == null) {
+            SnackbarHost(
+                hostState = localSnackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 140.dp, start = 16.dp, end = 16.dp),
             )
         }
 
@@ -466,8 +583,48 @@ fun MediaViewerScreen(
                 },
             )
         }
+
+        val albumPickerItem = activeItem
+        if (showAlbumPicker && albumPickerItem != null) {
+            AlbumPickerBottomSheet(
+                state = albumPickerState,
+                actions = albumPickerActions,
+                baseUrl = baseUrl,
+                mediaIds = listOf(albumPickerItem.id),
+                onDismiss = { showAlbumPicker = false },
+                onAdded = { albumId, message ->
+                    if (onAlbumAdded != null) {
+                        onAlbumAdded(albumId, message)
+                    } else {
+                        actionScope.launch {
+                            localSnackbarHostState.currentSnackbarData?.dismiss()
+                            val result = localSnackbarHostState.showSnackbar(
+                                message = message,
+                                actionLabel = "View",
+                                duration = SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                onOpenAlbum(albumId)
+                            }
+                        }
+                    }
+                },
+                onAlbumCreated = { outcome ->
+                    if (outcome.queuedLocalCount > 0) {
+                        val noun = if (outcome.queuedLocalCount == 1) "local item" else "local items"
+                        Toast.makeText(
+                            appContext,
+                            "Backing up ${outcome.queuedLocalCount} $noun",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    onOpenNewAlbum(outcome.albumId)
+                },
+            )
+        }
     }
 }
 
 private const val CHROME_FADE_MS = 180
 private const val INFO_PANEL_FADE_MS = 90
+private const val OPAQUE_BACKDROP_THRESHOLD = 0.999f

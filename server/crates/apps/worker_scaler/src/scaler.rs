@@ -88,7 +88,7 @@ impl Scaler {
         self.clean_up_sleeping_workers();
         self.model_provider.cleanup_idle_models().await;
         let demand = get_demand(&self.pool).await?;
-        let telemetry = Telemetry::fetch();
+        let telemetry = Telemetry::fetch()?;
 
         let headroom_mb = telemetry.memory_headroom_mb(&self.settings.scaler);
         let buffer_mb = telemetry.required_memory_buffer_mb(&self.settings.scaler);

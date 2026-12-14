@@ -72,9 +72,14 @@ fun VideoPlayerPage(
     onTap: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    isTopEntry: Boolean = true,
 ) {
     val activeError = errorReason ?: (resolvedSource as? ResolvedVideoSource.Unavailable)?.reason
-    val canAttachPlayer = isSettledPage && isCurrentPage && !isClosing && activeError == null
+    val canAttachPlayer = isTopEntry &&
+        isSettledPage &&
+        isCurrentPage &&
+        !isClosing &&
+        activeError == null
 
     LaunchedEffect(
         item.id,

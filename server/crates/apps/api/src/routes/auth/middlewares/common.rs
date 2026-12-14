@@ -52,12 +52,9 @@ pub fn extract_token(parts: &Parts) -> Result<String, AuthError> {
 pub fn decode_token(token: &str, jwt_secret: &str) -> Result<AuthClaims, AuthError> {
     let mut validation = Validation::default();
     validation.set_audience(&["api"]);
+    let key = DecodingKey::from_secret(jwt_secret.as_ref()).map_err(|_| AuthError::InvalidToken)?;
 
-    decode::<AuthClaims>(
-        token,
-        &DecodingKey::from_secret(jwt_secret.as_ref()),
-        &validation,
-    )
-    .map(|data| data.claims)
-    .map_err(|_| AuthError::InvalidToken)
+    decode::<AuthClaims>(token, &key, &validation)
+        .map(|data| data.claims)
+        .map_err(|_| AuthError::InvalidToken)
 }

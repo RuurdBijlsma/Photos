@@ -94,10 +94,14 @@ internal fun TimelineTile(
         TileLoadState()
     }
     val coordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val registeredCornersHolder = remember(item.id, boundsRegistry) {
+        arrayOfNulls<TileCornerRadii>(1)
+    }
 
     SideEffect {
         val coords = coordsHolder[0]
-        if (coords != null && coords.isAttached) {
+        if (coords != null && coords.isAttached && registeredCornersHolder[0] != cornerRadii) {
+            registeredCornersHolder[0] = cornerRadii
             boundsRegistry.register(item.id, coords, cornerRadii)
         }
     }
@@ -106,6 +110,7 @@ internal fun TimelineTile(
         onDispose {
             boundsRegistry.unregister(item.id, coordsHolder[0])
             coordsHolder[0] = null
+            registeredCornersHolder[0] = null
         }
     }
 
@@ -165,6 +170,7 @@ internal fun TimelineTile(
             )
             .onPlaced { coords ->
                 coordsHolder[0] = coords
+                registeredCornersHolder[0] = cornerRadii
                 boundsRegistry.register(item.id, coords, cornerRadii)
             }
             .clickable {

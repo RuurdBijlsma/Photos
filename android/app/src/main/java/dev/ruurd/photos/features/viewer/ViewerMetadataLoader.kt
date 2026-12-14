@@ -9,6 +9,7 @@ import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +54,43 @@ internal class ViewerMetadataLoader(
         newActiveItem?.let(::loadActiveItemInfo)
         settleJob?.cancel()
         settleJob = null
+    }
+
+    /** Stops background settle prefetches and full-res downloads while the viewer is unmounted. */
+    fun cancelNonEssentialWork() {
+        settleJob?.cancel()
+        settleJob = null
+        currentItemInfoJob?.cancel()
+        currentItemInfoJob = null
+        cancelFullResExcept(activeCloudId = null)
+        uiState.update { current ->
+            if (current.loadingDetailsIds.isEmpty()) {
+                current
+            } else {
+                current.copy(loadingDetailsIds = persistentSetOf())
+            }
+        }
+    }
+
+    /** Drops details evicted from [mediaDetailsRepository] while this viewer was suspended. */
+    fun evictStaleDetails(mediaDetailsRepository: MediaDetailsRepository) {
+        var activeToReload: TimelineMediaProjection? = null
+        uiState.update { current ->
+            val staleIds = current.detailsById.entries
+                .filter { (_, details) -> mediaDetailsRepository.peek(details.cloudId) == null }
+                .map { it.key }
+                .toSet()
+            if (staleIds.isEmpty()) return@update current
+            if (current.activeMediaId in staleIds) {
+                activeToReload = current.items.firstOrNull { it.id == current.activeMediaId }
+            }
+            current.copy(
+                detailsById = current.detailsById.filterKeys { it !in staleIds }.toPersistentMap(),
+                loadingDetailsIds = current.loadingDetailsIds.filter { it !in staleIds }.toPersistentSet(),
+                failedDetailsIds = current.failedDetailsIds.filter { it !in staleIds }.toPersistentSet(),
+            )
+        }
+        activeToReload?.let(::loadActiveItemInfo)
     }
 
     fun onSettledPage(

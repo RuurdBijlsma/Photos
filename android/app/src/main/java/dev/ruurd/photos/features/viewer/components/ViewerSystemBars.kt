@@ -56,6 +56,14 @@ class ViewerSystemBars(private val window: Window?, private val isDarkTheme: Boo
         }
     }
 
+    fun onViewerSuspended() {
+        if (!isDarkTheme) {
+            controller?.isAppearanceLightNavigationBars = true
+        }
+        controller?.show(WindowInsetsCompat.Type.statusBars())
+        setHdrColorMode(false)
+    }
+
     fun restoreForTimeline() {
         if (!isDarkTheme) {
             controller?.isAppearanceLightStatusBars = true
@@ -128,23 +136,36 @@ fun ViewerSystemBarsEffect(
     isInfoVisible: Boolean,
     isInfoCoveringStatusBar: Boolean,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
+    isTopEntry: Boolean = true,
 ) {
     val currentOnHiddenChanged = rememberUpdatedState(onHiddenTimelineMediaChanged)
+    val currentIsTopEntry = rememberUpdatedState(isTopEntry)
 
-    DisposableEffect(systemBars) {
-        systemBars.onViewerShown()
-        onDispose {
-            currentOnHiddenChanged.value(null)
-            systemBars.restoreForTimeline()
+    LaunchedEffect(isTopEntry, systemBars) {
+        if (isTopEntry) {
+            systemBars.onViewerShown()
+        } else {
+            systemBars.onViewerSuspended()
         }
     }
 
-    LaunchedEffect(isChromeVisible, isClosing, isInfoVisible) {
-        systemBars.onChromeVisibilityChanged(isChromeVisible || isClosing || isInfoVisible)
+    DisposableEffect(systemBars) {
+        onDispose {
+            currentOnHiddenChanged.value(null)
+            if (currentIsTopEntry.value) {
+                systemBars.restoreForTimeline()
+            }
+        }
     }
 
-    LaunchedEffect(isClosing, isInfoVisible, isInfoCoveringStatusBar) {
-        if (!isClosing) {
+    LaunchedEffect(isTopEntry, isChromeVisible, isClosing, isInfoVisible) {
+        if (isTopEntry) {
+            systemBars.onChromeVisibilityChanged(isChromeVisible || isClosing || isInfoVisible)
+        }
+    }
+
+    LaunchedEffect(isTopEntry, isClosing, isInfoVisible, isInfoCoveringStatusBar) {
+        if (isTopEntry && !isClosing) {
             systemBars.onInfoPanelAppearanceChanged(
                 isInfoVisible = isInfoVisible,
                 isInfoCoveringStatusBar = isInfoCoveringStatusBar,

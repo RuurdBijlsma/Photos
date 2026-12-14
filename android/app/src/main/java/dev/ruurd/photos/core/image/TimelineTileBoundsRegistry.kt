@@ -38,47 +38,59 @@ fun lerp(
  * their outer month-block corner radii. Stores only coordinate references during scroll (zero
  * Rect/matrix allocations) and resolves [boundsInRoot] on demand when opening or dismissing the
  * media viewer.
+ *
+ * Each viewer-capable `NavBackStackEntry` owns its own registry instance, so each tile id maps
+ * directly to a single [Entry] without per-tile list allocations.
  */
 class TimelineTileBoundsRegistry {
-    private val coordinates = HashMap<String, LayoutCoordinates>()
-    private val corners = HashMap<String, TileCornerRadii>()
+    private class Entry(val coords: LayoutCoordinates, val corners: TileCornerRadii)
+
+    private val entries = HashMap<String, Entry>()
 
     fun register(
         id: String,
         layoutCoordinates: LayoutCoordinates,
         cornerRadii: TileCornerRadii = TileCornerRadii.Zero,
     ) {
-        coordinates[id] = layoutCoordinates
-        corners[id] = cornerRadii
+        val existing = entries[id]
+        if (existing != null && existing.coords === layoutCoordinates && existing.corners == cornerRadii) {
+            return
+        }
+        entries[id] = Entry(layoutCoordinates, cornerRadii)
     }
 
     fun unregister(id: String, layoutCoordinates: LayoutCoordinates? = null) {
-        if (layoutCoordinates == null || coordinates[id] === layoutCoordinates) {
-            coordinates.remove(id)
-            corners.remove(id)
+        if (layoutCoordinates == null || entries[id]?.coords === layoutCoordinates) {
+            entries.remove(id)
         }
     }
 
     fun boundsInRoot(id: String): Rect? {
-        val coords = coordinates[id] ?: return null
+        val coords = entries[id]?.coords ?: return null
         if (!coords.isAttached) {
-            coordinates.remove(id)
-            corners.remove(id)
+            entries.remove(id)
             return null
         }
         return coords.boundsInRoot()
     }
 
-    fun cornerRadii(id: String): TileCornerRadii = corners[id] ?: TileCornerRadii.Zero
+    fun cornerRadii(id: String): TileCornerRadii {
+        val entry = entries[id] ?: return TileCornerRadii.Zero
+        if (!entry.coords.isAttached) {
+            entries.remove(id)
+            return TileCornerRadii.Zero
+        }
+        return entry.corners
+    }
 
     /**
      * Id of the placed tile containing [pointInRoot], for drag-to-select hit-testing. Only composed
      * (visible + cached) tiles are registered, so this never walks the whole layout.
      */
     fun mediaIdAt(pointInRoot: Offset): String? {
-        for ((id, coords) in coordinates) {
-            if (!coords.isAttached) continue
-            if (coords.boundsInRoot().contains(pointInRoot)) return id
+        for ((id, entry) in entries) {
+            val coords = entry.coords
+            if (coords.isAttached && coords.boundsInRoot().contains(pointInRoot)) return id
         }
         return null
     }

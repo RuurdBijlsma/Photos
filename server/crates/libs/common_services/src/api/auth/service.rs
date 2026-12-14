@@ -149,7 +149,7 @@ pub fn create_access_token(
     let access_token = encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(jwt_secret.as_ref()),
+        &EncodingKey::from_secret(jwt_secret.as_ref()).map_err(Into::<AppError>::into)?,
     )
     .map_err(Into::<AppError>::into)?;
 

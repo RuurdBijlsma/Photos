@@ -1,6 +1,7 @@
 package dev.ruurd.photos.data.repository
 
-import androidx.room.withTransaction
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.LocalRowRef
@@ -106,7 +107,11 @@ class MediaRepositoryImpl(
 
     override suspend fun clearAll() = mediaDao.clearAll()
 
-    override suspend fun <T> withTransaction(block: suspend () -> T): T = database.withTransaction(block)
+    override suspend fun <T> withTransaction(block: suspend () -> T): T = database.useWriterConnection { transactor ->
+        transactor.immediateTransaction {
+            block()
+        }
+    }
 
     private companion object {
         /** Keeps `IN (…)` bind counts well below SQLite's limit. */

@@ -314,8 +314,15 @@ class AlbumRepositoryImpl(
         if (mediaIds.isEmpty()) return@withContext Result.success(AddMediaToAlbumOutcome())
         try {
             val resolved = resolveMediaTargets(mediaIds)
-            if (resolved.cloudIds.isNotEmpty()) {
-                for (chunk in resolved.cloudIds.chunked(BATCH_SIZE)) {
+            val existingCloudIds = albumDao.getAlbumMediaCloudIds(albumId).toHashSet()
+            val existingPendingIds = pendingAlbumStore.getByAlbumId(albumId)
+                .mapTo(HashSet()) { it.mediaId }
+
+            val cloudIdsToAdd = resolved.cloudIds.filter { it !in existingCloudIds }
+            val localOnlyIdsToAdd = resolved.localOnlyIds.filter { it !in existingPendingIds }
+
+            if (cloudIdsToAdd.isNotEmpty()) {
+                for (chunk in cloudIdsToAdd.chunked(BATCH_SIZE)) {
                     val response = apiService.addMediaToAlbum(
                         albumId = albumId,
                         request = AddMediaToAlbumRequestDto(mediaItemIds = chunk),
@@ -324,15 +331,15 @@ class AlbumRepositoryImpl(
                         return@withContext Result.failure(apiFailure(response))
                     }
                 }
-                mediaRefreshCoordinator.invalidateCloudItems(resolved.cloudIds)
+                mediaRefreshCoordinator.invalidateCloudItems(cloudIdsToAdd)
             }
 
             val pendingResult = persistPendingAdditions(
                 albumId = albumId,
-                candidateLocalIds = resolved.localOnlyIds,
+                candidateLocalIds = localOnlyIdsToAdd,
             )
 
-            val totalAddedCloud = resolved.cloudIds.size + pendingResult.addedCloudCount
+            val totalAddedCloud = cloudIdsToAdd.size + pendingResult.addedCloudCount
             if (totalAddedCloud > 0) {
                 bestEffort { refreshAlbum(albumId) }
             }
@@ -403,6 +410,56 @@ class AlbumRepositoryImpl(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    override suspend fun albumIdsContaining(mediaIds: List<String>): Set<String> = withContext(dispatchers.io) {
+        val distinctIds = mediaIds.distinct()
+        if (distinctIds.isEmpty()) return@withContext emptySet()
+
+        val rowsById = mediaRepository.getByIds(distinctIds).associateBy { it.id }
+        val itemCloudIds = HashMap<String, String?>(distinctIds.size)
+        val cloudIds = LinkedHashSet<String>()
+        for (mediaId in distinctIds) {
+            val row = rowsById[mediaId]
+            val cloudId = row?.cloudId
+                ?: mediaId.takeIf { it.startsWith(CLOUD_ID_PREFIX) }
+                    ?.removePrefix(CLOUD_ID_PREFIX)
+                    ?.takeIf { it.isNotEmpty() }
+            itemCloudIds[mediaId] = cloudId
+            if (cloudId != null) cloudIds += cloudId
+        }
+
+        val serverCloudByAlbum = HashMap<String, HashSet<String>>()
+        if (cloudIds.isNotEmpty()) {
+            for (chunk in cloudIds.toList().chunked(BATCH_SIZE)) {
+                for (membership in albumDao.getAlbumMembershipsForCloudIds(chunk)) {
+                    serverCloudByAlbum.getOrPut(membership.albumId) { HashSet() }
+                        .add(membership.cloudId)
+                }
+            }
+        }
+
+        val pendingMediaByAlbum = HashMap<String, HashSet<String>>()
+        for (chunk in distinctIds.chunked(BATCH_SIZE)) {
+            for (membership in albumDao.getPendingMembershipsForMediaIds(chunk)) {
+                pendingMediaByAlbum.getOrPut(membership.albumId) { HashSet() }
+                    .add(membership.mediaId)
+            }
+        }
+
+        val candidateAlbumIds = LinkedHashSet<String>(serverCloudByAlbum.size + pendingMediaByAlbum.size)
+        candidateAlbumIds += serverCloudByAlbum.keys
+        candidateAlbumIds += pendingMediaByAlbum.keys
+
+        candidateAlbumIds.filterTo(LinkedHashSet()) { albumId ->
+            val albumCloudIds = serverCloudByAlbum[albumId]
+            val albumPendingIds = pendingMediaByAlbum[albumId]
+            distinctIds.all { mediaId ->
+                val cloudId = itemCloudIds[mediaId]
+                (cloudId != null && albumCloudIds?.contains(cloudId) == true) ||
+                    (albumPendingIds?.contains(mediaId) == true)
+            }
         }
     }
 

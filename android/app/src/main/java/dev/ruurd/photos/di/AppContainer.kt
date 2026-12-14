@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.room.useWriterConnection
 import androidx.work.WorkerFactory
 import coil3.ImageLoader
 import dev.ruurd.photos.core.common.AppDispatchers
@@ -81,6 +82,7 @@ import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.domain.usecase.ScanLocalMediaUseCase
 import dev.ruurd.photos.domain.usecase.SyncTimelineUseCase
 import dev.ruurd.photos.features.albums.AlbumDetailViewModel
+import dev.ruurd.photos.features.albums.AlbumPickerViewModel
 import dev.ruurd.photos.features.albums.AlbumsViewModel
 import dev.ruurd.photos.features.auth.AuthViewModel
 import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
@@ -137,6 +139,7 @@ interface AppContainer {
     val imageLoader: ImageLoader
     val memoryCacheKeyRegistry: MemoryCacheKeyRegistry
     val mediaImageRevisions: MediaImageRevisions
+    val mediaRefreshCoordinator: MediaRefreshCoordinator
     val mediaWriteConsent: MediaWriteConsent
     val mediaDeleteConsent: MediaDeleteConsent
     val timelineProjectionStore: TimelineProjectionSource
@@ -166,7 +169,11 @@ interface AppContainer {
     fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun deviceFolderDetailViewModelFactory(bucketId: String): ViewModelProvider.Factory
     fun albumsViewModelFactory(): ViewModelProvider.Factory
-    fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory
+    fun albumDetailViewModelFactory(
+        albumId: String,
+        startEditingTitle: Boolean = false,
+    ): ViewModelProvider.Factory
+    fun albumPickerViewModelFactory(): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -476,7 +483,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
-    private val mediaRefreshCoordinator: MediaRefreshCoordinator by lazy {
+    override val mediaRefreshCoordinator: MediaRefreshCoordinator by lazy {
         DefaultMediaRefreshCoordinator(
             mediaDetailsRepository = mediaDetailsRepository,
             fullResFileCache = fullResFileCache,
@@ -586,10 +593,13 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             okHttpClient
             photosApiService
             imageLoader
+            // Coil 3's DiskLruCache reads its 1 GB journal lazily on first openSnapshot/openEditor;
+            // force that here so the first cloud image on Collections doesn't stall behind it.
+            runCatching { imageLoader.diskCache?.openSnapshot(DISK_CACHE_WARMUP_KEY)?.close() }
         }
         applicationScope.launch(dispatchers.io) {
-            // Touching the open helper is what actually opens SQLite; the builder alone is lazy.
-            database.openHelper.writableDatabase
+            // Opening a connection is what actually opens SQLite; the builder alone is lazy.
+            database.useWriterConnection { }
         }
     }
 
@@ -671,7 +681,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
-    override fun albumDetailViewModelFactory(albumId: String): ViewModelProvider.Factory = viewModelFactory {
+    override fun albumDetailViewModelFactory(
+        albumId: String,
+        startEditingTitle: Boolean,
+    ): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             val metrics = context.resources.displayMetrics
             AlbumDetailViewModel(
@@ -688,6 +701,18 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+                startEditingTitle = startEditingTitle,
+            )
+        }
+    }
+
+    override fun albumPickerViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            AlbumPickerViewModel(
+                albumRepository = albumRepository,
+                serverUrlFlow = authRepository.serverUrl,
+                isOnlineFlow = networkMonitor.isOnline,
+                currentUserIdFlow = currentUserIdFlow,
             )
         }
     }
@@ -763,6 +788,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 deleteMediaUseCase = deleteMediaUseCase,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
+                mainTimelineProjectionSource = timelineProjectionStore.takeUnless { source == ViewerSource.Timeline },
             )
         }
     }
@@ -784,5 +810,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             scope = applicationScope,
             dispatchers = dispatchers,
         )
+    }
+
+    private companion object {
+        const val DISK_CACHE_WARMUP_KEY = "__disk_cache_warmup__"
     }
 }

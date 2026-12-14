@@ -406,15 +406,14 @@ impl MediaItemStore {
             sqlx::query!(
                 r#"
                 INSERT INTO weather (
-                    media_item_id, temperature, dew_point, relative_humidity, precipitation, snow,
+                    media_item_id, temperature, relative_humidity, precipitation, snow,
                     wind_direction, wind_speed, peak_wind_gust, pressure, sunshine_minutes,
-                    condition, sunrise, sunset, dawn, dusk, is_daytime
+                    cloud_cover, condition, sunrise, sunset, dawn, dusk, is_daytime
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
                 "#,
                 id,
                 weather_info.temperature,
-                weather_info.dew_point,
                 weather_info.relative_humidity,
                 weather_info.precipitation,
                 weather_info.snow,
@@ -423,6 +422,7 @@ impl MediaItemStore {
                 weather_info.peak_wind_gust,
                 weather_info.pressure,
                 weather_info.sunshine_minutes,
+                weather_info.cloud_cover,
                 weather_info.condition,
                 weather_info.sunrise,
                 weather_info.sunset,

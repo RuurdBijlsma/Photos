@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Weather {
     pub temperature: Option<f32>,
-    pub dew_point: Option<f32>,
     pub relative_humidity: Option<i32>,
     pub precipitation: Option<f32>,
     pub snow: Option<i32>,
@@ -15,6 +14,7 @@ pub struct Weather {
     pub peak_wind_gust: Option<f32>,
     pub pressure: Option<f32>,
     pub sunshine_minutes: Option<i32>,
+    pub cloud_cover: Option<i32>,
     pub condition: Option<String>,
     pub sunrise: Option<DateTime<Utc>>,
     pub sunset: Option<DateTime<Utc>>,
@@ -31,9 +31,6 @@ impl From<WeatherInfo> for Weather {
             temperature: hourly
                 .as_ref()
                 .and_then(|h| h.temperature.map(|t| t as f32)),
-            dew_point: hourly
-                .as_ref()
-                .and_then(|h| h.dew_point.map(|dp| dp as f32)),
             relative_humidity: hourly.as_ref().and_then(|h| h.relative_humidity),
             precipitation: hourly
                 .as_ref()
@@ -48,6 +45,7 @@ impl From<WeatherInfo> for Weather {
                 .and_then(|h| h.peak_wind_gust.map(|pwg| pwg as f32)),
             pressure: hourly.as_ref().and_then(|h| h.pressure.map(|p| p as f32)),
             sunshine_minutes: hourly.as_ref().and_then(|h| h.sunshine_minutes),
+            cloud_cover: hourly.as_ref().and_then(|h| h.cloud_cover),
             condition: hourly.and_then(|h| h.condition.map(|c| c.to_string())),
             sunrise: weather_info.sun_info.sunrise,
             sunset: weather_info.sun_info.sunset,

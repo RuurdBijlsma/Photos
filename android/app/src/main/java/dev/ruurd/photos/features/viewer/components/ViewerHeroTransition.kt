@@ -30,9 +30,12 @@ data class ClosingHeroState(
  * viewer opens without tile bounds, and the closing flight back to the origin tile.
  */
 @Stable
-internal class ViewerHeroTransition(initiallyHasOpenSource: Boolean) {
+internal class ViewerHeroTransition(
+    initiallyHasOpenSource: Boolean,
+    private val animateOnAppear: Boolean = true,
+) {
 
-    var hasFinishedOpening by mutableStateOf(!initiallyHasOpenSource)
+    var hasFinishedOpening by mutableStateOf(!animateOnAppear || !initiallyHasOpenSource)
         private set
 
     var openingHeroImageReady by mutableStateOf(false)
@@ -41,8 +44,12 @@ internal class ViewerHeroTransition(initiallyHasOpenSource: Boolean) {
     var closingState by mutableStateOf<ClosingHeroState?>(null)
         private set
 
-    private val openProgress = Animatable(if (initiallyHasOpenSource) 0f else 1f)
-    private val fallbackFadeIn = Animatable(if (initiallyHasOpenSource) 1f else 0f)
+    private val openProgress = Animatable(
+        if (animateOnAppear && initiallyHasOpenSource) 0f else 1f,
+    )
+    private val fallbackFadeIn = Animatable(
+        if (!animateOnAppear || initiallyHasOpenSource) 1f else 0f,
+    )
     private val closeProgress = Animatable(0f)
 
     val openFraction: Float get() = openProgress.value
@@ -61,6 +68,7 @@ internal class ViewerHeroTransition(initiallyHasOpenSource: Boolean) {
         isClosing: () -> Boolean,
         onOpened: () -> Unit,
     ) {
+        if (!animateOnAppear) return
         if (hasValidOpenSource) {
             openProgress.animateTo(
                 targetValue = 1f,

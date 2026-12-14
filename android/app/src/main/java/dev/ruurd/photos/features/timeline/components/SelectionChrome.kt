@@ -37,16 +37,16 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,9 +68,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.DeleteOfflineException
+import dev.ruurd.photos.features.albums.AlbumPickerActions
+import dev.ruurd.photos.features.albums.AlbumPickerBottomSheet
+import dev.ruurd.photos.features.albums.AlbumPickerStrip
+import dev.ruurd.photos.features.albums.AlbumPickerUiState
+import dev.ruurd.photos.features.albums.albumAddedMessage
 import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.ui.theme.MontserratFontFamily
 import kotlinx.coroutines.CancellationException
@@ -94,6 +100,8 @@ fun SelectionChrome(
     summary: () -> SelectionSummary,
     snackbarHostState: SnackbarHostState,
     snackbarScope: CoroutineScope,
+    albumPickerState: AlbumPickerUiState,
+    albumPickerActions: AlbumPickerActions,
     onShare: suspend () -> Intent?,
     onBackUp: () -> Unit,
     onDelete: suspend (DeleteMode) -> Result<DeleteMediaUseCase.Outcome>?,
@@ -104,6 +112,8 @@ fun SelectionChrome(
     modifier: Modifier = Modifier,
     onRemoveFromAlbum: (() -> Unit)? = null,
     isRemovingFromAlbum: Boolean = false,
+    onOpenAlbum: ((albumId: String) -> Unit)? = null,
+    onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
     val state = selection.value
     if (!state.isSelectionMode) return
@@ -114,6 +124,7 @@ fun SelectionChrome(
     val shareScope = rememberCoroutineScope()
     var isPreparingShare by remember { mutableStateOf(false) }
     var showDeleteSheet by remember { mutableStateOf(false) }
+    var showAlbumPicker by remember { mutableStateOf(false) }
     var deleteOnlyMode by remember { mutableStateOf<DeleteMode?>(null) }
 
     fun startShare() {
@@ -155,13 +166,16 @@ fun SelectionChrome(
                         onUndoAvailable(outcome)
                         return@launch
                     }
+                    val nothingDeleted = outcome.deletedCloudIds.isEmpty() &&
+                        outcome.removedMediaIds.isEmpty() &&
+                        outcome.deviceDeletedMediaIds.isEmpty()
                     when {
                         outcome.cancelled -> "Deletion was cancelled."
 
-                        outcome.deletedCloudIds.isEmpty() &&
-                            outcome.removedMediaIds.isEmpty() &&
-                            outcome.deviceDeletedMediaIds.isEmpty() ->
-                            "Nothing was deleted."
+                        nothingDeleted && outcome.skippedMediaIds.isNotEmpty() ->
+                            "Nothing was deleted. Items are still uploading or being edited."
+
+                        nothingDeleted -> "Nothing was deleted."
 
                         mode == DeleteMode.DEVICE_ONLY -> "Deleted from this device."
 
@@ -177,6 +191,32 @@ fun SelectionChrome(
         }
     }
 
+    fun showAddedMessage(albumId: String, message: String) {
+        onClear()
+        snackbarScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = if (onOpenAlbum != null) "View" else null,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onOpenAlbum?.invoke(albumId)
+            }
+        }
+    }
+
+    fun addToAlbum(album: AlbumSummary) {
+        val mediaIds = state.selectedIds.toList()
+        if (mediaIds.isEmpty()) return
+        snackbarScope.launch {
+            albumPickerActions.addToAlbum(album.id, mediaIds).fold(
+                onSuccess = { outcome -> showAddedMessage(album.id, albumAddedMessage(outcome)) },
+                onFailure = { snackbarHostState.showSnackbar("Couldn't add to album.") },
+            )
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         SelectionTopChrome(
             selectedCount = state.selectedIds.size,
@@ -188,7 +228,11 @@ fun SelectionChrome(
             summary = selectionSummary,
             isPreparingShare = isPreparingShare,
             isRemovingFromAlbum = isRemovingFromAlbum,
+            albumPickerState = albumPickerState,
             onShare = ::startShare,
+            onAddToAlbum = { showAlbumPicker = true },
+            onViewAlbums = { showAlbumPicker = true },
+            onAlbumClick = ::addToAlbum,
             onRemoveFromAlbum = onRemoveFromAlbum,
             onBackUp = {
                 onBackUp()
@@ -203,6 +247,27 @@ fun SelectionChrome(
                 showDeleteSheet = true
             },
             modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
+    if (showAlbumPicker) {
+        AlbumPickerBottomSheet(
+            state = albumPickerState,
+            actions = albumPickerActions,
+            baseUrl = albumPickerState.serverUrl,
+            mediaIds = state.selectedIds.toList(),
+            onDismiss = { showAlbumPicker = false },
+            onAdded = ::showAddedMessage,
+            onAlbumCreated = { outcome ->
+                if (outcome.queuedLocalCount > 0) {
+                    val noun = if (outcome.queuedLocalCount == 1) "local item" else "local items"
+                    snackbarScope.launch {
+                        snackbarHostState.showSnackbar("Backing up ${outcome.queuedLocalCount} $noun")
+                    }
+                }
+                onClear()
+                onAlbumCreated(outcome.albumId)
+            },
         )
     }
 
@@ -327,7 +392,11 @@ private fun SelectionActionSheet(
     summary: SelectionSummary,
     isPreparingShare: Boolean,
     isRemovingFromAlbum: Boolean,
+    albumPickerState: AlbumPickerUiState,
     onShare: () -> Unit,
+    onAddToAlbum: () -> Unit,
+    onViewAlbums: () -> Unit,
+    onAlbumClick: (AlbumSummary) -> Unit,
     onRemoveFromAlbum: (() -> Unit)?,
     onBackUp: () -> Unit,
     onBin: () -> Unit,
@@ -406,11 +475,10 @@ private fun SelectionActionSheet(
                     isBusy = isPreparingShare,
                     onClick = onShare,
                 )
-                // Placeholder until Phase 5D wires the shared album picker sheet.
                 SelectionAction(
                     icon = Icons.Default.AddPhotoAlternate,
                     label = "Add to album",
-                    onClick = {},
+                    onClick = onAddToAlbum,
                 )
                 if (onRemoveFromAlbum != null) {
                     SelectionAction(
@@ -441,12 +509,6 @@ private fun SelectionActionSheet(
                         onClick = onDeleteFromDevice,
                     )
                 }
-                // Placeholder until batch reprocess exists on the server.
-                SelectionAction(
-                    icon = Icons.Default.Refresh,
-                    label = "Reprocess",
-                    onClick = {},
-                )
             }
 
             AnimatedVisibility(
@@ -454,7 +516,13 @@ private fun SelectionActionSheet(
                 enter = fadeIn(),
                 exit = fadeOut(),
             ) {
-                AlbumPlaceholderSection()
+                AlbumPickerStrip(
+                    albums = albumPickerState.editableAlbums,
+                    baseUrl = albumPickerState.serverUrl,
+                    enabled = albumPickerState.isOnline,
+                    onViewAll = onViewAlbums,
+                    onAlbumClick = onAlbumClick,
+                )
             }
         }
     }
@@ -506,51 +574,5 @@ private fun SelectionAction(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-/** Phase 4 placeholder for the album strip Phase 5D replaces. */
-@Composable
-private fun AlbumPlaceholderSection() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Add to album",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "View all",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(8.dp),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(3) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PhotoAlbum,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-        }
     }
 }

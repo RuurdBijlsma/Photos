@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
@@ -74,6 +75,8 @@ internal fun ViewerTopBar(
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
     onBackUp: () -> Unit,
+    canJumpToTimeline: Boolean,
+    onJumpToTimeline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -96,54 +99,83 @@ internal fun ViewerTopBar(
             contentAlignment = Alignment.Center,
         ) {
             if (alpha > 0.01f && (topTitle != null || topSubtitle != null)) {
-                Surface(
-                    shape = CircleShape,
-                    color = ViewerPillColor,
-                    border = ViewerPillBorder,
-                    modifier = Modifier
-                        .graphicsLayer { this.alpha = alpha }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                val pillModifier = Modifier.graphicsLayer { this.alpha = alpha }
+                val pillContent: @Composable () -> Unit = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(
                             horizontal = 14.dp,
                             vertical = if (topSubtitle != null) 6.dp else 9.dp,
                         ),
                     ) {
-                        topTitle?.let { title ->
-                            Text(
-                                text = title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFamily = MontserratFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    lineHeight = 16.sp,
-                                ),
-                                color = Color.White,
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.weight(1f, fill = false),
+                        ) {
+                            topTitle?.let { title ->
+                                Text(
+                                    text = title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = MontserratFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = Color.White,
+                                )
+                            }
+                            topSubtitle?.let { subtitle ->
+                                Text(
+                                    text = subtitle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                    ),
+                                    color = Color.White.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                        if (canJumpToTimeline) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier
+                                    .padding(start = 2.dp)
+                                    .size(16.dp),
                             )
                         }
-                        topSubtitle?.let { subtitle ->
-                            Text(
-                                text = subtitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
-                                ),
-                                color = Color.White.copy(alpha = 0.8f),
-                            )
-                        }
+                    }
+                }
+                if (canJumpToTimeline) {
+                    Surface(
+                        onClick = onJumpToTimeline,
+                        shape = CircleShape,
+                        color = ViewerPillColor,
+                        border = ViewerPillBorder,
+                        modifier = pillModifier,
+                    ) {
+                        pillContent()
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = ViewerPillColor,
+                        border = ViewerPillBorder,
+                        modifier = pillModifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                    ) {
+                        pillContent()
                     }
                 }
             }

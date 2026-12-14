@@ -25,15 +25,19 @@ val MontserratFontFamily = FontFamily(
 
 val RobotoFontFamily = FontFamily.Default
 
-/** Tall narrow poster face for album titles over the cover hero. */
+/** Tall narrow rounded display face for album titles over the cover hero. */
 @OptIn(ExperimentalTextApi::class)
-val BigShouldersFontFamily = FontFamily(
-    listOf(300, 400, 500, 600, 700).map { weight ->
+val GoogleSansFlexTitleFontFamily = FontFamily(
+    (350..700 step 50).map { weight ->
         Font(
-            resId = R.font.big_shoulders,
+            resId = R.font.google_sans_flex,
             weight = FontWeight(weight),
             variationSettings = FontVariation.Settings(
                 FontVariation.weight(weight),
+                FontVariation.width(38f),
+                FontVariation.slant(0f),
+                FontVariation.opticalSizing(84.sp),
+                FontVariation.Setting("ROND", 100f),
             ),
         )
     },

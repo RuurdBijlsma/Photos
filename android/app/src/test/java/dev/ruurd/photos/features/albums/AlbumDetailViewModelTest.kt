@@ -237,7 +237,7 @@ class AlbumDetailViewModelTest {
         assertEquals(listOf("first", "second"), viewModel.reorderState.value.draftItems.map { it.id })
         assertEquals(1, viewModel.reorderState.value.excludedPendingCount)
 
-        viewModel.moveReorderItem(0, 1)
+        viewModel.moveReorderItem("first", "second")
         viewModel.saveReorder()
         runCurrent()
 

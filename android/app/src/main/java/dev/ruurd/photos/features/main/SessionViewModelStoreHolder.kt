@@ -7,12 +7,11 @@ import androidx.lifecycle.ViewModelStore
 internal class SessionViewModelStoreHolder : ViewModel() {
     private var activeUserId: Int? = null
     private var store: ViewModelStore? = null
-    private var viewerStore: ViewModelStore? = null
+    private val viewerStores = LinkedHashMap<String, ViewModelStore>()
 
     fun storeForUser(userId: Int): ViewModelStore {
         if (activeUserId != userId) {
-            viewerStore?.clear()
-            viewerStore = null
+            clearAllViewerStores()
             store?.clear()
             store = ViewModelStore()
             activeUserId = userId
@@ -20,22 +19,33 @@ internal class SessionViewModelStoreHolder : ViewModel() {
         return store!!
     }
 
-    fun viewerStoreForUser(userId: Int): ViewModelStore {
+    fun viewerStoreForEntry(userId: Int, entryId: String): ViewModelStore {
         storeForUser(userId)
-        if (viewerStore == null) {
-            viewerStore = ViewModelStore()
-        }
-        return viewerStore!!
+        return viewerStores.getOrPut(entryId) { ViewModelStore() }
     }
 
-    fun clearViewerStore() {
-        viewerStore?.clear()
-        viewerStore = null
+    fun clearViewerStore(entryId: String) {
+        viewerStores.remove(entryId)?.clear()
+    }
+
+    fun clearAllViewerStores() {
+        viewerStores.values.forEach { it.clear() }
+        viewerStores.clear()
+    }
+
+    fun pruneViewerStores(activeEntryIds: Set<String>) {
+        val iterator = viewerStores.entries.iterator()
+        while (iterator.hasNext()) {
+            val (entryId, viewerStore) = iterator.next()
+            if (entryId !in activeEntryIds) {
+                viewerStore.clear()
+                iterator.remove()
+            }
+        }
     }
 
     fun clearStore() {
-        viewerStore?.clear()
-        viewerStore = null
+        clearAllViewerStores()
         store?.clear()
         store = null
         activeUserId = null

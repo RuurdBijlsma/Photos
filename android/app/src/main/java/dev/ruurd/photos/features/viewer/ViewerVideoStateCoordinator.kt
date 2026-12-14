@@ -6,6 +6,7 @@ import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -20,11 +21,9 @@ internal class ViewerVideoStateCoordinator(
     private val videoPreferencesStore: VideoPreferencesSource,
     private val isUnmeteredWithoutDataSaverProvider: () -> Boolean,
 ) {
-    fun observePreferences() {
-        scope.launch {
-            videoPreferencesStore.preferences.collect { prefs ->
-                uiState.update { it.copy(videoPreferences = prefs) }
-            }
+    fun observePreferences(observerScope: CoroutineScope = scope): Job = observerScope.launch {
+        videoPreferencesStore.preferences.collect { prefs ->
+            uiState.update { it.copy(videoPreferences = prefs) }
         }
     }
 

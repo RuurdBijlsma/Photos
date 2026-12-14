@@ -1,4 +1,5 @@
 use app_state::ScalerSettings;
+use color_eyre::Result;
 use sysinfo::System;
 
 #[derive(Debug, Clone)]
@@ -9,20 +10,19 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
-    #[must_use]
-    pub fn fetch() -> Self {
-        let mut sys = System::new();
+    pub fn fetch() -> Result<Self> {
+        let mut sys = System::new()?;
         sys.refresh_memory();
 
         let total_memory_mb = sys.total_memory() / (1024 * 1024);
         let available_memory_mb = sys.available_memory() / (1024 * 1024);
         let physical_cores = System::physical_core_count().unwrap_or(1);
 
-        Self {
+        Ok(Self {
             total_memory_mb,
             available_memory_mb,
             physical_cores,
-        }
+        })
     }
 
     /// Calculate the required memory buffer in MB based on settings.

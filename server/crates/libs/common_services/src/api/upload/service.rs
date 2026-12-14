@@ -38,14 +38,12 @@ pub async fn check_hashes(
 pub fn decode_upload_token(token: &str, jwt_secret: &str) -> Result<AuthClaims, AppError> {
     let mut validation = Validation::default();
     validation.set_audience(&["upload"]);
+    let key = DecodingKey::from_secret(jwt_secret.as_ref())
+        .map_err(|_| AppError::Unauthorized("Bad token".to_string()))?;
 
-    decode::<AuthClaims>(
-        token,
-        &DecodingKey::from_secret(jwt_secret.as_ref()),
-        &validation,
-    )
-    .map(|data| data.claims)
-    .map_err(|_| AppError::Unauthorized("Bad token".to_string()))
+    decode::<AuthClaims>(token, &key, &validation)
+        .map(|data| data.claims)
+        .map_err(|_| AppError::Unauthorized("Bad token".to_string()))
 }
 
 #[derive(serde::Deserialize)]

@@ -40,6 +40,7 @@ fun ZoomablePhotoPage(
     forceCloudSource: Boolean = false,
     /** A programmatic info-panel open waiting on this page, so it can reset zoom first. */
     isInfoPanelRequested: Boolean = false,
+    isTopEntry: Boolean = true,
     onFullResRequested: () -> Unit = {},
     onZoomFractionChanged: (Float) -> Unit = {},
     onHdrStateChanged: (hasPreviewGainmap: Boolean, hasSubSamplingLayer: Boolean) -> Unit = { _, _ -> },
@@ -62,6 +63,7 @@ fun ZoomablePhotoPage(
         isInfoPanelRequested = isInfoPanelRequested,
         onFullResRequested = onFullResRequested,
         onZoomFractionChanged = onZoomFractionChanged,
+        isTopEntry = isTopEntry,
     )
 
     var isPreviewDisplayed by remember(item.id, imageRevision, forceCloudSource) {
