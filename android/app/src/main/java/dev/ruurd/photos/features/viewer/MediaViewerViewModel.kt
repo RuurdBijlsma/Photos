@@ -28,6 +28,7 @@ import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
@@ -152,6 +153,7 @@ class MediaViewerViewModel(
 
     /** IDs of the main timeline, so eligibility is an O(1) lookup instead of an O(N) scan. */
     private val mainTimelineIds = MutableStateFlow<Set<String>>(emptySet())
+    private var lastMappedMainItems: ImmutableList<TimelineMediaProjection>? = null
 
     init {
         timelineProjectionStore.ensureStarted()
@@ -231,11 +233,26 @@ class MediaViewerViewModel(
     private fun startMainTimelineTracking(scope: CoroutineScope) {
         val source = mainTimelineProjectionSource ?: return
         source.ensureStarted()
-        scope.launch(dispatchers.default) {
-            source.state.collectLatest { state ->
-                if (state !is TimelineProjectionState.Loaded) return@collectLatest
-                mainTimelineIds.value = state.items.mapTo(HashSet(state.items.size)) { it.id }
-                refreshCanJumpToTimeline()
+        val sharedIds = source.itemIds
+        if (sharedIds != null) {
+            scope.launch {
+                sharedIds.collect { ids ->
+                    mainTimelineIds.value = ids
+                    refreshCanJumpToTimeline()
+                }
+            }
+        } else {
+            scope.launch(dispatchers.default) {
+                source.state.collectLatest { state ->
+                    if (state !is TimelineProjectionState.Loaded) return@collectLatest
+                    if (state.items !== lastMappedMainItems) {
+                        lastMappedMainItems = state.items
+                        mainTimelineIds.value = state.items.mapTo(
+                            HashSet((state.items.size * 4) / 3 + 1),
+                        ) { it.id }
+                    }
+                    refreshCanJumpToTimeline()
+                }
             }
         }
         scope.launch {

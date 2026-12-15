@@ -26,5 +26,12 @@ interface TimelineProjectionSource {
     val unownedMediaIds: StateFlow<Set<String>>
         get() = EMPTY_UNOWNED_MEDIA_IDS
 
+    /**
+     * Optional shared `O(1)` lookup set of item IDs in [state], allowing multiple consumers to
+     * share a single set allocation instead of each mapping the full projection independently.
+     */
+    val itemIds: StateFlow<Set<String>>?
+        get() = null
+
     fun ensureStarted() {}
 }

@@ -385,7 +385,6 @@ internal fun AuthenticatedSession(
                     val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
                     val albumsUiState by albumsViewModel.uiState.collectAsState()
                     val albumPickerState by albumPickerViewModel.uiState.collectAsState()
-                    val mainProjectionState by container.timelineProjectionStore.state.collectAsState()
                     ViewerHost(
                         entryId = entryId,
                         isTopEntry = entryId == currentTopEntryId,
@@ -437,7 +436,7 @@ internal fun AuthenticatedSession(
                             hiddenTimelineMediaId = entryHiddenMediaId,
                             pendingScrollSignal = pendingScrollSignal,
                             pendingTimelineScrollMediaId = pendingTimelineScrollMediaId,
-                            mainProjectionState = mainProjectionState,
+                            mainProjectionStateFlow = container.timelineProjectionStore.state,
                             onPendingTimelineScrollHandled = { pendingTimelineScrollMediaId = null },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
                                 openViewer(
