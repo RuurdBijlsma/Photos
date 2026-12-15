@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.timeline.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -72,7 +74,7 @@ internal fun TimelineTile(
     heightDp: Float,
     thumbnailTargetHeightPx: Int,
     baseUrl: String,
-    isScrubbing: Boolean,
+    isGatingLoads: Boolean,
     isHidden: Boolean,
     cornerRadii: TileCornerRadii,
     onClick: (sourceRect: Rect?) -> Unit,
@@ -82,6 +84,7 @@ internal fun TimelineTile(
     isSelectionMode: Boolean = false,
 ) {
     val context = LocalContext.current
+    val imageLoader = SingletonImageLoader.get(context)
     val density = LocalDensity.current.density
     val boundsRegistry = LocalTimelineTileBoundsRegistry.current
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
@@ -115,11 +118,11 @@ internal fun TimelineTile(
     }
 
     var gateLoads by remember(item, thumbnailTargetHeightPx, baseUrl, widthPx, heightPx, imageRevision) {
-        mutableStateOf(isScrubbing)
+        mutableStateOf(isGatingLoads)
     }
     if (gateLoads) {
-        LaunchedEffect(isScrubbing) {
-            if (!isScrubbing && !loadState.succeeded) {
+        LaunchedEffect(isGatingLoads) {
+            if (!isGatingLoads && !loadState.succeeded) {
                 gateLoads = false
             }
         }
@@ -146,9 +149,11 @@ internal fun TimelineTile(
         ImageRequest.Builder(context)
             .data(model)
             .size(widthPx, heightPx)
+            .placeholderMemoryCacheKey(memoryCacheKeyRegistry.get(item.id))
             .apply {
                 if (gateLoads) {
-                    // Fast scrubbing: reuse memory/disk caches without flooding MediaStore IPC or network.
+                    // Fast scrubbing/pinching: reuse memory/disk caches without flooding MediaStore
+                    // IPC or network.
                     memoryCachePolicy(CachePolicy.ENABLED)
                     diskCachePolicy(CachePolicy.READ_ONLY)
                     networkCachePolicy(CachePolicy.DISABLED)
@@ -161,6 +166,21 @@ internal fun TimelineTile(
         modifier = Modifier
             .width(item.widthDp.dp)
             .height(heightDp.dp)
+            // Only section edges carry radii; inner tiles keep the zero-overhead path.
+            .then(
+                if (cornerRadii.isZero) {
+                    Modifier
+                } else {
+                    Modifier.clip(
+                        RoundedCornerShape(
+                            topStart = cornerRadii.topStartDp.dp,
+                            topEnd = cornerRadii.topEndDp.dp,
+                            bottomEnd = cornerRadii.bottomEndDp.dp,
+                            bottomStart = cornerRadii.bottomStartDp.dp,
+                        ),
+                    )
+                },
+            )
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.surfaceContainerHighest
@@ -178,6 +198,22 @@ internal fun TimelineTile(
                 onClick(rect)
             },
     ) {
+        if (gateLoads && !loadState.succeeded) {
+            // A READ_ONLY disk miss at the newly stepped thumbnail size would otherwise leave the
+            // remounted AsyncImage blank until its request resolves.
+            val fallbackPainter = remember(gateLoads, item.id) {
+                memoryCacheKeyRegistry.peekPainter(imageLoader, context, item.id)
+            }
+            if (fallbackPainter != null) {
+                Image(
+                    painter = fallbackPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()

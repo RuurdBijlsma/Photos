@@ -12,7 +12,7 @@ import coil3.memory.MemoryCache
  * O(1) MemoryCache.Key registry capturing keys from onSuccess in TimelineTile and ZoomableAsyncImage.
  * Avoids scanning imageLoader.memoryCache?.keys under lock during viewer swipes.
  */
-class MemoryCacheKeyRegistry(maxSize: Int = 256) {
+class MemoryCacheKeyRegistry(maxSize: Int = 512) {
     private val cache = LruCache<String, MemoryCache.Key>(maxSize)
 
     @Synchronized

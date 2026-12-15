@@ -7,6 +7,9 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.common.selectionSummaryOf
+import dev.ruurd.photos.core.network.InMemoryTimelinePreferencesSource
+import dev.ruurd.photos.core.network.TimelinePreferencesSource
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.model.uploadTileStates
@@ -20,6 +23,8 @@ import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +35,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -49,6 +55,7 @@ class TimelineViewModel(
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
     private val selectionUseCase: MediaSelectionUseCase? = null,
+    private val preferencesSource: TimelinePreferencesSource = InMemoryTimelinePreferencesSource(),
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -71,32 +78,40 @@ class TimelineViewModel(
                 combine(
                     observeTimelineUseCase().distinctUntilChanged(),
                     viewport,
-                ) { media, viewport ->
-                    if (viewport.widthPx <= 0) {
-                        TimelineUiState(isLoading = true)
-                    } else {
-                        TimelineUiState(
-                            isLoading = false,
-                            layout = calculateTimelineLayoutUseCase(
+                    preferencesSource.preferences,
+                ) { media, viewport, preferences ->
+                    Triple(media, viewport, preferences.gridScale)
+                }
+                    // A pinch can queue several steps; superseded passes stop before laying out.
+                    .mapLatest { (media, viewport, gridScale) ->
+                        currentCoroutineContext().ensureActive()
+                        if (viewport.widthPx <= 0) {
+                            TimelineUiState(isLoading = true)
+                        } else {
+                            val layout = calculateTimelineLayoutUseCase(
                                 media = media,
                                 params = TimelineLayoutParams(
                                     containerWidthPx = viewport.widthPx,
                                     density = viewport.density,
                                     desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                                         viewport.widthPx / viewport.density,
+                                        gridScale,
                                     ),
+                                    gridScale = gridScale,
                                 ),
-                            ),
-                        )
+                            )
+                            currentCoroutineContext().ensureActive()
+                            TimelineUiState(isLoading = false, layout = layout)
+                        }
                     }
-                }
             }
         }
         .flowOn(dispatchers.default)
         .onEach { state ->
-            // Selections outlive data changes; drop ids that left the grid.
-            if (!state.isLoading) {
-                selection.pruneTo(state.layout.orderedMediaIds)
+            // Selections outlive data changes; drop ids that left the grid. Building
+            // `orderedMediaIds` here would allocate a whole-library list on every pinch step.
+            if (!state.isLoading && selection.state.value.isSelectionMode) {
+                selection.pruneTo(state.layout.itemOffsets.keys)
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, TimelineUiState())
@@ -147,6 +162,18 @@ class TimelineViewModel(
         if (current.widthPx != widthPx || current.density != density) {
             viewport.value = Viewport(widthPx, density)
         }
+    }
+
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (preferencesSource.preferences.value.gridScale != gridScale) {
+            preferencesSource.previewGridScale(gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch { preferencesSource.commitGridScale(gridScale) }
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)

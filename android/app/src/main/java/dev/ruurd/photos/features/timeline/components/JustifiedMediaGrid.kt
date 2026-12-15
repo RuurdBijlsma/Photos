@@ -1,5 +1,9 @@
 package dev.ruurd.photos.features.timeline.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -34,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -53,6 +60,7 @@ import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.MonthHeaderUiItem
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import dev.ruurd.photos.domain.model.UploadTileState
@@ -60,13 +68,16 @@ import dev.ruurd.photos.features.main.components.PullToRefreshState
 import dev.ruurd.photos.features.main.components.pullToRefresh
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -168,6 +179,11 @@ fun JustifiedMediaGrid(
     onSelectionStart: (mediaId: String) -> Unit = {},
     onSelectionExtend: (mediaId: String) -> Unit = {},
     onToggleSelection: (mediaId: String) -> Unit = {},
+    gridScale: TimelineGridScale = TimelineGridScale.Default,
+    /** Non-null enables pinch-to-zoom; each step previews a new density immediately. */
+    onGridScaleChange: ((TimelineGridScale) -> Unit)? = null,
+    /** Called once the pinch ends, for the durable write of the stepped scale. */
+    onGridScaleCommit: ((TimelineGridScale) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -325,6 +341,170 @@ fun JustifiedMediaGrid(
         Modifier
     }
 
+    var isPinching by remember { mutableStateOf(false) }
+    var isPinchGating by remember { mutableStateOf(false) }
+    var pinchPreviewScale by remember { mutableFloatStateOf(1f) }
+    var pinchCentroidFraction by remember { mutableFloatStateOf(0.5f) }
+    var pinchAnchor by remember { mutableStateOf<PinchAnchor?>(null) }
+
+    val animatedPinchScale by animateFloatAsState(
+        targetValue = if (isPinching) pinchPreviewScale else 1f,
+        // Raw while the fingers move, a spring back to rest once they lift.
+        animationSpec = if (isPinching) {
+            snap()
+        } else {
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "pinch_preview_scale",
+    )
+
+    val currentLayout by rememberUpdatedState(layout)
+    val currentGridScale by rememberUpdatedState(gridScale)
+    val currentIsSelectionMode by rememberUpdatedState(isSelectionMode)
+    val currentIsDragSelecting by rememberUpdatedState(isDragSelecting)
+    val currentOnGridScaleChange by rememberUpdatedState(onGridScaleChange)
+    val currentOnGridScaleCommit by rememberUpdatedState(onGridScaleCommit)
+    val currentLeadingContentHeightDp by rememberUpdatedState(leadingContentHeightDp)
+
+    fun firstVisibleMediaId(): String? {
+        val activeLayout = currentLayout
+        var index = (listState.firstVisibleItemIndex - leadingItemCount).coerceAtLeast(0)
+        while (index <= activeLayout.rows.lastIndex) {
+            val row = activeLayout.rows[index] as? TimelineRowUiItem
+            if (row != null) return row.items.firstOrNull()?.id
+            index++
+        }
+        return null
+    }
+
+    /**
+     * Remembers where [mediaId]'s row sits in the viewport before stepping to [target], so the
+     * matching layout can put that row back in the same place.
+     */
+    fun capturePinchAnchor(target: TimelineGridScale, mediaId: String?, centroid: Offset) {
+        val activeLayout = currentLayout
+        if (activeLayout.rows.isEmpty()) return
+        val hitTest = gridOrigin[0]?.let { boundsRegistry.mediaIdAt(centroid + it) }
+        val anchorId = hitTest ?: mediaId ?: return
+        val rowIndex = activeLayout.findRowIndexForMedia(anchorId) ?: return
+        val firstIndex = listState.firstVisibleItemIndex
+        val firstOffsetPx = listState.firstVisibleItemScrollOffset
+        val viewportTopDp = if (firstIndex < leadingItemCount) {
+            (firstOffsetPx / density.density - currentLeadingContentHeightDp).coerceAtLeast(0f)
+        } else {
+            val gridIndex = (firstIndex - leadingItemCount).coerceIn(0, activeLayout.rows.lastIndex)
+            activeLayout.rows[gridIndex].estimatedOffsetTopDp + firstOffsetPx / density.density
+        }
+        val rowTopInViewportPx = (
+            (activeLayout.rows[rowIndex].estimatedOffsetTopDp - viewportTopDp) * density.density
+            ).roundToInt()
+        pinchAnchor = PinchAnchor(anchorId, rowTopInViewportPx, target)
+        currentOnGridScaleChange?.invoke(target)
+    }
+
+    val pinchModifier = if (onGridScaleChange != null) {
+        Modifier.pointerInput(listState, boundsRegistry) {
+            coroutineScope {
+                val gestureScope = this
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (currentIsSelectionMode || currentIsDragSelecting || currentIsScrubbing) {
+                        return@awaitEachGesture
+                    }
+
+                    var started = false
+                    var stepped = false
+                    var anchorSpan = 0f
+                    var scale = currentGridScale
+                    var focalId: String? = null
+                    var gateJob: Job? = null
+
+                    fun step(target: TimelineGridScale, ratio: Float, centroid: Offset) {
+                        scale = target
+                        stepped = true
+                        anchorSpan *= ratio
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                        capturePinchAnchor(target, focalId, centroid)
+                        // Intermediate scales would otherwise fire a decode per step.
+                        isPinchGating = true
+                        gateJob?.cancel()
+                        gateJob = gestureScope.launch {
+                            delay(PINCH_GATE_MS)
+                            isPinchGating = false
+                        }
+                    }
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            // Own the gesture until every finger is up, so a staggered lift cannot
+                            // fall through to a scroll or a tile tap.
+                            if (pressed.isEmpty()) break
+                            if (!started) {
+                                if (pressed.size < 2) continue
+                                started = true
+                                scale = currentGridScale
+                                anchorSpan = spanOf(pressed)
+                                focalId = firstVisibleMediaId()
+                                isPinching = true
+                                pinchPreviewScale = 1f
+                                pinchCentroidFraction =
+                                    centroidFractionOf(pressed, size.height.toFloat())
+                            }
+                            event.changes.forEach { it.consume() }
+                            if (pressed.size < 2 || anchorSpan <= 0f) continue
+                            val centroid = centroidOf(pressed)
+                            val span = spanOf(pressed)
+                            pinchCentroidFraction =
+                                (centroid.y / size.height.toFloat()).coerceIn(0f, 1f)
+                            pinchPreviewScale = (span / anchorSpan)
+                                .coerceIn(MIN_PINCH_PREVIEW_SCALE, MAX_PINCH_PREVIEW_SCALE)
+
+                            while (span / anchorSpan >= PINCH_ZOOM_IN_RATIO) {
+                                val next = scale.stepped(zoomIn = true)
+                                if (next == scale) break
+                                step(next, PINCH_ZOOM_IN_RATIO, centroid)
+                            }
+                            while (span / anchorSpan <= PINCH_ZOOM_OUT_RATIO) {
+                                val next = scale.stepped(zoomIn = false)
+                                if (next == scale) break
+                                step(next, PINCH_ZOOM_OUT_RATIO, centroid)
+                            }
+                        }
+                    } finally {
+                        gateJob?.cancel()
+                        isPinching = false
+                        isPinchGating = false
+                        pinchPreviewScale = 1f
+                        // A two-finger tap never changed anything, so it skips the disk write.
+                        if (stepped) currentOnGridScaleCommit?.invoke(scale)
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    // Composition-read on purpose: the SideEffect below must run in the same frame the matching
+    // layout lands, not a frame later like a suspending scrollToItem would.
+    val anchorToRestore = pinchAnchor
+    if (anchorToRestore != null && layout.gridScale == anchorToRestore.targetGridScale) {
+        SideEffect {
+            pinchAnchor = null
+            val rowIndex = layout.findRowIndexForMedia(anchorToRestore.mediaId) ?: return@SideEffect
+            val viewportTopDp = layout.rows[rowIndex].estimatedOffsetTopDp -
+                anchorToRestore.rowTopInViewportPx / density.density
+            // Walks backwards until the offset is non-negative instead of passing a negative one.
+            val targetIndex = layout.findRowIndexAtOffsetDp(viewportTopDp)
+            val offsetPx = (
+                (viewportTopDp - layout.rows[targetIndex].estimatedOffsetTopDp) * density.density
+                ).roundToInt().coerceAtLeast(0)
+            listState.requestScrollToItem(targetIndex + leadingItemCount, offsetPx)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -334,8 +514,8 @@ fun JustifiedMediaGrid(
                         state = pullToRefreshState,
                         listState = listState,
                         isEmpty = isEmptyState,
-                        // Suppress pull-to-refresh while scrubbing, selecting, or drag-selecting.
-                        isScrubbing = isScrubbing || isSelectionMode || isDragSelecting,
+                        // Suppress pull-to-refresh while scrubbing, selecting, drag-selecting, or pinching.
+                        isScrubbing = isScrubbing || isSelectionMode || isDragSelecting || isPinching,
                     )
                 } else {
                     Modifier
@@ -364,7 +544,7 @@ fun JustifiedMediaGrid(
         } else {
             LazyColumn(
                 state = listState,
-                userScrollEnabled = !isDragSelecting,
+                userScrollEnabled = !isDragSelecting && !isPinching,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
@@ -383,6 +563,17 @@ fun JustifiedMediaGrid(
                     // thumb cannot enter drag-to-select on tiles beneath the scrubber.
                     .onGloballyPositioned { gridOrigin[0] = it.positionInRoot() }
                     .then(dragSelectModifier)
+                    .then(pinchModifier)
+                    .graphicsLayer {
+                        // GPU-only preview so a 4-step pinch never waits on a relayout; clamped so
+                        // zooming out does not expose empty margins.
+                        val scale = animatedPinchScale
+                        if (scale != 1f) {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0.5f, pinchCentroidFraction)
+                        }
+                    }
                     .then(
                         if (listTestTag != null) Modifier.testTag(listTestTag) else Modifier,
                     ),
@@ -461,6 +652,7 @@ fun JustifiedMediaGrid(
                                 item = item,
                                 baseUrl = baseUrl,
                                 isScrubbing = isScrubbing,
+                                isPinchGating = isPinchGating,
                                 hiddenMediaId = hiddenMediaId,
                                 imageRevisions = imageRevisions,
                                 onMediaClick = onMediaClick,
@@ -500,6 +692,7 @@ fun JustifiedMediaGrid(
                         bottomPaddingDp = bottomPaddingDp,
                         leadingItemCount = leadingItemCount,
                         leadingContentHeightDp = leadingContentHeightDp,
+                        enabled = !isPinching,
                         onScrubbingChanged = { isScrubbing = it },
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
@@ -542,6 +735,41 @@ private fun Modifier.pullCascadeGraphicsLayer(
 private const val EXTRA_BOTTOM_PADDING_DP = 24f
 private const val CASCADE_ROW_LIMIT = 8
 private const val CASCADE_STEP_DP = 3f
+
+/** Focal row captured before a pinch step, re-applied once the matching layout lands. */
+private data class PinchAnchor(
+    val mediaId: String,
+    val rowTopInViewportPx: Int,
+    val targetGridScale: TimelineGridScale,
+)
+
+private fun spanOf(pressed: List<PointerInputChange>): Float = if (pressed.size < 2) 0f else (pressed[0].position - pressed[1].position).getDistance()
+
+private fun centroidOf(pressed: List<PointerInputChange>): Offset {
+    var x = 0f
+    var y = 0f
+    pressed.forEach {
+        x += it.position.x
+        y += it.position.y
+    }
+    return Offset(x / pressed.size, y / pressed.size)
+}
+
+private fun centroidFractionOf(
+    pressed: List<PointerInputChange>,
+    heightPx: Float,
+): Float = if (heightPx <= 0f) 0.5f else (centroidOf(pressed).y / heightPx).coerceIn(0f, 1f)
+
+/** Span change that steps one grid scale up or down. */
+private const val PINCH_ZOOM_IN_RATIO = 1.25f
+private const val PINCH_ZOOM_OUT_RATIO = 0.8f
+
+/** Tight clamp so the GPU preview never shows real margins; the layout catches up per step. */
+private const val MIN_PINCH_PREVIEW_SCALE = 0.96f
+private const val MAX_PINCH_PREVIEW_SCALE = 1.05f
+
+/** Loads resume this long after the last scale step, while the fingers still rest on screen. */
+private const val PINCH_GATE_MS = 120L
 
 /** Drag-to-select: start auto-scrolling when the finger approaches the visible viewport edge. */
 private const val AUTO_SCROLL_EDGE_DP = 64f

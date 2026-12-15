@@ -31,6 +31,7 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
+import dev.ruurd.photos.core.network.TimelinePreferencesSource
 import dev.ruurd.photos.core.network.UploadTicketProvider
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.api.PhotosApiService
@@ -150,6 +151,7 @@ interface AppContainer {
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
     val videoPreferencesStore: VideoPreferencesSource
+    val timelinePreferencesSource: TimelinePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
     val uploadHistoryStore: UploadHistoryStore
@@ -242,6 +244,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val shareCache: ShareCache get() = storage.shareCache
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
+    override val timelinePreferencesSource: TimelinePreferencesSource
+        get() = storage.timelinePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
@@ -637,6 +641,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 selectionUseCase = mediaSelectionUseCase,
+                preferencesSource = timelinePreferencesSource,
             )
         }
     }
