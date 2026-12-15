@@ -342,6 +342,8 @@ fun MediaViewerScreen(
     ) {
         transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
     }
+    // Ignore back presses while the closing hero flight is already finishing.
+    BackHandler(enabled = isTopEntry && transition.isClosing) {}
 
     val chromeVisibilityAlpha by animateFloatAsState(
         targetValue = if (uiState.isChromeVisible) 1f else 0f,

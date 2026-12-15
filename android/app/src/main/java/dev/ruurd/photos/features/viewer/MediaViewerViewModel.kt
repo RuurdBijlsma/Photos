@@ -155,7 +155,6 @@ class MediaViewerViewModel(
 
     init {
         timelineProjectionStore.ensureStarted()
-        startMainTimelineTracking()
 
         _uiState.update {
             it.copy(
@@ -195,6 +194,7 @@ class MediaViewerViewModel(
             observeUploadTransfers(this)
             observeUnownedMediaIds(this)
             observeProjectionUpdates(this)
+            startMainTimelineTracking(this)
             mediaRefreshCoordinator?.let { coordinator ->
                 launch {
                     coordinator.changedCloudIds.collect(metadataLoader::invalidateCloudIds)
@@ -228,17 +228,17 @@ class MediaViewerViewModel(
         }
     }
 
-    private fun startMainTimelineTracking() {
+    private fun startMainTimelineTracking(scope: CoroutineScope) {
         val source = mainTimelineProjectionSource ?: return
         source.ensureStarted()
-        viewModelScope.launch(dispatchers.default) {
+        scope.launch(dispatchers.default) {
             source.state.collectLatest { state ->
                 if (state !is TimelineProjectionState.Loaded) return@collectLatest
                 mainTimelineIds.value = state.items.mapTo(HashSet(state.items.size)) { it.id }
                 refreshCanJumpToTimeline()
             }
         }
-        viewModelScope.launch {
+        scope.launch {
             _uiState.map { it.activeMediaId }.distinctUntilChanged()
                 .collect { refreshCanJumpToTimeline() }
         }

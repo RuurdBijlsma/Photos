@@ -178,6 +178,7 @@ fun AlbumDetailScreen(
     modifier: Modifier = Modifier,
     hiddenMediaId: String? = null,
     pendingScrollSignal: PendingScrollSignal? = null,
+    isTopEntry: Boolean = true,
     isViewerOpen: Boolean = false,
     isTopEntryViewerOpen: Boolean = false,
     skipStatusBarRestoreOnDispose: Boolean = false,
@@ -262,8 +263,15 @@ fun AlbumDetailScreen(
     val currentIsTopEntryViewerOpen by rememberUpdatedState(isTopEntryViewerOpen)
     val currentSkipStatusBarRestoreOnDispose by rememberUpdatedState(skipStatusBarRestoreOnDispose)
 
-    LaunchedEffect(window, isDarkTheme, hasHeroBehindStatusBar, isViewerOpen, isTopEntryViewerOpen) {
-        if (window != null && !isViewerOpen && !isTopEntryViewerOpen) {
+    LaunchedEffect(
+        window,
+        isDarkTheme,
+        hasHeroBehindStatusBar,
+        isTopEntry,
+        isViewerOpen,
+        isTopEntryViewerOpen,
+    ) {
+        if (window != null && isTopEntry && !isViewerOpen && !isTopEntryViewerOpen) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.isAppearanceLightStatusBars = !isDarkTheme && !hasHeroBehindStatusBar
         }

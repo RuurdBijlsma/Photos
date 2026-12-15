@@ -33,7 +33,12 @@ internal fun Modifier.viewerVerticalGestures(
 
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-        if (transition.isClosing || transition.isOpeningHero || transition.isZoomed) {
+        if (
+            transition.isClosing ||
+            transition.isOpeningHero ||
+            transition.isZoomed ||
+            transition.isPredictiveBacking
+        ) {
             return@awaitEachGesture
         }
 
@@ -80,7 +85,12 @@ internal fun Modifier.viewerVerticalGestures(
                     break
                 }
 
-                if (transition.isClosing || transition.isOpeningHero || transition.isZoomed) {
+                if (
+                    transition.isClosing ||
+                    transition.isOpeningHero ||
+                    transition.isZoomed ||
+                    transition.isPredictiveBacking
+                ) {
                     break
                 }
 

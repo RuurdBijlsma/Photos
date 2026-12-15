@@ -214,7 +214,7 @@ internal fun AuthenticatedSession(
         }
         val hiddenMediaByEntry = remember { mutableStateMapOf<String, String>() }
         val pendingScrollSignals = remember { HashMap<String, PendingScrollSignal>() }
-        var pendingTimelineScrollMediaId by remember { mutableStateOf<String?>(null) }
+        var pendingTimelineScrollMediaId by rememberSaveable { mutableStateOf<String?>(null) }
 
         fun pendingScrollSignalFor(entryId: String): PendingScrollSignal = pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
 
@@ -243,6 +243,9 @@ internal fun AuthenticatedSession(
                 val resolvedNewId = container.mediaRefreshCoordinator.resolveRedirect(newId) ?: newId
                 viewerStack.redirectMedia(oldId, resolvedNewId)
                 pendingScrollSignals.values.forEach { it.replacePending(oldId, resolvedNewId) }
+                if (pendingTimelineScrollMediaId == oldId) {
+                    pendingTimelineScrollMediaId = resolvedNewId
+                }
             }
         }
 
@@ -627,6 +630,7 @@ internal fun AuthenticatedSession(
                             albumId = albumId,
                             hiddenMediaId = entryHiddenMediaId,
                             pendingScrollSignal = pendingScrollSignal,
+                            isTopEntry = entryId == currentTopEntryId,
                             isViewerOpen = isEntryViewerOpen,
                             isTopEntryViewerOpen = isTopEntryViewerOpen,
                             skipStatusBarRestoreOnDispose = currentTopEntryId != null &&
