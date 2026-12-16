@@ -1,12 +1,9 @@
 package dev.ruurd.photos.features.timeline.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -40,14 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -63,7 +56,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.LocalTimelineTileBoundsRegistry
 import dev.ruurd.photos.core.image.TileCornerRadii
@@ -351,50 +343,15 @@ fun JustifiedMediaGrid(
 
     var isPinching by remember { mutableStateOf(false) }
     var isPinchGating by remember { mutableStateOf(false) }
+    var hasSteppedInPinch by remember { mutableStateOf(false) }
     var pinchPreviewScale by remember { mutableFloatStateOf(1f) }
     var pinchCentroidFraction by remember { mutableFloatStateOf(0.5f) }
     var pinchAnchor by remember { mutableStateOf<PinchAnchor?>(null) }
-    var pinchStartScale by remember { mutableStateOf(gridScale) }
-    var pendingTransition by remember { mutableStateOf<PendingGridTransition?>(null) }
-    val snapshotLayer = rememberGraphicsLayer()
-    val snapshotRecorded = remember { booleanArrayOf(false) }
 
-    val currentPendingTransition = pendingTransition
-    val activeTransition = currentPendingTransition?.takeIf {
-        layout.gridScale == it.targetGridScale && snapshotRecorded[0]
-    }
-    val shouldRecordSnapshot = onGridScaleChange != null &&
-        isPinching &&
-        activeTransition == null &&
-        layout.gridScale == pinchStartScale
-
-    LaunchedEffect(activeTransition) {
-        val transition = activeTransition ?: return@LaunchedEffect
-        try {
-            transition.progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = PINCH_TRANSITION_DURATION_MS,
-                    easing = FastOutSlowInEasing,
-                ),
-            )
-        } finally {
-            if (pendingTransition === transition) {
-                pendingTransition = null
-                snapshotRecorded[0] = false
-            }
-        }
-    }
-
-    val targetPreviewScale = when {
-        currentPendingTransition != null -> currentPendingTransition.startOldScale
-        isPinching -> pinchPreviewScale
-        else -> 1f
-    }
     val animatedPinchScale by animateFloatAsState(
-        targetValue = targetPreviewScale,
-        // Raw while the fingers move or waiting on the next layout; spring back on cancelled pinch.
-        animationSpec = if (isPinching || currentPendingTransition != null) {
+        targetValue = if (isPinching && !hasSteppedInPinch) pinchPreviewScale else 1f,
+        // Raw while tracking toward a step; spring back once stepped or released.
+        animationSpec = if (isPinching && !hasSteppedInPinch) {
             snap()
         } else {
             spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
@@ -463,16 +420,11 @@ fun JustifiedMediaGrid(
                     var focalId: String? = null
                     var gateJob: Job? = null
 
-                    fun step(target: TimelineGridScale, zoomIn: Boolean, centroid: Offset) {
+                    fun step(target: TimelineGridScale, centroid: Offset) {
                         scale = target
                         stepped = true
-                        val centroidFraction = (centroid.y / size.height.toFloat()).coerceIn(0f, 1f)
-                        pendingTransition = PendingGridTransition(
-                            targetGridScale = target,
-                            zoomIn = zoomIn,
-                            startOldScale = pinchPreviewScale,
-                            centroidFraction = centroidFraction,
-                        )
+                        hasSteppedInPinch = true
+                        pinchPreviewScale = 1f
                         haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                         capturePinchAnchor(target, focalId, centroid)
                         isPinchGating = true
@@ -500,11 +452,9 @@ fun JustifiedMediaGrid(
                                 if (pressed.size < 2) continue
                                 started = true
                                 scale = currentGridScale
-                                pinchStartScale = scale
                                 anchorSpan = spanOf(pressed)
                                 focalId = firstVisibleMediaId()
-                                pendingTransition = null
-                                snapshotRecorded[0] = false
+                                hasSteppedInPinch = false
                                 isPinching = true
                                 pinchPreviewScale = 1f
                                 pinchCentroidFraction =
@@ -520,25 +470,9 @@ fun JustifiedMediaGrid(
                             pinchCentroidFraction =
                                 (centroid.y / size.height.toFloat()).coerceIn(0f, 1f)
                             pinchPreviewScale = when {
-                                rawRatio >= 1f -> {
-                                    val maxScale = if (canZoomIn) {
-                                        PINCH_ZOOM_IN_RATIO
-                                    } else {
-                                        MAX_EDGE_RUBBER_SCALE
-                                    }
-                                    rawRatio.coerceIn(1f, maxScale)
-                                }
-
-                                else -> {
-                                    val minScale = if (canZoomOut) {
-                                        MIN_PINCH_PREVIEW_SCALE
-                                    } else {
-                                        MIN_EDGE_RUBBER_SCALE
-                                    }
-                                    val t = ((1f - rawRatio) / (1f - PINCH_ZOOM_OUT_RATIO))
-                                        .coerceIn(0f, 1f)
-                                    lerp(1f, minScale, t)
-                                }
+                                rawRatio > 1f && canZoomIn -> rawRatio.coerceIn(1f, MAX_PINCH_PREVIEW_SCALE)
+                                rawRatio < 1f && canZoomOut -> rawRatio.coerceIn(MIN_PINCH_PREVIEW_SCALE, 1f)
+                                else -> 1f
                             }
 
                             // One pinch gesture traverses at most one breakpoint up or down.
@@ -550,7 +484,7 @@ fun JustifiedMediaGrid(
                             if (nextZoomIn != null) {
                                 val next = scale.stepped(zoomIn = nextZoomIn)
                                 if (next != scale) {
-                                    step(next, nextZoomIn, centroid)
+                                    step(next, centroid)
                                 }
                             }
                         }
@@ -558,10 +492,8 @@ fun JustifiedMediaGrid(
                         gateJob?.cancel()
                         isPinching = false
                         isPinchGating = false
+                        hasSteppedInPinch = false
                         pinchPreviewScale = 1f
-                        if (!stepped) {
-                            snapshotRecorded[0] = false
-                        }
                         // A two-finger tap never changed anything, so it skips the disk write.
                         if (stepped) currentOnGridScaleCommit?.invoke(scale)
                     }
@@ -578,9 +510,6 @@ fun JustifiedMediaGrid(
     if (anchorToRestore != null && layout.gridScale == anchorToRestore.targetGridScale) {
         SideEffect {
             pinchAnchor = null
-            if (!snapshotRecorded[0]) {
-                pendingTransition = null
-            }
             val rowIndex = layout.findRowIndexForMedia(anchorToRestore.mediaId) ?: return@SideEffect
             val viewportTopDp = layout.rows[rowIndex].estimatedOffsetTopDp -
                 anchorToRestore.rowTopInViewportPx / density.density
@@ -637,209 +566,126 @@ fun JustifiedMediaGrid(
         if (showStandaloneLoader) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         } else {
-            Box(
+            LazyColumn(
+                state = listState,
+                userScrollEnabled = !isDragSelecting && !isPinching,
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (isPinching || activeTransition != null) {
-                            Modifier.clipToBounds()
+                        if (pullToRefreshState != null) {
+                            Modifier.graphicsLayer {
+                                val offset = pullToRefreshState.contentOffsetPx
+                                if (offset != 0f) {
+                                    translationY = offset
+                                }
+                            }
                         } else {
                             Modifier
                         },
-                    ),
-            ) {
-                if (activeTransition != null) {
-                    // Draw the outgoing scale snapshot above on zoom-in and below on zoom-out so the
-                    // full-bleed layer (>= 1f) is always on top, preventing hard box edges.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(if (activeTransition.zoomIn) 0.5f else -0.5f)
-                            .graphicsLayer {
-                                val p = activeTransition.progress.value
-                                transformOrigin =
-                                    TransformOrigin(0.5f, activeTransition.centroidFraction)
-                                if (activeTransition.zoomIn) {
-                                    val scale = lerp(
-                                        activeTransition.startOldScale,
-                                        ZOOM_IN_OLD_END_SCALE,
-                                        p,
-                                    )
-                                    scaleX = scale
-                                    scaleY = scale
-                                    alpha = 1f - p
-                                } else {
-                                    val scale = lerp(
-                                        activeTransition.startOldScale,
-                                        ZOOM_OUT_OLD_END_SCALE,
-                                        p,
-                                    )
-                                    scaleX = scale
-                                    scaleY = scale
-                                    alpha = 1f - p * 0.5f
-                                }
-                            }
-                            .drawWithContent {
-                                drawLayer(snapshotLayer)
-                            },
                     )
+                    // Placed on LazyColumn (sibling to TimelineScrubber) so holding the scrubber
+                    // thumb cannot enter drag-to-select on tiles beneath the scrubber.
+                    .onGloballyPositioned { gridOrigin[0] = it.positionInRoot() }
+                    .then(dragSelectModifier)
+                    .then(pinchModifier)
+                    .graphicsLayer {
+                        // GPU-only preview while approaching a breakpoint; clamped so zooming out
+                        // does not expose empty margins.
+                        val scale = animatedPinchScale
+                        if (scale != 1f) {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0.5f, pinchCentroidFraction)
+                        }
+                    }
+                    .then(
+                        if (listTestTag != null) Modifier.testTag(listTestTag) else Modifier,
+                    ),
+                contentPadding = PaddingValues(
+                    start = startPaddingDp,
+                    top = topPaddingDp.dp,
+                    end = endPaddingDp,
+                    bottom = bottomPaddingDp.dp,
+                ),
+            ) {
+                if (leadingContent != null) {
+                    item(key = "leading_content", contentType = "leading_content") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged { leadingContentHeightPx = it.height },
+                        ) {
+                            leadingContent()
+                        }
+                    }
                 }
 
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = !isDragSelecting && !isPinching,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (pullToRefreshState != null) {
-                                Modifier.graphicsLayer {
-                                    val offset = pullToRefreshState.contentOffsetPx
-                                    if (offset != 0f) {
-                                        translationY = offset
-                                    }
+                if (layout.isEmpty) {
+                    item(
+                        key = if (isSyncing) "syncing_grid" else "empty_grid",
+                        contentType = if (isSyncing) "syncing" else "empty",
+                    ) {
+                        Box(
+                            modifier = (
+                                if (leadingContent == null) {
+                                    Modifier.fillParentMaxSize()
+                                } else {
+                                    Modifier
+                                        .fillParentMaxHeight(0.6f)
+                                        .fillMaxWidth()
                                 }
+                                ).padding(32.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSyncing) {
+                                CircularProgressIndicator()
                             } else {
-                                Modifier
-                            },
-                        )
-                        // Placed on LazyColumn (sibling to TimelineScrubber) so holding the scrubber
-                        // thumb cannot enter drag-to-select on tiles beneath the scrubber.
-                        .onGloballyPositioned { gridOrigin[0] = it.positionInRoot() }
-                        .then(dragSelectModifier)
-                        .then(pinchModifier)
-                        .graphicsLayer {
-                            when {
-                                activeTransition != null -> {
-                                    val p = activeTransition.progress.value
-                                    transformOrigin =
-                                        TransformOrigin(0.5f, activeTransition.centroidFraction)
-                                    if (activeTransition.zoomIn) {
-                                        val scale = lerp(ZOOM_IN_NEW_START_SCALE, 1f, p)
-                                        scaleX = scale
-                                        scaleY = scale
-                                        alpha = 1f
-                                    } else {
-                                        val scale = lerp(ZOOM_OUT_NEW_START_SCALE, 1f, p)
-                                        scaleX = scale
-                                        scaleY = scale
-                                        alpha = p
-                                    }
-                                }
-
-                                isPinching || animatedPinchScale != 1f -> {
-                                    val scale = animatedPinchScale
-                                    scaleX = scale
-                                    scaleY = scale
-                                    transformOrigin = TransformOrigin(0.5f, pinchCentroidFraction)
-                                }
-                            }
-                        }
-                        .then(
-                            if (onGridScaleChange != null) {
-                                Modifier.drawWithContent {
-                                    if (shouldRecordSnapshot) {
-                                        snapshotLayer.record {
-                                            this@drawWithContent.drawContent()
-                                        }
-                                        snapshotRecorded[0] = true
-                                        drawLayer(snapshotLayer)
-                                    } else {
-                                        drawContent()
-                                    }
-                                }
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .then(
-                            if (listTestTag != null) Modifier.testTag(listTestTag) else Modifier,
-                        ),
-                    contentPadding = PaddingValues(
-                        start = startPaddingDp,
-                        top = topPaddingDp.dp,
-                        end = endPaddingDp,
-                        bottom = bottomPaddingDp.dp,
-                    ),
-                ) {
-                    if (leadingContent != null) {
-                        item(key = "leading_content", contentType = "leading_content") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onSizeChanged { leadingContentHeightPx = it.height },
-                            ) {
-                                leadingContent()
+                                emptyContent()
                             }
                         }
                     }
-
-                    if (layout.isEmpty) {
-                        item(
-                            key = if (isSyncing) "syncing_grid" else "empty_grid",
-                            contentType = if (isSyncing) "syncing" else "empty",
-                        ) {
-                            Box(
-                                modifier = (
-                                    if (leadingContent == null) {
-                                        Modifier.fillParentMaxSize()
-                                    } else {
-                                        Modifier
-                                            .fillParentMaxHeight(0.6f)
-                                            .fillMaxWidth()
-                                    }
-                                    ).padding(32.dp),
-                                contentAlignment = Alignment.Center,
+                } else {
+                    itemsIndexed(
+                        items = layout.rows,
+                        key = { _, item -> item.id },
+                        contentType = { _, item ->
+                            if (item is MonthHeaderUiItem) "header" else "row"
+                        },
+                    ) { index, item ->
+                        val cascadeModifier =
+                            if (enablePullCascade &&
+                                pullToRefreshState != null &&
+                                index < CASCADE_ROW_LIMIT
                             ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator()
-                                } else {
-                                    emptyContent()
-                                }
-                            }
-                        }
-                    } else {
-                        itemsIndexed(
-                            items = layout.rows,
-                            key = { _, item -> item.id },
-                            contentType = { _, item ->
-                                if (item is MonthHeaderUiItem) "header" else "row"
-                            },
-                        ) { index, item ->
-                            val cascadeModifier =
-                                if (enablePullCascade &&
-                                    pullToRefreshState != null &&
-                                    index < CASCADE_ROW_LIMIT
-                                ) {
-                                    Modifier.pullCascadeGraphicsLayer(
-                                        index = index,
-                                        pullState = pullToRefreshState,
-                                        scaleRows = item is TimelineRowUiItem,
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            when (item) {
-                                is MonthHeaderUiItem -> MonthHeader(
-                                    item = item,
-                                    heightDp = layout.headerHeightDp,
-                                    modifier = cascadeModifier,
+                                Modifier.pullCascadeGraphicsLayer(
+                                    index = index,
+                                    pullState = pullToRefreshState,
+                                    scaleRows = item is TimelineRowUiItem,
                                 )
+                            } else {
+                                Modifier
+                            }
+                        when (item) {
+                            is MonthHeaderUiItem -> MonthHeader(
+                                item = item,
+                                heightDp = layout.headerHeightDp,
+                                modifier = cascadeModifier,
+                            )
 
-                                is TimelineRowUiItem -> TimelineRow(
-                                    item = item,
-                                    baseUrl = baseUrl,
-                                    isScrubbing = isScrubbing,
-                                    isPinchGating = isPinchGating,
-                                    hiddenMediaId = hiddenMediaId,
-                                    imageRevisions = imageRevisions,
-                                    onMediaClick = onMediaClick,
-                                    modifier = cascadeModifier,
-                                    uploadStates = uploadStates,
-                                    selection = selection,
-                                    isSelectionMode = isSelectionMode,
-                                    onToggleSelection = onToggleSelection,
-                                )
-                            }
+                            is TimelineRowUiItem -> TimelineRow(
+                                item = item,
+                                baseUrl = baseUrl,
+                                isScrubbing = isScrubbing,
+                                isPinchGating = isPinchGating,
+                                hiddenMediaId = hiddenMediaId,
+                                imageRevisions = imageRevisions,
+                                onMediaClick = onMediaClick,
+                                modifier = cascadeModifier,
+                                uploadStates = uploadStates,
+                                selection = selection,
+                                isSelectionMode = isSelectionMode,
+                                onToggleSelection = onToggleSelection,
+                            )
                         }
                     }
                 }
@@ -921,17 +767,6 @@ private data class PinchAnchor(
     val targetGridScale: TimelineGridScale,
 )
 
-private class PendingGridTransition(
-    val targetGridScale: TimelineGridScale,
-    val zoomIn: Boolean,
-    val startOldScale: Float,
-    val centroidFraction: Float,
-) {
-    val progress = Animatable(0f)
-}
-
-private fun lerp(start: Float, stop: Float, fraction: Float): Float = start + (stop - start) * fraction
-
 private fun spanOf(pressed: List<PointerInputChange>): Float = if (pressed.size < 2) 0f else (pressed[0].position - pressed[1].position).getDistance()
 
 private fun centroidOf(pressed: List<PointerInputChange>): Offset {
@@ -950,20 +785,12 @@ private fun centroidFractionOf(
 ): Float = if (heightPx <= 0f) 0.5f else (centroidOf(pressed).y / heightPx).coerceIn(0f, 1f)
 
 /** Span change that steps one grid scale up or down. */
-private const val PINCH_ZOOM_IN_RATIO = 1.18f
-private const val PINCH_ZOOM_OUT_RATIO = 0.84f
+private const val PINCH_ZOOM_IN_RATIO = 1.25f
+private const val PINCH_ZOOM_OUT_RATIO = 0.8f
 
-/** Preview scale limits before the breakpoint commits (subtle rubber-band at min/max scales). */
-private const val MIN_PINCH_PREVIEW_SCALE = 0.94f
-private const val MIN_EDGE_RUBBER_SCALE = 0.97f
-private const val MAX_EDGE_RUBBER_SCALE = 1.04f
-
-/** Crossfade + scale parameters once a zoom breakpoint lands. */
-private const val PINCH_TRANSITION_DURATION_MS = 240
-private const val ZOOM_IN_OLD_END_SCALE = 1.38f
-private const val ZOOM_IN_NEW_START_SCALE = 0.90f
-private const val ZOOM_OUT_OLD_END_SCALE = 0.84f
-private const val ZOOM_OUT_NEW_START_SCALE = 1.16f
+/** Tight clamp so the GPU preview never shows real margins; the layout catches up per step. */
+private const val MIN_PINCH_PREVIEW_SCALE = 0.96f
+private const val MAX_PINCH_PREVIEW_SCALE = 1.05f
 
 /** Loads resume this long after the last scale step, while the fingers still rest on screen. */
 private const val PINCH_GATE_MS = 120L
