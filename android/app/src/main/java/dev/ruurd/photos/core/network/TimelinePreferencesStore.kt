@@ -43,34 +43,46 @@ class TimelinePreferencesStore(
     private val _preferences = MutableStateFlow(TimelinePreferences())
     override val preferences: StateFlow<TimelinePreferences> = _preferences.asStateFlow()
 
-    /** Set between a pinch step and its commit; a slow first read must not clobber it. */
-    @Volatile
+    /** Set between a pinch step and its commit; a slow first read or older commit must not clobber it. */
+    private val previewLock = Any()
     private var previewed: TimelineGridScale? = null
+    private var previewGeneration = 0L
 
     init {
         context.timelineDataStore.data
             .catch { /* keep defaults on read failure */ }
             .onEach { prefs ->
+                val activePreview = synchronized(previewLock) { previewed }
                 _preferences.value = TimelinePreferences(
-                    gridScale = previewed ?: TimelineGridScale.fromStorageKey(prefs[KEY_GRID_SCALE]),
+                    gridScale = activePreview ?: TimelineGridScale.fromStorageKey(prefs[KEY_GRID_SCALE]),
                 )
             }
             .launchIn(scope)
     }
 
     override fun previewGridScale(gridScale: TimelineGridScale) {
-        previewed = gridScale
+        synchronized(previewLock) {
+            previewGeneration++
+            previewed = gridScale
+        }
         _preferences.value = TimelinePreferences(gridScale)
     }
 
     override suspend fun commitGridScale(gridScale: TimelineGridScale) {
+        val commitGen = synchronized(previewLock) {
+            previewed = gridScale
+            ++previewGeneration
+        }
         _preferences.value = TimelinePreferences(gridScale)
         withContext(NonCancellable) {
             context.timelineDataStore.edit { it[KEY_GRID_SCALE] = gridScale.storageKey }
         }
-        // Only now may the stored value win again; clearing earlier would let a late read
-        // revert the grid for a frame.
-        previewed = null
+        // Only now may the stored value win again, and only if no newer pinch superseded this commit.
+        synchronized(previewLock) {
+            if (previewGeneration == commitGen) {
+                previewed = null
+            }
+        }
     }
 
     private companion object {

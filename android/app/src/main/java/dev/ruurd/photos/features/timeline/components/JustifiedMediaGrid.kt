@@ -390,7 +390,7 @@ fun JustifiedMediaGrid(
         val firstIndex = listState.firstVisibleItemIndex
         val firstOffsetPx = listState.firstVisibleItemScrollOffset
         val viewportTopDp = if (firstIndex < leadingItemCount) {
-            (firstOffsetPx / density.density - currentLeadingContentHeightDp).coerceAtLeast(0f)
+            firstOffsetPx / density.density - currentLeadingContentHeightDp
         } else {
             val gridIndex = (firstIndex - leadingItemCount).coerceIn(0, activeLayout.rows.lastIndex)
             activeLayout.rows[gridIndex].estimatedOffsetTopDp + firstOffsetPx / density.density
@@ -440,8 +440,14 @@ fun JustifiedMediaGrid(
                             val pressed = event.changes.filter { it.pressed }
                             // Own the gesture until every finger is up, so a staggered lift cannot
                             // fall through to a scroll or a tile tap.
-                            if (pressed.isEmpty()) break
+                            if (pressed.isEmpty()) {
+                                if (started) event.changes.forEach { it.consume() }
+                                break
+                            }
                             if (!started) {
+                                if (currentIsSelectionMode || currentIsDragSelecting || currentIsScrubbing) {
+                                    return@awaitEachGesture
+                                }
                                 if (pressed.size < 2) continue
                                 started = true
                                 scale = currentGridScale
@@ -496,12 +502,19 @@ fun JustifiedMediaGrid(
             val rowIndex = layout.findRowIndexForMedia(anchorToRestore.mediaId) ?: return@SideEffect
             val viewportTopDp = layout.rows[rowIndex].estimatedOffsetTopDp -
                 anchorToRestore.rowTopInViewportPx / density.density
-            // Walks backwards until the offset is non-negative instead of passing a negative one.
-            val targetIndex = layout.findRowIndexAtOffsetDp(viewportTopDp)
-            val offsetPx = (
-                (viewportTopDp - layout.rows[targetIndex].estimatedOffsetTopDp) * density.density
-                ).roundToInt().coerceAtLeast(0)
-            listState.requestScrollToItem(targetIndex + leadingItemCount, offsetPx)
+            if (leadingItemCount > 0 && viewportTopDp < 0f) {
+                val leadingOffsetPx = (
+                    (leadingContentHeightDp + viewportTopDp) * density.density
+                    ).roundToInt().coerceAtLeast(0)
+                listState.requestScrollToItem(0, leadingOffsetPx)
+            } else {
+                // Walks backwards until the offset is non-negative instead of passing a negative one.
+                val targetIndex = layout.findRowIndexAtOffsetDp(viewportTopDp)
+                val offsetPx = (
+                    (viewportTopDp - layout.rows[targetIndex].estimatedOffsetTopDp) * density.density
+                    ).roundToInt().coerceAtLeast(0)
+                listState.requestScrollToItem(targetIndex + leadingItemCount, offsetPx)
+            }
         }
     }
 
