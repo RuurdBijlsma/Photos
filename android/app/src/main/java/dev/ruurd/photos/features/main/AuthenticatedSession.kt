@@ -68,6 +68,7 @@ import dev.ruurd.photos.core.navigation.UploadActivityRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumDetailScreen
 import dev.ruurd.photos.features.albums.AlbumDetailViewModel
@@ -767,6 +768,8 @@ private fun ViewerHost(
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
+    projectionSourceOverride: TimelineProjectionSource? = null,
+    allowJumpToTimeline: Boolean = true,
     content: @Composable (
         isViewerOpen: Boolean,
         hiddenMediaId: String?,
@@ -830,6 +833,8 @@ private fun ViewerHost(
                         onAlbumAdded = onAlbumAdded,
                         onRegisterOpaqueCheck = { check -> opaqueViewerCheck = check },
                         onJumpToTimeline = onJumpToTimeline,
+                        projectionSourceOverride = projectionSourceOverride,
+                        allowJumpToTimeline = allowJumpToTimeline,
                     )
                 }
             }
@@ -842,7 +847,7 @@ private fun ViewerHost(
  * describe this composition's tiles, so only the entry id, media id, and source are saved: after
  * configuration changes or process death the viewer reopens directly without replaying a fade-in.
  */
-private data class ViewerLaunchRequest(
+internal data class ViewerLaunchRequest(
     val mediaId: String,
     val sourceRect: Rect? = null,
     val sourceCorners: TileCornerRadii = TileCornerRadii.Zero,
@@ -851,7 +856,7 @@ private data class ViewerLaunchRequest(
 )
 
 @Stable
-private class ViewerStackState(
+internal class ViewerStackState(
     initialEntries: Map<String, ViewerLaunchRequest> = emptyMap(),
 ) {
     private val requests = mutableStateMapOf<String, ViewerLaunchRequest>().apply {
@@ -964,17 +969,41 @@ private class ViewerStackState(
     }
 }
 
-private fun ViewerSource.encode(): String = when (this) {
+internal fun ViewerSource.encode(): String = when (this) {
     ViewerSource.Timeline -> "timeline"
     is ViewerSource.DeviceFolder -> "folder:$bucketId"
     is ViewerSource.Album -> "album:$albumId"
+    is ViewerSource.Camera -> "camera:${make.length}:$make:$model"
+    ViewerSource.Bin -> "bin"
+    is ViewerSource.Person -> "person:$personId"
+    is ViewerSource.Location -> "location:$locationKey"
+    ViewerSource.Search -> "search"
+    ViewerSource.Map -> "map"
+    ViewerSource.Explore -> "explore"
 }
 
-private fun decodeViewerSource(encoded: String): ViewerSource? = when {
+internal fun decodeViewerSource(encoded: String): ViewerSource? = when {
     encoded == "timeline" -> ViewerSource.Timeline
     encoded.startsWith("folder:") -> ViewerSource.DeviceFolder(encoded.removePrefix("folder:"))
     encoded.startsWith("album:") -> ViewerSource.Album(encoded.removePrefix("album:"))
+    encoded.startsWith("camera:") -> decodeCameraSource(encoded.removePrefix("camera:"))
+    encoded == "bin" -> ViewerSource.Bin
+    encoded.startsWith("person:") -> ViewerSource.Person(encoded.removePrefix("person:"))
+    encoded.startsWith("location:") -> ViewerSource.Location(encoded.removePrefix("location:"))
+    encoded == "search" || encoded == "map" || encoded == "explore" -> null
     else -> null
+}
+
+private fun decodeCameraSource(payload: String): ViewerSource.Camera? {
+    val sep = payload.indexOf(':')
+    if (sep <= 0) return null
+    val makeLen = payload.substring(0, sep).toIntOrNull() ?: return null
+    val modelSep = sep + 1 + makeLen
+    if (makeLen < 0 || payload.length <= modelSep || payload[modelSep] != ':') return null
+    return ViewerSource.Camera(
+        make = payload.substring(sep + 1, modelSep),
+        model = payload.substring(modelSep + 1),
+    )
 }
 
 /** Each NavBackStackEntry gets its own viewer store so multi-hop stacks keep independent state. */
@@ -1007,6 +1036,8 @@ private fun SessionMediaViewer(
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
+    projectionSourceOverride: TimelineProjectionSource? = null,
+    allowJumpToTimeline: Boolean = true,
 ) {
     val viewerOwner = remember(userId, entryId, sessionHolder) {
         object : ViewModelStoreOwner {
@@ -1014,10 +1045,17 @@ private fun SessionMediaViewer(
                 sessionHolder.viewerStoreForEntry(userId, entryId)
         }
     }
+    val effectiveAllowJump =
+        allowJumpToTimeline && source != ViewerSource.Timeline && source != ViewerSource.Bin
     val viewerViewModel: MediaViewerViewModel = viewModel(
         viewModelStoreOwner = viewerOwner,
         key = "${userKey}_viewer_$entryId",
-        factory = container.mediaViewerViewModelFactory(viewerMediaId, source),
+        factory = container.mediaViewerViewModelFactory(
+            initialMediaId = viewerMediaId,
+            source = source,
+            projectionSourceOverride = projectionSourceOverride,
+            allowJumpToTimeline = effectiveAllowJump,
+        ),
     )
 
     MediaViewerScreen(

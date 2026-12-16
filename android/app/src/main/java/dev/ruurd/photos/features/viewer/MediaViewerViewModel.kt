@@ -77,6 +77,8 @@ class MediaViewerViewModel(
      * reachable there can be jumped to from the viewer's top pill.
      */
     private val mainTimelineProjectionSource: TimelineProjectionSource? = null,
+    /** Explicit opt-out for sources such as `ViewerSource.Bin` where jumping to Timeline makes no sense. */
+    private val allowJumpToTimeline: Boolean = true,
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -231,6 +233,7 @@ class MediaViewerViewModel(
     }
 
     private fun startMainTimelineTracking(scope: CoroutineScope) {
+        if (!allowJumpToTimeline) return
         val source = mainTimelineProjectionSource ?: return
         source.ensureStarted()
         val sharedIds = source.itemIds
@@ -263,7 +266,7 @@ class MediaViewerViewModel(
 
     private fun refreshCanJumpToTimeline() {
         val activeId = _uiState.value.activeMediaId
-        val canJump = mainTimelineProjectionSource != null && isInMainTimeline(activeId)
+        val canJump = allowJumpToTimeline && mainTimelineProjectionSource != null && isInMainTimeline(activeId)
         _uiState.update { if (it.canJumpToTimeline == canJump) it else it.copy(canJumpToTimeline = canJump) }
     }
 
@@ -363,7 +366,11 @@ class MediaViewerViewModel(
                 val entity = mediaRepository.getById(effectiveInitialMediaId)
                     ?: mediaRepository.getById(rawInitialMediaId)
                     ?: return@launch
+                if (timelineProjectionStore.state.value !is TimelineProjectionState.Loading) {
+                    return@launch
+                }
                 val fallbackProjection = entity.toTimelineProjection()
+                var usedFallback = false
                 _uiState.update { current ->
                     val nextChrome = if (!hasUserToggledChrome && !hasResolvedInitialChrome) {
                         hasResolvedInitialChrome = true
@@ -374,6 +381,7 @@ class MediaViewerViewModel(
                     if (current.items.isEmpty() &&
                         timelineProjectionStore.state.value is TimelineProjectionState.Loading
                     ) {
+                        usedFallback = true
                         current.copy(
                             items = persistentListOf(fallbackProjection),
                             activeMediaId = fallbackProjection.id,
@@ -386,9 +394,11 @@ class MediaViewerViewModel(
                         current.copy(isChromeVisible = nextChrome)
                     }
                 }
-                metadataLoader.loadActiveItemInfo(fallbackProjection)
-                if (fallbackProjection.id in rotationCoordinator.staleOverwriteSource.value) {
-                    metadataLoader.requestFullRes(fallbackProjection)
+                if (usedFallback) {
+                    metadataLoader.loadActiveItemInfo(fallbackProjection)
+                    if (fallbackProjection.id in rotationCoordinator.staleOverwriteSource.value) {
+                        metadataLoader.requestFullRes(fallbackProjection)
+                    }
                 }
             }
         }

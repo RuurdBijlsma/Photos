@@ -398,7 +398,17 @@ class AlbumDetailViewModel(
         unownedIds = latestHydratedState.value.unownedMediaIds,
     )
 
-    suspend fun shareSelection(): Intent? = selectionUseCase?.share(selection.state.value.selectedIds.toList())
+    suspend fun shareSelection(): Intent? {
+        val selectedIds = selection.state.value.selectedIds
+        if (selectedIds.isEmpty()) return null
+        val byId = latestHydratedState.value.items.associateBy { it.id }
+        val selectedProjections = selectedIds.mapNotNull(byId::get)
+        return if (selectedProjections.isNotEmpty()) {
+            selectionUseCase?.shareProjections(selectedProjections)
+        } else {
+            selectionUseCase?.share(selectedIds.toList())
+        }
+    }
 
     fun backUpSelection() {
         val ids = selection.state.value.selectedIds.toList()

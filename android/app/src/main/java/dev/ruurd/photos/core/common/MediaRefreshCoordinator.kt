@@ -15,6 +15,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
+/** Distinct upserted vs. deleted cloud IDs emitted by [MediaRefreshCoordinator.onCloudItemsChanged]. */
+data class CloudItemsChange(
+    val upserted: Set<String> = emptySet(),
+    val deleted: Set<String> = emptySet(),
+) {
+    val all: Set<String> get() = upserted + deleted
+    val isEmpty: Boolean get() = upserted.isEmpty() && deleted.isEmpty()
+}
+
 /**
  * Keeps the viewer's caches and mutation guards honest across syncs and viewer reopenings:
  * `/item` metadata edited on the web client is dropped so the Info sheet refetches, originals of
@@ -22,6 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
  * at application scope.
  */
 interface MediaRefreshCoordinator {
+    val cloudItemsChanges: Flow<CloudItemsChange>
+        get() = emptyFlow()
+
     val changedCloudIds: Flow<Set<String>>
         get() = emptyFlow()
 
@@ -86,6 +98,12 @@ class DefaultMediaRefreshCoordinator(
     private val syncRunner: suspend () -> Unit = {},
 ) : MediaRefreshCoordinator {
 
+    private val _cloudItemsChanges = MutableSharedFlow<CloudItemsChange>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val cloudItemsChanges: Flow<CloudItemsChange> = _cloudItemsChanges.asSharedFlow()
+
     private val _changedCloudIds = MutableSharedFlow<Set<String>>(
         extraBufferCapacity = 32,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -110,16 +128,20 @@ class DefaultMediaRefreshCoordinator(
     private val pendingRotationIds = MutableStateFlow<Set<String>>(emptySet())
 
     override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
-        val changed = (upserted + deleted).toSet()
-        if (changed.isEmpty()) return
+        val upsertedSet = upserted.toSet()
+        val deletedSet = deleted.toSet()
+        val change = CloudItemsChange(upserted = upsertedSet, deleted = deletedSet)
+        if (change.isEmpty) return
+        val changed = change.all
         mediaDetailsRepository.evict(changed)
-        deleted.forEach { cloudId ->
+        deletedSet.forEach { cloudId ->
             scope.launch { fullResFileCache.evict(cloudId) }
         }
-        if (deleted.isNotEmpty()) {
-            val deletedMediaIds = deleted.mapTo(HashSet(deleted.size)) { "cloud_$it" }
+        if (deletedSet.isNotEmpty()) {
+            val deletedMediaIds = deletedSet.mapTo(HashSet(deletedSet.size)) { "cloud_$it" }
             _staleLocalOverwriteIds.update { it - deletedMediaIds }
         }
+        _cloudItemsChanges.tryEmit(change)
         _changedCloudIds.tryEmit(changed)
     }
 

@@ -53,6 +53,7 @@ import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
+import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
@@ -68,6 +69,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
+import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
@@ -99,9 +101,11 @@ import dev.ruurd.photos.work.AndroidBackupConstraintChecker
 import dev.ruurd.photos.work.PhotosWorkerFactory
 import dev.ruurd.photos.work.UploadQueueRunner
 import dev.ruurd.photos.work.WorkManagerBackupScheduler
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -144,6 +148,7 @@ interface AppContainer {
     val mediaWriteConsent: MediaWriteConsent
     val mediaDeleteConsent: MediaDeleteConsent
     val timelineProjectionStore: TimelineProjectionSource
+    val remoteMediaHydrator: RemoteMediaHydrator
     val bootstrapState: BootstrapState
     val mediaDetailsRepository: MediaDetailsRepository
     val fullResFileCache: FullResFileStore
@@ -183,6 +188,8 @@ interface AppContainer {
     fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource = ViewerSource.Timeline,
+        projectionSourceOverride: TimelineProjectionSource? = null,
+        allowJumpToTimeline: Boolean = source != ViewerSource.Timeline && source != ViewerSource.Bin,
     ): ViewModelProvider.Factory
 
     /**
@@ -547,6 +554,13 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    override val remoteMediaHydrator: RemoteMediaHydrator by lazy {
+        RemoteMediaHydrator(
+            mediaRepository = mediaRepository,
+            dispatchers = dispatchers,
+        )
+    }
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -768,11 +782,15 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource,
+        projectionSourceOverride: TimelineProjectionSource?,
+        allowJumpToTimeline: Boolean,
     ): ViewModelProvider.Factory = viewModelFactory {
+        val effectiveAllowJump =
+            allowJumpToTimeline && source != ViewerSource.Timeline && source != ViewerSource.Bin
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
-                timelineProjectionStore = projectionSourceFor(source),
+                timelineProjectionStore = projectionSourceOverride ?: projectionSourceFor(source),
                 mediaRepository = mediaRepository,
                 mediaDetailsRepository = mediaDetailsRepository,
                 fullResFileCache = fullResFileCache,
@@ -793,7 +811,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 deleteMediaUseCase = deleteMediaUseCase,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
-                mainTimelineProjectionSource = timelineProjectionStore.takeUnless { source == ViewerSource.Timeline },
+                mainTimelineProjectionSource = timelineProjectionStore.takeIf { effectiveAllowJump },
+                allowJumpToTimeline = effectiveAllowJump,
             )
         }
     }
@@ -815,6 +834,20 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             scope = applicationScope,
             dispatchers = dispatchers,
         )
+
+        is ViewerSource.Camera,
+        ViewerSource.Bin,
+        is ViewerSource.Person,
+        is ViewerSource.Location,
+        ViewerSource.Search,
+        ViewerSource.Map,
+        ViewerSource.Explore,
+        -> EmptyTimelineProjectionSource
+    }
+
+    private object EmptyTimelineProjectionSource : TimelineProjectionSource {
+        override val state: StateFlow<TimelineProjectionState> =
+            MutableStateFlow(TimelineProjectionState.Loaded(persistentListOf()))
     }
 
     private companion object {
