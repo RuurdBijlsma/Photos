@@ -25,6 +25,7 @@ import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
+import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadQueueStore
@@ -2011,6 +2012,110 @@ class MediaViewerViewModelTest {
 
         assertEquals("cloud_old", viewModel.uiState.value.activeMediaId)
         assertTrue(viewModel.uiState.value.canJumpToTimeline)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `allowJumpToTimeline false never advertises or tracks the main timeline`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1")
+        val mainTimeline = FakeProjectionSource()
+        mainTimeline.emit("cloud_c1")
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mainTimelineProjectionSource = mainTimeline,
+            allowJumpToTimeline = false,
+        )
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+        assertEquals(0, mainTimeline.ensureStartedCount)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `late Room fallback does not overwrite projection that finished loading first`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                localContentUri = null,
+                yearMonth = 202611,
+                sortTimestamp = 1000L,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val gate = CompletableDeferred<Unit>()
+        val gatedRepo = object : MediaRepository by repo {
+            override suspend fun getById(id: String): MediaEntity? {
+                gate.await()
+                return repo.getById(id)
+            }
+        }
+        val projectionFlow = MutableStateFlow<TimelineProjectionState>(TimelineProjectionState.Loading)
+        val source = object : TimelineProjectionSource {
+            override val state: StateFlow<TimelineProjectionState> = projectionFlow
+        }
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = gatedRepo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isProjectionLoading)
+
+        projectionFlow.value = TimelineProjectionState.Loaded(
+            persistentListOf(
+                TimelineMediaProjection(
+                    id = "cloud_c1",
+                    cloudId = "c1",
+                    localContentUri = null,
+                    yearMonth = 202611,
+                    ratio = 1.5f,
+                    isVideo = false,
+                    durationMs = null,
+                    hasThumbnails = true,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+                TimelineMediaProjection(
+                    id = "cloud_c2",
+                    cloudId = "c2",
+                    localContentUri = null,
+                    yearMonth = 202611,
+                    ratio = 1.5f,
+                    isVideo = false,
+                    durationMs = null,
+                    hasThumbnails = true,
+                    syncStatus = SyncStatus.CLOUD_ONLY,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(2, viewModel.uiState.value.items.size)
+        assertFalse(viewModel.uiState.value.isProjectionLoading)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, viewModel.uiState.value.items.size)
+        assertEquals("cloud_c1", viewModel.uiState.value.activeMediaId)
+        assertFalse(viewModel.uiState.value.isProjectionLoading)
 
         viewModel.viewModelScope.cancel()
     }
