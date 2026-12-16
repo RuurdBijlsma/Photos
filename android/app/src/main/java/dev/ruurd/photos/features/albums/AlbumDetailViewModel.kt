@@ -18,6 +18,7 @@ import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
 import dev.ruurd.photos.domain.model.AlbumHydratedMedia
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
@@ -245,8 +246,10 @@ class AlbumDetailViewModel(
                     density = viewport.density,
                     desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                         viewport.widthPx / viewport.density,
+                        TimelineGridScale.JUSTIFIED_BIG,
                     ),
                     groupingMode = groupingMode,
+                    gridScale = TimelineGridScale.JUSTIFIED_BIG,
                 ),
             )
             AlbumDetailUiState(

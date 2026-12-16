@@ -381,6 +381,7 @@ fun AlbumDetailScreen(
                 uploadStates = uploadStates,
                 onViewportChanged = viewModel::onViewportChanged,
                 onMediaClick = onMediaClick,
+                gridScale = uiState.layout.gridScale,
                 contentPadding = listContentPadding,
                 topBarHeight = AlbumDetailTopBarHeight,
                 topBarVisible = !isSelectionMode,

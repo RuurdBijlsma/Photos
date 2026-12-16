@@ -11,6 +11,7 @@ import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.model.uploadTileStates
@@ -154,7 +155,9 @@ class DeviceFolderDetailViewModel(
                         density = viewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                             viewport.widthPx / viewport.density,
+                            TimelineGridScale.JUSTIFIED_BIG,
                         ),
+                        gridScale = TimelineGridScale.JUSTIFIED_BIG,
                     ),
                 ),
                 displayName = folder?.displayName,
