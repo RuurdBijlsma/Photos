@@ -26,7 +26,7 @@ class TimelineGridScaleTest {
         }
         assertEquals(TimelineGridScale.Default, TimelineGridScale.fromStorageKey(null))
         assertEquals(TimelineGridScale.Default, TimelineGridScale.fromStorageKey("nope"))
-        assertEquals(TimelineGridScale.JUSTIFIED_SMALL, TimelineGridScale.Default)
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, TimelineGridScale.Default)
     }
 
     @Test

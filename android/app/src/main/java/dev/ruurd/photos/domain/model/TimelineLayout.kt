@@ -81,7 +81,7 @@ class TimelineLayoutIndex(
     val yearFractions: ImmutableList<TimelineYearMark> = persistentListOf(),
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.BY_MONTH,
     /** Density the rows were laid out for; the grid waits for this before re-anchoring a pinch. */
-    val gridScale: TimelineGridScale = TimelineGridScale.Default,
+    val gridScale: TimelineGridScale = TimelineGridScale.JUSTIFIED_SMALL,
 ) {
 
     val isEmpty: Boolean get() = rows.isEmpty()

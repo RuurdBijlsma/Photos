@@ -21,7 +21,7 @@ enum class TimelineGridScale(val storageKey: String) {
     }
 
     companion object {
-        val Default = JUSTIFIED_SMALL
+        val Default = NORMAL_SQUARES
 
         fun fromStorageKey(key: String?): TimelineGridScale = entries.firstOrNull { it.storageKey == key } ?: Default
     }

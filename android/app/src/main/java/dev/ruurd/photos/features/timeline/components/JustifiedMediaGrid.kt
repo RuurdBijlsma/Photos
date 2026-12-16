@@ -179,7 +179,7 @@ fun JustifiedMediaGrid(
     onSelectionStart: (mediaId: String) -> Unit = {},
     onSelectionExtend: (mediaId: String) -> Unit = {},
     onToggleSelection: (mediaId: String) -> Unit = {},
-    gridScale: TimelineGridScale = TimelineGridScale.Default,
+    gridScale: TimelineGridScale = TimelineGridScale.JUSTIFIED_SMALL,
     /** Non-null enables pinch-to-zoom; each step previews a new density immediately. */
     onGridScaleChange: ((TimelineGridScale) -> Unit)? = null,
     /** Called once the pinch ends, for the durable write of the stepped scale. */

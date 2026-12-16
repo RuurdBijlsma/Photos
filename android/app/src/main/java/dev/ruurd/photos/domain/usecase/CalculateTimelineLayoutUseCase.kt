@@ -28,7 +28,7 @@ data class TimelineLayoutParams(
     val density: Float,
     val desiredRowHeightDp: Float = DEFAULT_ROW_HEIGHT_DP,
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.BY_MONTH,
-    val gridScale: TimelineGridScale = TimelineGridScale.Default,
+    val gridScale: TimelineGridScale = TimelineGridScale.JUSTIFIED_SMALL,
 ) {
     companion object {
         const val DEFAULT_ROW_HEIGHT_DP = 180f
@@ -399,7 +399,7 @@ class CalculateTimelineLayoutUseCase(
          */
         fun desiredRowHeightDp(
             widthDp: Float,
-            gridScale: TimelineGridScale = TimelineGridScale.Default,
+            gridScale: TimelineGridScale = TimelineGridScale.JUSTIFIED_SMALL,
         ): Float = when (gridScale) {
             TimelineGridScale.JUSTIFIED_SMALL -> if (widthDp >= WIDE_WIDTH_DP) ROW_HEIGHT_WIDE_DP else ROW_HEIGHT_PHONE_DP
 
