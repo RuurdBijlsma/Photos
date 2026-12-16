@@ -463,6 +463,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             okHttpClient = okHttpClient,
             sessionManager = sessionManager,
             dispatchers = dispatchers,
+            imageLoader = imageLoader,
         )
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -68,6 +69,8 @@ internal fun ViewerTopBar(
     isReprocessVisible: Boolean,
     isReprocessEnabled: Boolean,
     isBackUpVisible: Boolean,
+    isWallpaperVisible: Boolean,
+    isSettingWallpaper: Boolean,
     videoChromeState: ViewerVideoChromeState?,
     onBack: () -> Unit,
     onAbout: () -> Unit,
@@ -75,6 +78,7 @@ internal fun ViewerTopBar(
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
     onBackUp: () -> Unit,
+    onSetWallpaper: () -> Unit,
     canJumpToTimeline: Boolean,
     onJumpToTimeline: () -> Unit,
     modifier: Modifier = Modifier,
@@ -193,12 +197,15 @@ internal fun ViewerTopBar(
                 isReprocessVisible = isReprocessVisible,
                 isReprocessEnabled = isReprocessEnabled,
                 isBackUpVisible = isBackUpVisible,
+                isWallpaperVisible = isWallpaperVisible,
+                isSettingWallpaper = isSettingWallpaper,
                 videoChromeState = videoChromeState,
                 onAbout = onAbout,
                 onCopy = onCopy,
                 onRotate = onRotate,
                 onReprocess = onReprocess,
                 onBackUp = onBackUp,
+                onSetWallpaper = onSetWallpaper,
                 modifier = Modifier.graphicsLayer { this.alpha = alpha },
             )
         }
@@ -215,12 +222,15 @@ private fun ViewerOverflowMenuButton(
     isReprocessVisible: Boolean,
     isReprocessEnabled: Boolean,
     isBackUpVisible: Boolean,
+    isWallpaperVisible: Boolean,
+    isSettingWallpaper: Boolean,
     videoChromeState: ViewerVideoChromeState?,
     onAbout: () -> Unit,
     onCopy: () -> Unit,
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
     onBackUp: () -> Unit,
+    onSetWallpaper: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isMenuExpanded by remember { mutableStateOf(false) }
@@ -332,6 +342,21 @@ private fun ViewerOverflowMenuButton(
                     onClick = {
                         isMenuExpanded = false
                         onReprocess()
+                    },
+                )
+            }
+            if (isWallpaperVisible) {
+                DropdownMenuItem(
+                    text = {
+                        Text(if (isSettingWallpaper) "Setting wallpaper…" else "Set as wallpaper")
+                    },
+                    enabled = !isSettingWallpaper,
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Outlined.Wallpaper, contentDescription = null)
+                    },
+                    onClick = {
+                        isMenuExpanded = false
+                        onSetWallpaper()
                     },
                 )
             }

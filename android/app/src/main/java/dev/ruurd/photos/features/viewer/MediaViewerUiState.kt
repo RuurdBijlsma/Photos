@@ -37,6 +37,14 @@ data class DateTimeEditState(
 )
 
 @Immutable
+data class CaptionEditState(
+    val mediaId: String,
+    val initialCaption: String?,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+@Immutable
 data class MediaViewerUiState(
     val items: ImmutableList<TimelineMediaProjection> = persistentListOf(),
     val activeMediaId: String,
@@ -75,6 +83,10 @@ data class MediaViewerUiState(
     val unownedMediaIds: ImmutableSet<String> = persistentSetOf(),
     /** Active date/time & timezone edit dialog state, if open. */
     val dateTimeEditState: DateTimeEditState? = null,
+    /** Active caption edit dialog state, if open. */
+    val captionEditState: CaptionEditState? = null,
+    /** True while "Set as wallpaper" stages the image so taps cannot re-enter. */
+    val isSettingWallpaper: Boolean = false,
     /** True when the active item is reachable in the main Photos timeline. */
     val canJumpToTimeline: Boolean = false,
 ) {

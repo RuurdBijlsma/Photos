@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.viewer
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.BackEventCompat
@@ -51,6 +52,7 @@ import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerBottomSheet
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.deletion.DeleteMediaSheet
+import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
@@ -306,19 +308,24 @@ fun MediaViewerScreen(
         isTopEntry = isTopEntry,
     )
 
-    // Back precedence: date/time dialog, then the inline info panel, then the viewer itself.
+    // Back precedence: date/time or caption dialog, then the inline info panel, then the viewer.
     BackHandler(enabled = isTopEntry && uiState.dateTimeEditState != null) {
         viewModel.dismissDateTimeEditor()
     }
+    BackHandler(enabled = isTopEntry && uiState.captionEditState != null) {
+        viewModel.dismissCaptionEditor()
+    }
     BackHandler(
         enabled = isTopEntry && transition.isInfoPanelActive &&
-            uiState.dateTimeEditState == null && !transition.isClosing,
+            uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            !transition.isClosing,
     ) {
         transition.requestCloseInfoPanel()
     }
     PredictiveBackHandler(
         enabled = isTopEntry && !transition.isOpeningHero && !transition.isInfoPanelActive &&
-            uiState.dateTimeEditState == null && !transition.isClosing,
+            uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            !transition.isClosing,
     ) { progress ->
         try {
             progress.collect { event ->
@@ -338,7 +345,8 @@ fun MediaViewerScreen(
     // The hero is flying in and owns the surface; a plain handler keeps the system gesture out.
     BackHandler(
         enabled = isTopEntry && transition.isOpeningHero &&
-            uiState.dateTimeEditState == null && !transition.isInfoPanelActive,
+            uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            !transition.isInfoPanelActive,
     ) {
         transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
     }
@@ -404,6 +412,7 @@ fun MediaViewerScreen(
                 },
                 isTopEntry = isTopEntry,
                 onEditDateTime = viewModel::openDateTimeEditor,
+                onEditCaption = { mediaId -> viewModel.openCaptionEditor(mediaId) },
                 onOpenAlbum = onOpenAlbum,
             )
         }
@@ -467,6 +476,8 @@ fun MediaViewerScreen(
                 )
             val hasLocalOrExistingServer = activeItem != null &&
                 (activeItem.localContentUri != null || activeDetails?.isMissing != true)
+            val isWallpaperVisible = activeItem != null &&
+                MediaMutationPolicy.isWallpaperVisible(activeItem, activeDetails)
             val videoChromeState = rememberViewerVideoChromeState(
                 activeItem = activeItem,
                 activeDetails = activeDetails,
@@ -509,9 +520,35 @@ fun MediaViewerScreen(
                     activeItem.id in uiState.localOverwriteFailedIds,
                 isRetryingLocalOverwrite = isMutating,
                 isBackUpVisible = isBackUpVisible,
+                isWallpaperVisible = isWallpaperVisible,
+                isSettingWallpaper = uiState.isSettingWallpaper,
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,
                 onBackUp = viewModel::backUpActiveItem,
+                onSetWallpaper = {
+                    if (!viewModel.uiState.value.isSettingWallpaper) {
+                        actionScope.launch {
+                            val intent = viewModel.wallpaperIntent()
+                            if (intent == null) {
+                                Toast.makeText(
+                                    context,
+                                    "Can't set this item as wallpaper",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(
+                                        context,
+                                        "No app found to set wallpaper",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                },
                 onRetryLocalOverwrite = {
                     activeItem?.let { viewModel.retryLocalOverwrite(it.id) }
                 },
@@ -570,6 +607,14 @@ fun MediaViewerScreen(
                 state = editState,
                 onDismiss = viewModel::dismissDateTimeEditor,
                 onSave = viewModel::saveDateTimeEdit,
+            )
+        }
+
+        uiState.captionEditState?.let { editState ->
+            CaptionEditDialog(
+                state = editState,
+                onDismiss = viewModel::dismissCaptionEditor,
+                onSave = viewModel::saveCaptionEdit,
             )
         }
 

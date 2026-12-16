@@ -149,6 +149,17 @@ class MediaViewerViewModel(
         onFullResRefreshNeeded = metadataLoader::requestFullRes,
     )
 
+    private val captionCoordinator = ViewerCaptionCoordinator(
+        viewModelScope = viewModelScope,
+        commitScope = appScope ?: viewModelScope,
+        uiState = _uiState,
+        messages = _messages,
+        mediaDetailsRepository = mediaDetailsRepository,
+        mediaRefreshCoordinator = mediaRefreshCoordinator,
+        mediaMutationRepository = mediaMutationRepository,
+        isOnlineProvider = isOnlineProvider,
+    )
+
     private var hasUserToggledChrome = false
     private var hasResolvedInitialChrome = false
     private var observerJob: Job? = null
@@ -511,6 +522,7 @@ class MediaViewerViewModel(
     fun onPageChanged(mediaId: String) {
         rotationCoordinator.flushPendingRotation()
         dateTimeCoordinator.dismissEditorIfNotSaving()
+        captionCoordinator.dismissEditorIfNotSaving()
         var newActiveItem: TimelineMediaProjection? = null
         var changed = false
 
@@ -611,6 +623,25 @@ class MediaViewerViewModel(
         }
     }
 
+    suspend fun wallpaperIntent(): Intent? {
+        val state = _uiState.value
+        if (state.isSettingWallpaper) return null
+        val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return null
+        if (!MediaMutationPolicy.isWallpaperVisible(item, state.activeDetails)) return null
+        val preferCloud = item.id in state.localOverwriteFailedIds
+        _uiState.update { it.copy(isSettingWallpaper = true) }
+        return try {
+            mediaFileSharer.wallpaperIntent(
+                item = item,
+                details = state.activeDetails,
+                localInfo = state.activeLocalInfo,
+                preferCloud = preferCloud,
+            )
+        } finally {
+            _uiState.update { it.copy(isSettingWallpaper = false) }
+        }
+    }
+
     fun toggleChrome() {
         hasUserToggledChrome = true
         _uiState.update { it.copy(isChromeVisible = !it.isChromeVisible) }
@@ -667,6 +698,12 @@ class MediaViewerViewModel(
         editedDateTime = editedDateTime,
         editedOffsetSeconds = editedOffsetSeconds,
     )
+
+    fun openCaptionEditor(mediaId: String? = null) = captionCoordinator.openEditor(mediaId)
+
+    fun dismissCaptionEditor() = captionCoordinator.dismissEditor()
+
+    fun saveCaptionEdit(editedCaption: String?) = captionCoordinator.saveEdit(editedCaption)
 
     override fun onCleared() {
         rotationCoordinator.flushPendingRotation()

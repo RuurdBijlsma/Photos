@@ -13,6 +13,7 @@ import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
+import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
@@ -35,6 +36,7 @@ import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.testing.FakeDeviceMediaDeleter
+import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.FakeShareFileStore
 import dev.ruurd.photos.testing.TestAppDispatchers
@@ -1702,6 +1704,187 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `saveCaptionEdit trims text, clears blanks, patches details in place, and skips no-ops`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    fileName = "one.jpg",
+                    mimeType = "image/jpeg",
+                    userCaption = "Old caption",
+                ),
+            ),
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaMutationRepository = mutations,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openCaptionEditor()
+        assertEquals("Old caption", viewModel.uiState.value.captionEditState?.initialCaption)
+        viewModel.saveCaptionEdit("Old caption")
+        runCurrent()
+        assertNull(viewModel.uiState.value.captionEditState)
+        assertEquals(0, mutations.updateCalls)
+
+        viewModel.openCaptionEditor()
+        viewModel.saveCaptionEdit("  New caption  ")
+        runCurrent()
+        assertNull(viewModel.uiState.value.captionEditState)
+        assertEquals(1, mutations.updateCalls)
+        assertEquals(PatchField.Value("New caption"), mutations.updatedRequests[0].userCaption)
+        assertEquals("New caption", viewModel.uiState.value.detailsById["cloud_c1"]?.userCaption)
+
+        viewModel.openCaptionEditor()
+        viewModel.saveCaptionEdit("   ")
+        runCurrent()
+        assertNull(viewModel.uiState.value.captionEditState)
+        assertEquals(PatchField.SetNull, mutations.updatedRequests[1].userCaption)
+        assertNull(viewModel.uiState.value.detailsById["cloud_c1"]?.userCaption)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveCaptionEdit evicts cached details and invalidates cloud items`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    fileName = "one.jpg",
+                    mimeType = "image/jpeg",
+                    userCaption = "Old caption",
+                ),
+            ),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openCaptionEditor()
+        viewModel.saveCaptionEdit("Updated caption")
+        runCurrent()
+
+        assertEquals(PatchField.Value("Updated caption"), mutations.updatedRequests.single().userCaption)
+        assertEquals(listOf("c1"), detailsRepo.evictedCloudIds)
+        assertTrue(coordinator.cloudChanges.any { (upserted, _) -> "c1" in upserted })
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveCaptionEdit retains dialog and surfaces error without evicting on failure`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    fileName = "one.jpg",
+                    mimeType = "image/jpeg",
+                    userCaption = "Old caption",
+                ),
+            ),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val mutations = FakeRotationMutationRepository(
+            failure = MutationException("Caption is too long", httpCode = 422),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openCaptionEditor()
+        viewModel.saveCaptionEdit("New caption")
+        runCurrent()
+
+        val editState = viewModel.uiState.value.captionEditState
+        assertNotNull(editState)
+        assertFalse(editState!!.isSaving)
+        assertEquals("Caption is too long", editState.errorMessage)
+        assertEquals(1, mutations.updateCalls)
+        assertTrue(detailsRepo.evictedCloudIds.isEmpty())
+        assertTrue(coordinator.cloudChanges.isEmpty())
+        assertEquals("Old caption", viewModel.uiState.value.detailsById["cloud_c1"]?.userCaption)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `saveDateTimeEdit marks synced photo stale when post-PUT local overwrite fails`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsert(
@@ -2259,6 +2442,7 @@ private class FakeMediaDetailsRepository(
     private val delayMs: Long = 0L,
 ) : MediaDetailsRepository {
     val requested = mutableListOf<String>()
+    val evictedCloudIds = mutableListOf<String>()
 
     override fun peek(cloudId: String): MediaDetails? = if (delayMs == 0L) items[cloudId] else null
 
@@ -2268,7 +2452,9 @@ private class FakeMediaDetailsRepository(
         return items[cloudId]
     }
 
-    override fun evict(cloudIds: Collection<String>) = Unit
+    override fun evict(cloudIds: Collection<String>) {
+        evictedCloudIds += cloudIds
+    }
 
     override fun clear() = Unit
 }
@@ -2344,6 +2530,13 @@ private class FakeMediaFileSharer : MediaFileSharer {
         lastCopyPreferCloud = preferCloud
         return false
     }
+
+    override suspend fun wallpaperIntent(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        preferCloud: Boolean,
+    ): Intent? = null
 }
 
 private class FakeRotationMutationRepository(
@@ -2352,12 +2545,14 @@ private class FakeRotationMutationRepository(
     private val failure: Throwable? = null,
 ) : MediaMutationRepository {
     var updateCalls = 0
+    val updatedRequests = mutableListOf<UpdateMediaItemRequestDto>()
 
     override suspend fun updateItem(
         cloudId: String,
         request: UpdateMediaItemRequestDto,
     ): Result<String> {
         updateCalls++
+        updatedRequests += request
         if (failure != null) return Result.failure(failure)
         val resolved = if (gate != null) gate.await() else newCloudId
         return resolved?.let { Result.success(it) } ?: Result.failure(IOException("offline"))

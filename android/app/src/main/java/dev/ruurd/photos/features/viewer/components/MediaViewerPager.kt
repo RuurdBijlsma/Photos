@@ -42,6 +42,7 @@ internal fun MediaViewerPager(
     modifier: Modifier = Modifier,
     isTopEntry: Boolean = true,
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit = { _, _ -> },
+    onEditCaption: (mediaId: String) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
 ) {
     val items = uiState.items
@@ -101,6 +102,7 @@ internal fun MediaViewerPager(
                         onRequestFullRes = onRequestFullRes,
                         onZoomFractionChanged = onZoomFractionChanged,
                         onEditDateTime = onEditDateTime,
+                        onEditCaption = onEditCaption,
                         onOpenAlbum = onOpenAlbum,
                     )
                 }
@@ -130,6 +132,7 @@ private fun MediaViewerPageContent(
     onRequestFullRes: (TimelineMediaProjection) -> Unit,
     onZoomFractionChanged: (page: Int, fraction: Float) -> Unit,
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit,
+    onEditCaption: (mediaId: String) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
@@ -158,6 +161,12 @@ private fun MediaViewerPageContent(
             isTransferring = isTransferring,
             isOwned = isOwned,
         )
+    val canEditCaption = MediaMutationPolicy.canEditCaption(
+        item = item,
+        details = itemDetails,
+        isOnline = isOnline,
+        isOwned = isOwned,
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -238,6 +247,8 @@ private fun MediaViewerPageContent(
                 canEditDateTime = canEditDateTime,
                 canEditTimezone = canEditTimezone,
                 onEditDateTime = { focusTimezone -> onEditDateTime(item.id, focusTimezone) },
+                canEditCaption = canEditCaption,
+                onEditCaption = { onEditCaption(item.id) },
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
                 infoPanelAlpha = infoPanelAlpha,
@@ -328,6 +339,8 @@ private fun InlineMediaInfoPanelLayout(
     canEditDateTime: Boolean,
     canEditTimezone: Boolean,
     onEditDateTime: (focusTimezone: Boolean) -> Unit,
+    canEditCaption: Boolean,
+    onEditCaption: () -> Unit,
     baseUrl: String,
     onOpenAlbum: (albumId: String) -> Unit,
     infoPanelAlpha: Float,
@@ -345,6 +358,8 @@ private fun InlineMediaInfoPanelLayout(
                 canEditDateTime = canEditDateTime,
                 canEditTimezone = canEditTimezone,
                 onEditDateTime = onEditDateTime,
+                canEditCaption = canEditCaption,
+                onEditCaption = onEditCaption,
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
                 modifier = Modifier

@@ -51,6 +51,8 @@ fun MediaInfoPanel(
     canEditDateTime: Boolean = false,
     canEditTimezone: Boolean = false,
     onEditDateTime: (focusTimezone: Boolean) -> Unit = {},
+    canEditCaption: Boolean = false,
+    onEditCaption: () -> Unit = {},
     baseUrl: String = "",
     onOpenAlbum: (albumId: String) -> Unit = {},
 ) {
@@ -161,18 +163,46 @@ fun MediaInfoPanel(
             }
 
             // User Caption
-            model.caption?.let { caption ->
+            if (model.caption != null || canEditCaption) {
+                val captionShape = RoundedCornerShape(PhotosRadii.NestedCard)
                 Surface(
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                    shape = captionShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(captionShape)
+                        .then(
+                            if (canEditCaption) {
+                                Modifier.clickable(onClick = onEditCaption)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
-                    Text(
-                        text = caption,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
+                    ) {
+                        Text(
+                            text = model.caption ?: "Add a caption…",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (model.caption != null) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (canEditCaption) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Edit caption",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
 

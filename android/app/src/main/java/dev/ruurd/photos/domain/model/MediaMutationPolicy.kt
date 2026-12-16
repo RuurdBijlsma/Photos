@@ -215,6 +215,42 @@ object MediaMutationPolicy {
         )
     }
 
+    /**
+     * Captions live only on the server (`PUT /api/photos/{cloudId}/item`), so editing needs an
+     * owned cloud item, connectivity, and the loaded `/item` details that hold the current text.
+     */
+    fun canEditCaption(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        isOnline: Boolean,
+        isOwned: Boolean = true,
+    ): Boolean = isOwned && item.cloudId != null && isOnline && details != null
+
+    /** Partial `PUT` for the caption; `Ignore` when the trimmed text is unchanged. */
+    fun buildCaptionUpdateRequest(
+        initialCaption: String?,
+        editedCaption: String?,
+    ): UpdateMediaItemRequestDto {
+        val initial = initialCaption?.trim().orEmpty()
+        val edited = editedCaption?.trim().orEmpty()
+        return UpdateMediaItemRequestDto(
+            userCaption = when {
+                edited == initial -> PatchField.Ignore
+                edited.isEmpty() -> PatchField.SetNull
+                else -> PatchField.Value(edited)
+            },
+        )
+    }
+
     /** EXIF orientation (1–8) the optimistic rotation starts from. */
     fun baseOrientation(details: MediaDetails?, localInfo: LocalMediaInfo?): Int = details?.orientation ?: localInfo?.orientation ?: 1
+
+    /**
+     * "Set as wallpaper" is offered for still photos unless the server copy is missing and no
+     * local copy exists to stage from.
+     */
+    fun isWallpaperVisible(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+    ): Boolean = !item.isVideo && (item.localContentUri != null || details?.isMissing != true)
 }

@@ -356,4 +356,77 @@ class MediaMutationPolicyTest {
         assertEquals("2026-11-30T14:05:09", ignoredTz.takenAtLocal)
         assertEquals(PatchField.Ignore, ignoredTz.timezoneOffsetSeconds)
     }
+
+    @Test
+    fun `caption editing requires an owned online cloud item with loaded details`() {
+        assertTrue(MediaMutationPolicy.canEditCaption(item(), photo, isOnline = true))
+        assertFalse(MediaMutationPolicy.canEditCaption(item(), photo, isOnline = false))
+        assertFalse(
+            MediaMutationPolicy.canEditCaption(item(), photo, isOnline = true, isOwned = false),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditCaption(item(), details = null, isOnline = true),
+        )
+        val localOnly = item(
+            id = "local_1",
+            cloudId = null,
+            localContentUri = "content://media/external/images/media/1",
+            syncStatus = SyncStatus.LOCAL_ONLY,
+        )
+        assertFalse(MediaMutationPolicy.canEditCaption(localOnly, photo, isOnline = true))
+    }
+
+    @Test
+    fun `caption update request trims text, ignores unchanged, and clears blanks`() {
+        assertEquals(
+            PatchField.Ignore,
+            MediaMutationPolicy.buildCaptionUpdateRequest(null, null).userCaption,
+        )
+        assertEquals(
+            PatchField.Ignore,
+            MediaMutationPolicy.buildCaptionUpdateRequest("  hi ", "hi").userCaption,
+        )
+        assertEquals(
+            PatchField.Ignore,
+            MediaMutationPolicy.buildCaptionUpdateRequest(null, "   ").userCaption,
+        )
+        assertEquals(
+            PatchField.SetNull,
+            MediaMutationPolicy.buildCaptionUpdateRequest("hi", "   ").userCaption,
+        )
+        assertEquals(
+            PatchField.SetNull,
+            MediaMutationPolicy.buildCaptionUpdateRequest("hi", null).userCaption,
+        )
+        assertEquals(
+            PatchField.Value("New caption"),
+            MediaMutationPolicy.buildCaptionUpdateRequest(null, "  New caption  ").userCaption,
+        )
+    }
+
+    @Test
+    fun `wallpaper is offered for still photos with local bytes or an existing cloud copy`() {
+        assertTrue(MediaMutationPolicy.isWallpaperVisible(item(), photo))
+        assertFalse(
+            "video",
+            MediaMutationPolicy.isWallpaperVisible(
+                item(isVideo = true),
+                photo.copy(isVideo = true),
+            ),
+        )
+        assertFalse(
+            "missing without local copy",
+            MediaMutationPolicy.isWallpaperVisible(
+                item(),
+                photo.copy(missingSince = "2026-01-01"),
+            ),
+        )
+        assertTrue(
+            "missing with local copy",
+            MediaMutationPolicy.isWallpaperVisible(
+                item(localContentUri = "content://media/1"),
+                photo.copy(missingSince = "2026-01-01"),
+            ),
+        )
+    }
 }

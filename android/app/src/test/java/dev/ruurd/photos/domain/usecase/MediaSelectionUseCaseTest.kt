@@ -227,6 +227,13 @@ private class RecordingMediaFileSharer : MediaFileSharer {
         localInfo: LocalMediaInfo?,
         preferCloud: Boolean,
     ): Boolean = false
+
+    override suspend fun wallpaperIntent(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        preferCloud: Boolean,
+    ): Intent? = null
 }
 
 private class MapMediaDetailsRepository(
