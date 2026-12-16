@@ -363,7 +363,7 @@ class CalculateTimelineLayoutUseCaseTest {
     }
 
     @Test
-    fun `justified big puts two portrait photos per row instead of four`() {
+    fun `justified big keeps 9 by 16 portraits at their real aspect ratio`() {
         val portraitRatio = 9f / 16f
         val photos = listOf(
             media("cube", 202612, ratio = 16f / 9f),
@@ -387,9 +387,17 @@ class CalculateTimelineLayoutUseCaseTest {
             val rows = useCase(photos, phoneParams).rows.filterIsInstance<TimelineRowUiItem>()
             assertEquals(listOf("cube"), rows[0].items.map { it.id })
             assertEquals(listOf("fries"), rows[1].items.map { it.id })
-            assertEquals(listOf("door", "tree"), rows[2].items.map { it.id })
-            assertEquals(listOf("birch", "bush"), rows[3].items.map { it.id })
-            assertEquals(listOf("grass"), rows[4].items.map { it.id })
+            assertEquals(listOf("door", "tree", "birch"), rows[2].items.map { it.id })
+            assertEquals(listOf("bush", "grass"), rows[3].items.map { it.id })
+
+            // Tiles are never cropped, so each tile's box aspect matches its media ratio.
+            rows.forEach { row ->
+                row.items.forEach { tile ->
+                    val item = photos.first { it.id == tile.id }
+                    val tileHeightPx = row.heightDp * density
+                    assertEquals(item.ratio, tile.widthDp * density / tileHeightPx, 0.01f)
+                }
+            }
         }
     }
 

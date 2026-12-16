@@ -140,7 +140,7 @@ class CalculateTimelineLayoutUseCase(
                 }
                 heightPx = (desiredHeightPx * multiplier).roundToInt().coerceAtLeast(1)
                 widths = IntArray(rowMedia.size) { index ->
-                    (effectiveRatioOf(rowMedia[index], gridScale) * heightPx)
+                    (ratioOf(rowMedia[index]) * heightPx)
                         .roundToInt()
                         .coerceAtLeast(1)
                 }
@@ -216,7 +216,7 @@ class CalculateTimelineLayoutUseCase(
             var firstOfSection = true
             for (index in startIndex until endIndex) {
                 val item = media[index]
-                val itemWidthPx = effectiveRatioOf(item, gridScale) * desiredHeightPx
+                val itemWidthPx = ratioOf(item) * desiredHeightPx
                 if (gridScale == TimelineGridScale.JUSTIFIED_BIG && rowMedia.isNotEmpty()) {
                     val prevGapsPx = (rowMedia.size - 1) * gapPx
                     val newWidthPx = rowWidthPx + itemWidthPx
@@ -385,9 +385,6 @@ class CalculateTimelineLayoutUseCase(
         /** Matches `PhotosRadii.Card`; also the minimum step that justifies notching a corner. */
         const val SECTION_CORNER_RADIUS_DP = 24f
 
-        /** Portrait ratio floor in big justified mode so 9:16 items pair 2-across like Google Photos. */
-        private const val BIG_MIN_RATIO = 0.75f
-
         private const val SMALL_SQUARE_TARGET_DP = 76f
         private const val NORMAL_SQUARE_TARGET_DP = 118f
         private const val SMALL_SQUARE_MIN_COLUMNS = 5
@@ -419,17 +416,5 @@ class CalculateTimelineLayoutUseCase(
         }
 
         fun ratioOf(item: TimelineMediaProjection): Float = if (item.ratio.isFinite() && item.ratio > 0f) item.ratio else 1f
-
-        fun effectiveRatioOf(
-            item: TimelineMediaProjection,
-            gridScale: TimelineGridScale,
-        ): Float {
-            val raw = ratioOf(item)
-            return if (gridScale == TimelineGridScale.JUSTIFIED_BIG) {
-                raw.coerceAtLeast(BIG_MIN_RATIO)
-            } else {
-                raw
-            }
-        }
     }
 }
