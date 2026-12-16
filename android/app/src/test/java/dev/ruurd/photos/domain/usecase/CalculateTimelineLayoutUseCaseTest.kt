@@ -361,4 +361,60 @@ class CalculateTimelineLayoutUseCaseTest {
             0.01f,
         )
     }
+
+    @Test
+    fun `justified big puts two portrait photos per row instead of four`() {
+        val portraitRatio = 9f / 16f
+        val photos = listOf(
+            media("cube", 202612, ratio = 16f / 9f),
+            media("fries", 202612, ratio = 16f / 9f),
+            media("door", 202612, ratio = portraitRatio),
+            media("tree", 202612, ratio = portraitRatio),
+            media("birch", 202612, ratio = portraitRatio),
+            media("bush", 202612, ratio = portraitRatio),
+            media("grass", 202612, ratio = 16f / 9f),
+        )
+        listOf(412f, 448f).forEach { widthDp ->
+            val phoneParams = TimelineLayoutParams(
+                containerWidthPx = (widthDp * density).roundToInt(),
+                density = density,
+                desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                    widthDp,
+                    TimelineGridScale.JUSTIFIED_BIG,
+                ),
+                gridScale = TimelineGridScale.JUSTIFIED_BIG,
+            )
+            val rows = useCase(photos, phoneParams).rows.filterIsInstance<TimelineRowUiItem>()
+            assertEquals(listOf("cube"), rows[0].items.map { it.id })
+            assertEquals(listOf("fries"), rows[1].items.map { it.id })
+            assertEquals(listOf("door", "tree"), rows[2].items.map { it.id })
+            assertEquals(listOf("birch", "bush"), rows[3].items.map { it.id })
+            assertEquals(listOf("grass"), rows[4].items.map { it.id })
+        }
+    }
+
+    @Test
+    fun `justified big keeps consecutive 4 by 3 landscapes on separate rows`() {
+        val widthDp = 412f
+        val phoneParams = TimelineLayoutParams(
+            containerWidthPx = (widthDp * density).roundToInt(),
+            density = density,
+            desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                widthDp,
+                TimelineGridScale.JUSTIFIED_BIG,
+            ),
+            gridScale = TimelineGridScale.JUSTIFIED_BIG,
+        )
+        val rows = useCase(
+            listOf(
+                media("a", 202612, ratio = 4f / 3f),
+                media("b", 202612, ratio = 4f / 3f),
+            ),
+            phoneParams,
+        ).rows.filterIsInstance<TimelineRowUiItem>()
+
+        assertEquals(2, rows.size)
+        assertEquals(listOf("a"), rows[0].items.map { it.id })
+        assertEquals(listOf("b"), rows[1].items.map { it.id })
+    }
 }

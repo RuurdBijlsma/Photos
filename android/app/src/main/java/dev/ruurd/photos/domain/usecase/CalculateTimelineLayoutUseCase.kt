@@ -140,7 +140,9 @@ class CalculateTimelineLayoutUseCase(
                 }
                 heightPx = (desiredHeightPx * multiplier).roundToInt().coerceAtLeast(1)
                 widths = IntArray(rowMedia.size) { index ->
-                    (ratioOf(rowMedia[index]) * heightPx).roundToInt().coerceAtLeast(1)
+                    (effectiveRatioOf(rowMedia[index], gridScale) * heightPx)
+                        .roundToInt()
+                        .coerceAtLeast(1)
                 }
                 if (isFlush) {
                     // Rounding leaves a few px; hand them to the last tile so the row ends flush.
@@ -214,8 +216,30 @@ class CalculateTimelineLayoutUseCase(
             var firstOfSection = true
             for (index in startIndex until endIndex) {
                 val item = media[index]
+                val itemWidthPx = effectiveRatioOf(item, gridScale) * desiredHeightPx
+                if (gridScale == TimelineGridScale.JUSTIFIED_BIG && rowMedia.isNotEmpty()) {
+                    val prevGapsPx = (rowMedia.size - 1) * gapPx
+                    val newWidthPx = rowWidthPx + itemWidthPx
+                    val newGapsPx = rowMedia.size * gapPx
+                    if (newWidthPx + newGapsPx > containerWidthPx) {
+                        val availableBefore = (containerWidthPx - prevGapsPx).coerceAtLeast(1).toFloat()
+                        val scaleBefore = availableBefore / rowWidthPx
+                        val availableAfter = (containerWidthPx - newGapsPx).coerceAtLeast(1).toFloat()
+                        val scaleAfter = availableAfter / newWidthPx
+                        // In big mode, keep portrait pairs from collapsing into 3-4 skinny tiles when
+                        // closing the row before `item` stays closer to the desired height.
+                        if (scaleBefore <= MAX_SIZE_MULTIPLIER && scaleBefore < 1f / scaleAfter) {
+                            finishRow(
+                                firstOfSection = firstOfSection,
+                                lastOfSection = false,
+                                flushToWidth = true,
+                            )
+                            firstOfSection = false
+                        }
+                    }
+                }
                 rowMedia.add(item)
-                rowWidthPx += ratioOf(item) * desiredHeightPx
+                rowWidthPx += itemWidthPx
                 val gapsPx = (rowMedia.size - 1) * gapPx
                 if (rowWidthPx + gapsPx > containerWidthPx) {
                     finishRow(
@@ -361,6 +385,9 @@ class CalculateTimelineLayoutUseCase(
         /** Matches `PhotosRadii.Card`; also the minimum step that justifies notching a corner. */
         const val SECTION_CORNER_RADIUS_DP = 24f
 
+        /** Portrait ratio floor in big justified mode so 9:16 items pair 2-across like Google Photos. */
+        private const val BIG_MIN_RATIO = 0.75f
+
         private const val SMALL_SQUARE_TARGET_DP = 76f
         private const val NORMAL_SQUARE_TARGET_DP = 118f
         private const val SMALL_SQUARE_MIN_COLUMNS = 5
@@ -392,5 +419,17 @@ class CalculateTimelineLayoutUseCase(
         }
 
         fun ratioOf(item: TimelineMediaProjection): Float = if (item.ratio.isFinite() && item.ratio > 0f) item.ratio else 1f
+
+        fun effectiveRatioOf(
+            item: TimelineMediaProjection,
+            gridScale: TimelineGridScale,
+        ): Float {
+            val raw = ratioOf(item)
+            return if (gridScale == TimelineGridScale.JUSTIFIED_BIG) {
+                raw.coerceAtLeast(BIG_MIN_RATIO)
+            } else {
+                raw
+            }
+        }
     }
 }
