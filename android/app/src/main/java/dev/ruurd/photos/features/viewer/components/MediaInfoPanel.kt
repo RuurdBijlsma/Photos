@@ -179,30 +179,16 @@ fun MediaInfoPanel(
                             },
                         ),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = model.caption ?: "Add a caption…",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (model.caption != null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Text(
-                            text = model.caption ?: "Add a caption…",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (model.caption != null) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (canEditCaption) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit caption",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+                    )
                 }
             }
 
