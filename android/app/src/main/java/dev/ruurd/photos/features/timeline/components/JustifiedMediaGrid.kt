@@ -346,7 +346,9 @@ fun JustifiedMediaGrid(
     var hasSteppedInPinch by remember { mutableStateOf(false) }
     var pinchPreviewScale by remember { mutableFloatStateOf(1f) }
     var pinchCentroidFraction by remember { mutableFloatStateOf(0.5f) }
-    var pinchAnchor by remember { mutableStateOf<PinchAnchor?>(null) }
+    // Plain holder avoids an extra intermediate recomposition of the grid before the matching
+    // layout emission triggers the SideEffect below.
+    val pinchAnchorHolder = remember { arrayOfNulls<PinchAnchor>(1) }
 
     val animatedPinchScale by animateFloatAsState(
         targetValue = if (isPinching && !hasSteppedInPinch) pinchPreviewScale else 1f,
@@ -399,7 +401,7 @@ fun JustifiedMediaGrid(
         val rowTopInViewportPx = (
             (activeLayout.rows[rowIndex].estimatedOffsetTopDp - viewportTopDp) * density.density
             ).roundToInt()
-        pinchAnchor = PinchAnchor(anchorId, rowTopInViewportPx, target)
+        pinchAnchorHolder[0] = PinchAnchor(anchorId, rowTopInViewportPx, target)
         currentOnGridScaleChange?.invoke(target)
     }
 
@@ -506,10 +508,10 @@ fun JustifiedMediaGrid(
 
     // Composition-read on purpose: the SideEffect below must run in the same frame the matching
     // layout lands, not a frame later like a suspending scrollToItem would.
-    val anchorToRestore = pinchAnchor
+    val anchorToRestore = pinchAnchorHolder[0]
     if (anchorToRestore != null && layout.gridScale == anchorToRestore.targetGridScale) {
         SideEffect {
-            pinchAnchor = null
+            pinchAnchorHolder[0] = null
             val rowIndex = layout.findRowIndexForMedia(anchorToRestore.mediaId) ?: return@SideEffect
             val viewportTopDp = layout.rows[rowIndex].estimatedOffsetTopDp -
                 anchorToRestore.rowTopInViewportPx / density.density

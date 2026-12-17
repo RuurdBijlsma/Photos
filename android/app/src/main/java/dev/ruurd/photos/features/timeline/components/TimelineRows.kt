@@ -170,24 +170,47 @@ internal fun TimelineRow(
             item.items.forEachIndexed { index, gridItem ->
                 val isFirstInRow = index == 0
                 val isLastInRow = index == item.items.lastIndex
-                val cornerRadii = remember(
-                    item.isFirstOfSection,
-                    hasBottomCorners,
-                    isFirstInRow,
-                    isLastInRow,
-                    cornerRadiusDp,
-                ) {
-                    TileCornerRadii(
-                        topStartDp = if (item.isFirstOfSection && isFirstInRow) cornerRadiusDp else 0f,
-                        topEndDp = if (item.isFirstOfSection && isLastInRow) cornerRadiusDp else 0f,
-                        bottomEndDp = if (hasBottomCorners && isLastInRow) cornerRadiusDp else 0f,
-                        bottomStartDp = if (item.isLastOfSection && isFirstInRow) cornerRadiusDp else 0f,
-                    )
+                val hasAnyCorner = (item.isFirstOfSection && (isFirstInRow || isLastInRow)) ||
+                    (hasBottomCorners && isLastInRow) ||
+                    (item.isLastOfSection && isFirstInRow)
+                val cornerRadii = if (!hasAnyCorner) {
+                    TileCornerRadii.Zero
+                } else {
+                    remember(
+                        item.isFirstOfSection,
+                        item.isLastOfSection,
+                        hasBottomCorners,
+                        isFirstInRow,
+                        isLastInRow,
+                        cornerRadiusDp,
+                    ) {
+                        TileCornerRadii(
+                            topStartDp = if (item.isFirstOfSection && isFirstInRow) cornerRadiusDp else 0f,
+                            topEndDp = if (item.isFirstOfSection && isLastInRow) cornerRadiusDp else 0f,
+                            bottomEndDp = if (hasBottomCorners && isLastInRow) cornerRadiusDp else 0f,
+                            bottomStartDp = if (item.isLastOfSection && isFirstInRow) cornerRadiusDp else 0f,
+                        )
+                    }
                 }
                 // Per-id derived state: a toggle only recomposes the tile whose flag changed.
                 val isSelected = remember(selection, gridItem.id) {
                     derivedStateOf {
                         selection?.value?.selectedIds?.contains(gridItem.id) == true
+                    }
+                }
+                val onTileClick = remember(
+                    gridItem.id,
+                    isSelectionMode,
+                    cornerRadii,
+                    onToggleSelection,
+                    onMediaClick,
+                ) {
+                    { rect: Rect? ->
+                        if (isSelectionMode) {
+                            onToggleSelection(gridItem.id)
+                        } else {
+                            onMediaClick(gridItem.id, rect, cornerRadii)
+                        }
                     }
                 }
                 TimelineTile(
@@ -202,13 +225,7 @@ internal fun TimelineRow(
                     uploadState = uploadStates[gridItem.id],
                     isSelected = isSelected,
                     isSelectionMode = isSelectionMode,
-                    onClick = { rect ->
-                        if (isSelectionMode) {
-                            onToggleSelection(gridItem.id)
-                        } else {
-                            onMediaClick(gridItem.id, rect, cornerRadii)
-                        }
-                    },
+                    onClick = onTileClick,
                 )
             }
         }

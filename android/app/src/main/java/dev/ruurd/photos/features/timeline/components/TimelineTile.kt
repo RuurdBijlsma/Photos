@@ -62,6 +62,7 @@ import dev.ruurd.photos.domain.model.TimelineGridItemUiModel
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.ui.theme.LocalSemanticColors
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -90,6 +91,9 @@ internal fun TimelineTile(
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
     val widthPx = (item.widthDp * density).roundToInt().coerceAtLeast(1)
     val heightPx = (heightDp * density).roundToInt().coerceAtLeast(1)
+    // Square grids spread 0..cols-1 leftover pixels onto trailing tiles; normalize to heightPx
+    // so shifting columns doesn't miss MemoryCache or re-query MediaStore thumbnails.
+    val cacheWidthPx = if (abs(widthPx - heightPx) <= 2) heightPx else widthPx
     val selected = isSelected.value
 
     // Plain holders, not state: updating these must not recompose the tile during scroll.
@@ -132,7 +136,7 @@ internal fun TimelineTile(
         item,
         thumbnailTargetHeightPx,
         baseUrl,
-        widthPx,
+        cacheWidthPx,
         heightPx,
         gateLoads,
         imageRevision,
@@ -148,7 +152,7 @@ internal fun TimelineTile(
         )
         ImageRequest.Builder(context)
             .data(model)
-            .size(widthPx, heightPx)
+            .size(cacheWidthPx, heightPx)
             .placeholderMemoryCacheKey(memoryCacheKeyRegistry.get(item.id))
             .apply {
                 if (gateLoads) {

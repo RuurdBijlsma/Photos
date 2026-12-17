@@ -165,9 +165,11 @@ class CalculateTimelineLayoutUseCase(
             }
 
             val firstItem = rowMedia.first()
-            val uiItems = rowMedia.mapIndexed { index, item ->
-                item.toGridItem(widthDp = widths[index] / density)
-            }.toPersistentList()
+            val uiItemsBuilder = persistentListOf<TimelineGridItemUiModel>().builder()
+            for (index in rowMedia.indices) {
+                uiItemsBuilder.add(rowMedia[index].toGridItem(widthDp = widths[index] / density))
+            }
+            val uiItems = uiItemsBuilder.build()
 
             rowMedia.forEach { item -> itemOffsets[item.id] = items.size }
             sectionLastRowIndex = items.size

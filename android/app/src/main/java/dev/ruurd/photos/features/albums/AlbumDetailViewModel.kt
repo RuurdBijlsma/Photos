@@ -159,9 +159,11 @@ class AlbumDetailViewModel(
 
     private val viewportWithGridScale = combine(
         viewport,
-        gridScalePreferencesSource.preferences,
-    ) { currentViewport, preferences ->
-        currentViewport to preferences.gridScale(GridScaleViewer.ALBUM)
+        gridScalePreferencesSource.preferences
+            .map { it.gridScale(GridScaleViewer.ALBUM) }
+            .distinctUntilChanged(),
+    ) { currentViewport, gridScale ->
+        currentViewport to gridScale
     }
 
     private val collaboratorsState = MutableStateFlow<ImmutableList<AlbumCollaboratorInfo>>(

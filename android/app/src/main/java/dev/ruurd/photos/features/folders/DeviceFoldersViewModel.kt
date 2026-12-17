@@ -131,9 +131,11 @@ class DeviceFolderDetailViewModel(
 
     private val viewportWithGridScale = combine(
         viewport,
-        gridScalePreferencesSource.preferences,
-    ) { currentViewport, preferences ->
-        currentViewport to preferences.gridScale(GridScaleViewer.DEVICE_FOLDER)
+        gridScalePreferencesSource.preferences
+            .map { it.gridScale(GridScaleViewer.DEVICE_FOLDER) }
+            .distinctUntilChanged(),
+    ) { currentViewport, gridScale ->
+        currentViewport to gridScale
     }
 
     private val folder = deviceFolderRepository.observeAllFolders()

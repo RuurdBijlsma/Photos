@@ -79,9 +79,11 @@ class TimelineViewModel(
                 combine(
                     observeTimelineUseCase().distinctUntilChanged(),
                     viewport,
-                    gridScalePreferencesSource.preferences,
-                ) { media, viewport, preferences ->
-                    Triple(media, viewport, preferences.gridScale(GridScaleViewer.TIMELINE))
+                    gridScalePreferencesSource.preferences
+                        .map { it.gridScale(GridScaleViewer.TIMELINE) }
+                        .distinctUntilChanged(),
+                ) { media, viewport, gridScale ->
+                    Triple(media, viewport, gridScale)
                 }
                     // A pinch can queue several steps; superseded passes stop before laying out.
                     .mapLatest { (media, viewport, gridScale) ->
