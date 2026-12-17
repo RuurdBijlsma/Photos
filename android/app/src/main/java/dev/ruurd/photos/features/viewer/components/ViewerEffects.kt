@@ -24,6 +24,7 @@ internal fun ViewerTransitionEffects(
     isZoomed: Boolean,
     isActiveItemMissing: Boolean,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onActiveMediaChanged: (String) -> Unit,
     isTopEntry: Boolean = true,
@@ -48,7 +49,10 @@ internal fun ViewerTransitionEffects(
         }
     }
     LaunchedEffect(transition.closingState) {
-        if (transition.closingState != null) videoController.stopAndClear()
+        if (transition.closingState != null) {
+            videoController.stopAndClear()
+            motionPhotoController.stopAndRelease()
+        }
         transition.playClosing()
     }
     LaunchedEffect(isZoomed, transition.isOpeningHero) {
@@ -72,6 +76,7 @@ internal fun ViewerPagerBindingEffects(
     activeMediaId: String,
     isOnline: Boolean,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
     transition: MediaViewerTransitionState,
     onPageChanged: (String) -> Unit,
     onSettledPage: (String) -> Unit,
@@ -114,6 +119,9 @@ internal fun ViewerPagerBindingEffects(
                 val nextId = latestItems[page].id
                 if (videoController.activeMediaId != null && videoController.activeMediaId != nextId) {
                     videoController.stopAndClear()
+                }
+                if (motionPhotoController.activeMediaId != null) {
+                    motionPhotoController.stopAndRelease()
                 }
                 onPageChanged(nextId)
             }

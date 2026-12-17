@@ -1062,6 +1062,7 @@ private fun SessionMediaViewer(
         viewModel = viewerViewModel,
         okHttpClient = container.okHttpClient,
         baseUrl = baseUrl,
+        motionPhotoCache = container.motionPhotoCache,
         isOnline = isOnline,
         openSourceRect = openSourceRect,
         openSourceCorners = openSourceCorners,

@@ -98,6 +98,7 @@ import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
 import dev.ruurd.photos.work.AndroidBackupConstraintChecker
 import dev.ruurd.photos.work.PhotosWorkerFactory
 import dev.ruurd.photos.work.UploadQueueRunner
@@ -154,6 +155,7 @@ interface AppContainer {
     val mediaDetailsRepository: MediaDetailsRepository
     val fullResFileCache: FullResFileStore
     val shareCache: ShareCache
+    val motionPhotoCache: MotionPhotoCache
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
     val videoPreferencesStore: VideoPreferencesSource
@@ -251,6 +253,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val mediaDeleteConsent: MediaDeleteConsent get() = storage.mediaDeleteConsent
     override val fullResFileCache: FullResFileStore get() = storage.fullResFileCache
     override val shareCache: ShareCache get() = storage.shareCache
+    override val motionPhotoCache: MotionPhotoCache get() = storage.motionPhotoCache
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
     override val motionPhotoPreferencesStore: MotionPhotoPreferencesSource
@@ -603,6 +606,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaDetailsRepository.clear()
             fullResFileCache.clear()
             shareCache.clear()
+            motionPhotoCache.clear()
         }
         timelineProjectionStore.reset()
     }

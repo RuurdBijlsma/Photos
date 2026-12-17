@@ -55,7 +55,9 @@ import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReader
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
 import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
 import dev.ruurd.photos.features.viewer.components.ViewerPagerBindingEffects
@@ -64,6 +66,8 @@ import dev.ruurd.photos.features.viewer.components.ViewerPrefetchEffect
 import dev.ruurd.photos.features.viewer.components.ViewerSystemBarsEffect
 import dev.ruurd.photos.features.viewer.components.ViewerTransitionEffects
 import dev.ruurd.photos.features.viewer.components.rememberMediaViewerTransitionState
+import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoController
+import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoSession
 import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
@@ -83,6 +87,7 @@ fun MediaViewerScreen(
     viewModel: MediaViewerViewModel,
     okHttpClient: OkHttpClient,
     baseUrl: String,
+    motionPhotoCache: MotionPhotoCache,
     openSourceRect: Rect?,
     containerSize: IntSize,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
@@ -213,10 +218,26 @@ fun MediaViewerScreen(
         onCloudVideoError = viewModel::onCloudVideoError,
     )
 
-    LaunchedEffect(isTopEntry, videoController) {
+    val motionPhotoSession = rememberMotionPhotoSession()
+    val motionPhotoController = rememberMotionPhotoController(
+        okHttpClient = okHttpClient,
+        onMotionFailed = { motionPhotoSession.markFailed(it) },
+    )
+    val localMotionReader = remember { LocalMotionPhotoReader(context.contentResolver) }
+
+    LaunchedEffect(isTopEntry, videoController, motionPhotoController) {
         if (!isTopEntry) {
             videoController.stopAndClear()
+            motionPhotoController.stopAndRelease()
         }
+    }
+
+    // Probe the settled page's local file for embedded motion video XMP, once per URI.
+    val settledUri = items.getOrNull(pagerState.settledPage)?.localContentUri
+    LaunchedEffect(settledUri, isTopEntry) {
+        val uri = settledUri ?: return@LaunchedEffect
+        if (!isTopEntry || motionPhotoSession.hasProbed(uri)) return@LaunchedEffect
+        motionPhotoSession.setLocalMotionInfo(uri, localMotionReader.read(uri))
     }
 
     val transition = rememberMediaViewerTransitionState(
@@ -232,10 +253,25 @@ fun MediaViewerScreen(
         onDismissFinished = onDismissFinished,
         entryId = entryId,
         animateOnAppear = animateOnAppear,
-        onVerticalDragStart = videoController::pause,
+        onVerticalDragStart = {
+            videoController.pause()
+            motionPhotoController.stop()
+        },
         onClosingStart = viewModel::flushPendingRotation,
         systemBars = systemBars,
     )
+
+    // Motion playback hides whenever the still photo is obscured or transformed.
+    LaunchedEffect(isZoomed, transition.isInfoPanelActive, transition.isOpeningHero, transition.isClosing) {
+        if (isZoomed || transition.isInfoPanelActive || transition.isOpeningHero || transition.isClosing) {
+            motionPhotoController.stop()
+        }
+    }
+
+    // A rotation or edit mutation replaces the file; any playing motion video is now stale.
+    LaunchedEffect(uiState.activeMediaId, uiState.activeMediaId?.let { uiState.imageRevisionById[it] }) {
+        motionPhotoController.stop()
+    }
 
     ViewerSystemBarsEffect(
         systemBars = systemBars,
@@ -262,6 +298,7 @@ fun MediaViewerScreen(
         isZoomed = isZoomed,
         isActiveItemMissing = uiState.isActiveItemMissing,
         videoController = videoController,
+        motionPhotoController = motionPhotoController,
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onActiveMediaChanged = onActiveMediaChanged,
         isTopEntry = isTopEntry,
@@ -286,6 +323,7 @@ fun MediaViewerScreen(
         activeMediaId = uiState.activeMediaId,
         isOnline = isOnline,
         videoController = videoController,
+        motionPhotoController = motionPhotoController,
         transition = transition,
         onPageChanged = viewModel::onPageChanged,
         onSettledPage = viewModel::onSettledPage,
