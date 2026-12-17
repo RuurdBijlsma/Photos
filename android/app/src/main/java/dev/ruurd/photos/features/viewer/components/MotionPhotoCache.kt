@@ -2,7 +2,7 @@ package dev.ruurd.photos.features.viewer.components
 
 import android.content.ContentResolver
 import android.content.Context
-import android.net.Uri
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,7 +23,7 @@ class MotionPhotoCache(context: Context) {
         if (dest.exists() && dest.length() == length) return@withContext dest
         directory.mkdirs()
         val copied = try {
-            contentResolver.openInputStream(Uri.parse(uri))?.use { copyRange(it, startOffset, length, dest) }
+            contentResolver.openInputStream(uri.toUri())?.use { copyRange(it, startOffset, length, dest) }
         } catch (_: Exception) {
             false
         } ?: false

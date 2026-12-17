@@ -1,8 +1,8 @@
 package dev.ruurd.photos.features.viewer.components
 
 import android.content.ContentResolver
-import android.net.Uri
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoReader
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +21,7 @@ data class LocalMotionInfo(val xmp: String?, val fileSize: Long)
 class LocalMotionPhotoReader(private val contentResolver: ContentResolver) {
 
     suspend fun read(uriString: String): LocalMotionInfo? = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(uriString)
+        val uri = uriString.toUri()
         val original = try {
             MediaStore.setRequireOriginal(uri)
         } catch (_: Exception) {

@@ -67,13 +67,13 @@ import dev.ruurd.photos.features.viewer.components.ViewerPreSyncScrollEffect
 import dev.ruurd.photos.features.viewer.components.ViewerPrefetchEffect
 import dev.ruurd.photos.features.viewer.components.ViewerSystemBarsEffect
 import dev.ruurd.photos.features.viewer.components.ViewerTransitionEffects
+import dev.ruurd.photos.features.viewer.components.playMotionSource
 import dev.ruurd.photos.features.viewer.components.rememberMediaViewerTransitionState
 import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoController
 import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoSession
 import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
-import dev.ruurd.photos.features.viewer.components.playMotionSource
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

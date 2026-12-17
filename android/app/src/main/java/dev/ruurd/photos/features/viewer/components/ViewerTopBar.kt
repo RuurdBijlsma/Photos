@@ -83,11 +83,11 @@ internal fun ViewerTopBar(
     onSetWallpaper: () -> Unit,
     canJumpToTimeline: Boolean,
     onJumpToTimeline: () -> Unit,
+    modifier: Modifier = Modifier,
     isMotionMenuVisible: Boolean = false,
     isMotionPlaying: Boolean = false,
     onPlayMotion: () -> Unit = {},
     onStopMotion: () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
