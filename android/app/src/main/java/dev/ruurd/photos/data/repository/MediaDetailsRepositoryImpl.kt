@@ -104,6 +104,8 @@ internal fun MediaItemWithAlbumsDto.toDomain(cloudId: String): MediaDetails {
                 )
             }
         },
+        isMotionPhoto = item.mediaFeatures?.isMotionPhoto == true,
+        motionPhotoPresentationTimestampUs = item.mediaFeatures?.motionPhotoPresentationTimestampUs,
     )
 }
 

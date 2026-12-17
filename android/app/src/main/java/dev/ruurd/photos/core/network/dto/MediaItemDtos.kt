@@ -99,6 +99,8 @@ data class WeatherDto(
 data class MediaFeaturesDto(
     @SerialName("mime_type") val mimeType: String? = null,
     @SerialName("size_bytes") val sizeBytes: Long? = null,
+    @SerialName("is_motion_photo") val isMotionPhoto: Boolean = false,
+    @SerialName("motion_photo_presentation_timestamp") val motionPhotoPresentationTimestampUs: Long? = null,
 )
 
 @Serializable
