@@ -1,5 +1,7 @@
 ## Phase 7: Collections — Cameras & Bin
 
+https://aistudio.google.com/prompts/1-x9SqGBHyR20eLCTh3h1eQF2sqixFVk9
+
 - [ ] **Backend fixes required for Bin (consistent for Web & Android):**
     - Update `GET /api/photos/{id}/item` (`MediaItemStore::find_by_id` / `get_full_item_handler`) so soft-deleted
       items (`deleted = true`) still return metadata **when `item.user_id == user.id`** (exposing `deleted: bool` on

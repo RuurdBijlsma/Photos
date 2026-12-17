@@ -1,5 +1,7 @@
 ## Phase 6: Timeline Pinch-to-Zoom, Shared Collection Plumbing & Viewer Quick Actions
 
+✅ DONE ✅
+
 ### 6A: Pinch-to-Zoom Timeline Grid Scale & Stepped Corner Clipping
 
 **Goal:** Add 4-step pinch-to-zoom density switching (`SMALL_SQUARES`, `NORMAL_SQUARES`, `JUSTIFIED_SMALL`,
