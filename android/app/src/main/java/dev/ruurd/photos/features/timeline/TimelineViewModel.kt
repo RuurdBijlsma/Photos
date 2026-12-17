@@ -7,8 +7,9 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.common.selectionSummaryOf
-import dev.ruurd.photos.core.network.InMemoryTimelinePreferencesSource
-import dev.ruurd.photos.core.network.TimelinePreferencesSource
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
@@ -55,7 +56,7 @@ class TimelineViewModel(
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
     private val selectionUseCase: MediaSelectionUseCase? = null,
-    private val preferencesSource: TimelinePreferencesSource = InMemoryTimelinePreferencesSource(),
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -78,9 +79,9 @@ class TimelineViewModel(
                 combine(
                     observeTimelineUseCase().distinctUntilChanged(),
                     viewport,
-                    preferencesSource.preferences,
+                    gridScalePreferencesSource.preferences,
                 ) { media, viewport, preferences ->
-                    Triple(media, viewport, preferences.gridScale)
+                    Triple(media, viewport, preferences.gridScale(GridScaleViewer.TIMELINE))
                 }
                     // A pinch can queue several steps; superseded passes stop before laying out.
                     .mapLatest { (media, viewport, gridScale) ->
@@ -166,14 +167,16 @@ class TimelineViewModel(
 
     /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
     fun previewGridScale(gridScale: TimelineGridScale) {
-        if (preferencesSource.preferences.value.gridScale != gridScale) {
-            preferencesSource.previewGridScale(gridScale)
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.TIMELINE) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.TIMELINE, gridScale)
         }
     }
 
     /** The pinch settled; persist the scale the user stopped on. */
     fun commitGridScale(gridScale: TimelineGridScale) {
-        viewModelScope.launch { preferencesSource.commitGridScale(gridScale) }
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.TIMELINE, gridScale)
+        }
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)

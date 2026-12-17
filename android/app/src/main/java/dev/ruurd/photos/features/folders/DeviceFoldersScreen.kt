@@ -339,6 +339,8 @@ fun DeviceFolderDetailScreen(
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
             gridScale = layout.gridScale,
+            onGridScaleChange = viewModel::previewGridScale,
+            onGridScaleCommit = viewModel::commitGridScale,
             contentPadding = PaddingValues(
                 top = statusBarHeight + FolderDetailTopBarHeight + 4.dp,
                 bottom = navBarBottom +

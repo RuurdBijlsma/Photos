@@ -11,6 +11,8 @@ import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.database.entity.AlbumSort
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.domain.model.AlbumAccessLostException
@@ -18,6 +20,7 @@ import dev.ruurd.photos.domain.model.AlbumCollaboratorInfo
 import dev.ruurd.photos.domain.model.AlbumHydratedMedia
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
+import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
@@ -137,6 +140,7 @@ class AlbumDetailViewModel(
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
     startEditingTitle: Boolean = false,
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -148,6 +152,13 @@ class AlbumDetailViewModel(
     )
 
     val selection = MediaSelectionController()
+
+    private val viewportWithGridScale = combine(
+        viewport,
+        gridScalePreferencesSource.preferences,
+    ) { currentViewport, preferences ->
+        currentViewport to preferences.gridScale(GridScaleViewer.ALBUM)
+    }
 
     private val collaboratorsState = MutableStateFlow<ImmutableList<AlbumCollaboratorInfo>>(
         persistentListOf(),
@@ -209,10 +220,10 @@ class AlbumDetailViewModel(
         albumRepository.observeAlbumMedia(albumId)
             .distinctUntilChanged()
             .debounceAfterFirst(BACKGROUND_DEBOUNCE_MS),
-        viewport,
+        viewportWithGridScale,
         statusCombine,
         userEnvCombine,
-    ) { album, hydrated, viewport, status, (serverUrl, currentUserId) ->
+    ) { album, hydrated, (viewport, gridScale), status, (serverUrl, currentUserId) ->
         latestHydratedState.value = hydrated
         // The spinner clears when the re-sorted items arrive, not when the server call returns.
         if (requestedSortMode == hydrated.sortMode) {
@@ -246,10 +257,10 @@ class AlbumDetailViewModel(
                     density = viewport.density,
                     desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                         viewport.widthPx / viewport.density,
-                        TimelineGridScale.JUSTIFIED_BIG,
+                        gridScale,
                     ),
                     groupingMode = groupingMode,
-                    gridScale = TimelineGridScale.JUSTIFIED_BIG,
+                    gridScale = gridScale,
                 ),
             )
             AlbumDetailUiState(
@@ -311,6 +322,20 @@ class AlbumDetailViewModel(
         val current = viewport.value
         if (current.widthPx != widthPx || current.density != density) {
             viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.ALBUM) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.ALBUM, gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.ALBUM, gridScale)
         }
     }
 

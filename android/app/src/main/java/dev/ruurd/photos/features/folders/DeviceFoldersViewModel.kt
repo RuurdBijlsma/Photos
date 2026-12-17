@@ -11,6 +11,9 @@ import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
@@ -106,6 +109,7 @@ class DeviceFolderDetailViewModel(
     backupPreferencesSource: BackupPreferencesSource? = null,
     private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
     private val selectionUseCase: MediaSelectionUseCase? = null,
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -118,6 +122,13 @@ class DeviceFolderDetailViewModel(
 
     /** Multi-selection lives beside [uiState] so toggling it never re-runs the layout pass. */
     val selection = MediaSelectionController()
+
+    private val viewportWithGridScale = combine(
+        viewport,
+        gridScalePreferencesSource.preferences,
+    ) { currentViewport, preferences ->
+        currentViewport to preferences.gridScale(GridScaleViewer.DEVICE_FOLDER)
+    }
 
     private val folder = deviceFolderRepository.observeAllFolders()
         .map { folders -> folders.firstOrNull { it.bucketId == bucketId } }
@@ -132,10 +143,10 @@ class DeviceFolderDetailViewModel(
         mediaRepository.getTimelineByBucket(bucketId)
             .distinctUntilChanged()
             .debounceAfterFirst(BACKGROUND_DEBOUNCE_MS),
-        viewport,
+        viewportWithGridScale,
         folder,
         globalAutoBackupEnabled,
-    ) { media, viewport, folder, isGlobalAutoBackup ->
+    ) { media, (viewport, gridScale), folder, isGlobalAutoBackup ->
         val backedUpCount = media.count { it.syncStatus == SyncStatus.SYNCED }
         if (viewport.widthPx <= 0) {
             DeviceFolderDetailUiState(
@@ -155,9 +166,9 @@ class DeviceFolderDetailViewModel(
                         density = viewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                             viewport.widthPx / viewport.density,
-                            TimelineGridScale.JUSTIFIED_BIG,
+                            gridScale,
                         ),
-                        gridScale = TimelineGridScale.JUSTIFIED_BIG,
+                        gridScale = gridScale,
                     ),
                 ),
                 displayName = folder?.displayName,
@@ -216,6 +227,20 @@ class DeviceFolderDetailViewModel(
         val current = viewport.value
         if (current.widthPx != widthPx || current.density != density) {
             viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.DEVICE_FOLDER) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.DEVICE_FOLDER, gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.DEVICE_FOLDER, gridScale)
         }
     }
 

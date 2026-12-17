@@ -20,8 +20,8 @@ import dev.ruurd.photos.core.image.PhotosImageLoader
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.BackupPreferencesStore
-import dev.ruurd.photos.core.network.TimelinePreferencesSource
-import dev.ruurd.photos.core.network.TimelinePreferencesStore
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.GridScalePreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesStore
 import dev.ruurd.photos.core.permissions.MediaDeleteConsent
@@ -104,8 +104,8 @@ internal class StorageModule(
         BackupPreferencesStore(context = appContext, scope = applicationScope)
     }
 
-    val timelinePreferencesSource: TimelinePreferencesSource by lazy {
-        TimelinePreferencesStore(context = appContext, scope = applicationScope)
+    val gridScalePreferencesSource: GridScalePreferencesSource by lazy {
+        GridScalePreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val blake3Hasher: Blake3Hasher by lazy {

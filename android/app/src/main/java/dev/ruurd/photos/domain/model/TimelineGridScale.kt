@@ -23,6 +23,19 @@ enum class TimelineGridScale(val storageKey: String) {
     companion object {
         val Default = NORMAL_SQUARES
 
-        fun fromStorageKey(key: String?): TimelineGridScale = entries.firstOrNull { it.storageKey == key } ?: Default
+        fun fromStorageKey(
+            key: String?,
+            fallback: TimelineGridScale = Default,
+        ): TimelineGridScale = entries.firstOrNull { it.storageKey == key } ?: fallback
     }
+}
+
+/** Viewer types that persist independent grid scales; pinching one never changes another. */
+enum class GridScaleViewer(
+    val preferenceKey: String,
+    val defaultScale: TimelineGridScale,
+) {
+    TIMELINE("grid_scale", TimelineGridScale.NORMAL_SQUARES),
+    ALBUM("grid_scale_album", TimelineGridScale.JUSTIFIED_BIG),
+    DEVICE_FOLDER("grid_scale_device_folder", TimelineGridScale.NORMAL_SQUARES),
 }
