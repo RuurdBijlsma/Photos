@@ -103,6 +103,7 @@ class MotionPhotoController(
     fun play(mediaId: String, source: MotionPhotoSource, targetMs: Long?, localFile: File? = null) {
         val item = when (source) {
             is MotionPhotoSource.LocalRange -> localFile?.let { MediaItem.fromUri(it.toUri()) }
+
             is MotionPhotoSource.Cloud ->
                 MediaItem.fromUri(source.url.toUri()).buildUpon().setMimeType(MimeTypes.VIDEO_MP4).build()
         } ?: return
