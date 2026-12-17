@@ -15,45 +15,55 @@ fallback. No backend changes: `/api/photos/{id}/item` already returns `has_thumb
 lifecycle rules as the web viewer.
 
 - [ ] **DTO, domain & mapping (`MediaItemDtos.kt`, `MediaDetails.kt`, `MediaDetailsRepositoryImpl.kt`):**
-    - Extend `FullMediaItemDto` with `@SerialName("has_thumbnails") val hasThumbnails: Boolean = false` (whether the
-      server's thumbnail bundle, and therefore `motion.mp4`, can exist) and `MediaFeaturesDto` with
-      `@SerialName("is_motion_photo") val isMotionPhoto: Boolean = false` plus
+    - Extend `MediaFeaturesDto` with `@SerialName("is_motion_photo") val isMotionPhoto: Boolean = false` plus
       `@SerialName("motion_photo_presentation_timestamp") val motionPhotoPresentationTimestamp: Long? = null`
-      (microseconds; already selected by `MediaItemStore::find_by_id`).
-    - Append `hasThumbnails: Boolean = false`, `isMotionPhoto: Boolean = false`,
-      `motionPhotoPresentationTimestampUs: Long? = null` to `MediaDetails` (defaults at the end so existing callers and
-      tests compile) and map them in `MediaItemWithAlbumsDto.toDomain()`; update `MediaDetailsMappingTest`.
+      (microseconds; already selected by `MediaItemStore::find_by_id`). Do **not** add `has_thumbnails` to
+      `FullMediaItemDto`/`MediaDetails`: `TimelineMediaProjection` already carries `hasThumbnails`, and it does not
+      guarantee `motion.mp4` exists anyway (`thumbs_exist()` early-returns, so pre-existing items can have
+      `has_thumbnails = true` with no motion video, making a 404 normal).
+    - Append `isMotionPhoto: Boolean = false`, `motionPhotoPresentationTimestampUs: Long? = null` to `MediaDetails`
+      (defaults at the end so existing callers and tests compile) and map them in
+      `MediaItemWithAlbumsDto.toDomain()`; update `MediaDetailsMappingTest`.
     - Do not add new API endpoints or service methods: `/thumbnails/{cloudId}/motion.mp4` is served publicly from the
       thumbnails root, and `/api/photos/{cloudId}/item` already carries both fields.
+    - **Server detection note:** the server does not parse `Container:Directory` XMP; it only detects companion
+      sidecars, `MotionPhotoVideo`/`EmbeddedVideoFile`, legacy `MicroVideoOffset`, or raw `ftyp` carving. Because the
+      worker extracts motion video only when `is_motion_photo` is true, `is_motion_photo = false` means no
+      `motion.mp4` was generated — so local XMP parsing is the only path for Android motion photos the server missed,
+      and cloud playback is correctly gated on `is_motion_photo`.
 - [ ] **Motion source resolution (`MotionPhotoSourceResolver.kt`, new under `features/viewer/components/`):**
-    - Pure/unit-testable resolver taking `(details, localContentUri, cloudId, baseUrl, isOnline, serverHasThumbnails)`
-      and returning `MotionPhotoSource?` (`LocalRange(uri, startOffset, length, targetMs)` or `Cloud(url, targetMs)`):
+    - Pure/unit-testable resolver taking
+      `(details, localContentUri, cloudId, baseUrl, isOnline, timelineHasThumbnails)` and returning
+      `MotionPhotoSource?` (`LocalRange(uri, startOffset, length, targetMs)` or `Cloud(url, targetMs)`):
         - **Local first** (for `LOCAL_ONLY` / `SYNCED` with a readable `localContentUri`): open
           `ExifInterface(contentResolver, uri)` (HEIC + JPEG both supported on `minSdk = 35`) and read
           `ExifInterface.TAG_XMP`. Parse:
             1. New container format: `Container:Directory` containing `Item:Semantic="Primary"` and
                `Item:Semantic="MotionPhoto"` with `Item:Length` (bytes) and `Item:Mime="video/mp4"`; video bytes are the
                tail of the file, `startOffset = fileSize - motionPhotoLength`. Timestamp from
-               `GCamera:MotionPhotoPresentationTimestampUs`.
+               `GCamera:MotionPhotoPresentationTimestampUs` (**microseconds**, `us / 1_000L`).
             2. Legacy format: `GCamera:MicroVideo="1"` / `GCamera:MicroVideoOffset` (bytes from end of file) and
-               `GCamera:MicroVideoPresentationTimestampUs`, `startOffset = fileSize - microVideoOffset`.
+               `GCamera:MicroVideoPresentationTimestampUs` (**microseconds**, `us / 1_000L`),
+               `startOffset = fileSize - microVideoOffset`.
             3. Ignore `MotionPhotoVideo`/`EmbeddedVideoFile` binary tags and companion `.mov`/`.mp4` sidecars — the
                server already extracts both into `motion.mp4`, and Android MediaStore stores Live Photo companions as
                separate items.
           - Reject invalid ranges (`length <= 0`, `startOffset < 0`, `startOffset + length > fileSize`, huge/overflow)
             and return `null` so the still photo stays untouched.
         - **Cloud fallback** (e.g. `SYNCED` whose local XMP failed, or a local URI that is no longer readable, and
-          `CLOUD_ONLY`): only when `details.hasThumbnails && !cloudId.isNullOrBlank() && isOnline`, use
-          `${baseUrl}/thumbnails/$cloudId/motion.mp4`. A missing/404/empty `motion.mp4` (`generate_motion_thumbs`
-          returns `false` without writing it) is a normal no-motion case, not an error.
+          `CLOUD_ONLY`): only when
+          `details.isMotionPhoto && timelineHasThumbnails && !cloudId.isNullOrBlank() && isOnline`, use
+          `${baseUrl}/thumbnails/$cloudId/motion.mp4`. `TimelineMediaProjection` already carries `hasThumbnails`, so
+          only `isMotionPhoto` and the presentation timestamp need `/item`; do not delay local playback on the fetch. A
+          missing/404/empty `motion.mp4` (`generate_motion_thumbs` returns `false` without writing it, or the thumbnail
+          bundle pre-dates motion extraction) is a normal no-motion case, not an error.
         - **Target duration:** prefer `details.motionPhotoPresentationTimestampUs` (microseconds → ms via
           `us / 1_000L`), else XMP timestamp, else `null`; the player uses `durationMs / 2` when the target is `null`,
           `<= 0`, or beyond the actual player duration. Mirror web `PhotoViewer.vue`'s
           `presentationTimestampUs / 1e6` / `duration / 2` rule.
     - Gate the motion UI on `details?.isMotionPhoto == true` OR a successful local XMP parse; only probe local XMP
       lazily when the page settles (cached per `uri + size`), never for every timeline tile. If `/item` has not loaded
-      yet (offline/local-only), syntax-check local XMP only for the settled page so offline local motion photos still
-      play.
+      yet (offline/local-only), parse local XMP only for the settled page so offline local motion photos still play.
 - [ ] **Motion player (`MotionPhotoController.kt`, `MotionPhotoRangeDataSource.kt`, new under
   `features/viewer/components/`):**
     - Use a **dedicated lazily-created `ExoPlayer`** for motion photos rather than extending
@@ -69,20 +79,22 @@ lifecycle rules as the web viewer.
       provider's descriptor is not seekable or `FileChannel` fails, fall back to copying the bounded range into
       `cacheDir/motion_cache/` on `dispatchers.io` (cleared on sign-out with the other caches) and play that file,
       then try the cloud URL if still failing.
-    - **Cloud source:** plain `MediaItem.fromUri(url)` with MIME `video/mp4` via the player's default HTTP data source
-      (the absolute `baseUrl` works without the OkHttp `DynamicBaseUrlInterceptor`; the static route needs no auth
-      cookies). A 404/prepare error (HttpDataSource `InvalidResponseCodeException`) is swallowed and stops motion
-      playback silently.
+    - **Cloud source:** plain `MediaItem.fromUri(url)` with MIME `video/mp4`, loaded through
+      `OkHttpDataSource.Factory(okHttpClient)` wrapped in `DefaultDataSource.Factory` (the same pattern
+      `ViewerVideoController` uses) rather than the player's default HTTP stack — consistent cookies, redirects,
+      `DynamicBaseUrlInterceptor`, and user-CA trust. A 404/prepare error (`InvalidResponseCodeException`) is swallowed
+      and stops motion playback silently.
     - Player config: `volume = 0f` (muted, like web), `repeatMode = REPEAT_MODE_OFF`, `playWhenReady = true`, seek to
       `0`; on `STATE_READY` read `duration`; each composition frame / short poll (reuse the existing 30 Hz viewer
       cadence in `RememberViewerVideoController`) compares `currentPosition` with `targetMs` and calls `stop()` as
       soon as it is reached; `STATE_ENDED` also stops. Any error stops and hides the overlay, leaving the still
       photo intact (never show the video player's error UI or a snackbar).
-    - **Overlay rendering:** a Compose `AndroidView` wrapping Media3 `PlayerView` with `useController = false`,
-      transparent shutter background, `resizeMode = RESIZE_MODE_FIT`, aspect-matched to the still photo (put it above
-      `ZoomablePhotoPage` in `MediaViewerPageContent`'s `Box`, below viewer chrome), or a `SurfaceView`/`TextureView`
-      sized to the photo bounds. Use `surface_type="texture_view"` (Compose transform/z-order safe with the hero
-      transition and chrome). Hide the overlay immediately when stopped/ended/error.
+    - **Overlay rendering:** use Media3's Compose `PlayerSurface` (texture mode) — a programmatic `PlayerView`
+      defaults to `SurfaceView`, and `surface_type="texture_view"` is XML-only — or a plain `TextureView` with
+      `player.setVideoTextureView(...)`, aspect-matched to the still photo and placed above `ZoomablePhotoPage` in
+      `MediaViewerPageContent`'s `Box`, below viewer chrome. Hide the overlay immediately when stopped/ended/error. It
+      sits outside the zoom/hero transform, so it must be hidden (not scaled) on zoom start, info-panel open, and hero
+      travel.
 - [ ] **Viewer integration, autoplay & preferences (`MediaViewerScreen.kt`, `MediaViewerPager.kt`,
   `ZoomablePhotoPage.kt`, `ViewerTopBar.kt`, `ViewerEffects.kt`, new `MotionPhotoPreferencesStore.kt`):**
     - Add a small `MotionPhotoUiState` in `MediaViewerUiState` (or viewer-local state): `playingMediaId`,
@@ -95,15 +107,16 @@ lifecycle rules as the web viewer.
     - Preference: `MotionPhotoPreferencesStore` + `MotionPhotoPreferencesSource` (default `autoplayEnabled = true`,
       DataStore key `motion_photo_autoplay`, in-memory source for JVM tests, wired through `StorageModule` /
       `AppContainer` exactly like `VideoPreferencesStore`), so Phase 15 Settings can expose a toggle later.
-    - Manual replay/toggle: a compact **"Motion"** pill (play icon, bottom-center above viewer chrome, hidden while
-      playing or revisiting after autoplay? keep visible for replay and show **"Stop"** while playing) plus a
-      **"Play motion photo"** entry in `ViewerTopBar`'s overflow menu shown only for the active motion-photo item;
+    - Manual replay/toggle: a compact **"Motion"** pill (play icon, bottom-center above viewer chrome) that stays
+      visible for replay and switches to **"Stop"** while playing, plus a **"Play motion photo"** entry in
+      `ViewerTopBar`'s overflow menu shown only for the active motion-photo item;
       both call `playMotion(mediaId)` / `stopMotion()`. Hide both for videos, missing items without a playable source,
       and non-motion photos.
     - Stop/hide on every transition that already stops video: page change or swipe (`ViewerTransitionEffects` /
-      `ViewerPagerBindingEffects`), closing/predictive back, info-panel vertical drag, rotation/edit mutation, opening
-      hero, app background (`LifecycleEventObserver` `ON_STOP`), and `onVerticalDragStart` in `MediaViewerScreen`
-      (currently only `videoController::pause`). Pause and release on `ON_STOP`; do not auto-resume on `ON_START`.
+      `ViewerPagerBindingEffects`), closing/predictive back, **zoom start (`isZoomed` becoming true)**, **info-panel
+      open (`transition.isInfoPanelActive`) and its vertical drag**, rotation/edit mutation, opening hero/hero travel,
+      app background (`LifecycleEventObserver` `ON_STOP`), and `onVerticalDragStart` in `MediaViewerScreen` (currently
+      only `videoController::pause`). Pause and release on `ON_STOP`; do not auto-resume on `ON_START`.
     - Keep `isVideo` untouched so the still photo's zoom, info, actions, and hero transition continue working while
       motion plays (the overlay sits on top of the photo). Disable motion playback while the pano 3D mode (16B) is
       active.
@@ -112,9 +125,10 @@ lifecycle rules as the web viewer.
     - JVM unit tests:
       `MotionPhotoXmpParserTest` (container `Container:Directory` with MotionPhoto length, legacy
       `MicroVideoOffset`, malformed/empty XMP, zero/out-of-range length, timestamp tag precedence);
-      `MotionPhotoSourceResolverTest` (local vs cloud priority, cloud URL only when `hasThumbnails`, offline/404
-      silent `null`, byte-range validation, microsecond→millisecond conversion incl. zero/negative fallback);
-      `MediaDetailsMappingTest` for the new fields; `MotionPhotoPreferencesStoreTest` if using the in-memory source.
+      `MotionPhotoSourceResolverTest` (local vs cloud priority, cloud URL only when `isMotionPhoto` and
+      `timelineHasThumbnails`, offline/404 silent `null`, byte-range validation, microsecond→millisecond conversion
+      incl. zero/negative fallback); `MediaDetailsMappingTest` for the new fields;
+      `MotionPhotoPreferencesStoreTest` if using the in-memory source.
     - On device: Pixel/Samsung/Android motion JPEG (container and legacy MicroVideoOffset), iPhone Live Photo synced
       through the server (`has_thumbnails` + `motion.mp4`), `CLOUD_ONLY` item with `has_thumbnails = false` (no motion,
       no error), local item offline, stop-at-target/timeout, two-finger zoom stops motion, vertical drag/back/close
@@ -165,17 +179,21 @@ a toggle back to the flat zoomable photo; unavailable/unsupported configs fall b
     - Level selection: start at a low level (`min(1, maxLevel)` or the smallest level whose tile grid is ≤ 2×2) for
       an immediate preview, then load the level whose face resolution is closest to the viewport's largest dimension
       (clamp to `maxLevel`) and refine when zooming in. Do not fetch all levels/faces at once; fetch visible/current
-      level faces lazily and cache decoded textures + OkHttp disk cache.
+      level tiles lazily. Cache decoded textures **in memory only** — `NetworkModule.okHttpClient` has no disk
+      `Cache`, so offline panos stay flat (accepted) rather than adding a cache to the shared client.
 - [ ] **Native OpenGL ES renderer (`PanoramaGlView.kt`, `PanoramaRenderer.kt`, `PanoramaCamera.kt`,
   `PanoramaTextureCache.kt`, new under `features/viewer/components/pano/`):**
     - `GLSurfaceView` (`EGL` config `RGB_565`/`RGBA_8888`, GLES 2.0 compatible shaders, ES 3.0 available on
       `minSdk = 35`) with `RENDERMODE_WHEN_DIRTY` or continuous rendering while touching/animating; draw a skybox cube
-      (6 faces, each textured with its tile grid at the selected level) using a vertex shader that rotates by
-      yaw/pitch and projects with a perspective matrix (FOV/hfov), and a fragment shader sampling the face texture(s).
-    - Decode tile images off the GL thread (`OkHttp` shared client → `BitmapFactory` → WebP supported natively) and
-      upload textures on the GL thread (`GLUtils.texImage2D` with `GL_LINEAR` filtering + wrap clamp; mipmaps only if
-      cheap), queued via `GLSurfaceView.queueEvent`; recycle bitmaps and delete textures on unload. Keep a bounded
-      in-memory texture cache and reuse the existing OkHttp client/cache instead of adding an image library.
+      using a vertex shader that rotates by yaw/pitch and projects with a perspective matrix (FOV/hfov).
+    - **Texture budget:** use one texture per **tile** (not one giant texture per face — a 4096² RGBA face is 64 MB and
+      six faces ~384 MB) and cap the loaded level so a face is at most ~2048 px on the long edge (or ~64 MB total
+      texture budget across cached tiles/faces, whichever is smaller), refining only visible faces. Decode tile images
+      off the GL thread (`OkHttp` shared client → `BitmapFactory` → WebP supported natively) and upload textures on the
+      GL thread (`GLUtils.texImage2D` with `GL_LINEAR` filtering + wrap clamp; mipmaps only if cheap), queued via
+      `GLSurfaceView.queueEvent`; with `RENDERMODE_WHEN_DIRTY` call `requestRender()` after each upload. Recycle
+      bitmaps, delete textures on unload, and keep the in-memory texture cache bounded (evict least-recently-used
+      tiles); reuse the existing OkHttp client rather than adding an image library.
     - Camera model (`PanoramaCamera` pure Kotlin so it is JVM-testable): yaw (degrees, wrap 0..360, optionally clamped
       to `minYaw..maxYaw` when present), pitch (clamped to `minPitch..maxPitch` when present, else ±85°), horizontal
       FOV (default ~75°, pinch clamped ~25°..110°), drag sensitivity scaled by FOV/viewport so panning feels
@@ -185,8 +203,11 @@ a toggle back to the flat zoomable photo; unavailable/unsupported configs fall b
       one-finger drag pans yaw/pitch; pinch scales FOV; **consume all events** while 3D mode is active and disable the
       viewer's `HorizontalPager` swipe, vertical drag-to-close, and info-panel drag so panning never changes page or
       closes the viewer (`MediaViewerScreen` / `MediaViewerPager` `isPagerScrollEnabled` and
-      `viewerVerticalGestures` guards). While in pano mode, back exits pano mode first (via the existing
-      `BackHandler`/`PredictiveBackHandler` ordering) instead of closing the viewer.
+      `viewerVerticalGestures` guards). While in pano mode, back exits pano mode first: add a
+      `BackHandler(enabled = isTopEntry && panoActiveMediaId != null && !transition.isClosing &&
+      !transition.isOpeningHero) { exitPano() }` **after** the existing `PredictiveBackHandler` (and disable that
+      predictive handler while pano is active) but **before** the opening-hero/closing handlers, so the closing
+      handler still wins during the close animation and the pano handler never swallows a closing back press.
 - [ ] **Viewer toggle & lifecycle (`MediaViewerScreen.kt`, `MediaViewerPager.kt`, `MediaViewerUiState.kt`,
   `ViewerTopBar.kt`):**
     - Add `panoActiveMediaId` (or per-page `isPanoMode`) to viewer state; reset to `null` on page change, close,
@@ -216,8 +237,10 @@ a toggle back to the flat zoomable photo; unavailable/unsupported configs fall b
     - On device: full-sphere equirectangular pano from the server (`use_panorama_viewer = true`), partial/cylindrical
       pano if present in the library, preview-then-sharp tile upgrade, no seam at yaw 0/360, panning never swipes page
       or closes viewer, pinch FOV works with chrome, back exits pano before closing, "View as Photo" returns to the
-      same zoomed/flat photo, rotation and app background/foreground don't leak GL resources, offline or missing tiles
-      falls back to flat, and an item with `use_panorama_viewer = false` shows no toggle.
+      same zoomed/flat photo, rotation and app background/foreground don't leak GL resources, texture memory stays
+      bounded on a full-resolution pano (no OOM after panning/zooming), tile uploads trigger a redraw under
+      `RENDERMODE_WHEN_DIRTY`, offline or missing tiles falls back to flat, and an item with
+      `use_panorama_viewer = false` shows no toggle.
     - Run `./gradlew qualityCheck` and `./gradlew :app:testDebugUnitTest`.
 
 ### Out of scope / scope fallback
@@ -225,8 +248,9 @@ a toggle back to the flat zoomable photo; unavailable/unsupported configs fall b
 - No server, database, exiftool, tiler, or thumbnail-generation changes; this phase consumes what ingest already
   produces.
 - No motion-photo audio, scrubbing, sharing, editing, or exporting; no custom Android camera capture.
-- No offline pano tile download/caching beyond OkHttp's disk cache; no `WebView`; no new rendering/pano library
-  dependency. If native tile rendering proves unreliable in practice, keep the toggle hidden (or remove 16B's UI
-  entry) and render panoramas as flat zoomable photos — 16A is independent and can ship alone.
+- No offline pano tile caching: textures are memory-only and the shared OkHttp client has no disk cache, so offline
+  panoramas stay flat; no `WebView`; no new rendering/pano library dependency. If native tile rendering proves
+  unreliable in practice, keep the toggle hidden (or remove 16B's UI entry) and render panoramas as flat zoomable
+  photos — 16A is independent and can ship alone.
 - No `fallbackPath` single-face fallback rendering in v1; missing tiles render as background and level-1 preview tiles
   provide the early image.
