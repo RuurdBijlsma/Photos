@@ -1,0 +1,77 @@
+package dev.ruurd.photos.features.viewer.components
+
+import dev.ruurd.photos.domain.model.MediaDetails
+
+/** Where a motion photo's video bytes come from. */
+sealed interface MotionPhotoSource {
+    /** Embedded MP4 byte range inside a local file; copied to cache before playback. */
+    data class LocalRange(
+        val uri: String,
+        val startOffset: Long,
+        val length: Long,
+        val targetMs: Long?,
+    ) : MotionPhotoSource
+
+    /** Server-extracted motion video at the thumbnails root. */
+    data class Cloud(
+        val url: String,
+        val targetMs: Long?,
+    ) : MotionPhotoSource
+}
+
+/**
+ * Pure resolution of a motion photo source. Local XMP playback wins whenever the embedded range
+ * parsed (it never waits on the `/item` fetch); the cloud `motion.mp4` is only offered when the
+ * server flagged the item, thumbnails exist for it, and the device is online with a cloudId.
+ */
+object MotionPhotoSourceResolver {
+
+    fun resolve(
+        details: MediaDetails?,
+        localContentUri: String?,
+        localMotionVideo: LocalMotionVideo?,
+        cloudId: String?,
+        baseUrl: String,
+        isOnline: Boolean,
+        timelineHasThumbnails: Boolean,
+    ): MotionPhotoSource? {
+        val targetMs = details?.motionPhotoPresentationTimestampUs
+            ?.takeIf { it > 0 }
+            ?.let { it / 1_000L }
+            ?: localMotionVideo?.targetMs
+
+        if (localContentUri != null && localMotionVideo != null) {
+            return MotionPhotoSource.LocalRange(
+                uri = localContentUri,
+                startOffset = localMotionVideo.startOffset,
+                length = localMotionVideo.length,
+                targetMs = targetMs,
+            )
+        }
+
+        if (details?.isMotionPhoto == true && timelineHasThumbnails && !cloudId.isNullOrBlank() && isOnline) {
+            return MotionPhotoSource.Cloud(
+                url = "$baseUrl/thumbnails/$cloudId/motion.mp4",
+                targetMs = targetMs,
+            )
+        }
+
+        return null
+    }
+}
+
+/**
+ * Stop-at-target time for motion playback: the presentation timestamp when positive, else half the
+ * player duration (web's `presentationTimestampUs / 1e6` / `duration / 2` rule), clamped to the
+ * duration. Null only when neither a positive target nor a positive duration is known, in which
+ * case `STATE_ENDED` is the backstop.
+ */
+object MotionPhotoTarget {
+
+    fun resolveTargetMs(targetMs: Long?, durationMs: Long): Long? {
+        val candidate = targetMs?.takeIf { it > 0 }
+            ?: durationMs.takeIf { it > 0 }?.let { it / 2 }
+            ?: return null
+        return if (durationMs > 0) candidate.coerceAtMost(durationMs) else candidate
+    }
+}
