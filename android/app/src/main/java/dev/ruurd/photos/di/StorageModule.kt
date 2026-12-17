@@ -22,6 +22,8 @@ import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.BackupPreferencesStore
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesStore
+import dev.ruurd.photos.core.network.MotionPhotoPreferencesSource
+import dev.ruurd.photos.core.network.MotionPhotoPreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesStore
 import dev.ruurd.photos.core.permissions.MediaDeleteConsent
@@ -98,6 +100,10 @@ internal class StorageModule(
 
     val videoPreferencesStore: VideoPreferencesSource by lazy {
         VideoPreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val motionPhotoPreferencesStore: MotionPhotoPreferencesSource by lazy {
+        MotionPhotoPreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val backupPreferencesStore: BackupPreferencesSource by lazy {
