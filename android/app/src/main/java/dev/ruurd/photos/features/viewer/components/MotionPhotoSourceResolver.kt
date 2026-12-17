@@ -4,18 +4,21 @@ import dev.ruurd.photos.domain.model.MediaDetails
 
 /** Where a motion photo's video bytes come from. */
 sealed interface MotionPhotoSource {
+    /** Stop-at-target time in ms; null when neither XMP nor details carried a timestamp. */
+    val targetMs: Long?
+
     /** Embedded MP4 byte range inside a local file; copied to cache before playback. */
     data class LocalRange(
         val uri: String,
         val startOffset: Long,
         val length: Long,
-        val targetMs: Long?,
+        override val targetMs: Long?,
     ) : MotionPhotoSource
 
     /** Server-extracted motion video at the thumbnails root. */
     data class Cloud(
         val url: String,
-        val targetMs: Long?,
+        override val targetMs: Long?,
     ) : MotionPhotoSource
 }
 

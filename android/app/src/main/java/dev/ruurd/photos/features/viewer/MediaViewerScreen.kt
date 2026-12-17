@@ -111,6 +111,7 @@ fun MediaViewerScreen(
     onJumpToTimeline: (mediaId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val motionPrefs by viewModel.motionPhotoPreferences.collectAsState()
     val items = uiState.items
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -440,6 +441,10 @@ fun MediaViewerScreen(
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
                 videoController = videoController,
+                motionPhotoController = motionPhotoController,
+                motionPhotoSession = motionPhotoSession,
+                motionPhotoCache = motionPhotoCache,
+                motionAutoplayEnabled = motionPrefs.autoplayEnabled,
                 hdrCoordinator = hdrCoordinator,
                 isUnmeteredWithoutDataSaver = viewModel::isUnmeteredWithoutDataSaver,
                 onTapPage = handlePageTap,

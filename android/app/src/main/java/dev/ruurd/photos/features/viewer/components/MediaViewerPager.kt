@@ -33,6 +33,10 @@ internal fun MediaViewerPager(
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
+    motionPhotoSession: MotionPhotoSession,
+    motionPhotoCache: MotionPhotoCache,
+    motionAutoplayEnabled: Boolean,
     hdrCoordinator: ViewerHdrCoordinator,
     isUnmeteredWithoutDataSaver: () -> Boolean,
     onTapPage: () -> Unit,
@@ -93,8 +97,13 @@ internal fun MediaViewerPager(
                         isSettledPage = isSettledPage,
                         isOffscreen = isOffscreen,
                         infoPanelAlpha = infoPanelAlpha,
+                        isZoomed = isZoomed,
                         transition = transition,
                         videoController = videoController,
+                        motionPhotoController = motionPhotoController,
+                        motionPhotoSession = motionPhotoSession,
+                        motionPhotoCache = motionPhotoCache,
+                        motionAutoplayEnabled = motionAutoplayEnabled,
                         hdrCoordinator = hdrCoordinator,
                         isUnmeteredWithoutDataSaver = isUnmeteredWithoutDataSaver,
                         onTapPage = onTapPage,
@@ -123,8 +132,13 @@ private fun MediaViewerPageContent(
     isSettledPage: Boolean,
     isOffscreen: Boolean,
     infoPanelAlpha: Float,
+    isZoomed: Boolean,
     transition: MediaViewerTransitionState,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
+    motionPhotoSession: MotionPhotoSession,
+    motionPhotoCache: MotionPhotoCache,
+    motionAutoplayEnabled: Boolean,
     hdrCoordinator: ViewerHdrCoordinator,
     isUnmeteredWithoutDataSaver: () -> Boolean,
     onTapPage: () -> Unit,
@@ -204,6 +218,18 @@ private fun MediaViewerPageContent(
                     onRetryVideo = onRetryVideo,
                 )
             } else {
+                val localMotionInfo = motionPhotoSession.localMotionInfoFor(item.localContentUri)
+                val motionSource = remember(item, itemDetails, localMotionInfo, baseUrl, isOnline) {
+                    MotionPhotoSourceResolver.resolve(
+                        details = itemDetails,
+                        localContentUri = item.localContentUri,
+                        localMotionVideo = localMotionInfo?.let { MotionPhotoXmpParser.parse(it.xmp, it.fileSize) },
+                        cloudId = item.cloudId,
+                        baseUrl = baseUrl,
+                        isOnline = isOnline,
+                        timelineHasThumbnails = item.hasThumbnails,
+                    )
+                }
                 key(itemRevision) {
                     ZoomablePhotoPage(
                         item = item,
@@ -230,6 +256,21 @@ private fun MediaViewerPageContent(
                         },
                         onSyncWindowColorMode = hdrCoordinator::syncWindowColorMode,
                         onPageDisposed = { hdrCoordinator.removePage(item.id) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (motionSource != null && isCurrentPage && isSettledPage) {
+                    MotionPhotoOverlay(
+                        item = item,
+                        source = motionSource,
+                        controller = motionPhotoController,
+                        session = motionPhotoSession,
+                        motionPhotoCache = motionPhotoCache,
+                        autoplayEnabled = motionAutoplayEnabled,
+                        isChromeVisible = uiState.isChromeVisible,
+                        isZoomed = isZoomed,
+                        transition = transition,
+                        isTopEntry = isTopEntry,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
