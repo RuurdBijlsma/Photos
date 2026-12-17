@@ -544,6 +544,12 @@ fun MediaViewerScreen(
                                         "No app found to set wallpaper",
                                         Toast.LENGTH_SHORT,
                                     ).show()
+                                } catch (_: SecurityException) {
+                                    Toast.makeText(
+                                        context,
+                                        "Can't set this item as wallpaper",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                             }
                         }

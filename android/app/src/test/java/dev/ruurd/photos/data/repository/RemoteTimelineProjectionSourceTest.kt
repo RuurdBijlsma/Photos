@@ -10,7 +10,9 @@ import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -228,6 +230,63 @@ class RemoteTimelineProjectionSourceTest {
         assertEquals("newCloud", updated.cloudId)
         assertEquals(1f / 1.5f, updated.ratio)
         assertFalse(updated.hasThumbnails)
+    }
+
+    @Test
+    fun `stale cloud change completion does not overwrite concurrent hydrateAndSet`() = testScope.runTest {
+        val backing = FakeMediaRepository()
+        val oldQueryGate = CompletableDeferred<Unit>()
+        val gatedRepo = object : MediaRepository by backing {
+            override suspend fun getAllByCloudIds(cloudIds: List<String>): List<MediaEntity> {
+                if ("old_1" in cloudIds) {
+                    oldQueryGate.await()
+                }
+                return backing.getAllByCloudIds(cloudIds)
+            }
+        }
+        backing.upsert(
+            MediaEntity(
+                id = "local_old",
+                cloudId = "old_1",
+                localContentUri = "content://media/old",
+                yearMonth = 202611,
+                sortTimestamp = 1_000L,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val source = RemoteTimelineProjectionSource(
+            mediaRepository = gatedRepo,
+            mediaRefreshCoordinator = coordinator,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        source.setItems(persistentListOf(cloudProj("old_1")))
+        coordinator.onCloudItemsChanged(upserted = listOf("old_1"), deleted = emptyList())
+        runCurrent()
+
+        val hydrateJob = launch {
+            source.hydrateAndSet(
+                listOf(
+                    SimpleTimelineItem.newBuilder()
+                        .setId("new_1")
+                        .setRatio(1.5f)
+                        .setSortTimestamp(2_000L)
+                        .setHasThumbnails(true)
+                        .build(),
+                ),
+            )
+        }
+        runCurrent()
+
+        oldQueryGate.complete(Unit)
+        hydrateJob.join()
+        runCurrent()
+
+        val loaded = source.state.value as TimelineProjectionState.Loaded
+        assertEquals(listOf("cloud_new_1"), loaded.items.map { it.id })
     }
 
     private fun cloudProj(

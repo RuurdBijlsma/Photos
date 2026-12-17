@@ -1824,6 +1824,94 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `saveCaptionEdit keeps active details populated while coordinator triggers refetch`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val refetchGate = CompletableDeferred<Unit>()
+        val backingDetails = mutableMapOf(
+            "c1" to MediaDetails(
+                cloudId = "c1",
+                fileName = "one.jpg",
+                mimeType = "image/jpeg",
+                userCaption = "Old caption",
+            ),
+        )
+        var fetchCalls = 0
+        val gatedDetailsRepo = object : MediaDetailsRepository {
+            override fun peek(cloudId: String): MediaDetails? = backingDetails[cloudId]
+
+            override suspend fun get(cloudId: String): MediaDetails? {
+                fetchCalls++
+                if (fetchCalls > 1) {
+                    refetchGate.await()
+                }
+                return backingDetails[cloudId]
+            }
+
+            override fun evict(cloudIds: Collection<String>) {
+                cloudIds.forEach(backingDetails::remove)
+            }
+
+            override fun clear() {
+                backingDetails.clear()
+            }
+        }
+        val coordinator = DefaultMediaRefreshCoordinator(
+            mediaDetailsRepository = gatedDetailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            scope = backgroundScope,
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = gatedDetailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaRefreshCoordinator = coordinator,
+            mediaMutationRepository = mutations,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openCaptionEditor()
+        viewModel.saveCaptionEdit("Updated caption")
+        runCurrent()
+
+        // While the follow-up /item refetch is still suspended, detailsById must stay populated
+        // with the patched caption so MediaInfoPanel does not collapse or flash.
+        assertEquals("Updated caption", viewModel.uiState.value.detailsById["cloud_c1"]?.userCaption)
+
+        backingDetails["c1"] = MediaDetails(
+            cloudId = "c1",
+            fileName = "one.jpg",
+            mimeType = "image/jpeg",
+            userCaption = "Updated caption",
+        )
+        refetchGate.complete(Unit)
+        runCurrent()
+
+        assertEquals("Updated caption", viewModel.uiState.value.detailsById["cloud_c1"]?.userCaption)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `saveCaptionEdit retains dialog and surfaces error without evicting on failure`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsert(

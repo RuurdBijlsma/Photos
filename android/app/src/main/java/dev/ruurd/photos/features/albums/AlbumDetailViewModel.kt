@@ -44,8 +44,11 @@ import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.collections.immutable.toPersistentSet
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,6 +60,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -215,6 +219,7 @@ class AlbumDetailViewModel(
         url to uid
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<AlbumDetailUiState> = combine(
         albumRepository.observeAlbum(albumId),
         albumRepository.observeAlbumMedia(albumId)
@@ -224,66 +229,84 @@ class AlbumDetailViewModel(
         statusCombine,
         userEnvCombine,
     ) { album, hydrated, (viewport, gridScale), status, (serverUrl, currentUserId) ->
-        latestHydratedState.value = hydrated
-        // The spinner clears when the re-sorted items arrive, not when the server call returns.
-        if (requestedSortMode == hydrated.sortMode) {
-            requestedSortMode = null
-            _isChangingSort.value = false
-        }
-        // Use hydrated.sortMode (not album.sortMode) because observeAlbum emits immediately while
-        // observeAlbumMedia is debounced, so album.sortMode can lead the re-sorted items.
-        val groupingMode = groupingModeFor(hydrated.sortMode)
-
-        if (viewport.widthPx <= 0) {
-            AlbumDetailUiState(
-                isLoading = true,
-                isRefreshing = status.isRefreshing,
-                album = album,
-                collaborators = status.collaborators,
-                hydratedItems = hydrated.items,
-                unownedMediaIds = hydrated.unownedMediaIds.toPersistentSet(),
-                pendingMediaIds = hydrated.pendingMediaIds.toPersistentSet(),
-                isOnline = status.isOnline,
-                isOfflineNotice = status.isOfflineNotice,
-                serverUrl = serverUrl,
-                currentUserId = currentUserId,
-                isRemovingFromAlbum = status.isRemoving,
-            )
-        } else {
-            val layout = calculateTimelineLayoutUseCase(
-                media = hydrated.items,
-                params = TimelineLayoutParams(
-                    containerWidthPx = viewport.widthPx,
-                    density = viewport.density,
-                    desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
-                        viewport.widthPx / viewport.density,
-                        gridScale,
-                    ),
-                    groupingMode = groupingMode,
-                    gridScale = gridScale,
-                ),
-            )
-            AlbumDetailUiState(
-                isLoading = album == null && (status.isRefreshing || status.isInitialRefreshPending),
-                isRefreshing = status.isRefreshing,
-                album = album,
-                collaborators = status.collaborators,
-                layout = layout,
-                hydratedItems = hydrated.items,
-                unownedMediaIds = hydrated.unownedMediaIds.toPersistentSet(),
-                pendingMediaIds = hydrated.pendingMediaIds.toPersistentSet(),
-                isOnline = status.isOnline,
-                isOfflineNotice = status.isOfflineNotice,
-                serverUrl = serverUrl,
-                currentUserId = currentUserId,
-                isRemovingFromAlbum = status.isRemoving,
-            )
-        }
+        AlbumUiInputs(
+            album = album,
+            hydrated = hydrated,
+            viewport = viewport,
+            gridScale = gridScale,
+            status = status,
+            serverUrl = serverUrl,
+            currentUserId = currentUserId,
+        )
     }
+        .mapLatest { inputs ->
+            currentCoroutineContext().ensureActive()
+            val album = inputs.album
+            val hydrated = inputs.hydrated
+            val viewport = inputs.viewport
+            val gridScale = inputs.gridScale
+            val status = inputs.status
+            latestHydratedState.value = hydrated
+            // The spinner clears when the re-sorted items arrive, not when the server call returns.
+            if (requestedSortMode == hydrated.sortMode) {
+                requestedSortMode = null
+                _isChangingSort.value = false
+            }
+            // Use hydrated.sortMode (not album.sortMode) because observeAlbum emits immediately while
+            // observeAlbumMedia is debounced, so album.sortMode can lead the re-sorted items.
+            val groupingMode = groupingModeFor(hydrated.sortMode)
+
+            if (viewport.widthPx <= 0) {
+                AlbumDetailUiState(
+                    isLoading = true,
+                    isRefreshing = status.isRefreshing,
+                    album = album,
+                    collaborators = status.collaborators,
+                    hydratedItems = hydrated.items,
+                    unownedMediaIds = hydrated.unownedMediaIds.toPersistentSet(),
+                    pendingMediaIds = hydrated.pendingMediaIds.toPersistentSet(),
+                    isOnline = status.isOnline,
+                    isOfflineNotice = status.isOfflineNotice,
+                    serverUrl = inputs.serverUrl,
+                    currentUserId = inputs.currentUserId,
+                    isRemovingFromAlbum = status.isRemoving,
+                )
+            } else {
+                val layout = calculateTimelineLayoutUseCase(
+                    media = hydrated.items,
+                    params = TimelineLayoutParams(
+                        containerWidthPx = viewport.widthPx,
+                        density = viewport.density,
+                        desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                            viewport.widthPx / viewport.density,
+                            gridScale,
+                        ),
+                        groupingMode = groupingMode,
+                        gridScale = gridScale,
+                    ),
+                )
+                currentCoroutineContext().ensureActive()
+                AlbumDetailUiState(
+                    isLoading = album == null && (status.isRefreshing || status.isInitialRefreshPending),
+                    isRefreshing = status.isRefreshing,
+                    album = album,
+                    collaborators = status.collaborators,
+                    layout = layout,
+                    hydratedItems = hydrated.items,
+                    unownedMediaIds = hydrated.unownedMediaIds.toPersistentSet(),
+                    pendingMediaIds = hydrated.pendingMediaIds.toPersistentSet(),
+                    isOnline = status.isOnline,
+                    isOfflineNotice = status.isOfflineNotice,
+                    serverUrl = inputs.serverUrl,
+                    currentUserId = inputs.currentUserId,
+                    isRemovingFromAlbum = status.isRemoving,
+                )
+            }
+        }
         .flowOn(dispatchers.default)
         .onEach { state ->
-            if (!state.isLoading) {
-                selection.pruneTo(state.layout.orderedMediaIds)
+            if (!state.isLoading && selection.state.value.isSelectionMode) {
+                selection.pruneTo(state.layout.itemOffsets.keys)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlbumDetailUiState())
@@ -903,6 +926,16 @@ class AlbumDetailViewModel(
         val isRemoving: Boolean,
         val collaborators: ImmutableList<AlbumCollaboratorInfo>,
         val isOnline: Boolean,
+    )
+
+    private data class AlbumUiInputs(
+        val album: AlbumSummary?,
+        val hydrated: AlbumHydratedMedia,
+        val viewport: Viewport,
+        val gridScale: TimelineGridScale,
+        val status: StatusSnapshot,
+        val serverUrl: String,
+        val currentUserId: Int?,
     )
 
     companion object {

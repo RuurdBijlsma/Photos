@@ -162,8 +162,15 @@ internal class ViewerMetadataLoader(
             if (current.activeMediaId in affectedIds) {
                 activeToReload = current.items.firstOrNull { it.id == current.activeMediaId }
             }
+            // Keep the active item's details visible until loadActiveItemInfo replaces them so
+            // in-place edits (e.g. caption/date saves) never collapse the Info panel mid-refetch.
+            val evictNow = if (activeToReload != null) {
+                affectedIds - current.activeMediaId
+            } else {
+                affectedIds
+            }
             current.copy(
-                detailsById = current.detailsById.filterKeys { it !in affectedIds }.toPersistentMap(),
+                detailsById = current.detailsById.filterKeys { it !in evictNow }.toPersistentMap(),
                 loadingDetailsIds = current.loadingDetailsIds.filter { it !in affectedIds }.toPersistentSet(),
                 failedDetailsIds = current.failedDetailsIds.filter { it !in affectedIds }.toPersistentSet(),
             )

@@ -43,7 +43,9 @@ class RemoteTimelineProjectionSource(
     private val _state = MutableStateFlow<TimelineProjectionState>(TimelineProjectionState.Loading)
     override val state: StateFlow<TimelineProjectionState> = _state.asStateFlow()
 
+    private val hydrateEpoch = AtomicLong(0L)
     private val stateEpoch = AtomicLong(0L)
+    private val stateLock = Any()
     private val mutationMutex = Mutex()
     private var observerJob: Job? = null
 
@@ -68,36 +70,52 @@ class RemoteTimelineProjectionSource(
     }
 
     fun setLoading() {
-        stateEpoch.incrementAndGet()
-        _state.value = TimelineProjectionState.Loading
+        synchronized(stateLock) {
+            hydrateEpoch.incrementAndGet()
+            stateEpoch.incrementAndGet()
+            _state.value = TimelineProjectionState.Loading
+        }
     }
 
     fun setItems(items: ImmutableList<TimelineMediaProjection>) {
-        stateEpoch.incrementAndGet()
-        _state.value = TimelineProjectionState.Loaded(items)
+        synchronized(stateLock) {
+            hydrateEpoch.incrementAndGet()
+            stateEpoch.incrementAndGet()
+            _state.value = TimelineProjectionState.Loaded(items)
+        }
     }
 
     suspend fun hydrateAndSet(items: List<SimpleTimelineItem>) {
-        val token = stateEpoch.incrementAndGet()
+        val token = hydrateEpoch.incrementAndGet()
         val hydrated = hydrator.hydrate(
             items = items,
             groupingMode = groupingMode,
             linkLocalCopies = linkLocalCopies,
         )
-        if (stateEpoch.get() == token) {
-            _state.value = TimelineProjectionState.Loaded(hydrated)
+        mutationMutex.withLock {
+            synchronized(stateLock) {
+                if (hydrateEpoch.get() == token) {
+                    stateEpoch.incrementAndGet()
+                    _state.value = TimelineProjectionState.Loaded(hydrated)
+                }
+            }
         }
     }
 
     suspend fun hydrateAndSetSeeds(items: List<RemoteMediaSeed>) {
-        val token = stateEpoch.incrementAndGet()
+        val token = hydrateEpoch.incrementAndGet()
         val hydrated = hydrator.hydrateSeeds(
             items = items,
             groupingMode = groupingMode,
             linkLocalCopies = linkLocalCopies,
         )
-        if (stateEpoch.get() == token) {
-            _state.value = TimelineProjectionState.Loaded(hydrated)
+        mutationMutex.withLock {
+            synchronized(stateLock) {
+                if (hydrateEpoch.get() == token) {
+                    stateEpoch.incrementAndGet()
+                    _state.value = TimelineProjectionState.Loaded(hydrated)
+                }
+            }
         }
     }
 
@@ -173,8 +191,12 @@ class RemoteTimelineProjectionSource(
                 }
             }
 
-            if (modified && stateEpoch.get() == epoch) {
-                _state.value = TimelineProjectionState.Loaded(finalizeItems(working))
+            if (modified) {
+                synchronized(stateLock) {
+                    if (stateEpoch.get() == epoch) {
+                        _state.value = TimelineProjectionState.Loaded(finalizeItems(working))
+                    }
+                }
             }
         }
     }
@@ -220,8 +242,12 @@ class RemoteTimelineProjectionSource(
                 }
             }
 
-            if (updated != existingItems && stateEpoch.get() == epoch) {
-                _state.value = TimelineProjectionState.Loaded(finalizeItems(updated))
+            if (updated != existingItems) {
+                synchronized(stateLock) {
+                    if (stateEpoch.get() == epoch) {
+                        _state.value = TimelineProjectionState.Loaded(finalizeItems(updated))
+                    }
+                }
             }
         }
     }

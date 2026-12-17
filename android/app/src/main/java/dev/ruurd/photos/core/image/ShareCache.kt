@@ -89,6 +89,7 @@ class ShareCache(
     override suspend fun evict(id: String) {
         withContext(dispatchers.io) {
             directory.resolve(id).deleteRecursively()
+            directory.resolve("wallpaper_$id").deleteRecursively()
         }
     }
 
