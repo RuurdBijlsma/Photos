@@ -104,7 +104,9 @@ internal fun MotionPhotoOverlay(
         !session.isFailed(item.id)
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (isMotionActive && controller.hasRenderedFirstFrame) {
+        // canPlay in the gate: a stop hook can fire while a local byte-range copy is in flight,
+        // and a late play() must not render over a zoomed/obscured photo.
+        if (isMotionActive && controller.hasRenderedFirstFrame && canPlay) {
             val fallbackSizeDp = remember(item.ratio) {
                 item.ratio.takeIf { it.isFinite() && it > 0f }?.let { ratio -> Size(ratio * 1000f, 1000f) }
             }

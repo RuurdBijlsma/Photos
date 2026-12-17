@@ -237,7 +237,7 @@ fun MediaViewerScreen(
     }
 
     // Probe the settled page's local file for embedded motion video XMP, once per URI.
-    val settledUri = items.getOrNull(pagerState.settledPage)?.localContentUri
+    val settledUri = items.getOrNull(pagerState.settledPage)?.takeUnless { it.isVideo }?.localContentUri
     LaunchedEffect(settledUri, isTopEntry) {
         val uri = settledUri ?: return@LaunchedEffect
         if (!isTopEntry || motionPhotoSession.hasProbed(uri)) return@LaunchedEffect

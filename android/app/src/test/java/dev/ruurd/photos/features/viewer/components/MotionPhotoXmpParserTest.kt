@@ -40,6 +40,22 @@ class MotionPhotoXmpParserTest {
     }
 
     @Test
+    fun `container timestamp wins over legacy timestamp when both present`() {
+        val xmp = CONTAINER_XMP.replace(
+            "GCamera:MotionPhotoVersion=\"1\"",
+            "GCamera:MotionPhotoVersion=\"1\" " +
+                "GCamera:MotionPhotoPresentationTimestampUs=\"1500000\" " +
+                "GCamera:MicroVideo=\"1\" " +
+                "GCamera:MicroVideoOffset=\"512\" " +
+                "GCamera:MicroVideoPresentationTimestampUs=\"2500000\"",
+        )
+
+        val video = MotionPhotoXmpParser.parse(xmp, FILE_SIZE)
+
+        assertEquals(1_500L, video?.targetMs)
+    }
+
+    @Test
     fun `returns null for null, blank, or malformed xmp`() {
         assertNull(MotionPhotoXmpParser.parse(null, FILE_SIZE))
         assertNull(MotionPhotoXmpParser.parse("", FILE_SIZE))

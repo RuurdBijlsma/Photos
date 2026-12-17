@@ -20,6 +20,10 @@ class MotionPhotoSession {
         private set
 
     private val autoplayedIds = mutableSetOf<String>()
+
+    // shortcut: probe cache keyed by URI only (spec says "uri + size"); a file replaced in place
+    // at the same URI keeps its cached XMP until the viewer reopens — re-probe on imageRevision
+    // bump if stale motion is ever observed.
     private val probedUris = mutableSetOf<String>()
     private val localMotionInfoByUri = mutableStateMapOf<String, LocalMotionInfo?>()
 

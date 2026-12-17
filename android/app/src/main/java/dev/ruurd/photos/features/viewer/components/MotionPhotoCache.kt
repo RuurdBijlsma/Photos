@@ -60,7 +60,10 @@ class MotionPhotoCache(context: Context) {
                 part.delete()
                 return false
             }
-            return if (part.renameTo(dest)) true else dest.delete() && part.renameTo(dest)
+            if (part.renameTo(dest)) return true
+            val renamed = dest.delete() && part.renameTo(dest)
+            if (!renamed) part.delete()
+            return renamed
         }
 
         private fun copyBounded(input: InputStream, output: OutputStream, startOffset: Long, length: Long): Boolean {
