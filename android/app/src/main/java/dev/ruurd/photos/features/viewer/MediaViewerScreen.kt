@@ -58,6 +58,8 @@ import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReader
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
+import dev.ruurd.photos.features.viewer.components.MotionPhotoSourceResolver
+import dev.ruurd.photos.features.viewer.components.MotionPhotoXmpParser
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
 import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
 import dev.ruurd.photos.features.viewer.components.ViewerPagerBindingEffects
@@ -71,6 +73,7 @@ import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoSession
 import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
+import dev.ruurd.photos.features.viewer.components.playMotionSource
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -239,6 +242,22 @@ fun MediaViewerScreen(
         val uri = settledUri ?: return@LaunchedEffect
         if (!isTopEntry || motionPhotoSession.hasProbed(uri)) return@LaunchedEffect
         motionPhotoSession.setLocalMotionInfo(uri, localMotionReader.read(uri))
+    }
+
+    // The overflow-menu entry mirrors the page's source resolution for the active item.
+    val activeLocalMotionInfo = activeItem?.let { motionPhotoSession.localMotionInfoFor(it.localContentUri) }
+    val activeMotionSource = remember(activeItem, activeDetails, activeLocalMotionInfo, baseUrl, isOnline) {
+        activeItem?.let { item ->
+            MotionPhotoSourceResolver.resolve(
+                details = activeDetails,
+                localContentUri = item.localContentUri,
+                localMotionVideo = activeLocalMotionInfo?.let { MotionPhotoXmpParser.parse(it.xmp, it.fileSize) },
+                cloudId = item.cloudId,
+                baseUrl = baseUrl,
+                isOnline = isOnline,
+                timelineHasThumbnails = item.hasThumbnails,
+            )
+        }
     }
 
     val transition = rememberMediaViewerTransitionState(
@@ -565,6 +584,27 @@ fun MediaViewerScreen(
                 isBackUpVisible = isBackUpVisible,
                 isWallpaperVisible = isWallpaperVisible,
                 isSettingWallpaper = uiState.isSettingWallpaper,
+                isMotionMenuVisible = activeItem != null && !activeItem.isVideo &&
+                    activeMotionSource != null && !motionPhotoSession.isFailed(activeItem.id),
+                isMotionPlaying = activeItem != null &&
+                    motionPhotoController.activeMediaId == activeItem.id && motionPhotoController.isPlaying,
+                onPlayMotion = {
+                    val item = activeItem
+                    val source = activeMotionSource
+                    if (item != null && source != null) {
+                        actionScope.launch {
+                            playMotionSource(
+                                source = source,
+                                mediaId = item.id,
+                                controller = motionPhotoController,
+                                session = motionPhotoSession,
+                                motionPhotoCache = motionPhotoCache,
+                                contentResolver = context.contentResolver,
+                            )
+                        }
+                    }
+                },
+                onStopMotion = { motionPhotoController.stop() },
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,
                 onBackUp = viewModel::backUpActiveItem,
