@@ -286,7 +286,7 @@ internal fun TimelineTile(
                 }
             }
 
-            if (item.isMotionPhoto && !isHidden) {
+            if (item.isMotionPhoto && !item.isVideo && !isHidden) {
                 MotionPhotoBadge(
                     modifier = Modifier
                         .align(Alignment.TopEnd)

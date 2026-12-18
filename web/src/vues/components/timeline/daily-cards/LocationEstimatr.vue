@@ -91,9 +91,9 @@ const compactMap = window.innerWidth <= 600
 const mapWidth = ref(compactMap ? 280 : 440)
 const mapHeight = ref(compactMap ? 220 : 330)
 
-const minWidth = 320
+const minWidth = compactMap ? 200 : 320
 const maxWidth = 800
-const minHeight = 240
+const minHeight = compactMap ? 160 : 240
 const maxHeight = 600
 
 let isResizing = false
@@ -198,6 +198,7 @@ function startResize(e: PointerEvent) {
   startY = e.clientY
   startWidth = mapWidth.value
   startHeight = mapHeight.value
+  ;(e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId)
   e.preventDefault()
 }
 

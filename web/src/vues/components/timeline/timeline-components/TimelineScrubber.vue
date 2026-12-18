@@ -87,6 +87,10 @@ function endDrag(e: PointerEvent) {
 
 onBeforeUnmount(() => {
   if (hideTimer !== null) clearTimeout(hideTimer)
+  if (isDragging.value) {
+    isDragging.value = false
+    emit('dragEnd')
+  }
 })
 </script>
 

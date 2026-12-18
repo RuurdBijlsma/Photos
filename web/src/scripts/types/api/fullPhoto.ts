@@ -136,6 +136,7 @@ export interface FullMediaItem {
   use_panorama_viewer: boolean
   panorama_config: PannellumConfig
   has_thumbnails: boolean
+  deleted?: boolean
   visual_analyses: VisualAnalysis[]
   gps?: Gps
   time: TimeDetails
