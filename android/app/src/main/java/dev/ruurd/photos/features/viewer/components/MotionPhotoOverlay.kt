@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -104,9 +105,13 @@ internal fun MotionPhotoOverlay(
         !session.isFailed(item.id)
 
     Box(modifier = modifier.fillMaxSize()) {
-        // canPlay in the gate: a stop hook can fire while a local byte-range copy is in flight,
-        // and a late play() must not render over a zoomed/obscured photo.
-        if (isMotionActive && controller.hasRenderedFirstFrame && canPlay) {
+        // The surface must be composed as soon as playback starts: ExoPlayer drops video frames and
+        // never fires onRenderedFirstFrame while no video surface is attached, so gating composition
+        // on the first frame deadlocks playback. Alpha instead keeps the still visible until the
+        // first frame renders (no black flash) and hides the surface whenever !canPlay — a stop hook
+        // can fire while a local byte-range copy is in flight, and a late play() must not render
+        // over a zoomed/obscured photo.
+        if (isMotionActive) {
             val fallbackSizeDp = remember(item.ratio) {
                 item.ratio.takeIf { it.isFinite() && it > 0f }?.let { ratio -> Size(ratio * 1000f, 1000f) }
             }
@@ -116,7 +121,8 @@ internal fun MotionPhotoOverlay(
                     surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
                     modifier = Modifier
                         .fillMaxSize()
-                        .resizeWithContentScale(ContentScale.Fit, fallbackSizeDp),
+                        .resizeWithContentScale(ContentScale.Fit, fallbackSizeDp)
+                        .graphicsLayer { alpha = if (controller.hasRenderedFirstFrame && canPlay) 1f else 0f },
                 )
             }
         }
