@@ -92,7 +92,10 @@ class MotionPhotoCache internal constructor(
         val hit = withContext(dispatchers.io) {
             synchronized(trimLock) {
                 if (dest.exists() && dest.length() == length) {
-                    dest.setLastModified(System.currentTimeMillis())
+                    val now = System.currentTimeMillis()
+                    if (now - dest.lastModified() > LRU_TOUCH_INTERVAL_MS) {
+                        dest.setLastModified(now)
+                    }
                     dest
                 } else {
                     null
@@ -225,7 +228,11 @@ class MotionPhotoCache internal constructor(
     // range replays stale bytes — upgrade to a content hash only if that is ever observed.
     internal fun keyFor(uri: String, startOffset: Long, length: Long): String = "${sanitizeUri(uri)}_${startOffset}_$length.mp4"
 
-    private fun sanitizeUri(uri: String): String = uri.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("")
+    private fun sanitizeUri(uri: String): String = buildString(uri.length) {
+        for (ch in uri) {
+            append(if (ch.isLetterOrDigit() || ch in "._-") ch else '_')
+        }
+    }
 
     private fun evictPrefix(uri: String): String = "${sanitizeUri(uri)}_"
 
@@ -246,7 +253,8 @@ class MotionPhotoCache internal constructor(
     companion object {
         private const val CACHE_DIR = "motion_cache"
         private const val TEMP_SUFFIX = ".part"
-        private const val COPY_CHUNK = 8192
+        private const val COPY_CHUNK = 64 * 1024
+        private const val LRU_TOUCH_INTERVAL_MS = 60_000L
         const val DEFAULT_MAX_SIZE_BYTES = 100L * 1024 * 1024
 
         /**

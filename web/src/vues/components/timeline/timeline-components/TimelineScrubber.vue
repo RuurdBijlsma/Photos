@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { useResizeObserver } from '@vueuse/core'
 import MdiChevronUp from '~icons/mdi/chevron-up'
 import MdiChevronDown from '~icons/mdi/chevron-down'
 
@@ -21,11 +22,23 @@ const THUMB_SIZE = 44
 const HIDE_DELAY_MS = 1500
 
 const trackEl = useTemplateRef<HTMLElement>('trackEl')
+const trackHeight = ref(0)
 const isDragging = ref(false)
 const visible = ref(false)
 let hideTimer: number | null = null
+let cachedTrackTop = 0
+let cachedTrackHeight = 0
+let pendingFraction: number | null = null
+let seekRafId: number | null = null
 
-const thumbTop = computed(() => `calc(${props.fraction} * (100% - ${THUMB_SIZE}px))`)
+useResizeObserver(trackEl, (entries) => {
+  if (entries[0]) trackHeight.value = entries[0].contentRect.height
+})
+
+const thumbTransform = computed(() => {
+  const travel = Math.max(trackHeight.value - THUMB_SIZE, 0)
+  return `translate3d(0, ${props.fraction * travel}px, 0)`
+})
 
 function show() {
   if (hideTimer !== null) {
@@ -57,29 +70,58 @@ watch(isDragging, (dragging) => {
   else scheduleHide()
 })
 
-function seekFromEvent(e: PointerEvent) {
-  const el = trackEl.value
-  if (!el) return
-  const rect = el.getBoundingClientRect()
-  const fraction = Math.min(Math.max((e.clientY - rect.top) / rect.height, 0), 1)
-  emit('seek', fraction)
+function fractionFromClientY(clientY: number): number | null {
+  if (cachedTrackHeight <= 0) return null
+  return Math.min(Math.max((clientY - cachedTrackTop) / cachedTrackHeight, 0), 1)
+}
+
+function flushSeek() {
+  if (seekRafId !== null) {
+    cancelAnimationFrame(seekRafId)
+    seekRafId = null
+  }
+  if (pendingFraction !== null) {
+    const fraction = pendingFraction
+    pendingFraction = null
+    emit('seek', fraction)
+  }
 }
 
 function onPointerDown(e: PointerEvent) {
   e.preventDefault()
+  const el = trackEl.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  cachedTrackTop = rect.top
+  cachedTrackHeight = rect.height
+  trackHeight.value = rect.height
   isDragging.value = true
   emit('dragStart')
-  trackEl.value?.setPointerCapture(e.pointerId)
-  seekFromEvent(e)
+  el.setPointerCapture(e.pointerId)
+  const fraction = fractionFromClientY(e.clientY)
+  if (fraction !== null) emit('seek', fraction)
 }
 
 function onPointerMove(e: PointerEvent) {
   if (!isDragging.value) return
-  seekFromEvent(e)
+  const fraction = fractionFromClientY(e.clientY)
+  if (fraction === null) return
+  pendingFraction = fraction
+  if (seekRafId === null) {
+    seekRafId = requestAnimationFrame(() => {
+      seekRafId = null
+      if (pendingFraction !== null) {
+        const next = pendingFraction
+        pendingFraction = null
+        emit('seek', next)
+      }
+    })
+  }
 }
 
 function endDrag(e: PointerEvent) {
   if (!isDragging.value) return
+  flushSeek()
   isDragging.value = false
   emit('dragEnd')
   trackEl.value?.releasePointerCapture(e.pointerId)
@@ -87,6 +129,11 @@ function endDrag(e: PointerEvent) {
 
 onBeforeUnmount(() => {
   if (hideTimer !== null) clearTimeout(hideTimer)
+  if (seekRafId !== null) {
+    cancelAnimationFrame(seekRafId)
+    seekRafId = null
+  }
+  pendingFraction = null
   if (isDragging.value) {
     isDragging.value = false
     emit('dragEnd')
@@ -104,14 +151,16 @@ onBeforeUnmount(() => {
     @pointerup="endDrag"
     @pointercancel="endDrag"
   >
-    <div class="scrubber-thumb" :style="{ top: thumbTop }">
-      <div class="thumb-icon">
-        <mdi-chevron-up />
-        <mdi-chevron-down />
+    <div class="scrubber-pos" :style="{ transform: thumbTransform }">
+      <div class="scrubber-thumb">
+        <div class="thumb-icon">
+          <mdi-chevron-up />
+          <mdi-chevron-down />
+        </div>
       </div>
-    </div>
-    <div v-if="isDragging && label" class="scrubber-pill" :style="{ top: thumbTop }">
-      {{ label }}
+      <div v-if="isDragging && label" class="scrubber-pill">
+        {{ label }}
+      </div>
     </div>
   </div>
 </template>
@@ -128,8 +177,17 @@ onBeforeUnmount(() => {
   touch-action: none;
 }
 
+.scrubber-pos {
+  position: absolute;
+  top: 0;
+  right: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
 .scrubber-thumb {
   position: absolute;
+  top: 0;
   /* slightly clipped off the right edge, like the Android scrubber */
   right: -13px;
   width: 44px;
@@ -170,6 +228,7 @@ onBeforeUnmount(() => {
 
 .scrubber-pill {
   position: absolute;
+  top: 0;
   right: 37px;
   /* nudge down half the thumb/pill height difference so it lines up with the thumb */
   margin-top: 4px;

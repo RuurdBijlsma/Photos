@@ -101,6 +101,15 @@ let startX = 0
 let startY = 0
 let startWidth = 0
 let startHeight = 0
+let resizeRafId: number | null = null
+
+function scheduleMapResize() {
+  if (resizeRafId !== null) return
+  resizeRafId = requestAnimationFrame(() => {
+    resizeRafId = null
+    mapInstance.value?.resize()
+  })
+}
 
 // Pointer events cover mouse, touch and pen in one code path
 useEventListener(document, 'pointermove', (e) => {
@@ -211,7 +220,7 @@ function handleResize(e: PointerEvent) {
   mapHeight.value = Math.max(minHeight, Math.min(maxHeight, startHeight + dy))
 
   if (mapInstance.value) {
-    mapInstance.value.resize()
+    scheduleMapResize()
   }
 }
 
@@ -608,6 +617,10 @@ watch(
 )
 
 onUnmounted(() => {
+  if (resizeRafId !== null) {
+    cancelAnimationFrame(resizeRafId)
+    resizeRafId = null
+  }
   try {
     clearMapDrawings()
   } catch (err) {

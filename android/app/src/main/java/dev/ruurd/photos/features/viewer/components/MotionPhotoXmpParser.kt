@@ -1,10 +1,10 @@
 package dev.ruurd.photos.features.viewer.components
 
-import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
 import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilder
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -31,83 +31,125 @@ data class LocalMotionVideo(
  */
 object MotionPhotoXmpParser {
 
+    // DocumentBuilder is not thread-safe, so reuse one per worker thread instead of re-running
+    // DocumentBuilderFactory service discovery on every settled local photo.
+    private val documentBuilder = ThreadLocal.withInitial {
+        DocumentBuilderFactory.newInstance().apply {
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        }.newDocumentBuilder()
+    }
+
     fun parse(xmp: String?, fileSize: Long): LocalMotionVideo? {
         if (xmp.isNullOrBlank() || fileSize <= 0) return null
         val document = try {
-            val factory = DocumentBuilderFactory.newInstance().apply {
-                runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
-                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            }
-            factory.newDocumentBuilder()
-                .parse(ByteArrayInputStream(xmp.toByteArray(Charsets.UTF_8)))
+            val builder = documentBuilder.get() ?: return null
+            builder.reset()
+            builder.parse(ByteArrayInputStream(xmp.toByteArray(Charsets.UTF_8)))
         } catch (_: Exception) {
             return null
         }
-        val targetMs = parseTargetMs(document)
+        val root = document.documentElement ?: return null
 
-        for (element in elements(document)) {
-            val values = elementValues(element)
-            if (values[SEMANTIC] == MOTION_PHOTO) {
-                val mime = values[MIME]?.lowercase()
-                val length = values[LENGTH]?.toLongOrNull()
-                if (mime != VIDEO_MIME || length == null || length !in 1..fileSize) return null
-                return LocalMotionVideo(startOffset = fileSize - length, length = length, targetMs = targetMs)
-            }
-        }
+        var containerTimestampMs: Long? = null
+        var legacyTimestampMs: Long? = null
+        var seenContainer = false
+        var containerLength: Long? = null
+        var seenLegacy = false
+        var legacyOffset: Long? = null
 
-        for (element in elements(document)) {
-            val values = elementValues(element)
-            if (values[MICRO_VIDEO] != MICRO_VIDEO_FLAG) continue
-            val offset = values[MICRO_VIDEO_OFFSET]?.toLongOrNull() ?: return null
-            if (offset !in 1..fileSize) return null
-            return LocalMotionVideo(startOffset = fileSize - offset, length = offset, targetMs = targetMs)
-        }
-        return null
-    }
-
-    // The container format carries `MotionPhotoPresentationTimestampUs`, the legacy format
-    // `MicroVideoPresentationTimestampUs`; both are microseconds.
-    private fun parseTargetMs(document: Document): Long? {
-        for (timestampTag in listOf(CONTAINER_TIMESTAMP, MICRO_VIDEO_TIMESTAMP)) {
-            for (element in elements(document)) {
-                val raw = elementValues(element)[timestampTag]?.toLongOrNull()
-                if (raw != null && raw > 0L) return raw / 1_000L
-            }
-        }
-        return null
-    }
-
-    private fun elements(document: Document): Sequence<Element> = sequence {
-        val root = document.documentElement ?: return@sequence
         val pending = ArrayDeque<Element>()
         pending.addLast(root)
         while (pending.isNotEmpty()) {
             val element = pending.removeFirst()
-            yield(element)
+
+            var semantic: String? = null
+            var mime: String? = null
+            var lengthStr: String? = null
+            var microVideo: String? = null
+            var microVideoOffsetStr: String? = null
+            var containerTsStr: String? = null
+            var legacyTsStr: String? = null
+
+            val attributes = element.attributes
+            for (i in 0 until attributes.length) {
+                val attribute = attributes.item(i) ?: continue
+                val value = attribute.nodeValue
+                when (localName(attribute.nodeName)) {
+                    SEMANTIC -> if (semantic == null) semantic = value
+                    MIME -> if (mime == null) mime = value
+                    LENGTH -> if (lengthStr == null) lengthStr = value
+                    MICRO_VIDEO -> if (microVideo == null) microVideo = value
+                    MICRO_VIDEO_OFFSET -> if (microVideoOffsetStr == null) microVideoOffsetStr = value
+                    CONTAINER_TIMESTAMP -> if (containerTsStr == null) containerTsStr = value
+                    MICRO_VIDEO_TIMESTAMP -> if (legacyTsStr == null) legacyTsStr = value
+                }
+            }
+
             val children = element.childNodes
             for (i in 0 until children.length) {
-                val child = children.item(i)
-                if (child?.nodeType == Node.ELEMENT_NODE) pending.addLast(child as Element)
+                val child = children.item(i) ?: continue
+                if (child.nodeType != Node.ELEMENT_NODE) continue
+                val childElement = child as Element
+                pending.addLast(childElement)
+                val key = localName(childElement.nodeName)
+                if (key == SEMANTIC || key == MIME || key == LENGTH ||
+                    key == MICRO_VIDEO || key == MICRO_VIDEO_OFFSET ||
+                    key == CONTAINER_TIMESTAMP || key == MICRO_VIDEO_TIMESTAMP
+                ) {
+                    val text = childElement.textContent?.trim().orEmpty()
+                    if (text.isNotEmpty()) {
+                        when (key) {
+                            SEMANTIC -> if (semantic == null) semantic = text
+                            MIME -> if (mime == null) mime = text
+                            LENGTH -> if (lengthStr == null) lengthStr = text
+                            MICRO_VIDEO -> if (microVideo == null) microVideo = text
+                            MICRO_VIDEO_OFFSET -> if (microVideoOffsetStr == null) microVideoOffsetStr = text
+                            CONTAINER_TIMESTAMP -> if (containerTsStr == null) containerTsStr = text
+                            MICRO_VIDEO_TIMESTAMP -> if (legacyTsStr == null) legacyTsStr = text
+                        }
+                    }
+                }
+            }
+
+            // The container format carries `MotionPhotoPresentationTimestampUs`, the legacy
+            // format `MicroVideoPresentationTimestampUs`; both are microseconds.
+            if (containerTimestampMs == null) {
+                val raw = containerTsStr?.toLongOrNull()
+                if (raw != null && raw > 0L) containerTimestampMs = raw / 1_000L
+            }
+            if (legacyTimestampMs == null) {
+                val raw = legacyTsStr?.toLongOrNull()
+                if (raw != null && raw > 0L) legacyTimestampMs = raw / 1_000L
+            }
+
+            if (!seenContainer && semantic == MOTION_PHOTO) {
+                seenContainer = true
+                val parsedLength = lengthStr?.toLongOrNull()
+                if (mime?.lowercase() == VIDEO_MIME && parsedLength != null && parsedLength in 1..fileSize) {
+                    containerLength = parsedLength
+                }
+            }
+
+            if (!seenLegacy && microVideo == MICRO_VIDEO_FLAG) {
+                seenLegacy = true
+                val parsedOffset = microVideoOffsetStr?.toLongOrNull()
+                if (parsedOffset != null && parsedOffset in 1..fileSize) {
+                    legacyOffset = parsedOffset
+                }
             }
         }
-    }
 
-    /** Attributes and direct child-element text merged by local name; attributes win on duplicates. */
-    private fun elementValues(element: Element): Map<String, String> {
-        val values = HashMap<String, String>()
-        val attributes = element.attributes
-        for (i in 0 until attributes.length) {
-            val attribute = attributes.item(i) ?: continue
-            values.putIfAbsent(localName(attribute.nodeName), attribute.nodeValue)
+        val targetMs = containerTimestampMs ?: legacyTimestampMs
+        if (seenContainer) {
+            val length = containerLength ?: return null
+            return LocalMotionVideo(startOffset = fileSize - length, length = length, targetMs = targetMs)
         }
-        val children = element.childNodes
-        for (i in 0 until children.length) {
-            val child = children.item(i) ?: continue
-            if (child.nodeType != Node.ELEMENT_NODE) continue
-            val text = child.textContent?.trim().orEmpty()
-            if (text.isNotEmpty()) values.putIfAbsent(localName(child.nodeName), text)
+        if (seenLegacy) {
+            val offset = legacyOffset ?: return null
+            return LocalMotionVideo(startOffset = fileSize - offset, length = offset, targetMs = targetMs)
         }
-        return values
+        return null
     }
 
     private fun localName(name: String): String = name.substringAfter(':', name)

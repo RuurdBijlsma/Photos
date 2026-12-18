@@ -66,7 +66,8 @@ class MotionPhotoController(
     var player: ExoPlayer? by mutableStateOf(null)
         private set
 
-    private var positionMsState by mutableLongStateOf(0L)
+    // Plain field: nothing in Compose displays motion playback progress.
+    private var positionMsValue: Long = 0L
     private var targetMsValue: Long? = null
 
     private val listener = object : Player.Listener {
@@ -112,7 +113,7 @@ class MotionPhotoController(
         targetMsValue = targetMs
         hasRenderedFirstFrame = false
         activeMediaId = mediaId
-        positionMsState = 0L
+        positionMsValue = 0L
         durationMs = 0L
         player.stop()
         player.clearMediaItems()
@@ -151,14 +152,14 @@ class MotionPhotoController(
         player = null
     }
 
-    /** Reads the position without recomposing the caller; mirrored into [syncPosition] at poll cadence. */
-    fun positionMs(): Long = positionMsState
+    /** Reads the latest synced playback position. */
+    fun positionMs(): Long = positionMsValue
 
     fun syncPosition() {
         val player = player ?: return
         if (activeMediaId == null) return
         val pos = player.currentPosition.coerceAtLeast(0L)
-        positionMsState = if (durationMs > 0L) pos.coerceAtMost(durationMs) else pos
+        positionMsValue = if (durationMs > 0L) pos.coerceAtMost(durationMs) else pos
     }
 
     internal fun activeTargetMs(): Long? = targetMsValue
@@ -233,14 +234,23 @@ fun rememberMotionPhotoController(
         }
     }
 
-    // Stop-at-target poll at the video controller's 33 ms cadence; no resume on ON_START, per spec.
+    // Stop-at-target check: sleep up to the remaining time (capped at 100 ms so stops stay crisp
+    // without waking up 30 times/sec); no resume on ON_START, per spec.
     LaunchedEffect(controller, controller.isPlaying, controller.activeMediaId) {
         if (controller.activeMediaId == null) return@LaunchedEffect
         while (controller.isPlaying) {
-            delay(MOTION_POLL_INTERVAL_MS)
             controller.syncPosition()
             val target = MotionPhotoTarget.resolveTargetMs(controller.activeTargetMs(), controller.durationMs)
-            if (target != null && controller.positionMs() >= target) controller.stop()
+            if (target != null) {
+                val remaining = target - controller.positionMs()
+                if (remaining <= 0L) {
+                    controller.stop()
+                    break
+                }
+                delay(remaining.coerceIn(1L, MOTION_MAX_POLL_INTERVAL_MS))
+            } else {
+                delay(MOTION_POLL_INTERVAL_MS)
+            }
         }
     }
 
@@ -248,6 +258,7 @@ fun rememberMotionPhotoController(
 }
 
 private const val MOTION_POLL_INTERVAL_MS = 33L
+private const val MOTION_MAX_POLL_INTERVAL_MS = 100L
 private const val MOTION_MIN_BUFFER_MS = 5_000
 private const val MOTION_MAX_BUFFER_MS = 15_000
 private const val MOTION_BUFFER_FOR_PLAYBACK_MS = 1_000
