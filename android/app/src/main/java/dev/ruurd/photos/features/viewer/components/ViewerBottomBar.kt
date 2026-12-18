@@ -17,9 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,9 +82,6 @@ internal fun ViewerBottomBar(
     isDeleteVisible: Boolean = true,
     isDeleteEnabled: Boolean = false,
     onDelete: () -> Unit = {},
-    isMotionVisible: Boolean = false,
-    isMotionPlaying: Boolean = false,
-    onToggleMotion: () -> Unit = {},
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -112,14 +107,6 @@ internal fun ViewerBottomBar(
             LocalOverwriteRetryPill(
                 isRetrying = isRetryingLocalOverwrite,
                 onRetry = onRetryLocalOverwrite,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        if (isMotionVisible) {
-            MotionPill(
-                isPlaying = isMotionPlaying,
-                onToggle = onToggleMotion,
             )
             Spacer(modifier = Modifier.height(10.dp))
         }
@@ -237,40 +224,6 @@ private fun LocalOverwriteRetryPill(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun MotionPill(
-    isPlaying: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val label = if (isPlaying) "Stop" else "Motion"
-    Surface(
-        shape = CircleShape,
-        color = ViewerPillColor,
-        border = ViewerPillBorder,
-        onClick = onToggle,
-        modifier = modifier,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
-            )
         }
     }
 }

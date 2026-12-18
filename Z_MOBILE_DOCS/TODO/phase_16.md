@@ -129,7 +129,7 @@ source kinds, and the source is resolved exactly once per composition.
       closing, failed), because it sits outside the zoom/hero transform.
 - [x] **Viewer integration & manual playback (`MediaViewerScreen.kt`, `MediaViewerPager.kt`,
   `MediaViewerUiState.kt`, `MediaViewerViewModel.kt`, `ViewerMetadataLoader.kt`, `ViewerEffects.kt`,
-  `ViewerBottomBar.kt`, `ViewerChromeOverlay.kt`):**
+  `ViewerTopBar.kt`, `ViewerChromeOverlay.kt`):**
     - **State ownership:** `MediaViewerUiState` carries `motionVideosById` (probe results) and `failedMotionIds`.
       On any prepare/404/error, `markMotionFailed` adds the id to `failedMotionIds` so the pill hides after the first
       failure (a legacy `is_motion_photo = true` item without `motion.mp4` must not re-request on every tap).
@@ -138,12 +138,14 @@ source kinds, and the source is resolved exactly once per composition.
       `MotionPhotoSourceResolver.resolve` (`activeLocalMotionVideo = uiState.motionVideosById[activeItem.id]`); the
       chrome reads that source for the pill. `MotionPhotoOverlay` only renders the active player surface for the
       settled current page; it never starts playback itself.
-    - **Pill-only trigger:** playback starts only when the user taps the **"Motion"**/"Stop" pill rendered inside
-      `ViewerBottomBar` (circle `Surface` with the house `ViewerPillColor`/`ViewerPillBorder`, `PlayArrow`/`Stop`
-      icon, white `labelLarge`) above the action pill — so it never overlaps it and fades with `chromeAlpha`.
-      Opening the viewer, tapping a tile, or swiping to an item never auto-plays a motion photo. There is no
-      autoplay preference. Hide the pill for videos, non-motion photos, failed items, and while the pano 3D mode (16B)
-      is active.
+    - **Pill-only trigger:** playback starts only when the user taps the **"Motion"** pill rendered in
+      `ViewerTopBar` in a centered mode-pill row below the top bar (same row future modes such as the panorama
+      viewer join; circle `Surface` with the house `ViewerPillColor`/`ViewerPillBorder`, ring-with-play
+      `ic_motion_photo_play` when stopped / `MotionPhotosPaused` when playing, label always `"Motion"`, white
+      `labelLarge`), fading with
+      `chromeAlpha`. Opening the viewer, tapping a tile, or swiping to an item never auto-plays a motion photo.
+      There is no autoplay preference. Hide the pill for videos, non-motion photos, failed items, and while the
+      pano 3D mode (16B) is active.
     - Stop/hide on every transition that already stops video: page change or swipe (`ViewerTransitionEffects` /
       `ViewerPagerBindingEffects` — the pager also stops motion the moment `isScrollInProgress` turns true),
       closing/predictive back, **zoom start (`isZoomed` becoming true)**, **info-panel open
@@ -176,8 +178,9 @@ source kinds, and the source is resolved exactly once per composition.
       another route above the viewer (`!isTopEntry`) stops motion**, screen lock (`ON_STOP`) stops, **opening a
       motion photo or swiping onto one does not start playback**, tapping the Motion pill starts/stops it and
       replays it, and no overflow-menu play entry remains. Refactor-specific:
-      swiping across two motion photos shows no player-rebuild hitch (no black flash), the pill never overlaps the
-      action pill and fades with the chrome, rotating an item mid-view then reopening re-probes, and
+      swiping across two motion photos shows no player-rebuild hitch (no black flash), the pill sits under the top
+      bar and never overlaps the date/time pill, fades with the chrome, rotating an item mid-view then reopening
+      re-probes, and
       `adb shell du -sk /data/data/dev.ruurd.photos/cache/motion_cache` stays bounded after many plays.
     - Run `./gradlew qualityCheck` and `./gradlew :app:testDebugUnitTest`.
 

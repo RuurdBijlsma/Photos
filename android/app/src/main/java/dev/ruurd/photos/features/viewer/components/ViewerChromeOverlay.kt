@@ -115,6 +115,9 @@ fun ViewerChromeOverlay(
             onSetWallpaper = onSetWallpaper,
             canJumpToTimeline = canJumpToTimeline,
             onJumpToTimeline = onJumpToTimeline,
+            isMotionVisible = isMotionVisible,
+            isMotionPlaying = isMotionPlaying,
+            onToggleMotion = onToggleMotion,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusBarPadding + 6.dp, start = 8.dp, end = 8.dp),
@@ -140,9 +143,6 @@ fun ViewerChromeOverlay(
                 isAddToEnabled = isAddToEnabled,
                 isDeleteVisible = isDeleteVisible,
                 isDeleteEnabled = isDeleteEnabled,
-                isMotionVisible = isMotionVisible,
-                isMotionPlaying = isMotionPlaying,
-                onToggleMotion = onToggleMotion,
                 onRetryLocalOverwrite = onRetryLocalOverwrite,
                 onShare = onShare,
                 onAddTo = onAddTo,
