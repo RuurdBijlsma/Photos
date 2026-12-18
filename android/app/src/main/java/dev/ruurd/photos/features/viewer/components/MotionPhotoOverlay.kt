@@ -49,7 +49,7 @@ internal suspend fun playMotionSource(
     mediaId: String,
     controller: MotionPhotoController,
     session: MotionPhotoSession,
-    motionPhotoCache: MotionPhotoCache,
+    motionPhotoCache: MotionPhotoCacheStore,
     contentResolver: ContentResolver,
 ) {
     val localFile = if (source is MotionPhotoSource.LocalRange) {
@@ -77,7 +77,7 @@ internal fun MotionPhotoOverlay(
     source: MotionPhotoSource,
     controller: MotionPhotoController,
     session: MotionPhotoSession,
-    motionPhotoCache: MotionPhotoCache,
+    motionPhotoCache: MotionPhotoCacheStore,
     autoplayEnabled: Boolean,
     isChromeVisible: Boolean,
     isZoomed: Boolean,

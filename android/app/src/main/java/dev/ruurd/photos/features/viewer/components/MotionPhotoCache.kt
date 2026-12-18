@@ -3,45 +3,218 @@ package dev.ruurd.photos.features.viewer.components
 import android.content.ContentResolver
 import android.content.Context
 import androidx.core.net.toUri
-import kotlinx.coroutines.Dispatchers
+import dev.ruurd.photos.core.common.AppDispatchers
+import dev.ruurd.photos.core.common.SingleFlightGroup
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.channels.ReadableByteChannel
+import java.util.concurrent.ConcurrentHashMap
+
+/** Cached embedded motion video bytes for local still images. */
+interface MotionPhotoCacheStore {
+    /** Cached file for the embedded range, copying it out of [uri] on a miss. Null when the range can't be read. */
+    suspend fun copyLocalRange(contentResolver: ContentResolver, uri: String, startOffset: Long, length: Long): File?
+
+    /** Drops every cached file for [uri]; an in-flight copy for [uri] is discarded, not published. */
+    suspend fun evict(uri: String)
+
+    suspend fun clear()
+}
 
 /**
  * `cacheDir/motion_cache/` — embedded motion video bytes copied out of local still image files,
- * keyed by content URI + byte range so repeat playback doesn't re-copy. Cleared on sign-out like
- * [dev.ruurd.photos.core.image.ShareCache].
+ * keyed by content URI + byte range so repeat playback doesn't re-copy. Concurrent copies of one
+ * range share a single read; the directory is an LRU bounded by [maxSizeBytes]. Cleared on
+ * sign-out like [dev.ruurd.photos.core.image.ShareCache].
  */
-class MotionPhotoCache(context: Context) {
-    private val directory = File(context.cacheDir, CACHE_DIR)
+class MotionPhotoCache internal constructor(
+    private val directory: File,
+    scope: CoroutineScope,
+    private val dispatchers: AppDispatchers,
+    private val maxSizeBytes: Long,
+) : MotionPhotoCacheStore {
 
-    /** Cached file for the embedded range, copying it out of [uri] on a miss. Null when the range can't be read. */
-    suspend fun copyLocalRange(contentResolver: ContentResolver, uri: String, startOffset: Long, length: Long): File? = withContext(Dispatchers.IO) {
-        val dest = File(directory, keyFor(uri, startOffset, length))
-        if (dest.exists() && dest.length() == length) return@withContext dest
-        directory.mkdirs()
-        val copied = try {
-            contentResolver.openInputStream(uri.toUri())?.use { copyRange(it, startOffset, length, dest) }
-        } catch (_: Exception) {
-            false
-        } ?: false
-        if (copied) dest else null
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        dispatchers: AppDispatchers,
+        maxSizeBytes: Long = DEFAULT_MAX_SIZE_BYTES,
+    ) : this(
+        directory = File(context.cacheDir, CACHE_DIR),
+        scope = scope,
+        dispatchers = dispatchers,
+        maxSizeBytes = maxSizeBytes,
+    )
+
+    private val copies = SingleFlightGroup<String, File?>(scope, dispatchers.io)
+    private val trimLock = Any()
+
+    // Eviction timestamps per URI prefix, so a copy that was in flight when its item was edited
+    // or deleted publishes nothing. Only cleared on clear(); entries are tiny and evicts are rare.
+    private val evictedAt = ConcurrentHashMap<String, Long>()
+
+    override suspend fun copyLocalRange(
+        contentResolver: ContentResolver,
+        uri: String,
+        startOffset: Long,
+        length: Long,
+    ): File? = copyManaged(uri, startOffset, length) { part ->
+        readLocalRange(contentResolver, uri, startOffset, length, part)
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) {
-        directory.deleteRecursively()
+    /**
+     * Single-flight, budget-bounded copy around [read]: the hit path touches and returns the
+     * cached file, the miss path fills a `.part` sibling via [read] and publishes it under the
+     * trim lock. [read] returning false (or the copy being superseded) leaves nothing behind.
+     */
+    internal suspend fun copyManaged(
+        uri: String,
+        startOffset: Long,
+        length: Long,
+        read: suspend (part: File) -> Boolean,
+    ): File? {
+        val key = keyFor(uri, startOffset, length)
+        val dest = File(directory, key)
+        if (dest.exists() && dest.length() == length) {
+            dest.setLastModified(System.currentTimeMillis())
+            return dest
+        }
+        val startedAt = System.currentTimeMillis()
+        return copies.load(key) { _, isCurrent ->
+            directory.mkdirs()
+            val part = File(dest.absolutePath + TEMP_SUFFIX)
+            val copied = try {
+                read(part)
+            } catch (_: Exception) {
+                false
+            }
+            if (!copied || !isCurrent()) {
+                part.delete()
+                null
+            } else {
+                synchronized(trimLock) {
+                    val evicted = evictedAt[evictPrefix(uri)]
+                    if (evicted != null && evicted >= startedAt) {
+                        part.delete()
+                        null
+                    } else {
+                        publish(part, dest)
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun evict(uri: String) = withContext(dispatchers.io) {
+        val prefix = evictPrefix(uri)
+        evictedAt[prefix] = System.currentTimeMillis()
+        synchronized(trimLock) {
+            directory.listFiles()?.forEach { if (it.name.startsWith(prefix)) it.delete() }
+        }
+        Unit
+    }
+
+    override suspend fun clear() {
+        copies.clear()
+        withContext(dispatchers.io) {
+            synchronized(trimLock) {
+                directory.deleteRecursively()
+            }
+            evictedAt.clear()
+            Unit
+        }
+    }
+
+    private fun publish(part: File, dest: File): File? {
+        dest.delete()
+        if (!part.renameTo(dest)) {
+            part.delete()
+            return null
+        }
+        dest.setLastModified(System.currentTimeMillis())
+        trimLocked()
+        return dest
+    }
+
+    /** Drops the least recently used files until the directory fits [maxSizeBytes]. */
+    private fun trimLocked() {
+        val files = directory.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(TEMP_SUFFIX) }
+            ?.sortedBy { it.lastModified() }
+            ?: return
+        var total = files.sumOf { it.length() }
+        for (file in files) {
+            if (total <= maxSizeBytes) break
+            val length = file.length()
+            if (file.delete()) total -= length
+        }
+    }
+
+    /**
+     * Seeks the content URI's file descriptor straight to [startOffset] (most providers back it
+     * with a seekable fd) and falls back to a skip-based stream copy when the fd can't seek.
+     * The stream is never closed here: the descriptor's lifetime belongs to the ParcelFileDescriptor.
+     */
+    private fun readLocalRange(
+        contentResolver: ContentResolver,
+        uri: String,
+        startOffset: Long,
+        length: Long,
+        part: File,
+    ): Boolean {
+        if (startOffset < 0 || length <= 0) return false
+        val seeked = try {
+            contentResolver.openFileDescriptor(uri.toUri(), "r")?.use { pfd ->
+                val channel = FileInputStream(pfd.fileDescriptor).channel
+                part.outputStream().use { output ->
+                    channel.position(startOffset)
+                    copyFromChannel(channel, length, output)
+                }
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+        if (seeked) return true
+        return try {
+            contentResolver.openInputStream(uri.toUri())?.use { input ->
+                part.outputStream().use { output -> copyBounded(input, output, startOffset, length) }
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     // shortcut: URI+range key instead of a content hash; a file replaced in place with an identical
     // range replays stale bytes — upgrade to a content hash only if that is ever observed.
-    internal fun keyFor(uri: String, startOffset: Long, length: Long): String = uri.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("") + "_${startOffset}_$length.mp4"
+    internal fun keyFor(uri: String, startOffset: Long, length: Long): String = "${sanitizeUri(uri)}_${startOffset}_$length.mp4"
+
+    private fun sanitizeUri(uri: String): String = uri.map { if (it.isLetterOrDigit() || it in "._-") it else '_' }.joinToString("")
+
+    private fun evictPrefix(uri: String): String = "${sanitizeUri(uri)}_"
+
+    private fun copyFromChannel(channel: ReadableByteChannel, length: Long, output: OutputStream): Boolean {
+        val buffer = ByteBuffer.allocate(COPY_CHUNK)
+        var written = 0L
+        while (written < length) {
+            buffer.clear()
+            val read = channel.read(buffer)
+            if (read <= 0) return false
+            output.write(buffer.array(), 0, read)
+            written += read
+        }
+        return true
+    }
 
     companion object {
         private const val CACHE_DIR = "motion_cache"
         private const val TEMP_SUFFIX = ".part"
         private const val COPY_CHUNK = 8192
+        const val DEFAULT_MAX_SIZE_BYTES = 100L * 1024 * 1024
 
         /**
          * Copies `[startOffset, startOffset + length)` of [input] into [dest] via a `.part` sibling,

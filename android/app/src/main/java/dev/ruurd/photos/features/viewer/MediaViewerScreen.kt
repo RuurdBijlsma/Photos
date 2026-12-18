@@ -57,7 +57,7 @@ import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
-import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.features.viewer.components.MotionPhotoSourceResolver
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
 import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
@@ -89,7 +89,7 @@ fun MediaViewerScreen(
     viewModel: MediaViewerViewModel,
     okHttpClient: OkHttpClient,
     baseUrl: String,
-    motionPhotoCache: MotionPhotoCache,
+    motionPhotoCache: MotionPhotoCacheStore,
     localMotionPhotoReader: LocalMotionPhotoReaderSource,
     openSourceRect: Rect?,
     containerSize: IntSize,

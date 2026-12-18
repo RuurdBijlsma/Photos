@@ -105,7 +105,7 @@ internal class StorageModule(
     }
 
     val motionPhotoCache: MotionPhotoCache by lazy {
-        MotionPhotoCache(context = appContext)
+        MotionPhotoCache(context = appContext, scope = applicationScope, dispatchers = dispatchers)
     }
 
     val videoPreferencesStore: VideoPreferencesSource by lazy {
