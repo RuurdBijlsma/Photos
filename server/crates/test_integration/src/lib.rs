@@ -50,6 +50,9 @@ mod test_runner {
     use crate::tests::test_timeline::{
         test_get_photos_by_month, test_get_timeline_ids, test_get_timeline_ratios,
     };
+    use crate::tests::test_trash::{
+        test_soft_deleted_item_access, test_trash_timestamps_and_hard_delete,
+    };
     use crate::{execute_suite, run_test};
     use color_eyre::Result;
     use colored::*;
@@ -121,6 +124,9 @@ mod test_runner {
                 test_mobile_sync_retention_fallback,
                 test_check_hashes,
                 test_mobile_sync_hard_delete_tombstone,
+                // -- Trash --
+                test_soft_deleted_item_access,
+                test_trash_timestamps_and_hard_delete,
             ]
         );
 

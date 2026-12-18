@@ -40,6 +40,9 @@ pub async fn get_full_item_handler(
     let Some(item) = item else {
         return Err(AppError::NotFound(media_item_id));
     };
+    if item.deleted && item.user_id != user.id {
+        return Err(AppError::NotFound(media_item_id));
+    }
     if item.user_id != user.id && albums.is_empty() {
         return Err(AppError::NotFound(media_item_id));
     }
