@@ -124,10 +124,18 @@ internal fun ViewerPagerBindingEffects(
                     videoController.stopAndClear()
                 }
                 if (motionPhotoController.activeMediaId != null) {
-                    motionPhotoController.stopAndRelease()
+                    motionPhotoController.stop()
                 }
                 onPageChanged(nextId)
             }
+        }
+    }
+
+    // A swipe across motion photos kills playback the moment it starts: the source resolver
+    // re-resolves mid-scroll and the old item's clip must not keep decoding off-screen.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }.collect { inProgress ->
+            if (inProgress) motionPhotoController.stop()
         }
     }
 

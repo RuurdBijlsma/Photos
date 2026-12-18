@@ -17,6 +17,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -25,6 +26,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.delay
@@ -34,10 +36,10 @@ import java.io.File
 /**
  * Dedicated [ExoPlayer] for a motion photo's embedded video, separate from the viewer's shared
  * [ViewerVideoController]: lazily built on first play, always muted (`volume = 0f`), and stopped
- * at the presentation timestamp by [rememberMotionPhotoController]'s poll. Rebuilt when the source
- * kind flips because local `file://` and cloud `https://` playback need different data source
- * factories. No audio attributes are set: the builder default is not handling audio focus, which
- * is what a permanently muted motion photo wants.
+ * at the presentation timestamp by [rememberMotionPhotoController]'s poll. Local `file://` and
+ * cloud `https://` sources share one unified data source factory, so flipping between source kinds
+ * never rebuilds the player. Audio attributes are set explicitly without audio-focus handling,
+ * which is what a permanently muted motion photo wants.
  */
 @OptIn(UnstableApi::class)
 @Stable
@@ -61,12 +63,11 @@ class MotionPhotoController(
         private set
 
     /** Non-null once [play] has built the player; released only by [release]/[stopAndRelease]. */
-    var player: ExoPlayer? = null
+    var player: ExoPlayer? by mutableStateOf(null)
         private set
 
     private var positionMsState by mutableLongStateOf(0L)
     private var targetMsValue: Long? = null
-    private var playerIsLocal: Boolean? = null
 
     private val listener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
@@ -107,7 +108,7 @@ class MotionPhotoController(
             is MotionPhotoSource.Cloud ->
                 MediaItem.fromUri(source.url.toUri()).buildUpon().setMimeType(MimeTypes.VIDEO_MP4).build()
         } ?: return
-        val player = ensurePlayer(isLocal = source is MotionPhotoSource.LocalRange)
+        val player = ensurePlayer()
         targetMsValue = targetMs
         hasRenderedFirstFrame = false
         activeMediaId = mediaId
@@ -123,18 +124,20 @@ class MotionPhotoController(
         player.prepare()
     }
 
-    /** Stops and clears without releasing the player; used for target-reached, ended, zoom, hero, info panel, drag. */
+    /** Stops and clears without releasing the player; used for target-reached, ended, zoom, hero, info panel, drag, and page change. */
     fun stop() {
+        // Clear first: the overlay's surface gate keys on activeMediaId, and listener callbacks
+        // must not observe a stale id while the player is being torn down.
+        activeMediaId = null
         player?.let {
             it.stop()
             it.clearMediaItems()
         }
-        activeMediaId = null
         isPlaying = false
         hasRenderedFirstFrame = false
     }
 
-    /** Stops and releases; used for page change, close, `ON_STOP`, and losing top-entry. */
+    /** Stops and releases; used for close, `ON_STOP`, and losing top-entry. */
     fun stopAndRelease() {
         stop()
         release()
@@ -146,7 +149,6 @@ class MotionPhotoController(
             it.release()
         }
         player = null
-        playerIsLocal = null
     }
 
     /** Reads the position without recomposing the caller; mirrored into [syncPosition] at poll cadence. */
@@ -161,20 +163,30 @@ class MotionPhotoController(
 
     internal fun activeTargetMs(): Long? = targetMsValue
 
-    private fun ensurePlayer(isLocal: Boolean): ExoPlayer {
-        val existing = player
-        if (existing != null && playerIsLocal == isLocal) return existing
-        existing?.let {
-            it.removeListener(listener)
-            it.release()
-        }
-        val dataSourceFactory = if (isLocal) {
-            DefaultDataSource.Factory(appContext)
-        } else {
-            OkHttpDataSource.Factory(okHttpClient)
-        }
+    private fun ensurePlayer(): ExoPlayer {
+        player?.let { return it }
+        // One unified factory serves local file:// and cloud https:// sources alike, so switching
+        // between a local-XMP and a cloud motion.mp4 photo never rebuilds the player.
+        val dataSourceFactory = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(okHttpClient))
+        // Smaller buffers than the shared video player: motion clips are short and should start instantly.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                MOTION_MIN_BUFFER_MS,
+                MOTION_MAX_BUFFER_MS,
+                MOTION_BUFFER_FOR_PLAYBACK_MS,
+                MOTION_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            )
+            .build()
         val newPlayer = ExoPlayer.Builder(appContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                false,
+            )
             .build()
             .apply {
                 repeatMode = Player.REPEAT_MODE_OFF
@@ -182,7 +194,6 @@ class MotionPhotoController(
                 addListener(listener)
             }
         player = newPlayer
-        playerIsLocal = isLocal
         return newPlayer
     }
 }
@@ -237,3 +248,7 @@ fun rememberMotionPhotoController(
 }
 
 private const val MOTION_POLL_INTERVAL_MS = 33L
+private const val MOTION_MIN_BUFFER_MS = 5_000
+private const val MOTION_MAX_BUFFER_MS = 15_000
+private const val MOTION_BUFFER_FOR_PLAYBACK_MS = 1_000
+private const val MOTION_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
