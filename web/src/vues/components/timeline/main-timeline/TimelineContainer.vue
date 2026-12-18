@@ -23,6 +23,7 @@ import { useSelectionStore } from '@/scripts/stores/timeline/selectionStore.ts'
 import VirtualRow from '@/vues/components/timeline/main-timeline/VirtualRow.vue'
 import SelectionOverlay from '@/vues/components/timeline/timeline-components/SelectionOverlay.vue'
 import DateOverlay from '@/vues/components/timeline/timeline-components/DateOverlay.vue'
+import TimelineScrubber from '@/vues/components/timeline/timeline-components/TimelineScrubber.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useViewPhotoStore } from '@/scripts/stores/timeline/viewPhotoStore.ts'
 import { useSettingStore } from '@/scripts/stores/settingsStore.ts'
@@ -366,6 +367,20 @@ function handleMouseDown(e: MouseEvent) {
   e.preventDefault()
   isScrollDragging = true
   updateScrollPosition(e.clientY)
+}
+
+// Mobile scrubber (Android-style): synchronous seek by scroll fraction, month label pill
+const scrubLabel = ref<string | null>(null)
+
+function onScrubSeek(fraction: number) {
+  if (!scrollContainerEl.value) return
+  const maxScrollTop = scrollHeight.value - containerSize.value.height
+  if (maxScrollTop <= 0) return
+  const newScrollTop = fraction * maxScrollTop
+  scrollContainerEl.value.scrollTop = newScrollTop
+  currentScrollTop.value = newScrollTop
+  const date = layoutRowFromScrollTop(gridLayout.value, newScrollTop)?.date
+  scrubLabel.value = date ? `${MONTHS[date.getMonth()]} ${date.getFullYear()}` : null
 }
 
 function findRowIndexByMediaId(mediaId: string): number {
@@ -928,6 +943,15 @@ if (!timelineStore.isInitialized) timelineStore.initialize()
         </div>
       </div>
     </div>
+
+    <timeline-scrubber
+      v-if="responsive.isMobile && scrollHeight > containerSize.height"
+      :fraction="scrollPercentage"
+      :label="scrubLabel"
+      @seek="onScrubSeek"
+      @drag-start="isScrollingFast = true"
+      @drag-end="stopScrollingFast()"
+    />
   </div>
 </template>
 
@@ -936,6 +960,7 @@ if (!timelineStore.isInitialized) timelineStore.initialize()
   width: 100%;
   height: 100%;
   display: flex;
+  position: relative;
   --item-gap: calc(v-bind(ITEM_GAP) * 1px);
 }
 
