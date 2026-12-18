@@ -7,7 +7,7 @@
 
 ---
 
-### 7A: Shared Protos (`common.proto`) & Backend Bin Fixes
+### ✅ 7A: Shared Protos (`common.proto`) & Backend Bin Fixes
 
 **Goal:** Consolidate Camera protos into `common.proto` and fix server `/item` and `/trash` gaps so Bin works
 consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).

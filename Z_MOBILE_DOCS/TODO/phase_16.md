@@ -10,7 +10,7 @@ fallback. No backend changes: `/api/photos/{id}/item` already returns `has_thumb
 ---
 
 ### 16A: Motion Photos
-
+✅ 16A is done
 **Goal:** The viewer knows an item is a motion photo, resolves the video source (cloud `motion.mp4` or local XMP byte
 range), and plays it muted on the still photo only when the user taps the Motion pill (never automatically on open or
 swipe — deliberate divergence from the web viewer, so the tile→viewer hero animation stays clean). Shipped and
