@@ -25,7 +25,8 @@ sealed interface MotionPhotoSource {
 /**
  * Pure resolution of a motion photo source. Local XMP playback wins whenever the embedded range
  * parsed (it never waits on the `/item` fetch); the cloud `motion.mp4` is only offered when the
- * server flagged the item, thumbnails exist for it, and the device is online with a cloudId.
+ * item is flagged as motion (from the timeline row, or `/item` details once those arrive),
+ * thumbnails exist for it, and the device is online with a cloudId.
  */
 object MotionPhotoSourceResolver {
 
@@ -37,9 +38,15 @@ object MotionPhotoSourceResolver {
         baseUrl: String,
         isOnline: Boolean,
         timelineHasThumbnails: Boolean,
+        timelineIsMotionPhoto: Boolean = false,
+        timelinePresentationTimestampUs: Long? = null,
     ): MotionPhotoSource? {
-        val targetMs = details?.motionPhotoPresentationTimestampUs
-            ?.takeIf { it > 0 }
+        val targetMs = sequenceOf(
+            details?.motionPhotoPresentationTimestampUs,
+            timelinePresentationTimestampUs,
+        )
+            .filterNotNull()
+            .firstOrNull { it > 0 }
             ?.let { it / 1_000L }
             ?: localMotionVideo?.targetMs
 
@@ -52,7 +59,10 @@ object MotionPhotoSourceResolver {
             )
         }
 
-        if (details?.isMotionPhoto == true && timelineHasThumbnails && !cloudId.isNullOrBlank() && baseUrl.isNotBlank() && isOnline) {
+        // Details are authoritative once fetched (the server clears the flag when motion
+        // extraction fails); the timeline row bridges the gap until then.
+        val isMotionPhoto = details?.isMotionPhoto ?: timelineIsMotionPhoto
+        if (isMotionPhoto && timelineHasThumbnails && !cloudId.isNullOrBlank() && baseUrl.isNotBlank() && isOnline) {
             return MotionPhotoSource.Cloud(
                 url = "$baseUrl/thumbnails/$cloudId/motion.mp4",
                 targetMs = targetMs,

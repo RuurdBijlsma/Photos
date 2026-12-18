@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.network.cookie.PersistentCookieJar
 import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.model.User
@@ -43,6 +44,7 @@ class SessionManager(
         private val KEY_USER_MEDIA_FOLDER = stringPreferencesKey("user_media_folder")
         private val KEY_USER_AVATAR_ID = stringPreferencesKey("user_avatar_id")
         private val KEY_LATEST_SYNC_TIMESTAMP = longPreferencesKey("latest_sync_timestamp")
+        private val KEY_SYNCED_SCHEMA_VERSION = intPreferencesKey("synced_schema_version")
         private val KEY_SCAN_SIGNATURE = stringPreferencesKey("scan_signature")
     }
 
@@ -79,7 +81,17 @@ class SessionManager(
             val prefs = context.sessionDataStore.data.first()
             val url = prefs[KEY_SERVER_URL] ?: DEFAULT_SERVER_URL
             _serverUrl.value = normalizeServerUrl(url).ifEmpty { DEFAULT_SERVER_URL }
-            _latestSyncTimestamp.value = prefs[KEY_LATEST_SYNC_TIMESTAMP] ?: 0L
+            // A Room schema upgrade adds fields that delta sync only sends for items changed since
+            // its cursor, so drop the cursor once to force a full snapshot that backfills them.
+            if (prefs[KEY_SYNCED_SCHEMA_VERSION] != AppDatabase.VERSION) {
+                _latestSyncTimestamp.value = 0L
+                context.sessionDataStore.edit { edited ->
+                    edited.remove(KEY_LATEST_SYNC_TIMESTAMP)
+                    edited[KEY_SYNCED_SCHEMA_VERSION] = AppDatabase.VERSION
+                }
+            } else {
+                _latestSyncTimestamp.value = prefs[KEY_LATEST_SYNC_TIMESTAMP] ?: 0L
+            }
             _hasScanSignature.value = prefs[KEY_SCAN_SIGNATURE] != null
 
             val userId = prefs[KEY_USER_ID]
@@ -184,6 +196,7 @@ class SessionManager(
                     prefs.remove(KEY_USER_MEDIA_FOLDER)
                     prefs.remove(KEY_USER_AVATAR_ID)
                     prefs.remove(KEY_LATEST_SYNC_TIMESTAMP)
+                    prefs.remove(KEY_SYNCED_SCHEMA_VERSION)
                     // The local rows are gone, so the next scan must not be skipped as unchanged.
                     prefs.remove(KEY_SCAN_SIGNATURE)
                 }

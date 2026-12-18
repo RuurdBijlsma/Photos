@@ -65,6 +65,12 @@ data class MediaEntity(
     @ColumnInfo(name = "has_thumbnails")
     val hasThumbnails: Boolean = false,
 
+    @ColumnInfo(name = "is_motion_photo")
+    val isMotionPhoto: Boolean = false,
+
+    @ColumnInfo(name = "motion_photo_presentation_timestamp_us")
+    val motionPhotoPresentationTimestampUs: Long? = null,
+
     @ColumnInfo(name = "blake3_hash")
     val blake3Hash: String? = null,
 
@@ -85,4 +91,6 @@ fun MediaEntity.toTimelineProjection(): TimelineMediaProjection = TimelineMediaP
     syncStatus = syncStatus,
     sortTimestamp = sortTimestamp,
     timezoneOffsetMinutes = timezoneOffsetMinutes,
+    isMotionPhoto = isMotionPhoto,
+    motionPhotoPresentationTimestampUs = motionPhotoPresentationTimestampUs,
 )

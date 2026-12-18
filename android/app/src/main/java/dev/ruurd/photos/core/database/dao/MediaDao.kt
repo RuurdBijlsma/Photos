@@ -22,7 +22,7 @@ interface MediaDao {
 
     @Query(
         """
-        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes
+        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes, m.is_motion_photo, m.motion_photo_presentation_timestamp_us
         FROM media_item m
         LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
         WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
@@ -45,7 +45,7 @@ interface MediaDao {
 
     @Query(
         """
-        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes
+        SELECT m.id, m.cloud_id, m.local_content_uri, m.year_month, m.ratio, m.is_video, m.duration_ms, m.has_thumbnails, m.sync_status, m.sort_timestamp, m.timezone_offset_minutes, m.is_motion_photo, m.motion_photo_presentation_timestamp_us
         FROM media_item m
         LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
         WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
@@ -57,7 +57,7 @@ interface MediaDao {
     /** Device-folder view: unfiltered by backup state so unbacked-up copies show up. */
     @Query(
         """
-        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes
+        SELECT id, cloud_id, local_content_uri, year_month, ratio, is_video, duration_ms, has_thumbnails, sync_status, sort_timestamp, timezone_offset_minutes, is_motion_photo, motion_photo_presentation_timestamp_us
         FROM media_item
         WHERE bucket_id = :bucketId
         ORDER BY year_month DESC, sort_timestamp DESC, id DESC

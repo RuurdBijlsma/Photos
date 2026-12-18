@@ -174,4 +174,78 @@ class MotionPhotoSourceResolverTest {
             ),
         )
     }
+
+    @Test
+    fun `timeline motion flag resolves cloud source before details arrive`() {
+        val source = MotionPhotoSourceResolver.resolve(
+            details = null,
+            localContentUri = null,
+            localMotionVideo = null,
+            cloudId = "c1",
+            baseUrl = "http://server",
+            isOnline = true,
+            timelineHasThumbnails = true,
+            timelineIsMotionPhoto = true,
+            timelinePresentationTimestampUs = 1_500_000L,
+        )
+
+        assertEquals(
+            MotionPhotoSource.Cloud(url = "http://server/thumbnails/c1/motion.mp4", targetMs = 1_500L),
+            source,
+        )
+    }
+
+    @Test
+    fun `timeline timestamp fills in when details carry no timestamp`() {
+        val source = MotionPhotoSourceResolver.resolve(
+            details = MediaDetails(cloudId = "c1", isMotionPhoto = true),
+            localContentUri = null,
+            localMotionVideo = null,
+            cloudId = "c1",
+            baseUrl = "http://server",
+            isOnline = true,
+            timelineHasThumbnails = true,
+            timelineIsMotionPhoto = true,
+            timelinePresentationTimestampUs = 2_000_000L,
+        )
+
+        assertEquals(2_000L, (source as MotionPhotoSource.Cloud).targetMs)
+    }
+
+    @Test
+    fun `details false overrides timeline motion flag`() {
+        assertNull(
+            MotionPhotoSourceResolver.resolve(
+                details = MediaDetails(cloudId = "c1", isMotionPhoto = false),
+                localContentUri = null,
+                localMotionVideo = null,
+                cloudId = "c1",
+                baseUrl = "http://server",
+                isOnline = true,
+                timelineHasThumbnails = true,
+                timelineIsMotionPhoto = true,
+                timelinePresentationTimestampUs = 2_000_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun `non-positive timeline timestamp is ignored`() {
+        val source = MotionPhotoSourceResolver.resolve(
+            details = null,
+            localContentUri = null,
+            localMotionVideo = null,
+            cloudId = "c1",
+            baseUrl = "http://server",
+            isOnline = true,
+            timelineHasThumbnails = true,
+            timelineIsMotionPhoto = true,
+            timelinePresentationTimestampUs = 0L,
+        )
+
+        assertEquals(
+            MotionPhotoSource.Cloud(url = "http://server/thumbnails/c1/motion.mp4", targetMs = null),
+            source,
+        )
+    }
 }

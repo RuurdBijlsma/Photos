@@ -262,6 +262,8 @@ fun MediaViewerScreen(
                 baseUrl = baseUrl,
                 isOnline = isOnline,
                 timelineHasThumbnails = item.hasThumbnails,
+                timelineIsMotionPhoto = item.isMotionPhoto,
+                timelinePresentationTimestampUs = item.motionPhotoPresentationTimestampUs,
             )
         }
     }
