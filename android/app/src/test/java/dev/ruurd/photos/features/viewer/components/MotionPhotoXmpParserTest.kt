@@ -34,7 +34,13 @@ class MotionPhotoXmpParserTest {
 
     @Test
     fun `prefers container over legacy`() {
-        val video = MotionPhotoXmpParser.parse(CONTAINER_XMP + LEGACY_ATTRIBUTES, FILE_SIZE)
+        // Legacy attributes ride on the same rdf:Description so the packet stays one valid document.
+        val xmp = CONTAINER_XMP.replace(
+            "GCamera:MotionPhotoVersion=\"1\"",
+            "GCamera:MotionPhotoVersion=\"1\" GCamera:MicroVideo=\"1\" GCamera:MicroVideoOffset=\"512\"",
+        )
+
+        val video = MotionPhotoXmpParser.parse(xmp, FILE_SIZE)
 
         assertEquals(LocalMotionVideo(startOffset = FILE_SIZE - 2048L, length = 2048L, targetMs = null), video)
     }
@@ -71,6 +77,58 @@ class MotionPhotoXmpParserTest {
             MotionPhotoXmpParser.parse(CONTAINER_XMP.replace("Item:Length=\"2048\"", "Item:Length=\"3000000\""), FILE_SIZE),
         )
         assertNull(MotionPhotoXmpParser.parse(LEGACY_XMP.replace("GCamera:MicroVideoOffset=\"512\"", "GCamera:MicroVideoOffset=\"3000000\""), FILE_SIZE))
+    }
+
+    @Test
+    fun `parses child-element style motion item`() {
+        val xmp = """
+            <x:xmpmeta xmlns:x="adobe:ns:meta/">
+              <rdf:RDF xmlns:rdf="http://www.w3.org/1999-02-22-rdf-syntax-ns#">
+                <rdf:Description rdf:about=""
+                    xmlns:Container="http://ns.google.com/photos/1.0/container/"
+                    xmlns:Item="http://ns.google.com/photos/1.0/container/item/"
+                    xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"
+                  GCamera:MotionPhotoPresentationTimestampUs="1500000">
+                  <Container:Directory>
+                    <rdf:Seq>
+                      <rdf:li>
+                        <Container:Item>
+                          <Item:Semantic>MotionPhoto</Item:Semantic>
+                          <Item:Mime>video/mp4</Item:Mime>
+                          <Item:Length>2048</Item:Length>
+                        </Container:Item>
+                      </rdf:li>
+                    </rdf:Seq>
+                  </Container:Directory>
+                </rdf:Description>
+              </rdf:RDF>
+            </x:xmpmeta>
+        """.trimIndent()
+
+        val video = MotionPhotoXmpParser.parse(xmp, FILE_SIZE)
+
+        assertEquals(LocalMotionVideo(startOffset = FILE_SIZE - 2048L, length = 2048L, targetMs = 1_500L), video)
+    }
+
+    @Test
+    fun `uppercase mime still matches video mp4`() {
+        val xmp = CONTAINER_XMP.replace("Item:Mime=\"video/mp4\"", "Item:Mime=\"VIDEO/MP4\"")
+
+        val video = MotionPhotoXmpParser.parse(xmp, FILE_SIZE)
+
+        assertEquals(LocalMotionVideo(startOffset = FILE_SIZE - 2048L, length = 2048L, targetMs = null), video)
+    }
+
+    @Test
+    fun `ignores padding attribute and extra directory items`() {
+        val xmp = CONTAINER_XMP.replace(
+            "</rdf:Seq>",
+            """<rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Trailing" Item:Mime="image/jpeg" Item:Length="1"/></rdf:li></rdf:Seq>""",
+        )
+
+        val video = MotionPhotoXmpParser.parse(xmp, FILE_SIZE)
+
+        assertEquals(LocalMotionVideo(startOffset = FILE_SIZE - 2048L, length = 2048L, targetMs = null), video)
     }
 
     @Test
@@ -136,11 +194,5 @@ class MotionPhotoXmpParserTest {
             </x:xmpmeta>
         """.trimIndent()
 
-        val LEGACY_ATTRIBUTES = """
-            <rdf:Description rdf:about=""
-                xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"
-              GCamera:MicroVideo="1"
-              GCamera:MicroVideoOffset="512"/>
-        """.trimIndent()
     }
 }
