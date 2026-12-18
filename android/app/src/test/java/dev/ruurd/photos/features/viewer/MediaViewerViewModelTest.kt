@@ -1486,39 +1486,6 @@ class MediaViewerViewModelTest {
     }
 
     @Test
-    fun `motion autoplay is marked once per item and never removed`() = testScope.runTest {
-        val repo = FakeMediaRepository()
-        repo.upsertAll(
-            listOf(
-                MediaEntity(id = "p1", sortTimestamp = 2000L, yearMonth = 202611),
-                MediaEntity(id = "p2", sortTimestamp = 1000L, yearMonth = 202611),
-            ),
-        )
-        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
-        runCurrent()
-        val viewModel = MediaViewerViewModel(
-            initialMediaId = "p1",
-            timelineProjectionStore = store,
-            mediaRepository = repo,
-            mediaDetailsRepository = detailsRepository,
-            fullResFileCache = FakeFullResFileStore(),
-            localMediaInfoReader = FakeLocalMediaInfoSource(),
-            mediaFileSharer = FakeMediaFileSharer(),
-            dispatchers = dispatchers,
-        )
-        runCurrent()
-
-        assertFalse(viewModel.hasAutoplayedMotion("p1"))
-        viewModel.markMotionAutoplayed("p1")
-
-        assertTrue(viewModel.hasAutoplayedMotion("p1"))
-        assertFalse(viewModel.hasAutoplayedMotion("p2"))
-
-        viewModel.viewModelScope.cancel()
-        store.stop()
-    }
-
-    @Test
     fun `active transfer blocks rotate and date-time edits while queued allows them`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsert(

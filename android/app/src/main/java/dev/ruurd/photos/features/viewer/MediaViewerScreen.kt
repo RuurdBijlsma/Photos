@@ -112,7 +112,6 @@ fun MediaViewerScreen(
     onJumpToTimeline: (mediaId: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val motionPrefs by viewModel.motionPhotoPreferences.collectAsState()
     val items = uiState.items
     val context = LocalContext.current
     val appContext = context.applicationContext
@@ -249,8 +248,8 @@ fun MediaViewerScreen(
         }
     }
 
-    // The overflow-menu entry and the bottom pill mirror the page's source resolution for the
-    // active item; the XMP probe itself lives in the ViewModel's metadata loader.
+    // The bottom Motion pill mirrors the page's source resolution for the active item; the XMP
+    // probe itself lives in the ViewModel's metadata loader.
     val activeLocalMotionVideo = activeItem?.let { uiState.motionVideosById[it.id] }
     val activeMotionSource = remember(activeItem, activeDetails, activeLocalMotionVideo, baseUrl, isOnline) {
         activeItem?.let { item ->
@@ -476,12 +475,6 @@ fun MediaViewerScreen(
                 transition = transition,
                 videoController = videoController,
                 motionPhotoController = motionPhotoController,
-                activeMotionSource = activeMotionSource,
-                motionPhotoCache = motionPhotoCache,
-                motionAutoplayEnabled = motionPrefs.autoplayEnabled,
-                onMotionAutoplayedGuard = viewModel::hasAutoplayedMotion,
-                onMotionAutoplayed = viewModel::markMotionAutoplayed,
-                onMotionFailed = viewModel::markMotionFailed,
                 hdrCoordinator = hdrCoordinator,
                 isUnmeteredWithoutDataSaver = viewModel::isUnmeteredWithoutDataSaver,
                 onTapPage = handlePageTap,
@@ -637,11 +630,8 @@ fun MediaViewerScreen(
                 isBackUpVisible = isBackUpVisible,
                 isWallpaperVisible = isWallpaperVisible,
                 isSettingWallpaper = uiState.isSettingWallpaper,
-                isMotionMenuVisible = isMotionAvailable,
                 isMotionVisible = isMotionAvailable,
                 isMotionPlaying = isMotionPlaying,
-                onPlayMotion = playActiveMotion,
-                onStopMotion = stopMotion,
                 onToggleMotion = {
                     if (isMotionPlaying) stopMotion() else playActiveMotion()
                 },

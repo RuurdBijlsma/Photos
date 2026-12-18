@@ -3,8 +3,6 @@ package dev.ruurd.photos.features.viewer
 import androidx.compose.runtime.Immutable
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
-import dev.ruurd.photos.core.network.MotionPhotoPreferences
-import dev.ruurd.photos.core.network.MotionPhotoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferences
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.domain.model.LocalMediaInfo
@@ -126,16 +124,5 @@ class InMemoryVideoPreferencesSource(
 
     override suspend fun setPreferredQuality(quality: VideoQuality) {
         _preferences.value = _preferences.value.copy(preferredQuality = quality)
-    }
-}
-
-class InMemoryMotionPhotoPreferencesSource(
-    initial: MotionPhotoPreferences = MotionPhotoPreferences(),
-) : MotionPhotoPreferencesSource {
-    private val _preferences = MutableStateFlow(initial)
-    override val preferences: StateFlow<MotionPhotoPreferences> = _preferences.asStateFlow()
-
-    override suspend fun setAutoplayEnabled(enabled: Boolean) {
-        _preferences.value = _preferences.value.copy(autoplayEnabled = enabled)
     }
 }

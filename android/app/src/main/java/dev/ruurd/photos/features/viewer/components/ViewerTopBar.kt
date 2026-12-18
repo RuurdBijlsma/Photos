@@ -20,8 +20,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Info
@@ -84,10 +82,6 @@ internal fun ViewerTopBar(
     canJumpToTimeline: Boolean,
     onJumpToTimeline: () -> Unit,
     modifier: Modifier = Modifier,
-    isMotionMenuVisible: Boolean = false,
-    isMotionPlaying: Boolean = false,
-    onPlayMotion: () -> Unit = {},
-    onStopMotion: () -> Unit = {},
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -212,10 +206,6 @@ internal fun ViewerTopBar(
                 onReprocess = onReprocess,
                 onBackUp = onBackUp,
                 onSetWallpaper = onSetWallpaper,
-                isMotionMenuVisible = isMotionMenuVisible,
-                isMotionPlaying = isMotionPlaying,
-                onPlayMotion = onPlayMotion,
-                onStopMotion = onStopMotion,
                 modifier = Modifier.graphicsLayer { this.alpha = alpha },
             )
         }
@@ -241,10 +231,6 @@ private fun ViewerOverflowMenuButton(
     onReprocess: () -> Unit,
     onBackUp: () -> Unit,
     onSetWallpaper: () -> Unit,
-    isMotionMenuVisible: Boolean,
-    isMotionPlaying: Boolean,
-    onPlayMotion: () -> Unit,
-    onStopMotion: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var isMenuExpanded by remember { mutableStateOf(false) }
@@ -314,25 +300,6 @@ private fun ViewerOverflowMenuButton(
                     onClick = {
                         isMenuExpanded = false
                         videoChromeState.onToggleLoop()
-                    },
-                )
-            }
-            if (isMotionMenuVisible) {
-                DropdownMenuItem(
-                    text = { Text(if (isMotionPlaying) "Stop motion photo" else "Play motion photo") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (isMotionPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                        )
-                    },
-                    onClick = {
-                        isMenuExpanded = false
-                        if (isMotionPlaying) {
-                            onStopMotion()
-                        } else {
-                            onPlayMotion()
-                        }
                     },
                 )
             }

@@ -11,8 +11,6 @@ import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageCacheEvictor
 import dev.ruurd.photos.core.image.MediaImageRevisions
-import dev.ruurd.photos.core.network.MotionPhotoPreferences
-import dev.ruurd.photos.core.network.MotionPhotoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.permissions.MediaWriteConsent
 import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
@@ -64,7 +62,6 @@ class MediaViewerViewModel(
     private val mediaFileSharer: MediaFileSharer,
     private val dispatchers: AppDispatchers,
     videoPreferencesStore: VideoPreferencesSource = InMemoryVideoPreferencesSource(),
-    motionPhotoPreferencesStore: MotionPhotoPreferencesSource = InMemoryMotionPhotoPreferencesSource(),
     isUnmeteredWithoutDataSaverProvider: () -> Boolean = { true },
     private val mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
     mediaMutationRepository: MediaMutationRepository? = null,
@@ -102,8 +99,6 @@ class MediaViewerViewModel(
         ),
     )
     val uiState: StateFlow<MediaViewerUiState> = _uiState.asStateFlow()
-
-    val motionPhotoPreferences: StateFlow<MotionPhotoPreferences> = motionPhotoPreferencesStore.preferences
 
     private val metadataLoader = ViewerMetadataLoader(
         scope = viewModelScope,
@@ -591,15 +586,6 @@ class MediaViewerViewModel(
             mediaId = mediaId,
             hasLocalOverwriteFailure = { it in _uiState.value.localOverwriteFailedIds },
         )
-    }
-
-    // Motion autoplay fires once per item per viewer session; not UiState — nothing renders from it.
-    private val autoplayedMotionIds = mutableSetOf<String>()
-
-    fun hasAutoplayedMotion(mediaId: String): Boolean = mediaId in autoplayedMotionIds
-
-    fun markMotionAutoplayed(mediaId: String) {
-        autoplayedMotionIds += mediaId
     }
 
     fun markMotionFailed(mediaId: String) {

@@ -10,12 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
@@ -24,10 +22,9 @@ import androidx.media3.ui.compose.state.rememberPresentationState
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 
 /**
- * Playback entry point shared by the viewer overlay (autoplay) and the bottom bar pill / top bar
- * overflow menu: copies a local embedded byte range into the motion cache first (a failed copy
- * marks the item failed through [onFailed] and returns silently — motion never shows error UI),
- * then starts the dedicated motion player.
+ * Playback entry point for the bottom bar Motion pill: copies a local embedded byte range into the
+ * motion cache first (a failed copy marks the item failed through [onFailed] and returns silently —
+ * motion never shows error UI), then starts the dedicated motion player.
  */
 internal suspend fun playMotionSource(
     source: MotionPhotoSource,
@@ -56,51 +53,22 @@ internal suspend fun playMotionSource(
  * composes as soon as playback starts and cross-fades in once the first frame has rendered and
  * the presentation size is known (the still shows through until then — no black flash, no
  * shutter). Composed only for the settled current page of a non-video item; hidden whenever the
- * still is obscured or transformed.
+ * still is obscured or transformed. Playback starts only from the Motion pill.
  */
 @OptIn(UnstableApi::class)
 @Composable
 internal fun MotionPhotoOverlay(
     item: TimelineMediaProjection,
-    source: MotionPhotoSource?,
     controller: MotionPhotoController,
-    motionPhotoCache: MotionPhotoCacheStore,
-    autoplayEnabled: Boolean,
     isFailed: Boolean,
     isZoomed: Boolean,
     transition: MediaViewerTransitionState,
     isTopEntry: Boolean,
-    onAutoplayedGuard: (String) -> Boolean,
-    onAutoplayed: (String) -> Unit,
-    onMotionFailed: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-
     val canPlay = isTopEntry && !isZoomed && !transition.isInfoPanelActive && !transition.isDragging &&
         !transition.isPredictiveBacking && !transition.isOpeningHero && !transition.isClosing && !isFailed
     // 16B: also gate on !panoActive when the pano viewer lands
-
-    // Keyed on source presence, not the source instance: a `/item` arrival mid byte-range copy
-    // recomputes the source and must not cancel an already-marked autoplay, so the copy reads the
-    // latest source through [rememberUpdatedState] when it starts.
-    val currentSource by rememberUpdatedState(source)
-    val currentCanPlay by rememberUpdatedState(canPlay)
-    LaunchedEffect(item.id, source != null, autoplayEnabled, canPlay) {
-        val playbackSource = currentSource ?: return@LaunchedEffect
-        if (!autoplayEnabled || !canPlay || onAutoplayedGuard(item.id)) return@LaunchedEffect
-        // Mark before starting: a failed/404 motion never retries on recomposition.
-        onAutoplayed(item.id)
-        playMotionSource(
-            source = playbackSource,
-            mediaId = item.id,
-            controller = controller,
-            motionPhotoCache = motionPhotoCache,
-            contentResolver = context.contentResolver,
-            onFailed = onMotionFailed,
-            canStillPlay = { currentCanPlay },
-        )
-    }
 
     val isMotionActive = controller.activeMediaId == item.id
 

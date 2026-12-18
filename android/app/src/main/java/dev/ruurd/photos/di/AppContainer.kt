@@ -30,7 +30,6 @@ import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
-import dev.ruurd.photos.core.network.MotionPhotoPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.network.UploadTicketProvider
@@ -161,7 +160,6 @@ interface AppContainer {
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
     val videoPreferencesStore: VideoPreferencesSource
-    val motionPhotoPreferencesStore: MotionPhotoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
@@ -259,8 +257,6 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val localMotionPhotoReader: LocalMotionPhotoReaderSource get() = storage.localMotionPhotoReader
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
-    override val motionPhotoPreferencesStore: MotionPhotoPreferencesSource
-        get() = storage.motionPhotoPreferencesStore
     override val gridScalePreferencesSource: GridScalePreferencesSource
         get() = storage.gridScalePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
@@ -814,7 +810,6 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaFileSharer = mediaFileSharer,
                 dispatchers = dispatchers,
                 videoPreferencesStore = videoPreferencesStore,
-                motionPhotoPreferencesStore = motionPhotoPreferencesStore,
                 isUnmeteredWithoutDataSaverProvider = networkMonitor::isUnmeteredWithoutDataSaver,
                 mediaRefreshCoordinator = mediaRefreshCoordinator,
                 mediaMutationRepository = mediaMutationRepository,
