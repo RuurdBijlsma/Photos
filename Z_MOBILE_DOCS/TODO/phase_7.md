@@ -46,9 +46,9 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
     - Update `get_trash_items` SQL to select
       `ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT AS "sort_timestamp?"` and
       `ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT AS "timezone_offset_minutes?"`
-      (matching `camera/service.rs::get_camera_photos` and `album_store.rs::list_sorted_media_items`) so trashed items
-      display accurate local capture timestamps in `ViewerTopBar` / `MediaInfoPanel` even offline or before `/item`
-      resolves.
+      (matching `camera/service.rs::get_camera_photos` and `album_store.rs::list_sorted_media_items`, and ordering by
+      `sort_timestamp DESC, id DESC` for deterministic `FLAT` tie-breaking) so trashed items display accurate local
+      capture timestamps in `ViewerTopBar` / `MediaInfoPanel` even offline or before `/item` resolves.
 - [ ] **Verification (7A):**
     - Add `test_integration` coverage for `GET /api/photos/{id}/item` on soft-deleted owner items vs. non-owner
       shared-album collaborators, `/api/trash` timestamps, and `/api/trash/restore` / `/api/trash/hard-delete`.
@@ -81,29 +81,37 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
       via `MediaRepository.getAllByCloudIds(...)` (falling back to `hasThumbnails = false` →
       `/api/photos/{thumbnailId}/thumbnail?size=...` when absent from Room, because `CameraInfo` does not carry
       `has_thumbnails`).
-    - Fetch `GET /api/camera/{make}/{model}`, treating HTTP `404` during refreshes as an empty item list (`0` items) so
-      binning the last photo of a camera degrades cleanly to an empty camera state instead of surfacing an error banner.
+    - Fetch `GET /api/camera/{make}/{model}`, treating HTTP `404` on both initial load and refreshes as an empty item
+      list (`0` items) so binning the last photo of a camera, restoring an emptied camera after process death, or
+      opening a recently emptied camera from the Info panel degrades cleanly to an empty camera state instead of
+      surfacing an error banner.
 - [ ] **Implement `BinRepository` (`GET /api/trash`, `GET /api/system/stats`, `restore`, `hardDelete`):**
     - Fetch `GET /api/trash` and `GET /api/system/stats` (`allowFileDeletion`, defaulting conservatively to `false`
       until confirmed `true` so `"Empty Bin"` and `"Delete permanently"` never flash enabled when disabled or
       unreachable).
+    - Expose a `SharedFlow<Set<String>>` (e.g., `removedBinCloudIds`) emitted after successful `restore` and
+      `hardDelete` calls so `BinViewModel` stays synchronized across both `BinScreen` multi-select and single-item
+      viewer actions without extra `ViewerHost` callback plumbing.
     - **On permanent delete (`DELETE /api/trash/hard-delete`):** Evict deleted `cloudId`s from `MediaDetailsRepository`,
-      `FullResFileStore`, and `ShareCache`. Leave any `LOCAL_ONLY` (`autoBackupSuppressed = true`) phone copies the user
-      kept via "Delete from Server" untouched in Room.
+      `FullResFileStore`, and `ShareCache`, and emit them on `removedBinCloudIds`. Leave any `LOCAL_ONLY`
+      (`autoBackupSuppressed = true`) phone copies the user kept via "Delete from Server" untouched in Room.
     - **On restore (`POST /api/trash/restore`):**
-        - Invalidate `MediaDetailsRepository` for restored `cloudId`s, then run
-          `mediaRefreshCoordinator.syncNowAndAwait()` and best-effort `albumRepository.refreshCachedAlbums()` so
-          restored items reappear immediately in the timeline and cached albums.
-        - **Hash re-linking beyond Pass 1:** Unlike `DeleteMediaUseCase.undo()` (which retains an in-memory
-          `revertedLinks` map), restoring later from Bin has no `revertedLinks`. Query `getHashedLocalOnlyRows()`, call
-          `POST /api/upload/check-hashes` filtered to `restoredCloudIds`, and run `PassTwoReconciler` so
+        - **Hash re-linking *before* delta sync:** Unlike `DeleteMediaUseCase.undo()` (which retains an in-memory
+          `revertedLinks` map), restoring later from Bin has no `revertedLinks`. Because `POST /api/trash/restore` has
+          already committed `deleted = false` on the server, query `getHashedLocalOnlyRows()`, call chunked
+          `POST /api/upload/check-hashes` (filtered to `restoredCloudIds`), and run `PassTwoReconciler` **before**
+          `mediaRefreshCoordinator.syncNowAndAwait()` (matching `DeleteMediaUseCase.undo()`). This re-links
           previously-uploaded `LOCAL_ONLY` (`autoBackupSuppressed = true`) items with `> 24h` timestamp drift (e.g.,
-          screenshots without EXIF) re-link cleanly to `SYNCED` (`autoBackupSuppressed = false`) instead of spawning
-          duplicate `CLOUD_ONLY` + `LOCAL_ONLY` rows (items with `blake3Hash == null` still re-link via Pass 1 within
-          `±24h` or appear as `CLOUD_ONLY` otherwise).
+          screenshots without EXIF) directly to `SYNCED` (`autoBackupSuppressed = false`) while preserving their
+          `local_<id>` row identity instead of creating a transient `CLOUD_ONLY` duplicate during sync (items with
+          `blake3Hash == null` still re-link via Pass 1 within `±24h` or appear as `CLOUD_ONLY` otherwise).
+        - Emit restored `cloudId`s on `removedBinCloudIds`, invalidate `MediaDetailsRepository` for restored
+          `cloudId`s, then run `mediaRefreshCoordinator.syncNowAndAwait()` and best-effort
+          `albumRepository.refreshCachedAlbums()` so restored items reappear immediately in the timeline and cached
+          albums.
 - [ ] **Session cleanup (`AppContainer.kt`):**
-    - Clear any in-memory `CameraRepository` / `BinRepository` / `SystemStats` state inside
-      `DefaultAppContainer.clearSessionData()` on sign-out or 401 revocation.
+    - Clear any in-memory `CameraRepository` / `BinRepository` / `SystemStats` state (resetting `allowFileDeletion` to
+      `false`) inside `DefaultAppContainer.clearSessionData()` on sign-out or 401 revocation.
 - [ ] **Verification (7B):**
     - JVM unit tests for `MediaMutationRepositoryImpl` (`hardDelete` chunking and `403`/`400` parsing),
       `CameraRepository` (cover Room enrichment and `404` empty refresh), and `BinRepository` (`allowFileDeletion`
@@ -140,22 +148,30 @@ Info sheet's camera card clickable.
       `sort_timestamp DESC`) into a screen-owned
       `RemoteTimelineProjectionSource(groupingMode = BY_MONTH, linkLocalCopies = true, removeOnCloudDelete = true)`.
     - Reuse `JustifiedMediaGrid` (`BY_MONTH`), `rememberTimelineLazyListState()`,
-      `scrollToMediaIfNeeded(..., leadingItemCount = 1)`, `SelectionChrome` (`Share` via `shareProjections`,
-      `Add to album`, `Bin`, `Delete from device`, `Back up` for local copies, and `onUndoAvailable`), and an overlay
-      top bar with fixed top `contentPadding` (matching `DeviceFolderDetailScreen` so long-press drag-select never
-      shifts tiles under the finger).
+      `scrollToMediaIfNeeded(..., leadingItemCount = 1)`, `PendingScrollSignal` handling,
+      `BackHandler(enabled = isSelectionMode)`, `SelectionChrome` (`Share` via `shareProjections`, `Add to album`,
+      `Bin`, `Delete from device`, `Back up` for local copies, and `onUndoAvailable`), and an overlay top bar with fixed
+      top `contentPadding` (matching `DeviceFolderDetailScreen` so long-press drag-select never shifts tiles under the
+      finger).
     - Pass a header card (`leadingContent`: camera icon container, model title, brand + item count matching
-      `CameraView.vue`), empty state (`"No media found for this camera"`), pull-to-refresh (including refreshing after
-      `Undo` restores an item), and `ViewerSource.Camera(make, model)`.
+      `CameraView.vue`—retaining `make`/`model` from `CameraDetailRoute` even when `404` yields `0` items), empty state
+      (`"No media found for this camera"`), pull-to-refresh, and `ViewerSource.Camera(make, model)`.
+    - Keep `RemoteTimelineProjectionSource` current across `Undo` and `DEVICE_ONLY` deletes: refresh
+      `GET /api/camera/{make}/{model}` when `mediaRefreshCoordinator.cloudItemsChanges` emits non-empty `upserted` (so
+      items removed during soft-delete reappear automatically after `AuthenticatedSession`'s `Undo` snackbar), and
+      refresh or emit affected `cloudId`s after `DeleteMode.DEVICE_ONLY` deletes on `SYNCED` items so stale
+      `localContentUri`s transition to `CLOUD_ONLY`.
 - [ ] **Clickable camera header in Info panel (`MediaInfoFormat.kt`, `MediaInfoUiModel.kt`, `MediaDetailCards.kt`,
-  `MediaInfoPanel.kt`, `MediaViewerScreen.kt`, `AuthenticatedSession.kt`):**
-    - Add camera route normalization in `MediaInfoFormat` matching `MediaInfoPanel.vue` and `camera/service.rs`: require
-      non-blank `camera.make` and `camera.model`, `make != "--"`, `model != "--"`, and
-      `!make.equals("unknown", ignoreCase = true)`, and strip trailing `Regex("""\s*\(.*\)$""")` from
-      `camera.model.trim()`, ensuring the normalized model is non-empty.
-    - Enable tapping `CameraHeaderCard` only when
-      `item.cloudId != null && isOnline && normalizedCamera != null && onOpenCamera != null` (disabled in
-      `ViewerSource.Bin`, `LOCAL_ONLY`, and offline).
+  `MediaInfoSections.kt`, `MediaInfoPanel.kt`, `MediaViewerPager.kt`, `MediaViewerScreen.kt`,
+  `AuthenticatedSession.kt`):**
+    - Add camera route normalization in `MediaInfoFormat` matching `MediaInfoPanel.vue` and `camera/service.rs`: trim
+      `camera.make` and `camera.model`, strip trailing `Regex("""\s*\(.*\)$""")` from `camera.model.trim()`, require
+      non-empty `normalizedMake` / `normalizedModel`, `normalizedMake != "--"`, `normalizedModel != "--"`, and
+      `!normalizedMake.equals("unknown", ignoreCase = true)`.
+    - Plumb `onOpenCamera` through `MediaViewerScreen` → `MediaViewerPager` (`MediaViewerPageContent`) →
+      `MediaInfoPanel` → `MediaDetailsSection` → `CameraHeaderCard` (adding a subtle trailing chevron/tap affordance),
+      enabled only when `item.cloudId != null && isOnline && normalizedCamera != null && onOpenCamera != null`
+      (disabled in `ViewerSource.Bin`, `LOCAL_ONLY`, and offline).
     - In `AuthenticatedSession.kt`, implement `openCameraFromViewer(sourceEntryId, make, model)` mirroring
       `openAlbumFromViewer`: if the top back-stack entry is already `CameraDetailRoute` for the same camera
       (case-insensitive trimmed match), dismiss the viewer instead of pushing a duplicate route; otherwise call
@@ -183,30 +199,36 @@ inspected, restored, or permanently deleted without exposing library mutations.
     - Render header (`"Bin"` + item count), pull-to-refresh, empty state (`"Bin is empty"`), and an **"Empty Bin"**
       action button (shown only when `items.isNotEmpty() && allowFileDeletion && isOnline`, matching `BinView.vue`).
     - **Bin multi-select (`SelectionChrome` Bin mode / `BinSelectionChrome`):** Reuse `SelectionTopChrome` (`×` +
-      count + `Select all` / `Clear selection`) and the peekable bottom sheet container, exposing only **Restore** (when
-      `isOnline`) and **Delete permanently** (when `isOnline && allowFileDeletion == true`) while hiding `Share`,
-      `Add to album`, `Bin`, `Back up`, `Delete from device`, and `AlbumPickerStrip`.
+      count + `Select all` / `Clear selection`) and the peek-height bottom sheet surface (`SelectionBottomSheetPeekHeight`
+      without the expand drag gesture or drag handle, since `AlbumPickerStrip` is hidden), exposing **Restore** (`enabled
+      = isOnline && !isBusy`) and—when `allowFileDeletion == true`—**Delete permanently** (`enabled = isOnline &&
+      !isBusy`) while hiding `Share`, `Add to album`, `Bin`, `Back up`, `Delete from device`, and `AlbumPickerStrip`.
     - **Destructive confirmation dialog:** Shared by **"Empty Bin"**, multi-select **"Delete permanently"**, and viewer
       **"Delete permanently"**—explicitly warn that permanent deletion deletes original files from server storage and
       cannot be undone, disable/guard against duplicate submits while in flight, and surface `403` / `400` / network
       errors cleanly.
-- [ ] **Bin-mode Media Viewer (`ViewerSource.Bin`, `MediaViewerScreen`, `MediaViewerViewModel`, `ViewerChromeOverlay`,
-  `ViewerTopBar`, `ViewerBottomBar`, `MediaInfoPanel`):**
+- [ ] **Bin-mode Media Viewer (`ViewerSource.Bin`, `AppContainer.kt`, `AuthenticatedSession.kt`, `MediaViewerScreen`,
+  `MediaViewerPager`, `MediaViewerViewModel`, `ViewerChromeOverlay`, `ViewerTopBar`, `ViewerBottomBar`,
+  `MediaInfoSections`, `MediaInfoPanel`):**
     - Pass `isBinMode = (source == ViewerSource.Bin)` and `allowPermanentDelete` (observed from `BinRepository` /
-      `SystemStats`) into `MediaViewerScreen` / `MediaViewerViewModel`:
+      `SystemStats`) into `MediaViewerViewModel` / `MediaViewerUiState` and `MediaViewerScreen` (via
+      `AppContainer.mediaViewerViewModelFactory` and `SessionMediaViewer`):
         - **Bottom floating bar (`ViewerBottomBar`):** Render **Restore** (`enabled = isOnline && !isMutating`) and
-          (when `allowPermanentDelete`) **Delete permanently** (`enabled = isOnline && !isMutating`); hide `Share`,
-          `Add to`, and regular soft-delete `Bin`.
+          (when `allowPermanentDelete`) **Delete permanently** (`enabled = isOnline && !isMutating`, opening the shared
+          permanent-delete confirmation dialog rather than `DeleteMediaSheet`); hide `Share`, `Add to`, and regular
+          soft-delete `Bin`.
         - **Top bar & overflow menu (`ViewerTopBar`):** Keep **Back**, non-clickable date/time pill
           (`canJumpToTimeline = false`), **About**, and video **Playback speed** / **Loop video**; hide **`Copy`**,
           **`Rotate`**, **`Reprocess`**, **`Back up`**, and **`Set as wallpaper`** (and future
           **`Find similar images`**) when `isBinMode == true`.
-        - **Inline Info panel (`MediaInfoPanel`):** Disable/hide `canEditDateTime`, `canEditTimezone`, `canEditCaption`,
-          album chips (server returns `[]`), and clickable camera navigation (`onOpenCamera = null`), keeping EXIF
+        - **Inline Info panel (`MediaViewerPager.kt`, `MediaInfoSections.kt`, `MediaInfoPanel.kt`):** Gate
+          `canEditDateTime`, `canEditTimezone`, `canEditCaption`, and `onOpenCamera = null` in
+          `MediaViewerPager.MediaViewerPageContent` when `uiState.isBinMode == true`, hide `SyncStatusCard` (or show
+          a Bin-specific status) in `MediaInfoSections.kt`, and hide album chips (server returns `[]`), keeping EXIF
           metrics, camera/lens labels, filename copy, weather, location (`"Open in Maps"`), and capture date/time
           read-only.
-        - **Single-item Restore & Delete permanently in viewer:** On confirmation/success, remove the item from
-          `BinViewModel`'s `RemoteTimelineProjectionSource` (alongside `BinRepository` sync/eviction) so
+        - **Single-item Restore & Delete permanently in viewer:** `BinRepository` emits removed `cloudId`s on
+          `removedBinCloudIds` so `BinViewModel`'s `RemoteTimelineProjectionSource` drops the item immediately and
           `MediaViewerViewModel.observeProjectionUpdates()` advances cleanly to the adjacent item or triggers
           `isActiveItemMissing` to auto-dismiss back to `BinScreen` when the last item is removed.
 - [ ] **Verification (7D):**
