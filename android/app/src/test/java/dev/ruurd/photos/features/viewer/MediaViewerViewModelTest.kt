@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.viewer
 
+import android.content.ContentResolver
 import android.content.Intent
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.DefaultMediaRefreshCoordinator
@@ -35,12 +36,16 @@ import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
+import dev.ruurd.photos.features.viewer.components.LocalMotionVideo
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.testing.FakeDeviceMediaDeleter
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.FakeShareFileStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -1276,6 +1281,180 @@ class MediaViewerViewModelTest {
         assertEquals(3, overwrite.writtenOrientations.last())
         assertEquals(3, viewModel.uiState.value.localInfoById["local_1"]?.orientation)
         assertEquals(2, viewModel.uiState.value.imageRevisionById["local_1"])
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `settled page probes local XMP and publishes motionVideosById`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                ratio = 1f,
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val reader = FakeMotionPhotoReader { LocalMotionVideo(startOffset = 100L, length = 50L, targetMs = null) }
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            localMotionPhotoReader = reader,
+        )
+        runCurrent()
+
+        viewModel.onSettledPage("local_1")
+        runCurrent()
+
+        assertEquals(listOf("content://media/external/images/media/1"), reader.readUris)
+        assertEquals(
+            LocalMotionVideo(startOffset = 100L, length = 50L, targetMs = null),
+            viewModel.uiState.value.motionVideosById["local_1"],
+        )
+
+        // Re-settling the same page and revision does not probe again.
+        viewModel.onSettledPage("local_1")
+        runCurrent()
+        assertEquals(1, reader.readUris.size)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `imageRevision bump evicts cached motion bytes and re-probes the settled page`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                ratio = 1f,
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val reader = FakeMotionPhotoReader { LocalMotionVideo(startOffset = 100L, length = 50L, targetMs = null) }
+        val cache = FakeMotionPhotoCacheStore()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg", orientation = 1),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            localMotionPhotoReader = reader,
+            motionPhotoCache = cache,
+            rotateMediaUseCase = RotateMediaUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = FakeRotationMutationRepository(null),
+                localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+                fullResFileCache = FakeFullResFileStore(),
+            ),
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.onSettledPage("local_1")
+        runCurrent()
+        assertEquals(1, reader.readUris.size)
+
+        viewModel.rotateActiveItem()
+        advanceTimeBy(2_501L)
+        runCurrent()
+
+        assertEquals(1, viewModel.uiState.value.imageRevisionById["local_1"])
+        assertEquals(listOf("content://media/external/images/media/1"), cache.evictedUris)
+        // The bump invalidated the probe, so the settled page re-probed by itself.
+        assertEquals(2, reader.readUris.size)
+
+        // A further settle at the same revision does not probe a third time.
+        viewModel.onSettledPage("local_1")
+        runCurrent()
+        assertEquals(2, reader.readUris.size)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `markMotionFailed adds the item to failedMotionIds once`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsertAll(
+            listOf(
+                MediaEntity(id = "p1", sortTimestamp = 2000L, yearMonth = 202611),
+                MediaEntity(id = "p2", sortTimestamp = 1000L, yearMonth = 202611),
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "p1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        viewModel.markMotionFailed("p1")
+        viewModel.markMotionFailed("p1")
+
+        assertEquals(persistentSetOf("p1"), viewModel.uiState.value.failedMotionIds)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `motion autoplay is marked once per item and never removed`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsertAll(
+            listOf(
+                MediaEntity(id = "p1", sortTimestamp = 2000L, yearMonth = 202611),
+                MediaEntity(id = "p2", sortTimestamp = 1000L, yearMonth = 202611),
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "p1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        assertFalse(viewModel.hasAutoplayedMotion("p1"))
+        viewModel.markMotionAutoplayed("p1")
+
+        assertTrue(viewModel.hasAutoplayedMotion("p1"))
+        assertFalse(viewModel.hasAutoplayedMotion("p2"))
 
         viewModel.viewModelScope.cancel()
         store.stop()
@@ -2707,4 +2886,32 @@ private class FakeProjectionSource : TimelineProjectionSource {
             }.toPersistentList(),
         )
     }
+}
+
+private class FakeMotionPhotoReader(
+    private val onRead: (String) -> LocalMotionVideo?,
+) : LocalMotionPhotoReaderSource {
+    val readUris = mutableListOf<String>()
+
+    override suspend fun read(uriString: String): LocalMotionVideo? {
+        readUris += uriString
+        return onRead(uriString)
+    }
+}
+
+private class FakeMotionPhotoCacheStore : MotionPhotoCacheStore {
+    val evictedUris = mutableListOf<String>()
+
+    override suspend fun copyLocalRange(
+        contentResolver: ContentResolver,
+        uri: String,
+        startOffset: Long,
+        length: Long,
+    ): File? = null
+
+    override suspend fun evict(uri: String) {
+        evictedUris += uri
+    }
+
+    override suspend fun clear() = Unit
 }

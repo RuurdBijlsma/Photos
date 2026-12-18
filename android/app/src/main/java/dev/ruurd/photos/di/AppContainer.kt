@@ -809,6 +809,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaDetailsRepository = mediaDetailsRepository,
                 fullResFileCache = fullResFileCache,
                 localMediaInfoReader = localMediaInfoReader,
+                localMotionPhotoReader = localMotionPhotoReader,
+                motionPhotoCache = motionPhotoCache,
                 mediaFileSharer = mediaFileSharer,
                 dispatchers = dispatchers,
                 videoPreferencesStore = videoPreferencesStore,

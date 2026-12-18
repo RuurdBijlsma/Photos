@@ -30,6 +30,8 @@ import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
@@ -57,6 +59,8 @@ class MediaViewerViewModel(
     private val mediaDetailsRepository: MediaDetailsRepository,
     fullResFileCache: FullResFileStore,
     localMediaInfoReader: LocalMediaInfoSource,
+    localMotionPhotoReader: LocalMotionPhotoReaderSource? = null,
+    private val motionPhotoCache: MotionPhotoCacheStore? = null,
     private val mediaFileSharer: MediaFileSharer,
     private val dispatchers: AppDispatchers,
     videoPreferencesStore: VideoPreferencesSource = InMemoryVideoPreferencesSource(),
@@ -109,6 +113,7 @@ class MediaViewerViewModel(
         fullResFileCache = fullResFileCache,
         localMediaInfoReader = localMediaInfoReader,
         dispatchers = dispatchers,
+        localMotionPhotoReader = localMotionPhotoReader,
     )
 
     private val videoStateCoordinator = ViewerVideoStateCoordinator(
@@ -307,9 +312,25 @@ class MediaViewerViewModel(
         }
         scope.launch {
             rotationCoordinator.imageRevisionsSource.collect { revisions ->
+                val previous = _uiState.value.imageRevisionById
+                val changedIds = revisions.entries
+                    .filter { (mediaId, revision) -> (previous[mediaId] ?: 0) != revision }
+                    .mapTo(HashSet(revisions.size)) { it.key }
                 _uiState.update { it.copy(imageRevisionById = revisions) }
+                if (changedIds.isNotEmpty()) onImageRevisionsChanged(changedIds)
             }
         }
+    }
+
+    /** An in-place mutation replaced the file: cached motion bytes and XMP probes are stale now. */
+    private fun onImageRevisionsChanged(changedIds: Set<String>) {
+        val state = _uiState.value
+        val uris = changedIds.mapNotNull { mediaId -> state.items.firstOrNull { it.id == mediaId }?.localContentUri }
+        val cache = motionPhotoCache
+        if (cache != null && uris.isNotEmpty()) {
+            viewModelScope.launch(dispatchers.io) { uris.forEach { cache.evict(it) } }
+        }
+        metadataLoader.onImageRevisionBump(changedIds)
     }
 
     private fun observeUploadTransfers(scope: CoroutineScope) {
@@ -570,6 +591,25 @@ class MediaViewerViewModel(
         )
     }
 
+    // Motion autoplay fires once per item per viewer session; not UiState — nothing renders from it.
+    private val autoplayedMotionIds = mutableSetOf<String>()
+
+    fun hasAutoplayedMotion(mediaId: String): Boolean = mediaId in autoplayedMotionIds
+
+    fun markMotionAutoplayed(mediaId: String) {
+        autoplayedMotionIds += mediaId
+    }
+
+    fun markMotionFailed(mediaId: String) {
+        _uiState.update { current ->
+            if (mediaId in current.failedMotionIds) {
+                current
+            } else {
+                current.copy(failedMotionIds = (current.failedMotionIds + mediaId).toPersistentSet())
+            }
+        }
+    }
+
     fun retryActiveItemIfNeeded() {
         val state = _uiState.value
         val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return
@@ -677,6 +717,7 @@ class MediaViewerViewModel(
     suspend fun deleteActiveItem(mode: DeleteMode): Result<DeleteMediaUseCase.Outcome>? {
         val useCase = deleteMediaUseCase ?: return null
         val item = _uiState.value.items.firstOrNull { it.id == _uiState.value.activeMediaId } ?: return null
+        item.localContentUri?.let { uri -> motionPhotoCache?.evict(uri) }
         return useCase.delete(listOf(item.id), mode)
     }
 
