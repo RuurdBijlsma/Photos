@@ -13,6 +13,7 @@ import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -38,6 +39,7 @@ internal class ViewerMetadataLoader(
     private var currentItemInfoJob: Job? = null
     private var settleJob: Job? = null
     private val fullResJobs = ConcurrentHashMap<String, Job>()
+    private val motionProbeJobs = ConcurrentHashMap<String, Job>()
     private var settledMediaId: String? = null
 
     /** Per-item probe identity (`uri#imageRevision`); a changed key re-probes, an equal one skips. */
@@ -69,6 +71,11 @@ internal class ViewerMetadataLoader(
         currentItemInfoJob?.cancel()
         currentItemInfoJob = null
         cancelFullResExcept(activeCloudId = null)
+        val probeIterator = motionProbeJobs.entries.iterator()
+        while (probeIterator.hasNext()) {
+            probeIterator.next().value.cancel()
+            probeIterator.remove()
+        }
         uiState.update { current ->
             if (current.loadingDetailsIds.isEmpty()) {
                 current
@@ -154,17 +161,27 @@ internal class ViewerMetadataLoader(
         val probeKey = "$uri#$revision"
         if (motionProbeKeys[item.id] == probeKey) return
         motionProbeKeys[item.id] = probeKey
-        scope.launch(dispatchers.io) {
-            val video = reader.read(uri)
-            uiState.update { current ->
-                // A newer probe (or a vanished item) supersedes this result.
-                if (motionProbeKeys[item.id] != probeKey || current.items.none { it.id == item.id }) {
-                    current
-                } else {
-                    current.copy(motionVideosById = (current.motionVideosById + (item.id to video)).toPersistentMap())
+        motionProbeJobs.remove(item.id)?.cancel()
+        lateinit var launched: Job
+        launched = scope.launch(dispatchers.io) {
+            try {
+                val video = reader.read(uri)
+                uiState.update { current ->
+                    // A newer probe (or a vanished item) supersedes this result.
+                    if (motionProbeKeys[item.id] != probeKey || current.items.none { it.id == item.id }) {
+                        current
+                    } else {
+                        current.copy(motionVideosById = (current.motionVideosById + (item.id to video)).toPersistentMap())
+                    }
                 }
+            } catch (e: CancellationException) {
+                motionProbeKeys.remove(item.id, probeKey)
+                throw e
+            } finally {
+                motionProbeJobs.remove(item.id, launched)
             }
         }
+        motionProbeJobs[item.id] = launched
     }
 
     fun requestFullRes(item: TimelineMediaProjection) {

@@ -43,8 +43,9 @@ serves both source kinds, and the source is resolved exactly once per compositio
           `MediaStore.setRequireOriginal` is tried only when `MediaPermissions.hasLocationAccess` allows it (matches
           `LocalMediaInfoReader.openExif`), falling back to the plain URI. No JVM test — Android IO only, house
           precedent; the pure parser and resolver carry the tests.
-        - `MotionPhotoXmpParser` (pure): walks the XMP packet as W3C DOM (`DocumentBuilderFactory`, namespace-aware,
-          secure processing) instead of regexes, so attribute-style **and** child-element-style declarations both
+        - `MotionPhotoXmpParser` (pure): walks the XMP packet as W3C DOM (`DocumentBuilderFactory` with secure
+          processing, keeping `isNamespaceAware = false` so unprefixed/sloppy OEM tags parse cleanly) instead of
+          regexes, so attribute-style **and** child-element-style declarations both
           parse. Per element it builds a `localName → text` map from attributes plus direct child elements' text; an
           element whose map has `Semantic == "MotionPhoto"` with `Mime` (case-insensitive) `video/mp4` and `Length`
           in `1..fileSize` is the container item (`startOffset = fileSize - length`); otherwise an element with

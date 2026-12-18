@@ -45,8 +45,7 @@ class LocalMotionPhotoReader(
                     val xmp = ExifInterface(pfd.fileDescriptor)
                         .getAttributeBytes(ExifInterface.TAG_XMP)
                         ?.toString(StandardCharsets.UTF_8)
-                    val video = MotionPhotoXmpParser.parse(xmp, pfd.statSize)
-                    if (video != null) return@withContext video
+                    return@withContext MotionPhotoXmpParser.parse(xmp, pfd.statSize)
                 }
             } catch (_: Exception) {
                 // Missing ACCESS_MEDIA_LOCATION or an unreadable URI: try the next candidate.

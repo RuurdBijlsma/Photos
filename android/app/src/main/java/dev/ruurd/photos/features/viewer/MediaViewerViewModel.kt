@@ -170,6 +170,7 @@ class MediaViewerViewModel(
         isOnlineProvider = isOnlineProvider,
     )
 
+    private val cacheEvictScope = appScope ?: viewModelScope
     private var hasUserToggledChrome = false
     private var hasResolvedInitialChrome = false
     private var observerJob: Job? = null
@@ -328,7 +329,7 @@ class MediaViewerViewModel(
         val uris = changedIds.mapNotNull { mediaId -> state.items.firstOrNull { it.id == mediaId }?.localContentUri }
         val cache = motionPhotoCache
         if (cache != null && uris.isNotEmpty()) {
-            viewModelScope.launch(dispatchers.io) { uris.forEach { cache.evict(it) } }
+            cacheEvictScope.launch(dispatchers.io) { uris.forEach { cache.evict(it) } }
         }
         metadataLoader.onImageRevisionBump(changedIds)
     }

@@ -18,7 +18,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 
 class MotionPhotoCacheTest {
 
@@ -179,6 +181,23 @@ class MotionPhotoCacheTest {
 
         assertNull(result.await())
         assertFalse(File(tempFolder.root, cache.keyFor("uri-y", 0L, 100L)).exists())
+    }
+
+    @Test
+    fun `copyFromChannel reads only the requested byte length when trailing bytes exist`() = runTest {
+        val cache = cache()
+        val source = tempFolder.newFile("channel_source.bin").also {
+            it.writeBytes(byteArrayOf(0, 1, 2, 3, 4, 5, 6, 7))
+        }
+        val output = ByteArrayOutputStream()
+
+        val ok = FileInputStream(source).channel.use { channel ->
+            channel.position(2L)
+            cache.copyFromChannel(channel, length = 3L, output = output)
+        }
+
+        assertTrue(ok)
+        assertArrayEquals(byteArrayOf(2, 3, 4), output.toByteArray())
     }
 
     private fun TestScope.cache(maxSizeBytes: Long = 1024) = MotionPhotoCache(

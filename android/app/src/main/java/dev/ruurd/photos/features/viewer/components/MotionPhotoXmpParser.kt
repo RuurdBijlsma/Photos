@@ -4,6 +4,7 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -33,8 +34,12 @@ object MotionPhotoXmpParser {
     fun parse(xmp: String?, fileSize: Long): LocalMotionVideo? {
         if (xmp.isNullOrBlank() || fileSize <= 0) return null
         val document = try {
-            DocumentBuilderFactory.newInstance().newDocumentBuilder()
-                .parse(ByteArrayInputStream(xmp.toByteArray()))
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            }
+            factory.newDocumentBuilder()
+                .parse(ByteArrayInputStream(xmp.toByteArray(Charsets.UTF_8)))
         } catch (_: Exception) {
             return null
         }

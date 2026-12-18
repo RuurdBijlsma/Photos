@@ -6,6 +6,8 @@ import androidx.core.net.toUri
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.SingleFlightGroup
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -14,6 +16,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.ReadableByteChannel
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Cached embedded motion video bytes for local still images. */
 interface MotionPhotoCacheStore {
@@ -54,8 +57,10 @@ class MotionPhotoCache internal constructor(
     private val copies = SingleFlightGroup<String, File?>(scope, dispatchers.io)
     private val trimLock = Any()
 
-    // Eviction timestamps per URI prefix, so a copy that was in flight when its item was edited
-    // or deleted publishes nothing. Only cleared on clear(); entries are tiny and evicts are rare.
+    // Monotonic eviction generation per URI prefix, so a copy in flight when its item was edited
+    // or deleted publishes nothing without millisecond-clock collisions. Only cleared on clear();
+    // entries are tiny and evicts are rare.
+    private val evictionCounter = AtomicLong(0L)
     private val evictedAt = ConcurrentHashMap<String, Long>()
 
     override suspend fun copyLocalRange(
@@ -80,11 +85,19 @@ class MotionPhotoCache internal constructor(
     ): File? {
         val key = keyFor(uri, startOffset, length)
         val dest = File(directory, key)
-        if (dest.exists() && dest.length() == length) {
-            dest.setLastModified(System.currentTimeMillis())
-            return dest
+        val hit = withContext(dispatchers.io) {
+            synchronized(trimLock) {
+                if (dest.exists() && dest.length() == length) {
+                    dest.setLastModified(System.currentTimeMillis())
+                    dest
+                } else {
+                    null
+                }
+            }
         }
-        val startedAt = System.currentTimeMillis()
+        if (hit != null) return hit
+
+        val startGen = evictionCounter.get()
         return copies.load(key) { _, isCurrent ->
             directory.mkdirs()
             val part = File(dest.absolutePath + TEMP_SUFFIX)
@@ -93,13 +106,13 @@ class MotionPhotoCache internal constructor(
             } catch (_: Exception) {
                 false
             }
-            if (!copied || !isCurrent()) {
+            if (!copied || !isCurrent() || !currentCoroutineContext().isActive) {
                 part.delete()
                 null
             } else {
                 synchronized(trimLock) {
                     val evicted = evictedAt[evictPrefix(uri)]
-                    if (evicted != null && evicted >= startedAt) {
+                    if (evicted != null && evicted > startGen) {
                         part.delete()
                         null
                     } else {
@@ -112,7 +125,7 @@ class MotionPhotoCache internal constructor(
 
     override suspend fun evict(uri: String) = withContext(dispatchers.io) {
         val prefix = evictPrefix(uri)
-        evictedAt[prefix] = System.currentTimeMillis()
+        evictedAt[prefix] = evictionCounter.incrementAndGet()
         synchronized(trimLock) {
             directory.listFiles()?.forEach { if (it.name.startsWith(prefix)) it.delete() }
         }
@@ -197,11 +210,12 @@ class MotionPhotoCache internal constructor(
 
     private fun evictPrefix(uri: String): String = "${sanitizeUri(uri)}_"
 
-    private fun copyFromChannel(channel: ReadableByteChannel, length: Long, output: OutputStream): Boolean {
+    internal fun copyFromChannel(channel: ReadableByteChannel, length: Long, output: OutputStream): Boolean {
         val buffer = ByteBuffer.allocate(COPY_CHUNK)
         var written = 0L
         while (written < length) {
             buffer.clear()
+            buffer.limit(minOf(COPY_CHUNK.toLong(), length - written).toInt())
             val read = channel.read(buffer)
             if (read <= 0) return false
             output.write(buffer.array(), 0, read)

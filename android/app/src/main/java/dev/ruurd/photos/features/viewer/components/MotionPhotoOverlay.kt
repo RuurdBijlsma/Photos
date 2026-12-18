@@ -100,6 +100,14 @@ internal fun MotionPhotoOverlay(
 
     val isMotionActive = controller.activeMediaId == item.id
 
+    // A manual play launched before zooming/dragging can finish its local copy after canPlay
+    // flips false; stop it immediately so ExoPlayer never decodes invisibly.
+    LaunchedEffect(isMotionActive, canPlay) {
+        if (isMotionActive && !canPlay) {
+            controller.stop()
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         // The surface must be composed as soon as playback starts: ExoPlayer drops video frames and
         // never fires onRenderedFirstFrame while no video surface is attached, so gating composition
