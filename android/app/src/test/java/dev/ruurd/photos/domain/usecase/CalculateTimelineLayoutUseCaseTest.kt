@@ -32,6 +32,7 @@ class CalculateTimelineLayoutUseCaseTest {
         ratio: Float = 1f,
         sortTimestamp: Long = 0L,
         timezoneOffsetMinutes: Int = 0,
+        isMotionPhoto: Boolean = false,
     ) = TimelineMediaProjection(
         id = id,
         cloudId = null,
@@ -44,6 +45,7 @@ class CalculateTimelineLayoutUseCaseTest {
         syncStatus = SyncStatus.LOCAL_ONLY,
         sortTimestamp = sortTimestamp,
         timezoneOffsetMinutes = timezoneOffsetMinutes,
+        isMotionPhoto = isMotionPhoto,
     )
 
     /** Width/height ratio of square items, so a full row is exactly two tiles. */
@@ -123,6 +125,21 @@ class CalculateTimelineLayoutUseCaseTest {
             480,
             capped.rows.filterIsInstance<TimelineRowUiItem>().single().thumbnailTargetHeightPx,
         )
+    }
+
+    @Test
+    fun `motion photo flag reaches the grid item`() {
+        val layout = useCase(
+            listOf(
+                media("motion", 202610, isMotionPhoto = true),
+                media("static", 202610, isMotionPhoto = false),
+            ),
+            params,
+        )
+        val items = layout.rows.filterIsInstance<TimelineRowUiItem>().single().items
+
+        assertTrue(items.first { it.id == "motion" }.isMotionPhoto)
+        assertFalse(items.first { it.id == "static" }.isMotionPhoto)
     }
 
     @Test

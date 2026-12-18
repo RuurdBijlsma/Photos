@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -278,6 +279,14 @@ internal fun TimelineTile(
                 }
             }
 
+            if (item.isMotionPhoto && !isHidden) {
+                MotionPhotoBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp),
+                )
+            }
+
             if (!isHidden && item.syncStatus == SyncStatus.LOCAL_ONLY) {
                 UploadStateBadge(
                     uploadState = uploadState,
@@ -296,6 +305,26 @@ internal fun TimelineTile(
                     .padding(SELECTION_BADGE_INSET_DP.dp),
             )
         }
+    }
+}
+
+/** Top-right motion-photo marker, mirroring the video pill's styling so the two never collide. */
+@Composable
+private fun MotionPhotoBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(
+                color = Color.Black.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(PhotosRadii.TileOverlay),
+            )
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.MotionPhotosOn,
+            contentDescription = "Motion photo",
+            tint = Color.White,
+            modifier = Modifier.size(12.dp),
+        )
     }
 }
 

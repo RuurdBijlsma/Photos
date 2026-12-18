@@ -326,6 +326,7 @@ class CalculateTimelineLayoutUseCase(
         localContentUri = localContentUri,
         cloudId = cloudId,
         isVideo = isVideo,
+        isMotionPhoto = isMotionPhoto,
         durationLabel = if (isVideo) {
             durationMs?.let { VideoPlaybackPolicy.formatVideoTime(it.toLong()) }
         } else {

@@ -58,6 +58,7 @@ data class TimelineGridItemUiModel(
     val localContentUri: String?,
     val cloudId: String?,
     val isVideo: Boolean,
+    val isMotionPhoto: Boolean = false,
     /** Pre-formatted duration for the video pill, e.g. "0:14". */
     val durationLabel: String?,
     val hasThumbnails: Boolean,
