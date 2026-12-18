@@ -5,6 +5,7 @@ import { useSnackbarsStore } from '@/scripts/stores/snackbarStore.ts'
 import { useAuthStore } from '@/scripts/stores/authStore.ts'
 import { useTimelineStore } from '@/scripts/stores/timeline/timelineStore.ts'
 import { useTitleStore } from '@/scripts/stores/titleStore.ts'
+import { safeRedirectPath } from '@/scripts/utils.ts'
 
 const ViewPhoto = () => import('@/vues/views/main/ViewPhoto.vue')
 
@@ -350,7 +351,7 @@ export function registerNavigationGuard() {
         if (isAuthenticated) {
           return { name: 'timeline' }
         } else {
-          return { name: 'login' }
+          return { name: 'login', query: { redirect: to.fullPath } }
         }
       }
     }
@@ -359,13 +360,14 @@ export function registerNavigationGuard() {
       if (isAuthenticated) {
         return true
       } else {
-        return { name: 'login' }
+        return { name: 'login', query: { redirect: to.fullPath } }
       }
     }
 
     if (to.meta.guest) {
       if (isAuthenticated) {
-        return { name: 'timeline' }
+        const redirect = safeRedirectPath(to.query.redirect)
+        return redirect ? { path: redirect } : { name: 'timeline' }
       } else {
         return true
       }

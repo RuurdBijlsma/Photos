@@ -5,7 +5,7 @@ import type { CreateUser, LoginUser, User } from '@/scripts/types/api/auth.ts'
 import { useRouter } from 'vue-router'
 import { useSystemStore } from '@/scripts/stores/systemStore.ts'
 import { useIntervalFn } from '@vueuse/core'
-import { useObjStorage } from '@/scripts/utils.ts'
+import { useObjStorage, safeRedirectPath } from '@/scripts/utils.ts'
 
 type AuthStatus = 'idle' | 'loading' | 'error' | 'success'
 
@@ -73,7 +73,8 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = response.data
 
       if (router?.currentRoute?.value?.meta?.guest) {
-        await router.push({ name: 'timeline' })
+        const redirect = safeRedirectPath(router.currentRoute.value.query.redirect)
+        await router.push(redirect ? { path: redirect } : { name: 'timeline' })
       }
     } catch (error) {
       const status = (error as { response?: { status?: number } })?.response?.status
@@ -137,10 +138,10 @@ export const useAuthStore = defineStore('auth', () => {
     // `share` / `album-view` under `/` (which sets requiresAuth: true) don't
     // redirect guests to login.
     if (redirect) {
-      const requiresAuth = router.currentRoute.value.meta.requiresAuth
-      if (requiresAuth) {
+      const currentRoute = router.currentRoute.value
+      if (currentRoute.meta.requiresAuth) {
         console.warn('[logout function] redirect to /login')
-        await router.push({ name: 'login' })
+        await router.push({ name: 'login', query: { redirect: currentRoute.fullPath } })
       }
     }
   }

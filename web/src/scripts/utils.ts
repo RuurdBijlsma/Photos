@@ -336,3 +336,10 @@ export function preloadImageForNextVisit(src: string): Promise<void> {
     }
   })
 }
+
+// Only same-origin absolute paths, so ?redirect= can't bounce a login to another origin
+export function safeRedirectPath(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.startsWith('/')) return undefined
+  if (raw.startsWith('//') || raw.startsWith('/\\')) return undefined
+  return raw
+}
