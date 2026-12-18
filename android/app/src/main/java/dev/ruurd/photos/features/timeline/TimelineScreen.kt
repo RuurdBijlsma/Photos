@@ -36,6 +36,7 @@ fun TimelineScreen(
     topBarHeight: Dp = 0.dp,
     topBarVisible: Boolean = true,
     isSyncing: Boolean = false,
+    isOnline: Boolean = true,
     pullToRefreshState: PullToRefreshState? = null,
     hiddenMediaId: String? = null,
     onMediaClick: (
@@ -84,6 +85,7 @@ fun TimelineScreen(
         topBarHeight = topBarHeight,
         topBarVisible = topBarVisible,
         isSyncing = isSyncing,
+        isOnline = isOnline,
         hiddenMediaId = hiddenMediaId,
         pullToRefreshState = pullToRefreshState,
         enablePullCascade = true,

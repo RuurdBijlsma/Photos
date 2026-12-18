@@ -165,6 +165,7 @@ fun JustifiedMediaGrid(
     topBarVisible: Boolean = true,
     datePillTopPadding: Dp = contentPadding.calculateTopPadding(),
     isSyncing: Boolean = false,
+    isOnline: Boolean = true,
     showScrubber: Boolean = true,
     showDatePill: Boolean = true,
     hiddenMediaId: String? = null,
@@ -684,6 +685,7 @@ fun JustifiedMediaGrid(
                                 onMediaClick = onMediaClick,
                                 modifier = cascadeModifier,
                                 uploadStates = uploadStates,
+                                isOnline = isOnline,
                                 selection = selection,
                                 isSelectionMode = isSelectionMode,
                                 onToggleSelection = onToggleSelection,
@@ -723,7 +725,9 @@ fun JustifiedMediaGrid(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(
-                                top = topPaddingDp.dp,
+                                // Keep the scrubber below the top bar when a hero list draws
+                                // under it (albums), so its range stays clear of top-bar actions.
+                                top = datePillTopPadding,
                                 end = endPaddingDp,
                                 bottom = bottomPaddingDp.dp,
                             )

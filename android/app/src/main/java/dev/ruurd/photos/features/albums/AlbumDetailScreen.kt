@@ -389,6 +389,7 @@ fun AlbumDetailScreen(
                 topBarVisible = !isSelectionMode,
                 datePillTopPadding = statusBarHeight + AlbumDetailTopBarHeight,
                 isSyncing = uiState.isRefreshing,
+                isOnline = uiState.isOnline,
                 hiddenMediaId = hiddenMediaId,
                 leadingContent = {
                     if (isEditingTitle) {

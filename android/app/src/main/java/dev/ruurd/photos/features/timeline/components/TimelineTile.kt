@@ -83,6 +83,7 @@ internal fun TimelineTile(
     onClick: (sourceRect: Rect?) -> Unit,
     imageRevision: Int = 0,
     uploadState: UploadTileState? = null,
+    isOnline: Boolean = true,
     isSelected: State<Boolean> = remember { mutableStateOf(false) },
     isSelectionMode: Boolean = false,
 ) {
@@ -296,6 +297,7 @@ internal fun TimelineTile(
             if (!isHidden && item.syncStatus == SyncStatus.LOCAL_ONLY) {
                 UploadStateBadge(
                     uploadState = uploadState,
+                    isOnline = isOnline,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(6.dp),
@@ -370,46 +372,60 @@ private fun SelectionBadge(
 @Composable
 private fun UploadStateBadge(
     uploadState: UploadTileState?,
+    isOnline: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val isOfflinePending = !isOnline && when (uploadState?.status) {
+        UploadStatus.QUEUED, UploadStatus.HASHING, UploadStatus.UPLOADING -> true
+        else -> false
+    }
     Box(
         modifier = modifier.size(18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        when (uploadState?.status) {
-            UploadStatus.QUEUED, UploadStatus.HASHING -> CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            UploadStatus.UPLOADING -> CircularProgressIndicator(
-                progress = { uploadState.progress ?: 0f },
-                color = Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            UploadStatus.UPLOADED_PENDING_SYNC -> Icon(
-                imageVector = Icons.Default.Sync,
-                contentDescription = "Backed up, waiting for sync",
-                tint = Color.White,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            UploadStatus.FAILED -> Icon(
-                imageVector = Icons.Default.ErrorOutline,
-                contentDescription = "Backup failed",
-                tint = Color.White,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            null -> Icon(
+        if (isOfflinePending) {
+            Icon(
                 imageVector = Icons.Default.CloudOff,
-                contentDescription = "Not backed up",
+                contentDescription = "Offline, upload pending",
                 tint = Color.White,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else {
+            when (uploadState?.status) {
+                UploadStatus.QUEUED, UploadStatus.HASHING -> CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                UploadStatus.UPLOADING -> CircularProgressIndicator(
+                    progress = { uploadState.progress ?: 0f },
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                UploadStatus.UPLOADED_PENDING_SYNC -> Icon(
+                    imageVector = Icons.Default.Sync,
+                    contentDescription = "Backed up, waiting for sync",
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                UploadStatus.FAILED -> Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Backup failed",
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                null -> Icon(
+                    imageVector = Icons.Default.CloudOff,
+                    contentDescription = "Not backed up",
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

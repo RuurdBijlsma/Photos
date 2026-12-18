@@ -348,6 +348,7 @@ fun DeviceFolderDetailScreen(
             ),
             topBarHeight = FolderDetailTopBarHeight,
             topBarVisible = !isSelectionMode,
+            isOnline = isOnline,
             hiddenMediaId = hiddenMediaId,
             leadingContent = {
                 FolderControlsCard(

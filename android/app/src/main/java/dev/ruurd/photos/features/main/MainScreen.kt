@@ -282,6 +282,7 @@ fun MainScreen(
                     topBarHeight = PhotosTopBarHeight,
                     topBarVisible = !hideTopBar && !isPhotosSelectionMode,
                     isSyncing = uiState.syncState == SyncState.SYNCING,
+                    isOnline = uiState.isOnline,
                     pullToRefreshState = pullToRefreshState,
                     hiddenMediaId = hiddenTimelineMediaId,
                     onMediaClick = onMediaClick,
