@@ -1142,6 +1142,12 @@ onUnmounted(() => {
   width: 440px;
 }
 
+/* keep children at their natural height so the card scrolls instead of
+   squashing them (a shrunken progress ring renders as broken arcs) */
+.summary-details-card > * {
+  flex-shrink: 0;
+}
+
 .summary-card-header {
   text-align: center;
   margin-bottom: 24px;
@@ -1276,8 +1282,14 @@ onUnmounted(() => {
 .is-mobile .estimatr-summary-content {
   flex-direction: column-reverse;
 }
+.is-mobile .success-icon {
+  display: none;
+}
+.is-mobile .summary-actions {
+  margin-bottom: 12px;
+}
 .is-mobile .full-summary-map-container {
-  height: 50%;
+  height: 40%;
   top: auto;
   bottom: 0;
 }
@@ -1285,8 +1297,15 @@ onUnmounted(() => {
   top: 10px;
   left: 10px;
   right: 10px;
-  bottom: calc(50% + 10px);
+  bottom: calc(40% + 10px);
   width: auto;
+}
+.is-mobile .summary-details-card {
+  width: 100%;
+  scrollbar-width: none;
+}
+.is-mobile .summary-details-card::-webkit-scrollbar {
+  display: none;
 }
 
 @media (max-width: 600px) {
