@@ -98,6 +98,7 @@ import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
 import dev.ruurd.photos.work.AndroidBackupConstraintChecker
 import dev.ruurd.photos.work.PhotosWorkerFactory
@@ -156,6 +157,7 @@ interface AppContainer {
     val fullResFileCache: FullResFileStore
     val shareCache: ShareCache
     val motionPhotoCache: MotionPhotoCache
+    val localMotionPhotoReader: LocalMotionPhotoReaderSource
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
     val videoPreferencesStore: VideoPreferencesSource
@@ -254,6 +256,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val fullResFileCache: FullResFileStore get() = storage.fullResFileCache
     override val shareCache: ShareCache get() = storage.shareCache
     override val motionPhotoCache: MotionPhotoCache get() = storage.motionPhotoCache
+    override val localMotionPhotoReader: LocalMotionPhotoReaderSource get() = storage.localMotionPhotoReader
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
     override val motionPhotoPreferencesStore: MotionPhotoPreferencesSource

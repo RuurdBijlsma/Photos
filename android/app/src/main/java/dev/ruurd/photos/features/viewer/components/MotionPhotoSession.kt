@@ -21,11 +21,11 @@ class MotionPhotoSession {
 
     private val autoplayedIds = mutableSetOf<String>()
 
-    // shortcut: probe cache keyed by URI only (spec says "uri + size"); a file replaced in place
-    // at the same URI keeps its cached XMP until the viewer reopens — re-probe on imageRevision
-    // bump if stale motion is ever observed.
+    // shortcut: probe cache keyed by URI only; a file replaced in place at the same URI keeps its
+    // cached result until the viewer reopens — re-probe on imageRevision bump if stale motion is
+    // ever observed.
     private val probedUris = mutableSetOf<String>()
-    private val localMotionInfoByUri = mutableStateMapOf<String, LocalMotionInfo?>()
+    private val localMotionByUri = mutableStateMapOf<String, LocalMotionVideo?>()
 
     fun isFailed(mediaId: String): Boolean = mediaId in failedIds
 
@@ -42,11 +42,11 @@ class MotionPhotoSession {
     /** True once [uri] has been probed, including probes that cached a null result. */
     fun hasProbed(uri: String): Boolean = uri in probedUris
 
-    fun localMotionInfoFor(uri: String?): LocalMotionInfo? = uri?.let { localMotionInfoByUri[it] }
+    fun localMotionVideoFor(uri: String?): LocalMotionVideo? = uri?.let { localMotionByUri[it] }
 
-    fun setLocalMotionInfo(uri: String, info: LocalMotionInfo?) {
+    fun setLocalMotionVideo(uri: String, video: LocalMotionVideo?) {
         probedUris += uri
-        localMotionInfoByUri[uri] = info
+        localMotionByUri[uri] = video
     }
 }
 

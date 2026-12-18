@@ -55,11 +55,10 @@ import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
-import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReader
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
 import dev.ruurd.photos.features.viewer.components.MotionPhotoSourceResolver
-import dev.ruurd.photos.features.viewer.components.MotionPhotoXmpParser
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
 import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
 import dev.ruurd.photos.features.viewer.components.ViewerPagerBindingEffects
@@ -91,6 +90,7 @@ fun MediaViewerScreen(
     okHttpClient: OkHttpClient,
     baseUrl: String,
     motionPhotoCache: MotionPhotoCache,
+    localMotionPhotoReader: LocalMotionPhotoReaderSource,
     openSourceRect: Rect?,
     containerSize: IntSize,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
@@ -227,7 +227,6 @@ fun MediaViewerScreen(
         okHttpClient = okHttpClient,
         onMotionFailed = { motionPhotoSession.markFailed(it) },
     )
-    val localMotionReader = remember { LocalMotionPhotoReader(context.contentResolver) }
 
     LaunchedEffect(isTopEntry, videoController, motionPhotoController) {
         if (!isTopEntry) {
@@ -241,17 +240,17 @@ fun MediaViewerScreen(
     LaunchedEffect(settledUri, isTopEntry) {
         val uri = settledUri ?: return@LaunchedEffect
         if (!isTopEntry || motionPhotoSession.hasProbed(uri)) return@LaunchedEffect
-        motionPhotoSession.setLocalMotionInfo(uri, localMotionReader.read(uri))
+        motionPhotoSession.setLocalMotionVideo(uri, localMotionPhotoReader.read(uri))
     }
 
     // The overflow-menu entry mirrors the page's source resolution for the active item.
-    val activeLocalMotionInfo = activeItem?.let { motionPhotoSession.localMotionInfoFor(it.localContentUri) }
-    val activeMotionSource = remember(activeItem, activeDetails, activeLocalMotionInfo, baseUrl, isOnline) {
+    val activeLocalMotionVideo = activeItem?.let { motionPhotoSession.localMotionVideoFor(it.localContentUri) }
+    val activeMotionSource = remember(activeItem, activeDetails, activeLocalMotionVideo, baseUrl, isOnline) {
         activeItem?.let { item ->
             MotionPhotoSourceResolver.resolve(
                 details = activeDetails,
                 localContentUri = item.localContentUri,
-                localMotionVideo = activeLocalMotionInfo?.let { MotionPhotoXmpParser.parse(it.xmp, it.fileSize) },
+                localMotionVideo = activeLocalMotionVideo,
                 cloudId = item.cloudId,
                 baseUrl = baseUrl,
                 isOnline = isOnline,

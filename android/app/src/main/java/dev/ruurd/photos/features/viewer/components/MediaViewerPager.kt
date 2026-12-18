@@ -218,12 +218,12 @@ private fun MediaViewerPageContent(
                     onRetryVideo = onRetryVideo,
                 )
             } else {
-                val localMotionInfo = motionPhotoSession.localMotionInfoFor(item.localContentUri)
-                val motionSource = remember(item, itemDetails, localMotionInfo, baseUrl, isOnline) {
+                val localMotionVideo = motionPhotoSession.localMotionVideoFor(item.localContentUri)
+                val motionSource = remember(item, itemDetails, localMotionVideo, baseUrl, isOnline) {
                     MotionPhotoSourceResolver.resolve(
                         details = itemDetails,
                         localContentUri = item.localContentUri,
-                        localMotionVideo = localMotionInfo?.let { MotionPhotoXmpParser.parse(it.xmp, it.fileSize) },
+                        localMotionVideo = localMotionVideo,
                         cloudId = item.cloudId,
                         baseUrl = baseUrl,
                         isOnline = isOnline,

@@ -193,6 +193,5 @@ class MotionPhotoXmpParserTest {
               </rdf:RDF>
             </x:xmpmeta>
         """.trimIndent()
-
     }
 }
