@@ -26,8 +26,7 @@
       libraries).
 - [ ] **App Preferences & Local Caches:**
     - Default timeline grid scale (synced with Phase 6 pinch-to-zoom).
-    - Default cloud video quality (Wi-Fi vs. metered), playback speed, loop toggle (synced with `VideoPreferencesStore`),
-      and Motion Photo autoplay toggle (Phase 16).
+    - Default cloud video quality (Wi-Fi vs. metered), playback speed, loop toggle (synced with `VideoPreferencesStore`).
     - Daily card notification frequency selector (Phase 14).
     - Local cache size readouts + clear buttons for Coil `image_cache` and `full_res_cache` (without touching
       `share_cache` active transfers or Room sync state).

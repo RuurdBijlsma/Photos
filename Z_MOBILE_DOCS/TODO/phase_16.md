@@ -12,9 +12,10 @@ fallback. No backend changes: `/api/photos/{id}/item` already returns `has_thumb
 ### 16A: Motion Photos
 
 **Goal:** The viewer knows an item is a motion photo, resolves the video source (cloud `motion.mp4` or local XMP byte
-range), and plays it muted on the still photo with the same autoplay-once/stop/lifecycle rules as the web viewer.
-Shipped and hardened by the 2026-12 cleanup: motion state lives in the viewer ViewModel/loader, one shared ExoPlayer
-serves both source kinds, and the source is resolved exactly once per composition.
+range), and plays it muted on the still photo only when the user taps the Motion pill (never automatically on open or
+swipe — deliberate divergence from the web viewer, so the tile→viewer hero animation stays clean). Shipped and
+hardened by the 2026-12 cleanup: motion state lives in the viewer ViewModel/loader, one shared ExoPlayer serves both
+source kinds, and the source is resolved exactly once per composition.
 
 - [x] **DTO, domain & mapping (`MediaItemDtos.kt`, `MediaDetails.kt`, `MediaDetailsRepositoryImpl.kt`):**
     - `MediaFeaturesDto` carries `@SerialName("is_motion_photo") val isMotionPhoto: Boolean = false` plus
@@ -55,18 +56,21 @@ serves both source kinds, and the source is resolved exactly once per compositio
           `us / 1_000L`). Malformed XML → `null`.
         - `MotionPhotoSourceResolver` (pure): takes
           `(details, localContentUri, localMotionVideo: LocalMotionVideo?, cloudId, baseUrl, isOnline,
-          timelineHasThumbnails)` and returns `MotionPhotoSource?`
-          (`LocalRange(uri, startOffset, length, targetMs)` or `Cloud(url, targetMs)`).
+          timelineHasThumbnails, timelineIsMotionPhoto, timelinePresentationTimestampUs)` and returns
+          `MotionPhotoSource?` (`LocalRange(uri, startOffset, length, targetMs)` or `Cloud(url, targetMs)`).
+          `TimelineMediaProjection` carries `isMotionPhoto`/`motionPhotoPresentationTimestampUs` from the mobile
+          timeline sync response, so the flag and timestamp are available before `/item` arrives; once details load
+          the details flag overrides the timeline flag, and the first positive timestamp wins among details,
+          timeline, then local XMP.
     - **Local first:** local XMP playback wins whenever the embedded range parsed — it never waits on the `/item`
       fetch. Reject invalid ranges (`length <= 0`, `startOffset < 0`, `startOffset + length > fileSize`,
       huge/overflow) and return `null` so the still photo stays untouched.
     - **Cloud fallback** (e.g. `SYNCED` whose local XMP failed, or a local URI that is no longer readable, and
       `CLOUD_ONLY`): only when
-      `details.isMotionPhoto && timelineHasThumbnails && !cloudId.isNullOrBlank() && isOnline`, use
-      `${baseUrl}/thumbnails/$cloudId/motion.mp4`. `TimelineMediaProjection` already carries `hasThumbnails`, so
-      only `isMotionPhoto` and the presentation timestamp need `/item`; do not delay local playback on the fetch. A
-      missing/404/empty `motion.mp4` (`generate_motion_thumbs` returns `false` without writing it, or the thumbnail
-      bundle pre-dates motion extraction) is a normal no-motion case, not an error.
+      `(details?.isMotionPhoto ?: timelineIsMotionPhoto) && timelineHasThumbnails && !cloudId.isNullOrBlank() &&
+      isOnline`, use `${baseUrl}/thumbnails/$cloudId/motion.mp4`. A missing/404/empty `motion.mp4`
+      (`generate_motion_thumbs` returns `false` without writing it, or the thumbnail bundle pre-dates motion
+      extraction) is a normal no-motion case, not an error.
     - **Scope limit:** ignore `MotionPhotoVideo`/`EmbeddedVideoFile` binary tags and companion `.mov`/`.mp4`
       sidecars for local playback. The server extracts them into `motion.mp4` for uploaded items, but a
       `LOCAL_ONLY` item has no server copy, so those formats show no motion UI until uploaded (Android
@@ -123,36 +127,23 @@ serves both source kinds, and the source is resolved exactly once per compositio
       playback starts (ExoPlayer drops frames and never fires `onRenderedFirstFrame` with no surface attached), and
       is hidden — not scaled — whenever motion must not play (zoom start, info-panel open, hero travel, drag,
       closing, failed), because it sits outside the zoom/hero transform.
-- [x] **Viewer integration, autoplay & preferences (`MediaViewerScreen.kt`, `MediaViewerPager.kt`,
+- [x] **Viewer integration & manual playback (`MediaViewerScreen.kt`, `MediaViewerPager.kt`,
   `MediaViewerUiState.kt`, `MediaViewerViewModel.kt`, `ViewerMetadataLoader.kt`, `ViewerEffects.kt`,
-  `ViewerBottomBar.kt`, `ViewerChromeOverlay.kt`, `MotionPhotoPreferencesStore.kt`):**
-    - **State ownership:** `MediaViewerUiState` carries `motionVideosById` (probe results) and `failedMotionIds`;
-      the autoplayed set is ViewModel-private (`hasAutoplayedMotion` / `markMotionAutoplayed`) — session-scoped
-      bookkeeping the UI never reads, so it stays out of `UiState`. On any prepare/404/error, `markMotionFailed`
-      adds the id to `failedMotionIds` so the pill/overflow entry hides after the first failure (a legacy
-      `is_motion_photo = true` item without `motion.mp4` must not re-request on every tap).
+  `ViewerBottomBar.kt`, `ViewerChromeOverlay.kt`):**
+    - **State ownership:** `MediaViewerUiState` carries `motionVideosById` (probe results) and `failedMotionIds`.
+      On any prepare/404/error, `markMotionFailed` adds the id to `failedMotionIds` so the pill hides after the first
+      failure (a legacy `is_motion_photo = true` item without `motion.mp4` must not re-request on every tap).
     - **One resolution per composition:** `MediaViewerScreen` computes a single
       `remember(activeItem, activeDetails, activeLocalMotionVideo, baseUrl, isOnline)` via
       `MotionPhotoSourceResolver.resolve` (`activeLocalMotionVideo = uiState.motionVideosById[activeItem.id]`); the
-      pager passes `activeMotionSource` (null for non-settled pages) to `MotionPhotoOverlay`, and the chrome reads
-      the same source for the pill/overflow entry. The old Compose `MotionPhotoSession` and the Screen-side probe
-      effect are gone.
-    - **Autoplay:** `MotionPhotoOverlay` composes for every settled current page of a non-video item with a nullable
-      source; a `LaunchedEffect` keyed on `(item.id, source != null, autoplayEnabled, canPlay)` reads the latest
-      source via `rememberUpdatedState` and marks the item autoplayed **before** starting the byte-range copy, so a
-      `/item` response arriving mid-copy can neither cancel nor double-fire the autoplay. Playback starts only when
-      the page is settled, `isTopEntry`, not opening/dragging/closing, not zoomed (`!isZoomed`), info panel closed,
-      not failed, and `motionPhotoPreferences.autoplayEnabled` is true (web resets `hasAutoplayedMotion` only when
-      the media item id changes; here the set lives for the viewer session).
-    - Preference: `MotionPhotoPreferencesStore` + `MotionPhotoPreferencesSource` (default `autoplayEnabled = true`,
-      DataStore key `motion_photo_autoplay`, in-memory source for JVM tests, wired through `StorageModule` /
-      `AppContainer` exactly like `VideoPreferencesStore`), so Phase 15 Settings can expose a toggle later.
-    - **Manual replay/toggle:** a **"Motion"**/"Stop" pill rendered inside `ViewerBottomBar` (circle `Surface` with
-      the house `ViewerPillColor`/`ViewerPillBorder`, `PlayArrow`/`Stop` icon, white `labelLarge`) above the action
-      pill — so it never overlaps it and fades with `chromeAlpha` — plus a **"Play motion photo"** entry in
-      `ViewerTopBar`'s overflow menu shown only for the active motion-photo item. Both go through the shared
-      `playMotionSource(...)` helper (copy-then-play for local ranges). Hide both for videos, non-motion photos,
-      failed items, and while the pano 3D mode (16B) is active.
+      chrome reads that source for the pill. `MotionPhotoOverlay` only renders the active player surface for the
+      settled current page; it never starts playback itself.
+    - **Pill-only trigger:** playback starts only when the user taps the **"Motion"**/"Stop" pill rendered inside
+      `ViewerBottomBar` (circle `Surface` with the house `ViewerPillColor`/`ViewerPillBorder`, `PlayArrow`/`Stop`
+      icon, white `labelLarge`) above the action pill — so it never overlaps it and fades with `chromeAlpha`.
+      Opening the viewer, tapping a tile, or swiping to an item never auto-plays a motion photo. There is no
+      autoplay preference. Hide the pill for videos, non-motion photos, failed items, and while the pano 3D mode (16B)
+      is active.
     - Stop/hide on every transition that already stops video: page change or swipe (`ViewerTransitionEffects` /
       `ViewerPagerBindingEffects` — the pager also stops motion the moment `isScrollInProgress` turns true),
       closing/predictive back, **zoom start (`isZoomed` becoming true)**, **info-panel open
@@ -161,8 +152,7 @@ serves both source kinds, and the source is resolved exactly once per compositio
       `onVerticalDragStart` in `MediaViewerScreen`. Stop and release on `ON_STOP`; do not auto-resume on
       `ON_START`.
     - Keep `isVideo` untouched so the still photo's zoom, info, actions, and hero transition continue working while
-      motion plays (the overlay sits on top of the photo). Mirror web's `playMotionPhotos` default-on behavior;
-      audio is always muted.
+      motion plays (the overlay sits on top of the photo). Audio is always muted.
 - [ ] **Verification (16A):**
     - JVM unit tests (shipped, green):
       `MotionPhotoXmpParserTest` (container `Container:Directory` with MotionPhoto length, legacy
@@ -173,7 +163,8 @@ serves both source kinds, and the source is resolved exactly once per compositio
       fallback); `MotionPhotoTargetTest` for the pure stop-at-target helper (`timestamp` preferred, `duration / 2`
       fallback for `null`/`<= 0`/beyond-duration, clamp to duration); `MotionPhotoCacheTest` (offset/length
       clamping, EOF, overflow, truncated source, single-flight dedupe, LRU trim, evict re-copies);
-      `MediaDetailsMappingTest` for the new fields; `MotionPhotoPreferencesStoreTest`; and
+      `MediaDetailsMappingTest` for the new fields; sync mapping tests
+      (`SyncTimelineUseCaseTest`) for the timeline motion fields; and
       `MediaViewerViewModelTest` motion cases (settled-page probe, `imageRevision` bump evicts cached bytes and
       re-probes the settled page, failure marking).
     - On device (re-run against the refactored build): Pixel/Samsung/Android motion JPEG (container and legacy
@@ -182,8 +173,9 @@ serves both source kinds, and the source is resolved exactly once per compositio
       `motion.mp4` 404s (pill hides after first failure)**, local item offline, **a `LOCAL_ONLY` file using
       `MotionPhotoVideo`/`EmbeddedVideoFile` or a companion sidecar (no motion UI — expected scope limit)**,
       stop-at-target/timeout, two-finger zoom stops motion, vertical drag/back/close stops immediately, **pushing
-      another route above the viewer (`!isTopEntry`) stops motion**, screen lock (`ON_STOP`) stops, autoplay happens
-      once only, manual pill/overflow replays, and disabled preference does not autoplay. Refactor-specific:
+      another route above the viewer (`!isTopEntry`) stops motion**, screen lock (`ON_STOP`) stops, **opening a
+      motion photo or swiping onto one does not start playback**, tapping the Motion pill starts/stops it and
+      replays it, and no overflow-menu play entry remains. Refactor-specific:
       swiping across two motion photos shows no player-rebuild hitch (no black flash), the pill never overlaps the
       action pill and fades with the chrome, rotating an item mid-view then reopening re-probes, and
       `adb shell du -sk /data/data/dev.ruurd.photos/cache/motion_cache` stays bounded after many plays.
