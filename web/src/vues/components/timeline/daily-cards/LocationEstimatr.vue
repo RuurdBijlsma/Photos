@@ -85,8 +85,11 @@ function requireMap(): LibreMap {
   return mapInstance.value as unknown as LibreMap
 }
 
-const mapWidth = ref(440) // Generous starting map size
-const mapHeight = ref(330)
+// Generous starting map size; small screens get a compact default that the
+// resize handle can then adjust
+const compactMap = window.innerWidth <= 600
+const mapWidth = ref(compactMap ? 280 : 440)
+const mapHeight = ref(compactMap ? 220 : 330)
 
 const minWidth = 320
 const maxWidth = 800
@@ -99,18 +102,15 @@ let startY = 0
 let startWidth = 0
 let startHeight = 0
 
-// Register listeners synchronously at setup level so VueUse handles auto-cleanup on unmount
-useEventListener(document, 'mousemove', (e) => {
+// Pointer events cover mouse, touch and pen in one code path
+useEventListener(document, 'pointermove', (e) => {
   if (isResizing) handleResize(e)
 })
-useEventListener(document, 'mouseup', () => {
+useEventListener(document, 'pointerup', () => {
   if (isResizing) stopResize()
 })
-useEventListener(document, 'touchmove', (e) => {
-  if (isResizing) handleResizeTouch(e)
-})
-useEventListener(document, 'touchend', () => {
-  if (isResizing) stopResizeTouch()
+useEventListener(document, 'pointercancel', () => {
+  if (isResizing) stopResize()
 })
 
 // Stable map options to prevent viewport resets when switching style map-view
@@ -192,7 +192,7 @@ function getGreatCircleRoute(
 }
 
 // Drag Resizing Logic for Bottom-Left Anchored Map
-function startResize(e: MouseEvent) {
+function startResize(e: PointerEvent) {
   isResizing = true
   startX = e.clientX
   startY = e.clientY
@@ -201,7 +201,7 @@ function startResize(e: MouseEvent) {
   e.preventDefault()
 }
 
-function handleResize(e: MouseEvent) {
+function handleResize(e: PointerEvent) {
   if (!isResizing) return
   const dx = e.clientX - startX
   const dy = startY - e.clientY
@@ -215,33 +215,6 @@ function handleResize(e: MouseEvent) {
 }
 
 function stopResize() {
-  isResizing = false
-}
-
-function startResizeTouch(e: TouchEvent) {
-  if (e.touches.length !== 1) return
-  isResizing = true
-  startX = e.touches[0].clientX
-  startY = e.touches[0].clientY
-  startWidth = mapWidth.value
-  startHeight = mapHeight.value
-  e.preventDefault()
-}
-
-function handleResizeTouch(e: TouchEvent) {
-  if (!isResizing || e.touches.length !== 1) return
-  const dx = e.touches[0].clientX - startX
-  const dy = startY - e.touches[0].clientY
-
-  mapWidth.value = Math.max(minWidth, Math.min(maxWidth, startWidth + dx))
-  mapHeight.value = Math.max(minHeight, Math.min(maxHeight, startHeight + dy))
-
-  if (mapInstance.value) {
-    mapInstance.value.resize()
-  }
-}
-
-function stopResizeTouch() {
   isResizing = false
 }
 
@@ -712,12 +685,7 @@ onUnmounted(() => {
           />
 
           <!-- Custom Resizer drag Handle Anchor -->
-          <div
-            class="resize-handle"
-            @mousedown="startResize"
-            @touchstart="startResizeTouch"
-            title="Drag to resize map"
-          >
+          <div class="resize-handle" @pointerdown="startResize" title="Drag to resize map">
             <v-icon size="14" color="on-surface" :icon="MdiResizeBottomRight" />
           </div>
 
@@ -1323,14 +1291,13 @@ onUnmounted(() => {
 
 @media (max-width: 600px) {
   .map-wrapper {
-    width: 280px !important;
-    height: 220px !important;
     bottom: 12px;
     left: 12px;
   }
   .round-result-card {
     width: calc(100% - 24px);
-    bottom: 12px;
+    top: 84px;
+    bottom: auto;
     right: 12px;
   }
 }
