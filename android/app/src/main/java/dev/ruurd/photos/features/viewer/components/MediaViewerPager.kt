@@ -34,9 +34,12 @@ internal fun MediaViewerPager(
     transition: MediaViewerTransitionState,
     videoController: ViewerVideoController,
     motionPhotoController: MotionPhotoController,
-    motionPhotoSession: MotionPhotoSession,
+    activeMotionSource: MotionPhotoSource?,
     motionPhotoCache: MotionPhotoCacheStore,
     motionAutoplayEnabled: Boolean,
+    onMotionAutoplayedGuard: (String) -> Boolean,
+    onMotionAutoplayed: (String) -> Unit,
+    onMotionFailed: (String) -> Unit,
     hdrCoordinator: ViewerHdrCoordinator,
     isUnmeteredWithoutDataSaver: () -> Boolean,
     onTapPage: () -> Unit,
@@ -101,9 +104,12 @@ internal fun MediaViewerPager(
                         transition = transition,
                         videoController = videoController,
                         motionPhotoController = motionPhotoController,
-                        motionPhotoSession = motionPhotoSession,
+                        activeMotionSource = activeMotionSource,
                         motionPhotoCache = motionPhotoCache,
                         motionAutoplayEnabled = motionAutoplayEnabled,
+                        onMotionAutoplayedGuard = onMotionAutoplayedGuard,
+                        onMotionAutoplayed = onMotionAutoplayed,
+                        onMotionFailed = onMotionFailed,
                         hdrCoordinator = hdrCoordinator,
                         isUnmeteredWithoutDataSaver = isUnmeteredWithoutDataSaver,
                         onTapPage = onTapPage,
@@ -136,9 +142,12 @@ private fun MediaViewerPageContent(
     transition: MediaViewerTransitionState,
     videoController: ViewerVideoController,
     motionPhotoController: MotionPhotoController,
-    motionPhotoSession: MotionPhotoSession,
+    activeMotionSource: MotionPhotoSource?,
     motionPhotoCache: MotionPhotoCacheStore,
     motionAutoplayEnabled: Boolean,
+    onMotionAutoplayedGuard: (String) -> Boolean,
+    onMotionAutoplayed: (String) -> Unit,
+    onMotionFailed: (String) -> Unit,
     hdrCoordinator: ViewerHdrCoordinator,
     isUnmeteredWithoutDataSaver: () -> Boolean,
     onTapPage: () -> Unit,
@@ -218,18 +227,6 @@ private fun MediaViewerPageContent(
                     onRetryVideo = onRetryVideo,
                 )
             } else {
-                val localMotionVideo = motionPhotoSession.localMotionVideoFor(item.localContentUri)
-                val motionSource = remember(item, itemDetails, localMotionVideo, baseUrl, isOnline) {
-                    MotionPhotoSourceResolver.resolve(
-                        details = itemDetails,
-                        localContentUri = item.localContentUri,
-                        localMotionVideo = localMotionVideo,
-                        cloudId = item.cloudId,
-                        baseUrl = baseUrl,
-                        isOnline = isOnline,
-                        timelineHasThumbnails = item.hasThumbnails,
-                    )
-                }
                 key(itemRevision) {
                     ZoomablePhotoPage(
                         item = item,
@@ -259,18 +256,20 @@ private fun MediaViewerPageContent(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                if (motionSource != null && isCurrentPage && isSettledPage) {
+                if (isCurrentPage && isSettledPage) {
                     MotionPhotoOverlay(
                         item = item,
-                        source = motionSource,
+                        source = activeMotionSource?.takeIf { item.id == uiState.activeMediaId },
                         controller = motionPhotoController,
-                        session = motionPhotoSession,
                         motionPhotoCache = motionPhotoCache,
                         autoplayEnabled = motionAutoplayEnabled,
-                        isChromeVisible = uiState.isChromeVisible,
+                        isFailed = item.id in uiState.failedMotionIds,
                         isZoomed = isZoomed,
                         transition = transition,
                         isTopEntry = isTopEntry,
+                        onAutoplayedGuard = onMotionAutoplayedGuard,
+                        onAutoplayed = onMotionAutoplayed,
+                        onMotionFailed = onMotionFailed,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

@@ -55,7 +55,6 @@ import dev.ruurd.photos.features.deletion.DeleteMediaSheet
 import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
-import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.features.viewer.components.MotionPhotoSourceResolver
@@ -69,7 +68,6 @@ import dev.ruurd.photos.features.viewer.components.ViewerTransitionEffects
 import dev.ruurd.photos.features.viewer.components.playMotionSource
 import dev.ruurd.photos.features.viewer.components.rememberMediaViewerTransitionState
 import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoController
-import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoSession
 import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
@@ -90,7 +88,6 @@ fun MediaViewerScreen(
     okHttpClient: OkHttpClient,
     baseUrl: String,
     motionPhotoCache: MotionPhotoCacheStore,
-    localMotionPhotoReader: LocalMotionPhotoReaderSource,
     openSourceRect: Rect?,
     containerSize: IntSize,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
@@ -222,10 +219,9 @@ fun MediaViewerScreen(
         onCloudVideoError = viewModel::onCloudVideoError,
     )
 
-    val motionPhotoSession = rememberMotionPhotoSession()
     val motionPhotoController = rememberMotionPhotoController(
         okHttpClient = okHttpClient,
-        onMotionFailed = { motionPhotoSession.markFailed(it) },
+        onMotionFailed = viewModel::markMotionFailed,
     )
 
     LaunchedEffect(isTopEntry, videoController, motionPhotoController) {
@@ -235,16 +231,9 @@ fun MediaViewerScreen(
         }
     }
 
-    // Probe the settled page's local file for embedded motion video XMP, once per URI.
-    val settledUri = items.getOrNull(pagerState.settledPage)?.takeUnless { it.isVideo }?.localContentUri
-    LaunchedEffect(settledUri, isTopEntry) {
-        val uri = settledUri ?: return@LaunchedEffect
-        if (!isTopEntry || motionPhotoSession.hasProbed(uri)) return@LaunchedEffect
-        motionPhotoSession.setLocalMotionVideo(uri, localMotionPhotoReader.read(uri))
-    }
-
-    // The overflow-menu entry mirrors the page's source resolution for the active item.
-    val activeLocalMotionVideo = activeItem?.let { motionPhotoSession.localMotionVideoFor(it.localContentUri) }
+    // The overflow-menu entry and the bottom pill mirror the page's source resolution for the
+    // active item; the XMP probe itself lives in the ViewModel's metadata loader.
+    val activeLocalMotionVideo = activeItem?.let { uiState.motionVideosById[it.id] }
     val activeMotionSource = remember(activeItem, activeDetails, activeLocalMotionVideo, baseUrl, isOnline) {
         activeItem?.let { item ->
             MotionPhotoSourceResolver.resolve(
@@ -460,9 +449,12 @@ fun MediaViewerScreen(
                 transition = transition,
                 videoController = videoController,
                 motionPhotoController = motionPhotoController,
-                motionPhotoSession = motionPhotoSession,
+                activeMotionSource = activeMotionSource,
                 motionPhotoCache = motionPhotoCache,
                 motionAutoplayEnabled = motionPrefs.autoplayEnabled,
+                onMotionAutoplayedGuard = viewModel::hasAutoplayedMotion,
+                onMotionAutoplayed = viewModel::markMotionAutoplayed,
+                onMotionFailed = viewModel::markMotionFailed,
                 hdrCoordinator = hdrCoordinator,
                 isUnmeteredWithoutDataSaver = viewModel::isUnmeteredWithoutDataSaver,
                 onTapPage = handlePageTap,
@@ -553,6 +545,27 @@ fun MediaViewerScreen(
                 onToggleLoop = viewModel::toggleVideoLoop,
             )
 
+            val isMotionPlaying = activeItem != null &&
+                motionPhotoController.activeMediaId == activeItem.id && motionPhotoController.isPlaying
+            val isMotionAvailable = activeItem != null && !activeItem.isVideo &&
+                activeMotionSource != null && activeItem.id !in uiState.failedMotionIds
+            val playActiveMotion = {
+                val item = activeItem
+                val source = activeMotionSource
+                if (item != null && source != null) {
+                    actionScope.launch {
+                        playMotionSource(
+                            source = source,
+                            mediaId = item.id,
+                            controller = motionPhotoController,
+                            motionPhotoCache = motionPhotoCache,
+                            contentResolver = context.contentResolver,
+                            onFailed = viewModel::markMotionFailed,
+                        )
+                    }
+                }
+            }
+
             ViewerChromeOverlay(
                 alpha = chromeAlpha,
                 backButtonAlpha = backButtonAlpha,
@@ -583,27 +596,14 @@ fun MediaViewerScreen(
                 isBackUpVisible = isBackUpVisible,
                 isWallpaperVisible = isWallpaperVisible,
                 isSettingWallpaper = uiState.isSettingWallpaper,
-                isMotionMenuVisible = activeItem != null && !activeItem.isVideo &&
-                    activeMotionSource != null && !motionPhotoSession.isFailed(activeItem.id),
-                isMotionPlaying = activeItem != null &&
-                    motionPhotoController.activeMediaId == activeItem.id && motionPhotoController.isPlaying,
-                onPlayMotion = {
-                    val item = activeItem
-                    val source = activeMotionSource
-                    if (item != null && source != null) {
-                        actionScope.launch {
-                            playMotionSource(
-                                source = source,
-                                mediaId = item.id,
-                                controller = motionPhotoController,
-                                session = motionPhotoSession,
-                                motionPhotoCache = motionPhotoCache,
-                                contentResolver = context.contentResolver,
-                            )
-                        }
-                    }
-                },
+                isMotionMenuVisible = isMotionAvailable,
+                isMotionVisible = isMotionAvailable,
+                isMotionPlaying = isMotionPlaying,
+                onPlayMotion = playActiveMotion,
                 onStopMotion = { motionPhotoController.stop() },
+                onToggleMotion = {
+                    if (isMotionPlaying) motionPhotoController.stop() else playActiveMotion()
+                },
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,
                 onBackUp = viewModel::backUpActiveItem,
