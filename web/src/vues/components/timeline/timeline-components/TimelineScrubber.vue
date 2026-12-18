@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import MdiUnfoldMoreVertical from '~icons/mdi/unfold-more-vertical'
+import MdiChevronUp from '~icons/mdi/chevron-up'
+import MdiChevronDown from '~icons/mdi/chevron-down'
 
 const props = defineProps<{
   /** Current scroll position as a fraction (0 = top, 1 = bottom) */
@@ -100,7 +101,10 @@ onBeforeUnmount(() => {
     @pointercancel="endDrag"
   >
     <div class="scrubber-thumb" :style="{ top: thumbTop }">
-      <mdi-unfold-more-vertical class="thumb-icon" />
+      <div class="thumb-icon">
+        <mdi-chevron-up />
+        <mdi-chevron-down />
+      </div>
     </div>
     <div v-if="isDragging && label" class="scrubber-pill" :style="{ top: thumbTop }">
       {{ label }}
@@ -122,7 +126,8 @@ onBeforeUnmount(() => {
 
 .scrubber-thumb {
   position: absolute;
-  right: 6px;
+  /* slightly clipped off the right edge, like the Android scrubber */
+  right: -13px;
   width: 44px;
   height: 44px;
   border-radius: 50%;
@@ -148,13 +153,20 @@ onBeforeUnmount(() => {
 }
 
 .thumb-icon {
-  width: 24px;
-  height: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: inherit;
+}
+
+.thumb-icon svg {
+  width: 18px;
+  height: 14px;
 }
 
 .scrubber-pill {
   position: absolute;
-  right: 56px;
+  right: 37px;
   /* nudge down half the thumb/pill height difference so it lines up with the thumb */
   margin-top: 4px;
   padding: 6px 14px;
