@@ -184,6 +184,32 @@ class MotionPhotoCacheTest {
     }
 
     @Test
+    fun `copy started after evict does not join the cancelled in-flight read`() = runTest {
+        val cache = cache()
+
+        val staleCopy = async(start = CoroutineStart.UNDISPATCHED) {
+            cache.copyManaged("uri-z", 0L, 100L) { part ->
+                delay(100)
+                part.writeBytes(ByteArray(100) { 1 })
+                true
+            }
+        }
+        cache.evict("uri-z")
+
+        val freshCopy = async {
+            cache.copyManaged("uri-z", 0L, 100L) { part ->
+                part.writeBytes(ByteArray(100) { 2 })
+                true
+            }
+        }
+
+        assertNull(staleCopy.await())
+        val freshFile = freshCopy.await()
+        assertNotNull(freshFile)
+        assertArrayEquals(ByteArray(100) { 2 }, freshFile!!.readBytes())
+    }
+
+    @Test
     fun `copyFromChannel reads only the requested byte length when trailing bytes exist`() = runTest {
         val cache = cache()
         val source = tempFolder.newFile("channel_source.bin").also {

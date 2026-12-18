@@ -147,6 +147,17 @@ class MotionPhotoSourceResolverTest {
                 timelineHasThumbnails = true,
             ),
         )
+        assertNull(
+            MotionPhotoSourceResolver.resolve(
+                details = details,
+                localContentUri = null,
+                localMotionVideo = null,
+                cloudId = "c1",
+                baseUrl = " ",
+                isOnline = true,
+                timelineHasThumbnails = true,
+            ),
+        )
     }
 
     @Test

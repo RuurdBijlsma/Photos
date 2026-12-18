@@ -62,6 +62,23 @@ class MotionPhotoXmpParserTest {
     }
 
     @Test
+    fun `non-positive sentinel timestamps are ignored`() {
+        val xmpWithNegative = CONTAINER_XMP.replace(
+            "GCamera:MotionPhotoVersion=\"1\"",
+            "GCamera:MotionPhotoVersion=\"1\" GCamera:MotionPhotoPresentationTimestampUs=\"-1\"",
+        )
+        assertNull(MotionPhotoXmpParser.parse(xmpWithNegative, FILE_SIZE)?.targetMs)
+
+        val xmpWithFallback = CONTAINER_XMP.replace(
+            "GCamera:MotionPhotoVersion=\"1\"",
+            "GCamera:MotionPhotoVersion=\"1\" " +
+                "GCamera:MotionPhotoPresentationTimestampUs=\"-1\" " +
+                "GCamera:MicroVideoPresentationTimestampUs=\"2500000\"",
+        )
+        assertEquals(2_500L, MotionPhotoXmpParser.parse(xmpWithFallback, FILE_SIZE)?.targetMs)
+    }
+
+    @Test
     fun `returns null for null, blank, or malformed xmp`() {
         assertNull(MotionPhotoXmpParser.parse(null, FILE_SIZE))
         assertNull(MotionPhotoXmpParser.parse("", FILE_SIZE))

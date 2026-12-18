@@ -36,6 +36,7 @@ internal suspend fun playMotionSource(
     motionPhotoCache: MotionPhotoCacheStore,
     contentResolver: ContentResolver,
     onFailed: (String) -> Unit,
+    canStillPlay: () -> Boolean = { true },
 ) {
     val localFile = if (source is MotionPhotoSource.LocalRange) {
         motionPhotoCache.copyLocalRange(contentResolver, source.uri, source.startOffset, source.length)
@@ -46,6 +47,7 @@ internal suspend fun playMotionSource(
     } else {
         null
     }
+    if (!canStillPlay()) return
     controller.play(mediaId, source, source.targetMs, localFile)
 }
 
@@ -76,13 +78,14 @@ internal fun MotionPhotoOverlay(
     val context = LocalContext.current
 
     val canPlay = isTopEntry && !isZoomed && !transition.isInfoPanelActive && !transition.isDragging &&
-        !transition.isOpeningHero && !transition.isClosing && !isFailed
+        !transition.isPredictiveBacking && !transition.isOpeningHero && !transition.isClosing && !isFailed
     // 16B: also gate on !panoActive when the pano viewer lands
 
     // Keyed on source presence, not the source instance: a `/item` arrival mid byte-range copy
     // recomputes the source and must not cancel an already-marked autoplay, so the copy reads the
     // latest source through [rememberUpdatedState] when it starts.
     val currentSource by rememberUpdatedState(source)
+    val currentCanPlay by rememberUpdatedState(canPlay)
     LaunchedEffect(item.id, source != null, autoplayEnabled, canPlay) {
         val playbackSource = currentSource ?: return@LaunchedEffect
         if (!autoplayEnabled || !canPlay || onAutoplayedGuard(item.id)) return@LaunchedEffect
@@ -95,6 +98,7 @@ internal fun MotionPhotoOverlay(
             motionPhotoCache = motionPhotoCache,
             contentResolver = context.contentResolver,
             onFailed = onMotionFailed,
+            canStillPlay = { currentCanPlay },
         )
     }
 

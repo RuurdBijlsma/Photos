@@ -1396,6 +1396,64 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `date-time edit on local photo evicts motion cache and re-probes the settled page`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                ratio = 1f,
+                sortTimestamp = 1_700_000_000_000L,
+                yearMonth = 202311,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+        val reader = FakeMotionPhotoReader { LocalMotionVideo(startOffset = 100L, length = 50L, targetMs = null) }
+        val cache = FakeMotionPhotoCacheStore()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg", orientation = 1),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            localMotionPhotoReader = reader,
+            motionPhotoCache = cache,
+            editMediaDateTimeUseCase = EditMediaDateTimeUseCase(
+                mediaRepository = repo,
+                mediaMutationRepository = FakeRotationMutationRepository(null),
+                localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+                fullResFileCache = FakeFullResFileStore(),
+            ),
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.onSettledPage("local_1")
+        runCurrent()
+        assertEquals(1, reader.readUris.size)
+
+        viewModel.openDateTimeEditor()
+        viewModel.saveDateTimeEdit(
+            editedDateTime = LocalDateTime.of(2024, 1, 15, 10, 30, 0),
+            editedOffsetSeconds = null,
+        )
+        runCurrent()
+
+        assertEquals(listOf("content://media/external/images/media/1"), cache.evictedUris)
+        assertEquals(2, reader.readUris.size)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `markMotionFailed adds the item to failedMotionIds once`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsertAll(

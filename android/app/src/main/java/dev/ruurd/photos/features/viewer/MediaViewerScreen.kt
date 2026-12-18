@@ -74,6 +74,7 @@ import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -224,8 +225,25 @@ fun MediaViewerScreen(
         onMotionFailed = viewModel::markMotionFailed,
     )
 
+    var manualMotionJob by remember { mutableStateOf<Job?>(null) }
+    var preparingMotionMediaId by remember { mutableStateOf<String?>(null) }
+    val cancelManualMotion = remember(motionPhotoController) {
+        {
+            manualMotionJob?.cancel()
+            manualMotionJob = null
+            preparingMotionMediaId = null
+        }
+    }
+    val stopMotion = remember(motionPhotoController, cancelManualMotion) {
+        {
+            cancelManualMotion()
+            motionPhotoController.stop()
+        }
+    }
+
     LaunchedEffect(isTopEntry, videoController, motionPhotoController) {
         if (!isTopEntry) {
+            cancelManualMotion()
             videoController.stopAndClear()
             motionPhotoController.stopAndRelease()
         }
@@ -263,22 +281,29 @@ fun MediaViewerScreen(
         animateOnAppear = animateOnAppear,
         onVerticalDragStart = {
             videoController.pause()
-            motionPhotoController.stop()
+            stopMotion()
         },
         onClosingStart = viewModel::flushPendingRotation,
         systemBars = systemBars,
     )
 
-    // Motion playback hides whenever the still photo is obscured or transformed.
-    LaunchedEffect(isZoomed, transition.isInfoPanelActive, transition.isOpeningHero, transition.isClosing) {
-        if (isZoomed || transition.isInfoPanelActive || transition.isOpeningHero || transition.isClosing) {
-            motionPhotoController.stop()
+    val canMotionPlay = isTopEntry && !isZoomed && !transition.isInfoPanelActive &&
+        !transition.isDragging && !transition.isPredictiveBacking &&
+        !transition.isOpeningHero && !transition.isClosing
+    val currentActiveMediaId by rememberUpdatedState(uiState.activeMediaId)
+    val currentCanMotionPlay by rememberUpdatedState(canMotionPlay)
+    val currentFailedMotionIds by rememberUpdatedState(uiState.failedMotionIds)
+
+    // Motion playback stops whenever the still photo is obscured, transformed, or scrolled away.
+    LaunchedEffect(canMotionPlay, pagerState.isScrollInProgress) {
+        if (!canMotionPlay || pagerState.isScrollInProgress) {
+            stopMotion()
         }
     }
 
     // A rotation or edit mutation replaces the file; any playing motion video is now stale.
-    LaunchedEffect(uiState.activeMediaId, uiState.activeMediaId?.let { uiState.imageRevisionById[it] }) {
-        motionPhotoController.stop()
+    LaunchedEffect(uiState.activeMediaId, uiState.imageRevisionById[uiState.activeMediaId]) {
+        stopMotion()
     }
 
     ViewerSystemBarsEffect(
@@ -546,22 +571,36 @@ fun MediaViewerScreen(
             )
 
             val isMotionPlaying = activeItem != null &&
-                motionPhotoController.activeMediaId == activeItem.id && motionPhotoController.isPlaying
-            val isMotionAvailable = activeItem != null && !activeItem.isVideo &&
+                (motionPhotoController.activeMediaId == activeItem.id || preparingMotionMediaId == activeItem.id)
+            val isMotionAvailable = activeItem != null && !activeItem.isVideo && !isZoomed &&
                 activeMotionSource != null && activeItem.id !in uiState.failedMotionIds
             val playActiveMotion = {
                 val item = activeItem
                 val source = activeMotionSource
-                if (item != null && source != null) {
-                    actionScope.launch {
-                        playMotionSource(
-                            source = source,
-                            mediaId = item.id,
-                            controller = motionPhotoController,
-                            motionPhotoCache = motionPhotoCache,
-                            contentResolver = context.contentResolver,
-                            onFailed = viewModel::markMotionFailed,
-                        )
+                if (item != null && source != null && canMotionPlay) {
+                    val targetId = item.id
+                    manualMotionJob?.cancel()
+                    preparingMotionMediaId = targetId
+                    manualMotionJob = actionScope.launch {
+                        try {
+                            playMotionSource(
+                                source = source,
+                                mediaId = targetId,
+                                controller = motionPhotoController,
+                                motionPhotoCache = motionPhotoCache,
+                                contentResolver = context.contentResolver,
+                                onFailed = viewModel::markMotionFailed,
+                                canStillPlay = {
+                                    currentActiveMediaId == targetId &&
+                                        currentCanMotionPlay &&
+                                        targetId !in currentFailedMotionIds
+                                },
+                            )
+                        } finally {
+                            if (preparingMotionMediaId == targetId) {
+                                preparingMotionMediaId = null
+                            }
+                        }
                     }
                 }
             }
@@ -600,9 +639,9 @@ fun MediaViewerScreen(
                 isMotionVisible = isMotionAvailable,
                 isMotionPlaying = isMotionPlaying,
                 onPlayMotion = playActiveMotion,
-                onStopMotion = { motionPhotoController.stop() },
+                onStopMotion = stopMotion,
                 onToggleMotion = {
-                    if (isMotionPlaying) motionPhotoController.stop() else playActiveMotion()
+                    if (isMotionPlaying) stopMotion() else playActiveMotion()
                 },
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,

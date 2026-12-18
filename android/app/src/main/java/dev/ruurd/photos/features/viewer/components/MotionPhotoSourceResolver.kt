@@ -52,7 +52,7 @@ object MotionPhotoSourceResolver {
             )
         }
 
-        if (details?.isMotionPhoto == true && timelineHasThumbnails && !cloudId.isNullOrBlank() && isOnline) {
+        if (details?.isMotionPhoto == true && timelineHasThumbnails && !cloudId.isNullOrBlank() && baseUrl.isNotBlank() && isOnline) {
             return MotionPhotoSource.Cloud(
                 url = "$baseUrl/thumbnails/$cloudId/motion.mp4",
                 targetMs = targetMs,

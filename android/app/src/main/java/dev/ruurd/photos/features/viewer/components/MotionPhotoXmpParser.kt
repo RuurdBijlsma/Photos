@@ -71,7 +71,7 @@ object MotionPhotoXmpParser {
         for (timestampTag in listOf(CONTAINER_TIMESTAMP, MICRO_VIDEO_TIMESTAMP)) {
             for (element in elements(document)) {
                 val raw = elementValues(element)[timestampTag]?.toLongOrNull()
-                if (raw != null) return raw / 1_000L
+                if (raw != null && raw > 0L) return raw / 1_000L
             }
         }
         return null

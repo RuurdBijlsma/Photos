@@ -156,6 +156,7 @@ class MediaViewerViewModel(
         onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
         onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
         onLocalImageRevisionBump = rotationCoordinator::bumpLocalImageRevision,
+        onLocalFileBytesModified = { mediaId -> onImageRevisionsChanged(setOf(mediaId)) },
         onFullResRefreshNeeded = metadataLoader::requestFullRes,
     )
 

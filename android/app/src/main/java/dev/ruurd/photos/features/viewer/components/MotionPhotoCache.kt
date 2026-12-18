@@ -2,9 +2,11 @@ package dev.ruurd.photos.features.viewer.components
 
 import android.content.ContentResolver
 import android.content.Context
+import android.provider.MediaStore
 import androidx.core.net.toUri
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.SingleFlightGroup
+import dev.ruurd.photos.core.permissions.MediaPermissions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -40,6 +42,7 @@ class MotionPhotoCache internal constructor(
     scope: CoroutineScope,
     private val dispatchers: AppDispatchers,
     private val maxSizeBytes: Long,
+    private val useRequireOriginal: () -> Boolean = { false },
 ) : MotionPhotoCacheStore {
 
     constructor(
@@ -52,6 +55,7 @@ class MotionPhotoCache internal constructor(
         scope = scope,
         dispatchers = dispatchers,
         maxSizeBytes = maxSizeBytes,
+        useRequireOriginal = { MediaPermissions.hasLocationAccess(context.applicationContext) },
     )
 
     private val copies = SingleFlightGroup<String, File?>(scope, dispatchers.io)
@@ -97,8 +101,8 @@ class MotionPhotoCache internal constructor(
         }
         if (hit != null) return hit
 
-        val startGen = evictionCounter.get()
         return copies.load(key) { _, isCurrent ->
+            val startGen = evictionCounter.get()
             directory.mkdirs()
             val part = File(dest.absolutePath + TEMP_SUFFIX)
             val copied = try {
@@ -126,6 +130,7 @@ class MotionPhotoCache internal constructor(
     override suspend fun evict(uri: String) = withContext(dispatchers.io) {
         val prefix = evictPrefix(uri)
         evictedAt[prefix] = evictionCounter.incrementAndGet()
+        copies.cancelIf { it.startsWith(prefix) }
         synchronized(trimLock) {
             directory.listFiles()?.forEach { if (it.name.startsWith(prefix)) it.delete() }
         }
@@ -181,25 +186,39 @@ class MotionPhotoCache internal constructor(
         part: File,
     ): Boolean {
         if (startOffset < 0 || length <= 0) return false
-        val seeked = try {
-            contentResolver.openFileDescriptor(uri.toUri(), "r")?.use { pfd ->
-                val channel = FileInputStream(pfd.fileDescriptor).channel
-                part.outputStream().use { output ->
-                    channel.position(startOffset)
-                    copyFromChannel(channel, length, output)
-                }
-            } ?: false
-        } catch (_: Exception) {
-            false
+        val parsedUri = uri.toUri()
+        val originalUri = if (useRequireOriginal()) {
+            try {
+                MediaStore.setRequireOriginal(parsedUri)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
         }
-        if (seeked) return true
-        return try {
-            contentResolver.openInputStream(uri.toUri())?.use { input ->
-                part.outputStream().use { output -> copyBounded(input, output, startOffset, length) }
-            } ?: false
-        } catch (_: Exception) {
-            false
+        for (candidate in listOfNotNull(originalUri, parsedUri)) {
+            val seeked = try {
+                contentResolver.openFileDescriptor(candidate, "r")?.use { pfd ->
+                    val channel = FileInputStream(pfd.fileDescriptor).channel
+                    part.outputStream().use { output ->
+                        channel.position(startOffset)
+                        copyFromChannel(channel, length, output)
+                    }
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
+            if (seeked) return true
+            val streamed = try {
+                contentResolver.openInputStream(candidate)?.use { input ->
+                    part.outputStream().use { output -> copyBounded(input, output, startOffset, length) }
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
+            if (streamed) return true
         }
+        return false
     }
 
     // shortcut: URI+range key instead of a content hash; a file replaced in place with an identical
