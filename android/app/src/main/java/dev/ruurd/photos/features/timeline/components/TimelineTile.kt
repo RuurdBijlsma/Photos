@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.outlined.MotionPhotosOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,11 +47,14 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import dev.ruurd.photos.R
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
@@ -61,7 +63,6 @@ import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.TimelineGridItemUiModel
 import dev.ruurd.photos.domain.model.UploadTileState
-import dev.ruurd.photos.ui.theme.LocalSemanticColors
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -254,26 +255,31 @@ internal fun TimelineTile(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .background(
-                            color = Color.Black.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(PhotosRadii.TileOverlay),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp),
-                    )
                     if (item.durationLabel != null) {
-                        Spacer(modifier = Modifier.width(2.dp))
                         Text(
                             text = item.durationLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                            ),
                             color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(19.dp)
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
@@ -283,7 +289,7 @@ internal fun TimelineTile(
                 MotionPhotoBadge(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp),
+                        .padding(6.dp),
                 )
             }
 
@@ -292,7 +298,7 @@ internal fun TimelineTile(
                     uploadState = uploadState,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(4.dp),
+                        .padding(6.dp),
                 )
             }
         }
@@ -308,24 +314,15 @@ internal fun TimelineTile(
     }
 }
 
-/** Top-right motion-photo marker, mirroring the video pill's styling so the two never collide. */
+/** Top-right motion-photo marker: a plain white play-in-ring glyph, sized to match the status badges. */
 @Composable
 private fun MotionPhotoBadge(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .background(
-                color = Color.Black.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(PhotosRadii.TileOverlay),
-            )
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.MotionPhotosOn,
-            contentDescription = "Motion photo",
-            tint = Color.White,
-            modifier = Modifier.size(12.dp),
-        )
-    }
+    Icon(
+        painter = painterResource(R.drawable.ic_motion_photo_play),
+        contentDescription = "Motion photo",
+        tint = Color.White,
+        modifier = modifier.size(23.dp),
+    )
 }
 
 /** Empty outline while unselected, filled checkmark once picked (Style & Layout §6.4). */
@@ -376,23 +373,20 @@ private fun UploadStateBadge(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-            .padding(4.dp)
-            .size(12.dp),
+        modifier = modifier.size(18.dp),
         contentAlignment = Alignment.Center,
     ) {
         when (uploadState?.status) {
             UploadStatus.QUEUED, UploadStatus.HASHING -> CircularProgressIndicator(
                 color = Color.White,
-                strokeWidth = 1.5.dp,
+                strokeWidth = 2.dp,
                 modifier = Modifier.fillMaxSize(),
             )
 
             UploadStatus.UPLOADING -> CircularProgressIndicator(
                 progress = { uploadState.progress ?: 0f },
                 color = Color.White,
-                strokeWidth = 1.5.dp,
+                strokeWidth = 2.dp,
                 modifier = Modifier.fillMaxSize(),
             )
 
@@ -406,7 +400,7 @@ private fun UploadStateBadge(
             UploadStatus.FAILED -> Icon(
                 imageVector = Icons.Default.ErrorOutline,
                 contentDescription = "Backup failed",
-                tint = LocalSemanticColors.current.error,
+                tint = Color.White,
                 modifier = Modifier.fillMaxSize(),
             )
 
