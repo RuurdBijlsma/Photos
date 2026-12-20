@@ -20,6 +20,8 @@ import dev.ruurd.photos.core.image.PhotosImageLoader
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.BackupPreferencesStore
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.GridScalePreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesStore
 import dev.ruurd.photos.core.permissions.MediaDeleteConsent
@@ -30,6 +32,8 @@ import dev.ruurd.photos.data.datasource.local.MediaStoreDataSource
 import dev.ruurd.photos.data.datasource.local.MediaStoreFileOverwriteHelper
 import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReader
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCache
 import kotlinx.coroutines.CoroutineScope
 
 internal class StorageModule(
@@ -94,12 +98,24 @@ internal class StorageModule(
         LocalMediaInfoReader(context = appContext, dispatchers = dispatchers)
     }
 
+    val localMotionPhotoReader: LocalMotionPhotoReader by lazy {
+        LocalMotionPhotoReader(appContext = appContext, dispatchers = dispatchers)
+    }
+
+    val motionPhotoCache: MotionPhotoCache by lazy {
+        MotionPhotoCache(context = appContext, scope = applicationScope, dispatchers = dispatchers)
+    }
+
     val videoPreferencesStore: VideoPreferencesSource by lazy {
         VideoPreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val backupPreferencesStore: BackupPreferencesSource by lazy {
         BackupPreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val gridScalePreferencesSource: GridScalePreferencesSource by lazy {
+        GridScalePreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val blake3Hasher: Blake3Hasher by lazy {

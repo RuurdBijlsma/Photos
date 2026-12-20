@@ -9,8 +9,9 @@ import { onMounted, type Ref, ref } from 'vue'
 import type { VForm } from 'vuetify/components'
 import { useAuthStore } from '@/scripts/stores/authStore.ts'
 import { useSnackbarsStore } from '@/scripts/stores/snackbarStore.ts'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { isAxiosError } from 'axios'
+import { safeRedirectPath } from '@/scripts/utils.ts'
 import FocusLayout from '@/vues/layouts/FocusLayout.vue'
 import AppAlert from '@/vues/components/ui/AppAlert.vue'
 import { useStorage } from '@vueuse/core'
@@ -19,6 +20,7 @@ import systemService from '@/scripts/services/systemService.ts'
 const authStore = useAuthStore()
 const snackbarStore = useSnackbarsStore()
 const router = useRouter()
+const route = useRoute()
 
 const emailInput: Ref<null | HTMLElement> = ref(null)
 const form: Ref<null | VForm> = ref(null)
@@ -50,12 +52,14 @@ async function login() {
   isLoading.value = true
   try {
     errorMessage.value = undefined
+    // Capture before login: fetchCurrentUser navigates away mid-login, emptying the reactive route
+    const redirect = safeRedirectPath(route.query.redirect)
     // This will either succeed and navigate away, or throw an error.
     await authStore.login({
       email: email.value,
       password: password.value,
     })
-    await router.push({ name: 'timeline' })
+    await router.push(redirect ? { path: redirect } : { name: 'timeline' })
   } catch (e) {
     if (e instanceof Error) {
       snackbarStore.error('Could not log in', e as Error)

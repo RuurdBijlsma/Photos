@@ -1,5 +1,7 @@
 ## Phase 5.5: Viewer Navigation Stack, Predictive Back & Jump to Timeline
 
+✅ DONE ✅
+
 *(Pre-Phase 6 foundation so deep links out of `MediaViewerScreen` behave identically to web without breaking
 visible-grid drag-to-dismiss, multi-hop back stacks, or predictive back.)*
 

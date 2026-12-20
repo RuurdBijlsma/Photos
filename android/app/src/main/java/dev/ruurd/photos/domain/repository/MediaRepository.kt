@@ -1,5 +1,6 @@
 package dev.ruurd.photos.domain.repository
 
+import dev.ruurd.photos.core.database.dao.HashedLocalRowRef
 import dev.ruurd.photos.core.database.dao.LocalRowRef
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
@@ -27,6 +28,9 @@ interface MediaRepository {
 
     /** `SYNCED` rows that still have a phone copy, for `FreeUpSpaceUseCase`. */
     suspend fun getSyncedWithLocalUri(): List<MediaEntity>
+
+    /** Slim projection of `LOCAL_ONLY` rows that have a BLAKE3 digest, for Bin restore hash re-linking. */
+    suspend fun getHashedLocalOnlyRows(): List<HashedLocalRowRef>
 
     suspend fun updateBlake3Hash(id: String, hash: String?)
     suspend fun clearAutoBackupSuppressed(ids: List<String>)

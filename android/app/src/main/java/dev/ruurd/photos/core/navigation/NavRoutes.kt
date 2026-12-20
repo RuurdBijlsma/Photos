@@ -35,9 +35,22 @@ data object UploadActivityRoute
 @Serializable
 data object FreeUpSpaceRoute
 
+@Serializable
+data object CamerasRoute
+
+@Serializable
+data class CameraDetailRoute(
+    val make: String,
+    val model: String,
+)
+
+@Serializable
+data object BinRoute
+
 /**
- * Generic source contract for the media viewer, starting with Timeline in Phase 2
- * and extensible to DeviceFolder in Phase 3 and Album in Phase 5.
+ * Generic source contract for the media viewer across local, album, and remote collection screens.
+ * Route-reconstructible sources persist across process death; ephemeral session-only sources
+ * ([Search], [Map], [Explore]) are dropped on restore.
  */
 @Serializable
 sealed interface ViewerSource {
@@ -49,6 +62,27 @@ sealed interface ViewerSource {
 
     @Serializable
     data class Album(val albumId: String) : ViewerSource
+
+    @Serializable
+    data class Camera(val make: String, val model: String) : ViewerSource
+
+    @Serializable
+    data object Bin : ViewerSource
+
+    @Serializable
+    data class Person(val personId: String) : ViewerSource
+
+    @Serializable
+    data class Location(val locationKey: String) : ViewerSource
+
+    @Serializable
+    data object Search : ViewerSource
+
+    @Serializable
+    data object Map : ViewerSource
+
+    @Serializable
+    data object Explore : ViewerSource
 }
 
 /**

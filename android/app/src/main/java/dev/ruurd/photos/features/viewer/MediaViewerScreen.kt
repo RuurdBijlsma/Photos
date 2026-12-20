@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.viewer
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.BackEventCompat
@@ -7,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -51,9 +52,12 @@ import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerBottomSheet
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.deletion.DeleteMediaSheet
+import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
+import dev.ruurd.photos.features.viewer.components.MotionPhotoSourceResolver
 import dev.ruurd.photos.features.viewer.components.ViewerChromeOverlay
 import dev.ruurd.photos.features.viewer.components.ViewerHdrCoordinator
 import dev.ruurd.photos.features.viewer.components.ViewerPagerBindingEffects
@@ -61,13 +65,16 @@ import dev.ruurd.photos.features.viewer.components.ViewerPreSyncScrollEffect
 import dev.ruurd.photos.features.viewer.components.ViewerPrefetchEffect
 import dev.ruurd.photos.features.viewer.components.ViewerSystemBarsEffect
 import dev.ruurd.photos.features.viewer.components.ViewerTransitionEffects
+import dev.ruurd.photos.features.viewer.components.playMotionSource
 import dev.ruurd.photos.features.viewer.components.rememberMediaViewerTransitionState
+import dev.ruurd.photos.features.viewer.components.rememberMotionPhotoController
 import dev.ruurd.photos.features.viewer.components.rememberViewerSystemBars
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoChromeState
 import dev.ruurd.photos.features.viewer.components.rememberViewerVideoController
 import dev.ruurd.photos.features.viewer.components.viewerVerticalGestures
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -81,6 +88,7 @@ fun MediaViewerScreen(
     viewModel: MediaViewerViewModel,
     okHttpClient: OkHttpClient,
     baseUrl: String,
+    motionPhotoCache: MotionPhotoCacheStore,
     openSourceRect: Rect?,
     containerSize: IntSize,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
@@ -99,6 +107,7 @@ fun MediaViewerScreen(
     deleteScope: CoroutineScope? = null,
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
     onJumpToTimeline: (mediaId: String) -> Unit = {},
@@ -211,9 +220,51 @@ fun MediaViewerScreen(
         onCloudVideoError = viewModel::onCloudVideoError,
     )
 
-    LaunchedEffect(isTopEntry, videoController) {
+    val motionPhotoController = rememberMotionPhotoController(
+        okHttpClient = okHttpClient,
+        onMotionFailed = viewModel::markMotionFailed,
+    )
+
+    var manualMotionJob by remember { mutableStateOf<Job?>(null) }
+    var preparingMotionMediaId by remember { mutableStateOf<String?>(null) }
+    val cancelManualMotion = remember(motionPhotoController) {
+        {
+            manualMotionJob?.cancel()
+            manualMotionJob = null
+            preparingMotionMediaId = null
+        }
+    }
+    val stopMotion = remember(motionPhotoController, cancelManualMotion) {
+        {
+            cancelManualMotion()
+            motionPhotoController.stop()
+        }
+    }
+
+    LaunchedEffect(isTopEntry, videoController, motionPhotoController) {
         if (!isTopEntry) {
+            cancelManualMotion()
             videoController.stopAndClear()
+            motionPhotoController.stopAndRelease()
+        }
+    }
+
+    // The bottom Motion pill mirrors the page's source resolution for the active item; the XMP
+    // probe itself lives in the ViewModel's metadata loader.
+    val activeLocalMotionVideo = activeItem?.let { uiState.motionVideosById[it.id] }
+    val activeMotionSource = remember(activeItem, activeDetails, activeLocalMotionVideo, baseUrl, isOnline) {
+        activeItem?.let { item ->
+            MotionPhotoSourceResolver.resolve(
+                details = activeDetails,
+                localContentUri = item.localContentUri,
+                localMotionVideo = activeLocalMotionVideo,
+                cloudId = item.cloudId,
+                baseUrl = baseUrl,
+                isOnline = isOnline,
+                timelineHasThumbnails = item.hasThumbnails,
+                timelineIsMotionPhoto = item.isMotionPhoto,
+                timelinePresentationTimestampUs = item.motionPhotoPresentationTimestampUs,
+            )
         }
     }
 
@@ -230,10 +281,32 @@ fun MediaViewerScreen(
         onDismissFinished = onDismissFinished,
         entryId = entryId,
         animateOnAppear = animateOnAppear,
-        onVerticalDragStart = videoController::pause,
+        onVerticalDragStart = {
+            videoController.pause()
+            stopMotion()
+        },
         onClosingStart = viewModel::flushPendingRotation,
         systemBars = systemBars,
     )
+
+    val canMotionPlay = isTopEntry && !isZoomed && !transition.isInfoPanelActive &&
+        !transition.isDragging && !transition.isPredictiveBacking &&
+        !transition.isOpeningHero && !transition.isClosing
+    val currentActiveMediaId by rememberUpdatedState(uiState.activeMediaId)
+    val currentCanMotionPlay by rememberUpdatedState(canMotionPlay)
+    val currentFailedMotionIds by rememberUpdatedState(uiState.failedMotionIds)
+
+    // Motion playback stops whenever the still photo is obscured, transformed, or scrolled away.
+    LaunchedEffect(canMotionPlay, pagerState.isScrollInProgress) {
+        if (!canMotionPlay || pagerState.isScrollInProgress) {
+            stopMotion()
+        }
+    }
+
+    // A rotation or edit mutation replaces the file; any playing motion video is now stale.
+    LaunchedEffect(uiState.activeMediaId, uiState.imageRevisionById[uiState.activeMediaId]) {
+        stopMotion()
+    }
 
     ViewerSystemBarsEffect(
         systemBars = systemBars,
@@ -260,6 +333,7 @@ fun MediaViewerScreen(
         isZoomed = isZoomed,
         isActiveItemMissing = uiState.isActiveItemMissing,
         videoController = videoController,
+        motionPhotoController = motionPhotoController,
         onHiddenTimelineMediaChanged = onHiddenTimelineMediaChanged,
         onActiveMediaChanged = onActiveMediaChanged,
         isTopEntry = isTopEntry,
@@ -284,6 +358,7 @@ fun MediaViewerScreen(
         activeMediaId = uiState.activeMediaId,
         isOnline = isOnline,
         videoController = videoController,
+        motionPhotoController = motionPhotoController,
         transition = transition,
         onPageChanged = viewModel::onPageChanged,
         onSettledPage = viewModel::onSettledPage,
@@ -306,19 +381,24 @@ fun MediaViewerScreen(
         isTopEntry = isTopEntry,
     )
 
-    // Back precedence: date/time dialog, then the inline info panel, then the viewer itself.
+    // Back precedence: date/time or caption dialog, then the inline info panel, then the viewer.
     BackHandler(enabled = isTopEntry && uiState.dateTimeEditState != null) {
         viewModel.dismissDateTimeEditor()
     }
+    BackHandler(enabled = isTopEntry && uiState.captionEditState != null) {
+        viewModel.dismissCaptionEditor()
+    }
     BackHandler(
         enabled = isTopEntry && transition.isInfoPanelActive &&
-            uiState.dateTimeEditState == null && !transition.isClosing,
+            uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            !transition.isClosing,
     ) {
         transition.requestCloseInfoPanel()
     }
     PredictiveBackHandler(
         enabled = isTopEntry && !transition.isOpeningHero && !transition.isInfoPanelActive &&
-            uiState.dateTimeEditState == null && !transition.isClosing,
+            uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            !transition.isClosing,
     ) { progress ->
         try {
             progress.collect { event ->
@@ -338,10 +418,13 @@ fun MediaViewerScreen(
     // The hero is flying in and owns the surface; a plain handler keeps the system gesture out.
     BackHandler(
         enabled = isTopEntry && transition.isOpeningHero &&
-            uiState.dateTimeEditState == null && !transition.isInfoPanelActive,
+            uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            !transition.isInfoPanelActive,
     ) {
         transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
     }
+    // Ignore back presses while the closing hero flight is already finishing.
+    BackHandler(enabled = isTopEntry && transition.isClosing) {}
 
     val chromeVisibilityAlpha by animateFloatAsState(
         targetValue = if (uiState.isChromeVisible) 1f else 0f,
@@ -379,7 +462,7 @@ fun MediaViewerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = transition.backdropAlpha)),
+                .drawBehind { drawRect(Color.Black, alpha = transition.backdropAlpha) },
         )
 
         if (transition.closingState == null && items.isNotEmpty()) {
@@ -392,6 +475,7 @@ fun MediaViewerScreen(
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
                 videoController = videoController,
+                motionPhotoController = motionPhotoController,
                 hdrCoordinator = hdrCoordinator,
                 isUnmeteredWithoutDataSaver = viewModel::isUnmeteredWithoutDataSaver,
                 onTapPage = handlePageTap,
@@ -402,7 +486,9 @@ fun MediaViewerScreen(
                 },
                 isTopEntry = isTopEntry,
                 onEditDateTime = viewModel::openDateTimeEditor,
+                onEditCaption = { mediaId -> viewModel.openCaptionEditor(mediaId) },
                 onOpenAlbum = onOpenAlbum,
+                onOpenCamera = onOpenCamera,
             )
         }
 
@@ -465,6 +551,8 @@ fun MediaViewerScreen(
                 )
             val hasLocalOrExistingServer = activeItem != null &&
                 (activeItem.localContentUri != null || activeDetails?.isMissing != true)
+            val isWallpaperVisible = activeItem != null &&
+                MediaMutationPolicy.isWallpaperVisible(activeItem, activeDetails)
             val videoChromeState = rememberViewerVideoChromeState(
                 activeItem = activeItem,
                 activeDetails = activeDetails,
@@ -478,6 +566,41 @@ fun MediaViewerScreen(
                 onSelectSpeed = viewModel::setVideoPlaybackSpeed,
                 onToggleLoop = viewModel::toggleVideoLoop,
             )
+
+            val isMotionPlaying = activeItem != null &&
+                (motionPhotoController.activeMediaId == activeItem.id || preparingMotionMediaId == activeItem.id)
+            val isMotionAvailable = activeItem != null && !activeItem.isVideo && !isZoomed &&
+                activeMotionSource != null && activeItem.id !in uiState.failedMotionIds
+            val playActiveMotion = {
+                val item = activeItem
+                val source = activeMotionSource
+                if (item != null && source != null && canMotionPlay) {
+                    val targetId = item.id
+                    manualMotionJob?.cancel()
+                    preparingMotionMediaId = targetId
+                    manualMotionJob = actionScope.launch {
+                        try {
+                            playMotionSource(
+                                source = source,
+                                mediaId = targetId,
+                                controller = motionPhotoController,
+                                motionPhotoCache = motionPhotoCache,
+                                contentResolver = context.contentResolver,
+                                onFailed = viewModel::markMotionFailed,
+                                canStillPlay = {
+                                    currentActiveMediaId == targetId &&
+                                        currentCanMotionPlay &&
+                                        targetId !in currentFailedMotionIds
+                                },
+                            )
+                        } finally {
+                            if (preparingMotionMediaId == targetId) {
+                                preparingMotionMediaId = null
+                            }
+                        }
+                    }
+                }
+            }
 
             ViewerChromeOverlay(
                 alpha = chromeAlpha,
@@ -507,9 +630,46 @@ fun MediaViewerScreen(
                     activeItem.id in uiState.localOverwriteFailedIds,
                 isRetryingLocalOverwrite = isMutating,
                 isBackUpVisible = isBackUpVisible,
+                isWallpaperVisible = isWallpaperVisible,
+                isSettingWallpaper = uiState.isSettingWallpaper,
+                isMotionVisible = isMotionAvailable,
+                isMotionPlaying = isMotionPlaying,
+                onToggleMotion = {
+                    if (isMotionPlaying) stopMotion() else playActiveMotion()
+                },
                 onRotate = viewModel::rotateActiveItem,
                 onReprocess = viewModel::reprocessActiveItem,
                 onBackUp = viewModel::backUpActiveItem,
+                onSetWallpaper = {
+                    if (!viewModel.uiState.value.isSettingWallpaper) {
+                        actionScope.launch {
+                            val intent = viewModel.wallpaperIntent()
+                            if (intent == null) {
+                                Toast.makeText(
+                                    context,
+                                    "Can't set this item as wallpaper",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(
+                                        context,
+                                        "No app found to set wallpaper",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } catch (_: SecurityException) {
+                                    Toast.makeText(
+                                        context,
+                                        "Can't set this item as wallpaper",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                },
                 onRetryLocalOverwrite = {
                     activeItem?.let { viewModel.retryLocalOverwrite(it.id) }
                 },
@@ -568,6 +728,14 @@ fun MediaViewerScreen(
                 state = editState,
                 onDismiss = viewModel::dismissDateTimeEditor,
                 onSave = viewModel::saveDateTimeEdit,
+            )
+        }
+
+        uiState.captionEditState?.let { editState ->
+            CaptionEditDialog(
+                state = editState,
+                onDismiss = viewModel::dismissCaptionEditor,
+                onSave = viewModel::saveCaptionEdit,
             )
         }
 

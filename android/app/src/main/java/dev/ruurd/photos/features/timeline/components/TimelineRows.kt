@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -151,18 +149,15 @@ internal fun TimelineRow(
     imageRevisions: ImmutableMap<String, Int>,
     onMediaClick: (mediaId: String, sourceRect: Rect?, sourceCorners: TileCornerRadii) -> Unit,
     modifier: Modifier = Modifier,
+    isPinchGating: Boolean = false,
     uploadStates: ImmutableMap<String, UploadTileState> = persistentMapOf(),
+    isOnline: Boolean = true,
     selection: State<MediaSelectionState>? = null,
     isSelectionMode: Boolean = false,
     onToggleSelection: (String) -> Unit = {},
 ) {
-    val shape = RoundedCornerShape(
-        topStart = if (item.isFirstOfSection) PhotosRadii.Card else 0.dp,
-        topEnd = if (item.isFirstOfSection) PhotosRadii.Card else 0.dp,
-        bottomStart = if (item.isLastOfSection) PhotosRadii.Card else 0.dp,
-        bottomEnd = if (item.isLastOfSection) PhotosRadii.Card else 0.dp,
-    )
     val cornerRadiusDp = PhotosRadii.Card.value
+    val hasBottomCorners = item.isLastOfSection || item.hasSteppedBottomEnd
 
     Box(
         modifier = modifier.padding(
@@ -170,27 +165,33 @@ internal fun TimelineRow(
         ),
     ) {
         Row(
-            modifier = Modifier
-                .height(item.heightDp.dp)
-                .clip(shape),
+            modifier = Modifier.height(item.heightDp.dp),
             horizontalArrangement = Arrangement.spacedBy(ITEM_GAP_DP.dp),
         ) {
             item.items.forEachIndexed { index, gridItem ->
                 val isFirstInRow = index == 0
                 val isLastInRow = index == item.items.lastIndex
-                val cornerRadii = remember(
-                    item.isFirstOfSection,
-                    item.isLastOfSection,
-                    isFirstInRow,
-                    isLastInRow,
-                    cornerRadiusDp,
-                ) {
-                    TileCornerRadii(
-                        topStartDp = if (item.isFirstOfSection && isFirstInRow) cornerRadiusDp else 0f,
-                        topEndDp = if (item.isFirstOfSection && isLastInRow) cornerRadiusDp else 0f,
-                        bottomEndDp = if (item.isLastOfSection && isLastInRow) cornerRadiusDp else 0f,
-                        bottomStartDp = if (item.isLastOfSection && isFirstInRow) cornerRadiusDp else 0f,
-                    )
+                val hasAnyCorner = (item.isFirstOfSection && (isFirstInRow || isLastInRow)) ||
+                    (hasBottomCorners && isLastInRow) ||
+                    (item.isLastOfSection && isFirstInRow)
+                val cornerRadii = if (!hasAnyCorner) {
+                    TileCornerRadii.Zero
+                } else {
+                    remember(
+                        item.isFirstOfSection,
+                        item.isLastOfSection,
+                        hasBottomCorners,
+                        isFirstInRow,
+                        isLastInRow,
+                        cornerRadiusDp,
+                    ) {
+                        TileCornerRadii(
+                            topStartDp = if (item.isFirstOfSection && isFirstInRow) cornerRadiusDp else 0f,
+                            topEndDp = if (item.isFirstOfSection && isLastInRow) cornerRadiusDp else 0f,
+                            bottomEndDp = if (hasBottomCorners && isLastInRow) cornerRadiusDp else 0f,
+                            bottomStartDp = if (item.isLastOfSection && isFirstInRow) cornerRadiusDp else 0f,
+                        )
+                    }
                 }
                 // Per-id derived state: a toggle only recomposes the tile whose flag changed.
                 val isSelected = remember(selection, gridItem.id) {
@@ -198,25 +199,35 @@ internal fun TimelineRow(
                         selection?.value?.selectedIds?.contains(gridItem.id) == true
                     }
                 }
-                TimelineTile(
-                    item = gridItem,
-                    heightDp = item.heightDp,
-                    thumbnailTargetHeightPx = item.thumbnailTargetHeightPx,
-                    baseUrl = baseUrl,
-                    isScrubbing = isScrubbing,
-                    isHidden = hiddenMediaId == gridItem.id,
-                    cornerRadii = cornerRadii,
-                    imageRevision = imageRevisions[gridItem.id] ?: 0,
-                    uploadState = uploadStates[gridItem.id],
-                    isSelected = isSelected,
-                    isSelectionMode = isSelectionMode,
-                    onClick = { rect ->
+                val onTileClick = remember(
+                    gridItem.id,
+                    isSelectionMode,
+                    cornerRadii,
+                    onToggleSelection,
+                    onMediaClick,
+                ) {
+                    { rect: Rect? ->
                         if (isSelectionMode) {
                             onToggleSelection(gridItem.id)
                         } else {
                             onMediaClick(gridItem.id, rect, cornerRadii)
                         }
-                    },
+                    }
+                }
+                TimelineTile(
+                    item = gridItem,
+                    heightDp = item.heightDp,
+                    thumbnailTargetHeightPx = item.thumbnailTargetHeightPx,
+                    baseUrl = baseUrl,
+                    isGatingLoads = isScrubbing || isPinchGating,
+                    isHidden = hiddenMediaId == gridItem.id,
+                    cornerRadii = cornerRadii,
+                    imageRevision = imageRevisions[gridItem.id] ?: 0,
+                    uploadState = uploadStates[gridItem.id],
+                    isOnline = isOnline,
+                    isSelected = isSelected,
+                    isSelectionMode = isSelectionMode,
+                    onClick = onTileClick,
                 )
             }
         }

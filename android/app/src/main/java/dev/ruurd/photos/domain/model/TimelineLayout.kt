@@ -40,6 +40,11 @@ data class TimelineRowUiItem(
     val items: ImmutableList<TimelineGridItemUiModel>,
     val isFirstOfSection: Boolean,
     val isLastOfSection: Boolean,
+    /**
+     * This row is the penultimate row of a section whose final row is narrower, so the month block
+     * has a step on its right edge and this row's bottom-end corner needs rounding.
+     */
+    val hasSteppedBottomEnd: Boolean = false,
     /** Thumbnail ladder step in px, picked from the rendered row height. */
     val thumbnailTargetHeightPx: Int,
     /** Pre-formatted capture date of the first item in this row (e.g. "Today", "Sat, 24 Oct"). */
@@ -53,6 +58,7 @@ data class TimelineGridItemUiModel(
     val localContentUri: String?,
     val cloudId: String?,
     val isVideo: Boolean,
+    val isMotionPhoto: Boolean = false,
     /** Pre-formatted duration for the video pill, e.g. "0:14". */
     val durationLabel: String?,
     val hasThumbnails: Boolean,
@@ -75,6 +81,8 @@ class TimelineLayoutIndex(
     val itemOffsets: Map<String, Int> = emptyMap(),
     val yearFractions: ImmutableList<TimelineYearMark> = persistentListOf(),
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.BY_MONTH,
+    /** Density the rows were laid out for; the grid waits for this before re-anchoring a pinch. */
+    val gridScale: TimelineGridScale = TimelineGridScale.JUSTIFIED_SMALL,
 ) {
 
     val isEmpty: Boolean get() = rows.isEmpty()

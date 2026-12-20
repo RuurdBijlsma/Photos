@@ -28,6 +28,9 @@ import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentMap
@@ -54,6 +57,8 @@ class MediaViewerViewModel(
     private val mediaDetailsRepository: MediaDetailsRepository,
     fullResFileCache: FullResFileStore,
     localMediaInfoReader: LocalMediaInfoSource,
+    localMotionPhotoReader: LocalMotionPhotoReaderSource? = null,
+    private val motionPhotoCache: MotionPhotoCacheStore? = null,
     private val mediaFileSharer: MediaFileSharer,
     private val dispatchers: AppDispatchers,
     videoPreferencesStore: VideoPreferencesSource = InMemoryVideoPreferencesSource(),
@@ -76,6 +81,8 @@ class MediaViewerViewModel(
      * reachable there can be jumped to from the viewer's top pill.
      */
     private val mainTimelineProjectionSource: TimelineProjectionSource? = null,
+    /** Explicit opt-out for sources such as `ViewerSource.Bin` where jumping to Timeline makes no sense. */
+    private val allowJumpToTimeline: Boolean = true,
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -101,6 +108,7 @@ class MediaViewerViewModel(
         fullResFileCache = fullResFileCache,
         localMediaInfoReader = localMediaInfoReader,
         dispatchers = dispatchers,
+        localMotionPhotoReader = localMotionPhotoReader,
     )
 
     private val videoStateCoordinator = ViewerVideoStateCoordinator(
@@ -143,19 +151,32 @@ class MediaViewerViewModel(
         onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
         onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
         onLocalImageRevisionBump = rotationCoordinator::bumpLocalImageRevision,
+        onLocalFileBytesModified = { mediaId -> onImageRevisionsChanged(setOf(mediaId)) },
         onFullResRefreshNeeded = metadataLoader::requestFullRes,
     )
 
+    private val captionCoordinator = ViewerCaptionCoordinator(
+        viewModelScope = viewModelScope,
+        commitScope = appScope ?: viewModelScope,
+        uiState = _uiState,
+        messages = _messages,
+        mediaDetailsRepository = mediaDetailsRepository,
+        mediaRefreshCoordinator = mediaRefreshCoordinator,
+        mediaMutationRepository = mediaMutationRepository,
+        isOnlineProvider = isOnlineProvider,
+    )
+
+    private val cacheEvictScope = appScope ?: viewModelScope
     private var hasUserToggledChrome = false
     private var hasResolvedInitialChrome = false
     private var observerJob: Job? = null
 
     /** IDs of the main timeline, so eligibility is an O(1) lookup instead of an O(N) scan. */
     private val mainTimelineIds = MutableStateFlow<Set<String>>(emptySet())
+    private var lastMappedMainItems: ImmutableList<TimelineMediaProjection>? = null
 
     init {
         timelineProjectionStore.ensureStarted()
-        startMainTimelineTracking()
 
         _uiState.update {
             it.copy(
@@ -195,6 +216,7 @@ class MediaViewerViewModel(
             observeUploadTransfers(this)
             observeUnownedMediaIds(this)
             observeProjectionUpdates(this)
+            startMainTimelineTracking(this)
             mediaRefreshCoordinator?.let { coordinator ->
                 launch {
                     coordinator.changedCloudIds.collect(metadataLoader::invalidateCloudIds)
@@ -228,17 +250,33 @@ class MediaViewerViewModel(
         }
     }
 
-    private fun startMainTimelineTracking() {
+    private fun startMainTimelineTracking(scope: CoroutineScope) {
+        if (!allowJumpToTimeline) return
         val source = mainTimelineProjectionSource ?: return
         source.ensureStarted()
-        viewModelScope.launch(dispatchers.default) {
-            source.state.collectLatest { state ->
-                if (state !is TimelineProjectionState.Loaded) return@collectLatest
-                mainTimelineIds.value = state.items.mapTo(HashSet(state.items.size)) { it.id }
-                refreshCanJumpToTimeline()
+        val sharedIds = source.itemIds
+        if (sharedIds != null) {
+            scope.launch {
+                sharedIds.collect { ids ->
+                    mainTimelineIds.value = ids
+                    refreshCanJumpToTimeline()
+                }
+            }
+        } else {
+            scope.launch(dispatchers.default) {
+                source.state.collectLatest { state ->
+                    if (state !is TimelineProjectionState.Loaded) return@collectLatest
+                    if (state.items !== lastMappedMainItems) {
+                        lastMappedMainItems = state.items
+                        mainTimelineIds.value = state.items.mapTo(
+                            HashSet((state.items.size * 4) / 3 + 1),
+                        ) { it.id }
+                    }
+                    refreshCanJumpToTimeline()
+                }
             }
         }
-        viewModelScope.launch {
+        scope.launch {
             _uiState.map { it.activeMediaId }.distinctUntilChanged()
                 .collect { refreshCanJumpToTimeline() }
         }
@@ -246,7 +284,7 @@ class MediaViewerViewModel(
 
     private fun refreshCanJumpToTimeline() {
         val activeId = _uiState.value.activeMediaId
-        val canJump = mainTimelineProjectionSource != null && isInMainTimeline(activeId)
+        val canJump = allowJumpToTimeline && mainTimelineProjectionSource != null && isInMainTimeline(activeId)
         _uiState.update { if (it.canJumpToTimeline == canJump) it else it.copy(canJumpToTimeline = canJump) }
     }
 
@@ -271,9 +309,25 @@ class MediaViewerViewModel(
         }
         scope.launch {
             rotationCoordinator.imageRevisionsSource.collect { revisions ->
+                val previous = _uiState.value.imageRevisionById
+                val changedIds = revisions.entries
+                    .filter { (mediaId, revision) -> (previous[mediaId] ?: 0) != revision }
+                    .mapTo(HashSet(revisions.size)) { it.key }
                 _uiState.update { it.copy(imageRevisionById = revisions) }
+                if (changedIds.isNotEmpty()) onImageRevisionsChanged(changedIds)
             }
         }
+    }
+
+    /** An in-place mutation replaced the file: cached motion bytes and XMP probes are stale now. */
+    private fun onImageRevisionsChanged(changedIds: Set<String>) {
+        val state = _uiState.value
+        val uris = changedIds.mapNotNull { mediaId -> state.items.firstOrNull { it.id == mediaId }?.localContentUri }
+        val cache = motionPhotoCache
+        if (cache != null && uris.isNotEmpty()) {
+            cacheEvictScope.launch(dispatchers.io) { uris.forEach { cache.evict(it) } }
+        }
+        metadataLoader.onImageRevisionBump(changedIds)
     }
 
     private fun observeUploadTransfers(scope: CoroutineScope) {
@@ -346,7 +400,11 @@ class MediaViewerViewModel(
                 val entity = mediaRepository.getById(effectiveInitialMediaId)
                     ?: mediaRepository.getById(rawInitialMediaId)
                     ?: return@launch
+                if (timelineProjectionStore.state.value !is TimelineProjectionState.Loading) {
+                    return@launch
+                }
                 val fallbackProjection = entity.toTimelineProjection()
+                var usedFallback = false
                 _uiState.update { current ->
                     val nextChrome = if (!hasUserToggledChrome && !hasResolvedInitialChrome) {
                         hasResolvedInitialChrome = true
@@ -357,6 +415,7 @@ class MediaViewerViewModel(
                     if (current.items.isEmpty() &&
                         timelineProjectionStore.state.value is TimelineProjectionState.Loading
                     ) {
+                        usedFallback = true
                         current.copy(
                             items = persistentListOf(fallbackProjection),
                             activeMediaId = fallbackProjection.id,
@@ -369,9 +428,11 @@ class MediaViewerViewModel(
                         current.copy(isChromeVisible = nextChrome)
                     }
                 }
-                metadataLoader.loadActiveItemInfo(fallbackProjection)
-                if (fallbackProjection.id in rotationCoordinator.staleOverwriteSource.value) {
-                    metadataLoader.requestFullRes(fallbackProjection)
+                if (usedFallback) {
+                    metadataLoader.loadActiveItemInfo(fallbackProjection)
+                    if (fallbackProjection.id in rotationCoordinator.staleOverwriteSource.value) {
+                        metadataLoader.requestFullRes(fallbackProjection)
+                    }
                 }
             }
         }
@@ -484,6 +545,7 @@ class MediaViewerViewModel(
     fun onPageChanged(mediaId: String) {
         rotationCoordinator.flushPendingRotation()
         dateTimeCoordinator.dismissEditorIfNotSaving()
+        captionCoordinator.dismissEditorIfNotSaving()
         var newActiveItem: TimelineMediaProjection? = null
         var changed = false
 
@@ -524,6 +586,16 @@ class MediaViewerViewModel(
             mediaId = mediaId,
             hasLocalOverwriteFailure = { it in _uiState.value.localOverwriteFailedIds },
         )
+    }
+
+    fun markMotionFailed(mediaId: String) {
+        _uiState.update { current ->
+            if (mediaId in current.failedMotionIds) {
+                current
+            } else {
+                current.copy(failedMotionIds = (current.failedMotionIds + mediaId).toPersistentSet())
+            }
+        }
     }
 
     fun retryActiveItemIfNeeded() {
@@ -584,6 +656,25 @@ class MediaViewerViewModel(
         }
     }
 
+    suspend fun wallpaperIntent(): Intent? {
+        val state = _uiState.value
+        if (state.isSettingWallpaper) return null
+        val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return null
+        if (!MediaMutationPolicy.isWallpaperVisible(item, state.activeDetails)) return null
+        val preferCloud = item.id in state.localOverwriteFailedIds
+        _uiState.update { it.copy(isSettingWallpaper = true) }
+        return try {
+            mediaFileSharer.wallpaperIntent(
+                item = item,
+                details = state.activeDetails,
+                localInfo = state.activeLocalInfo,
+                preferCloud = preferCloud,
+            )
+        } finally {
+            _uiState.update { it.copy(isSettingWallpaper = false) }
+        }
+    }
+
     fun toggleChrome() {
         hasUserToggledChrome = true
         _uiState.update { it.copy(isChromeVisible = !it.isChromeVisible) }
@@ -614,6 +705,7 @@ class MediaViewerViewModel(
     suspend fun deleteActiveItem(mode: DeleteMode): Result<DeleteMediaUseCase.Outcome>? {
         val useCase = deleteMediaUseCase ?: return null
         val item = _uiState.value.items.firstOrNull { it.id == _uiState.value.activeMediaId } ?: return null
+        item.localContentUri?.let { uri -> motionPhotoCache?.evict(uri) }
         return useCase.delete(listOf(item.id), mode)
     }
 
@@ -640,6 +732,12 @@ class MediaViewerViewModel(
         editedDateTime = editedDateTime,
         editedOffsetSeconds = editedOffsetSeconds,
     )
+
+    fun openCaptionEditor(mediaId: String? = null) = captionCoordinator.openEditor(mediaId)
+
+    fun dismissCaptionEditor() = captionCoordinator.dismissEditor()
+
+    fun saveCaptionEdit(editedCaption: String?) = captionCoordinator.saveEdit(editedCaption)
 
     override fun onCleared() {
         rotationCoordinator.flushPendingRotation()

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n        SELECT\n            mi.id,\n            (EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT AS \"sort_timestamp!\",\n            (mi.width::REAL / mi.height::REAL) AS \"ratio!\",\n            mi.is_video,\n            mi.has_thumbnails AS \"has_thumbnails!\",\n            mf.size_bytes,\n            mi.duration_ms::INT AS duration_ms,\n            ROUND(\n                EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0\n            )::INT AS \"timezone_offset_minutes!\"\n        FROM media_item mi\n        JOIN media_features mf ON mf.media_item_id = mi.id\n        WHERE mi.user_id = $1\n          AND mi.deleted = false\n        ",
+  "query": "\n        SELECT\n            mi.id,\n            (EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT AS \"sort_timestamp!\",\n            (mi.width::REAL / mi.height::REAL) AS \"ratio!\",\n            mi.is_video,\n            mi.has_thumbnails AS \"has_thumbnails!\",\n            mf.size_bytes,\n            mi.duration_ms::INT AS duration_ms,\n            ROUND(\n                EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0\n            )::INT AS \"timezone_offset_minutes!\",\n            mf.is_motion_photo,\n            mf.motion_photo_presentation_timestamp\n        FROM media_item mi\n        JOIN media_features mf ON mf.media_item_id = mi.id\n        WHERE mi.user_id = $1\n          AND mi.deleted = false\n          AND mi.updated_at > $2\n        ",
   "describe": {
     "columns": [
       {
@@ -70,11 +70,34 @@
         "name": "timezone_offset_minutes!",
         "type_info": "Int4",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "is_motion_photo",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_features",
+            "name": "is_motion_photo"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "motion_photo_presentation_timestamp",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_features",
+            "name": "motion_photo_presentation_timestamp"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int4"
+        "Int4",
+        "Timestamptz"
       ]
     },
     "nullable": [
@@ -85,8 +108,10 @@
       true,
       false,
       null,
-      null
+      null,
+      false,
+      true
     ]
   },
-  "hash": "f778dae243801d088d8e4a5756be6c3f8552934bfd5c44585441f028c3a5146c"
+  "hash": "e0499b23ccf419d5428d207e7495899ba1f027cf01bb272494855138da7796cd"
 }

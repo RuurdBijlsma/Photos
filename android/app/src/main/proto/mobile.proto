@@ -26,4 +26,6 @@ message CompactTimelineItem {
   int64 size_bytes = 6;               // Used for instant, zero-hash MediaStore deduplication
   optional int32 duration_ms = 7;     // Video duration in milliseconds (if video)
   sint32 timezone_offset_minutes = 8; // Offset of taken_at_local vs sort_timestamp in minutes
+  bool is_motion_photo = 9;
+  optional int64 motion_photo_presentation_timestamp_us = 10; // Stop-at-still timestamp in microseconds
 }

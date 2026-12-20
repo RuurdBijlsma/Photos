@@ -27,7 +27,12 @@ class MediaDetailsMappingTest {
                 timezoneName = "Europe/Amsterdam",
                 timezoneOffsetSeconds = 3600,
                 userCaption = "  ",
-                mediaFeatures = MediaFeaturesDto(mimeType = "image/jpeg", sizeBytes = 2048),
+                mediaFeatures = MediaFeaturesDto(
+                    mimeType = "image/jpeg",
+                    sizeBytes = 2048,
+                    isMotionPhoto = true,
+                    motionPhotoPresentationTimestampUs = 1_234_567L,
+                ),
                 gps = GpsDto(
                     latitude = 52.09,
                     longitude = 5.12,
@@ -65,6 +70,24 @@ class MediaDetailsMappingTest {
         assertEquals(false, details.weather?.isDaytime)
         assertEquals(listOf("a1"), details.albums.map { it.id })
         assertTrue(!details.isMissing)
+        assertEquals(true, details.isMotionPhoto)
+        assertEquals(1_234_567L, details.motionPhotoPresentationTimestampUs)
+    }
+
+    @Test
+    fun `motion photo fields default to absent`() {
+        val withoutFeatures = MediaItemWithAlbumsDto(
+            mediaItem = FullMediaItemDto(id = "c3"),
+        )
+        val emptyFeatures = MediaItemWithAlbumsDto(
+            mediaItem = FullMediaItemDto(id = "c4", mediaFeatures = MediaFeaturesDto()),
+        )
+
+        for (dto in listOf(withoutFeatures, emptyFeatures)) {
+            val details = dto.toDomain(dto.mediaItem.id)
+            assertEquals(false, details.isMotionPhoto)
+            assertNull(details.motionPhotoPresentationTimestampUs)
+        }
     }
 
     @Test

@@ -9,6 +9,7 @@ import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
+import dev.ruurd.photos.features.viewer.components.LocalMotionVideo
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.ImmutableSet
@@ -32,6 +33,14 @@ data class DateTimeEditState(
     val timezoneName: String?,
     val canEditTimezone: Boolean,
     val focusTimezone: Boolean = false,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+@Immutable
+data class CaptionEditState(
+    val mediaId: String,
+    val initialCaption: String?,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -65,6 +74,10 @@ data class MediaViewerUiState(
     val mutatingIds: ImmutableSet<String> = persistentSetOf(),
     /** `SYNCED` items whose server mutation succeeded while the local overwrite failed. */
     val localOverwriteFailedIds: ImmutableSet<String> = persistentSetOf(),
+    /** Local XMP motion probe results keyed by media id; a null value means probed without motion. */
+    val motionVideosById: ImmutableMap<String, LocalMotionVideo?> = persistentMapOf(),
+    /** Items whose motion playback failed; motion is never offered for them again this session. */
+    val failedMotionIds: ImmutableSet<String> = persistentSetOf(),
     /** Bumped after in-place mutations (`SYNCED`/`LOCAL_ONLY`) so Telephoto/Coil reload the file. */
     val imageRevisionById: ImmutableMap<String, Int> = persistentMapOf(),
     /** Ids with bytes mid-transfer or awaiting sync; Rotate and date edits wait for them. */
@@ -75,6 +88,10 @@ data class MediaViewerUiState(
     val unownedMediaIds: ImmutableSet<String> = persistentSetOf(),
     /** Active date/time & timezone edit dialog state, if open. */
     val dateTimeEditState: DateTimeEditState? = null,
+    /** Active caption edit dialog state, if open. */
+    val captionEditState: CaptionEditState? = null,
+    /** True while "Set as wallpaper" stages the image so taps cannot re-enter. */
+    val isSettingWallpaper: Boolean = false,
     /** True when the active item is reachable in the main Photos timeline. */
     val canJumpToTimeline: Boolean = false,
 ) {

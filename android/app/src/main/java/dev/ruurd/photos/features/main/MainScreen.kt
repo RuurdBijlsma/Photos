@@ -92,6 +92,8 @@ import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHei
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -109,7 +111,7 @@ fun MainScreen(
     hiddenTimelineMediaId: String? = null,
     pendingScrollSignal: PendingScrollSignal? = null,
     pendingTimelineScrollMediaId: String? = null,
-    mainProjectionState: TimelineProjectionState = TimelineProjectionState.Loading,
+    mainProjectionStateFlow: StateFlow<TimelineProjectionState>? = null,
     onPendingTimelineScrollHandled: () -> Unit = {},
     onMediaClick: (
         mediaId: String,
@@ -125,6 +127,8 @@ fun MainScreen(
         { _, _, _ -> Result.failure(IllegalStateException("Album creation is unavailable.")) },
     onOpenBackupSettings: () -> Unit = {},
     onOpenFreeUpSpace: () -> Unit = {},
+    onOpenCameras: () -> Unit = {},
+    onOpenBin: () -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -259,7 +263,7 @@ fun MainScreen(
             timelineListState = timelineListState,
             topBarVisibility = topBarVisibility,
             destination = uiState.destination,
-            mainProjectionState = mainProjectionState,
+            mainProjectionStateFlow = mainProjectionStateFlow,
             pendingMediaId = pendingTimelineScrollMediaId,
             onHandled = onPendingTimelineScrollHandled,
         )
@@ -280,6 +284,7 @@ fun MainScreen(
                     topBarHeight = PhotosTopBarHeight,
                     topBarVisible = !hideTopBar && !isPhotosSelectionMode,
                     isSyncing = uiState.syncState == SyncState.SYNCING,
+                    isOnline = uiState.isOnline,
                     pullToRefreshState = pullToRefreshState,
                     hiddenMediaId = hiddenTimelineMediaId,
                     onMediaClick = onMediaClick,
@@ -308,6 +313,8 @@ fun MainScreen(
                     onCreateAlbumError = { msg ->
                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
+                    onCamerasClick = onOpenCameras,
+                    onBinClick = onOpenBin,
                 )
             }
 
@@ -462,11 +469,13 @@ private fun TimelineJumpScrollEffect(
     timelineListState: LazyListState,
     topBarVisibility: TopBarVisibilityState,
     destination: MainDestination,
-    mainProjectionState: TimelineProjectionState,
+    mainProjectionStateFlow: StateFlow<TimelineProjectionState>?,
     pendingMediaId: String,
     onHandled: () -> Unit,
 ) {
     val timelineUiState by timelineViewModel.uiState.collectAsState()
+    val fallbackLoadingFlow = remember { MutableStateFlow(TimelineProjectionState.Loading) }
+    val mainProjectionState by (mainProjectionStateFlow ?: fallbackLoadingFlow).collectAsState()
     LaunchedEffect(
         pendingMediaId,
         destination,

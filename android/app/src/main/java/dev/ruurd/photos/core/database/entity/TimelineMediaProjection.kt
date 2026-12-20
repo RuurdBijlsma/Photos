@@ -37,4 +37,10 @@ data class TimelineMediaProjection(
 
     @ColumnInfo(name = "timezone_offset_minutes")
     val timezoneOffsetMinutes: Int = 0,
+
+    @ColumnInfo(name = "is_motion_photo")
+    val isMotionPhoto: Boolean = false,
+
+    @ColumnInfo(name = "motion_photo_presentation_timestamp_us")
+    val motionPhotoPresentationTimestampUs: Long? = null,
 )

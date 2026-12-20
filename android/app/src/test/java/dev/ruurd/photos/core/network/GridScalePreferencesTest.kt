@@ -1,0 +1,31 @@
+package dev.ruurd.photos.core.network
+
+import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.TimelineGridScale
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class GridScalePreferencesTest {
+
+    @Test
+    fun `viewers default to their starting scale`() {
+        val prefs = GridScalePreferences()
+        assertEquals(TimelineGridScale.JUSTIFIED_BIG, prefs.gridScale(GridScaleViewer.ALBUM))
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, prefs.gridScale(GridScaleViewer.TIMELINE))
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, prefs.gridScale(GridScaleViewer.DEVICE_FOLDER))
+    }
+
+    @Test
+    fun `preview and commit keep viewer scales independent`() = runTest {
+        val source = InMemoryGridScalePreferencesSource()
+        source.previewGridScale(GridScaleViewer.ALBUM, TimelineGridScale.JUSTIFIED_SMALL)
+        assertEquals(TimelineGridScale.JUSTIFIED_SMALL, source.preferences.value.gridScale(GridScaleViewer.ALBUM))
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.TIMELINE))
+
+        source.commitGridScale(GridScaleViewer.TIMELINE, TimelineGridScale.SMALL_SQUARES)
+        assertEquals(TimelineGridScale.SMALL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.TIMELINE))
+        assertEquals(TimelineGridScale.JUSTIFIED_SMALL, source.preferences.value.gridScale(GridScaleViewer.ALBUM))
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.DEVICE_FOLDER))
+    }
+}

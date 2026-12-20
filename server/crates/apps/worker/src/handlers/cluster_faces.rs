@@ -384,7 +384,7 @@ pub async fn handle(context: &WorkerContext, job: &Job) -> Result<JobResult> {
 
         // Run clustering
         let (labels, new_centroids) =
-            clustering::run_hdbscan(embeddings, MIN_ITEMS_TO_CLUSTER, MIN_SAMPLES).await?;
+            clustering::run_hdbscan(embeddings, MIN_ITEMS_TO_CLUSTER, MIN_SAMPLES, true).await?;
         let cluster_map = clustering::match_centroids(
             &new_centroids,
             &existing_clusters,

@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.timeline.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,10 +47,14 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import dev.ruurd.photos.R
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.LocalMemoryCacheKeyRegistry
@@ -58,8 +63,8 @@ import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.TimelineGridItemUiModel
 import dev.ruurd.photos.domain.model.UploadTileState
-import dev.ruurd.photos.ui.theme.LocalSemanticColors
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -72,21 +77,26 @@ internal fun TimelineTile(
     heightDp: Float,
     thumbnailTargetHeightPx: Int,
     baseUrl: String,
-    isScrubbing: Boolean,
+    isGatingLoads: Boolean,
     isHidden: Boolean,
     cornerRadii: TileCornerRadii,
     onClick: (sourceRect: Rect?) -> Unit,
     imageRevision: Int = 0,
     uploadState: UploadTileState? = null,
+    isOnline: Boolean = true,
     isSelected: State<Boolean> = remember { mutableStateOf(false) },
     isSelectionMode: Boolean = false,
 ) {
     val context = LocalContext.current
+    val imageLoader = SingletonImageLoader.get(context)
     val density = LocalDensity.current.density
     val boundsRegistry = LocalTimelineTileBoundsRegistry.current
     val memoryCacheKeyRegistry = LocalMemoryCacheKeyRegistry.current
     val widthPx = (item.widthDp * density).roundToInt().coerceAtLeast(1)
     val heightPx = (heightDp * density).roundToInt().coerceAtLeast(1)
+    // Square grids spread 0..cols-1 leftover pixels onto trailing tiles; normalize to heightPx
+    // so shifting columns doesn't miss MemoryCache or re-query MediaStore thumbnails.
+    val cacheWidthPx = if (abs(widthPx - heightPx) <= 2) heightPx else widthPx
     val selected = isSelected.value
 
     // Plain holders, not state: updating these must not recompose the tile during scroll.
@@ -115,11 +125,11 @@ internal fun TimelineTile(
     }
 
     var gateLoads by remember(item, thumbnailTargetHeightPx, baseUrl, widthPx, heightPx, imageRevision) {
-        mutableStateOf(isScrubbing)
+        mutableStateOf(isGatingLoads)
     }
     if (gateLoads) {
-        LaunchedEffect(isScrubbing) {
-            if (!isScrubbing && !loadState.succeeded) {
+        LaunchedEffect(isGatingLoads) {
+            if (!isGatingLoads && !loadState.succeeded) {
                 gateLoads = false
             }
         }
@@ -129,7 +139,7 @@ internal fun TimelineTile(
         item,
         thumbnailTargetHeightPx,
         baseUrl,
-        widthPx,
+        cacheWidthPx,
         heightPx,
         gateLoads,
         imageRevision,
@@ -145,10 +155,12 @@ internal fun TimelineTile(
         )
         ImageRequest.Builder(context)
             .data(model)
-            .size(widthPx, heightPx)
+            .size(cacheWidthPx, heightPx)
+            .placeholderMemoryCacheKey(memoryCacheKeyRegistry.get(item.id))
             .apply {
                 if (gateLoads) {
-                    // Fast scrubbing: reuse memory/disk caches without flooding MediaStore IPC or network.
+                    // Fast scrubbing/pinching: reuse memory/disk caches without flooding MediaStore
+                    // IPC or network.
                     memoryCachePolicy(CachePolicy.ENABLED)
                     diskCachePolicy(CachePolicy.READ_ONLY)
                     networkCachePolicy(CachePolicy.DISABLED)
@@ -161,6 +173,21 @@ internal fun TimelineTile(
         modifier = Modifier
             .width(item.widthDp.dp)
             .height(heightDp.dp)
+            // Only section edges carry radii; inner tiles keep the zero-overhead path.
+            .then(
+                if (cornerRadii.isZero) {
+                    Modifier
+                } else {
+                    Modifier.clip(
+                        RoundedCornerShape(
+                            topStart = cornerRadii.topStartDp.dp,
+                            topEnd = cornerRadii.topEndDp.dp,
+                            bottomEnd = cornerRadii.bottomEndDp.dp,
+                            bottomStart = cornerRadii.bottomStartDp.dp,
+                        ),
+                    )
+                },
+            )
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.surfaceContainerHighest
@@ -178,6 +205,22 @@ internal fun TimelineTile(
                 onClick(rect)
             },
     ) {
+        if (gateLoads && !loadState.succeeded) {
+            // A READ_ONLY disk miss at the newly stepped thumbnail size would otherwise leave the
+            // remounted AsyncImage blank until its request resolves.
+            val fallbackPainter = remember(gateLoads, item.id) {
+                memoryCacheKeyRegistry.peekPainter(imageLoader, context, item.id)
+            }
+            if (fallbackPainter != null) {
+                Image(
+                    painter = fallbackPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -213,37 +256,51 @@ internal fun TimelineTile(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .background(
-                            color = Color.Black.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(PhotosRadii.TileOverlay),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(12.dp),
-                    )
                     if (item.durationLabel != null) {
-                        Spacer(modifier = Modifier.width(2.dp))
                         Text(
                             text = item.durationLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                            ),
                             color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(19.dp)
+                            .border(1.5.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
             }
 
+            if (item.isMotionPhoto && !item.isVideo && !isHidden) {
+                MotionPhotoBadge(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp),
+                )
+            }
+
             if (!isHidden && item.syncStatus == SyncStatus.LOCAL_ONLY) {
                 UploadStateBadge(
                     uploadState = uploadState,
+                    isOnline = isOnline,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(4.dp),
+                        .padding(6.dp),
                 )
             }
         }
@@ -257,6 +314,17 @@ internal fun TimelineTile(
             )
         }
     }
+}
+
+/** Top-right motion-photo marker: a plain white play-in-ring glyph, sized to match the status badges. */
+@Composable
+private fun MotionPhotoBadge(modifier: Modifier = Modifier) {
+    Icon(
+        painter = painterResource(R.drawable.ic_motion_photo_play),
+        contentDescription = "Motion photo",
+        tint = Color.White,
+        modifier = modifier.size(23.dp),
+    )
 }
 
 /** Empty outline while unselected, filled checkmark once picked (Style & Layout §6.4). */
@@ -304,49 +372,60 @@ private fun SelectionBadge(
 @Composable
 private fun UploadStateBadge(
     uploadState: UploadTileState?,
+    isOnline: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val isOfflinePending = !isOnline && when (uploadState?.status) {
+        UploadStatus.QUEUED, UploadStatus.HASHING, UploadStatus.UPLOADING -> true
+        else -> false
+    }
     Box(
-        modifier = modifier
-            .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-            .padding(4.dp)
-            .size(12.dp),
+        modifier = modifier.size(18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        when (uploadState?.status) {
-            UploadStatus.QUEUED, UploadStatus.HASHING -> CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 1.5.dp,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            UploadStatus.UPLOADING -> CircularProgressIndicator(
-                progress = { uploadState.progress ?: 0f },
-                color = Color.White,
-                strokeWidth = 1.5.dp,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            UploadStatus.UPLOADED_PENDING_SYNC -> Icon(
-                imageVector = Icons.Default.Sync,
-                contentDescription = "Backed up, waiting for sync",
-                tint = Color.White,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            UploadStatus.FAILED -> Icon(
-                imageVector = Icons.Default.ErrorOutline,
-                contentDescription = "Backup failed",
-                tint = LocalSemanticColors.current.error,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            null -> Icon(
+        if (isOfflinePending) {
+            Icon(
                 imageVector = Icons.Default.CloudOff,
-                contentDescription = "Not backed up",
+                contentDescription = "Offline, upload pending",
                 tint = Color.White,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else {
+            when (uploadState?.status) {
+                UploadStatus.QUEUED, UploadStatus.HASHING -> CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                UploadStatus.UPLOADING -> CircularProgressIndicator(
+                    progress = { uploadState.progress ?: 0f },
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                UploadStatus.UPLOADED_PENDING_SYNC -> Icon(
+                    imageVector = Icons.Default.Sync,
+                    contentDescription = "Backed up, waiting for sync",
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                UploadStatus.FAILED -> Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = "Backup failed",
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                null -> Icon(
+                    imageVector = Icons.Default.CloudOff,
+                    contentDescription = "Not backed up",
+                    tint = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }

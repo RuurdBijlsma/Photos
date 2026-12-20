@@ -27,6 +27,8 @@ data class MediaDetails(
     val weather: WeatherDetails? = null,
     val place: PlaceDetails? = null,
     val albums: List<AlbumRef> = emptyList(),
+    val isMotionPhoto: Boolean = false,
+    val motionPhotoPresentationTimestampUs: Long? = null,
 ) {
     val isMissing: Boolean get() = missingSince != null
 }

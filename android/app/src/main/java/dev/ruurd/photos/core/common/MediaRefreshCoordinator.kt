@@ -15,6 +15,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
+/** Distinct upserted vs. deleted cloud IDs emitted by [MediaRefreshCoordinator.onCloudItemsChanged]. */
+data class CloudItemsChange(
+    val upserted: Set<String> = emptySet(),
+    val deleted: Set<String> = emptySet(),
+) {
+    val all: Set<String> get() = upserted + deleted
+    val isEmpty: Boolean get() = upserted.isEmpty() && deleted.isEmpty()
+}
+
 /**
  * Keeps the viewer's caches and mutation guards honest across syncs and viewer reopenings:
  * `/item` metadata edited on the web client is dropped so the Info sheet refetches, originals of
@@ -22,6 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
  * at application scope.
  */
 interface MediaRefreshCoordinator {
+    val cloudItemsChanges: Flow<CloudItemsChange>
+        get() = emptyFlow()
+
     val changedCloudIds: Flow<Set<String>>
         get() = emptyFlow()
 
@@ -29,6 +41,14 @@ interface MediaRefreshCoordinator {
         get() = MutableStateFlow(emptySet())
 
     val redirectedMediaIds: Flow<Pair<String, String>>
+        get() = emptyFlow()
+
+    /**
+     * `cloudId`s whose local copy was removed via `DEVICE_ONLY` deletion (last copy transitioned to
+     * `CLOUD_ONLY` or a duplicate local sibling was deleted). Observers re-hydrate from Room
+     * without evicting `/item` details or `full_res_cache`.
+     */
+    val localCopiesRemoved: Flow<Set<String>>
         get() = emptyFlow()
 
     /** `SYNCED` rows whose server `PUT` succeeded while the phone's local overwrite failed. */
@@ -41,6 +61,9 @@ interface MediaRefreshCoordinator {
     fun invalidateCloudItems(cloudIds: Collection<String>) {
         onCloudItemsChanged(upserted = cloudIds, deleted = emptyList())
     }
+
+    /** Notifies remote collection projections to re-hydrate [cloudIds] after local-copy removal. */
+    fun onLocalCopiesRemoved(cloudIds: Collection<String>) {}
 
     fun startMutation(mediaId: String) {}
 
@@ -86,6 +109,12 @@ class DefaultMediaRefreshCoordinator(
     private val syncRunner: suspend () -> Unit = {},
 ) : MediaRefreshCoordinator {
 
+    private val _cloudItemsChanges = MutableSharedFlow<CloudItemsChange>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val cloudItemsChanges: Flow<CloudItemsChange> = _cloudItemsChanges.asSharedFlow()
+
     private val _changedCloudIds = MutableSharedFlow<Set<String>>(
         extraBufferCapacity = 32,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -101,6 +130,12 @@ class DefaultMediaRefreshCoordinator(
     )
     override val redirectedMediaIds: Flow<Pair<String, String>> = _redirectedMediaIds.asSharedFlow()
 
+    private val _localCopiesRemoved = MutableSharedFlow<Set<String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val localCopiesRemoved: Flow<Set<String>> = _localCopiesRemoved.asSharedFlow()
+
     private val _staleLocalOverwriteIds = MutableStateFlow<Set<String>>(emptySet())
     override val staleLocalOverwriteIds: StateFlow<Set<String>> =
         _staleLocalOverwriteIds.asStateFlow()
@@ -110,17 +145,27 @@ class DefaultMediaRefreshCoordinator(
     private val pendingRotationIds = MutableStateFlow<Set<String>>(emptySet())
 
     override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
-        val changed = (upserted + deleted).toSet()
-        if (changed.isEmpty()) return
+        val upsertedSet = upserted.toSet()
+        val deletedSet = deleted.toSet()
+        val change = CloudItemsChange(upserted = upsertedSet, deleted = deletedSet)
+        if (change.isEmpty) return
+        val changed = change.all
         mediaDetailsRepository.evict(changed)
-        deleted.forEach { cloudId ->
+        deletedSet.forEach { cloudId ->
             scope.launch { fullResFileCache.evict(cloudId) }
         }
-        if (deleted.isNotEmpty()) {
-            val deletedMediaIds = deleted.mapTo(HashSet(deleted.size)) { "cloud_$it" }
+        if (deletedSet.isNotEmpty()) {
+            val deletedMediaIds = deletedSet.mapTo(HashSet(deletedSet.size)) { "cloud_$it" }
             _staleLocalOverwriteIds.update { it - deletedMediaIds }
         }
+        _cloudItemsChanges.tryEmit(change)
         _changedCloudIds.tryEmit(changed)
+    }
+
+    override fun onLocalCopiesRemoved(cloudIds: Collection<String>) {
+        val set = cloudIds.toSet()
+        if (set.isEmpty()) return
+        _localCopiesRemoved.tryEmit(set)
     }
 
     override fun startMutation(mediaId: String) {

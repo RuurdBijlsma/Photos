@@ -14,3 +14,9 @@ fun wallClockLocalDateTime(sortTimestamp: Long, timezoneOffsetMinutes: Int): Loc
     Instant.ofEpochMilli(wallClockEpochMillis(sortTimestamp, timezoneOffsetMinutes)),
     ZoneOffset.UTC,
 )
+
+fun computeYearMonth(sortTimestamp: Long, timezoneOffsetMinutes: Int): Int {
+    if (sortTimestamp == 0L) return 0
+    val local = wallClockLocalDateTime(sortTimestamp, timezoneOffsetMinutes)
+    return local.year * 100 + local.monthValue
+}

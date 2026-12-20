@@ -8,3 +8,4 @@ pub mod test_root;
 pub mod test_search;
 pub mod test_takeout;
 pub mod test_timeline;
+pub mod test_trash;

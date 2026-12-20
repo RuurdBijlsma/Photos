@@ -168,9 +168,14 @@ async fn process_thumbnails(
             warn!("MOTION FAILURE: {}", media_item_id);
             sqlx::query!(
                 r"
-                UPDATE media_features
-                SET is_motion_photo = FALSE
-                WHERE media_item_id = $1;",
+                WITH cleared AS (
+                    UPDATE media_features
+                    SET is_motion_photo = FALSE
+                    WHERE media_item_id = $1
+                )
+                UPDATE media_item
+                SET updated_at = now()
+                WHERE id = $1;",
                 &media_item_id
             )
             .execute(&context.pool)

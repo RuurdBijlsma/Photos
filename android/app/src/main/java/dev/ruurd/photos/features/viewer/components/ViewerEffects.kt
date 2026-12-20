@@ -24,6 +24,7 @@ internal fun ViewerTransitionEffects(
     isZoomed: Boolean,
     isActiveItemMissing: Boolean,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
     onHiddenTimelineMediaChanged: (String?) -> Unit,
     onActiveMediaChanged: (String) -> Unit,
     isTopEntry: Boolean = true,
@@ -31,11 +32,14 @@ internal fun ViewerTransitionEffects(
     val currentOnHiddenChanged by rememberUpdatedState(onHiddenTimelineMediaChanged)
     val currentOnActiveMediaChanged by rememberUpdatedState(onActiveMediaChanged)
 
-    LaunchedEffect(activeMediaId, videoController) {
+    LaunchedEffect(activeMediaId, videoController, motionPhotoController) {
         // Handles in-place list shifts (e.g. deleting a playing video at index N so a photo
         // shifts into index N without changing pagerState.currentPage).
         if (videoController.activeMediaId != null && videoController.activeMediaId != activeMediaId) {
             videoController.stopAndClear()
+        }
+        if (motionPhotoController.activeMediaId != null && motionPhotoController.activeMediaId != activeMediaId) {
+            motionPhotoController.stop()
         }
         currentOnActiveMediaChanged(activeMediaId)
     }
@@ -48,7 +52,10 @@ internal fun ViewerTransitionEffects(
         }
     }
     LaunchedEffect(transition.closingState) {
-        if (transition.closingState != null) videoController.stopAndClear()
+        if (transition.closingState != null) {
+            videoController.stopAndClear()
+            motionPhotoController.stopAndRelease()
+        }
         transition.playClosing()
     }
     LaunchedEffect(isZoomed, transition.isOpeningHero) {
@@ -72,6 +79,7 @@ internal fun ViewerPagerBindingEffects(
     activeMediaId: String,
     isOnline: Boolean,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
     transition: MediaViewerTransitionState,
     onPageChanged: (String) -> Unit,
     onSettledPage: (String) -> Unit,
@@ -115,8 +123,19 @@ internal fun ViewerPagerBindingEffects(
                 if (videoController.activeMediaId != null && videoController.activeMediaId != nextId) {
                     videoController.stopAndClear()
                 }
+                if (motionPhotoController.activeMediaId != null) {
+                    motionPhotoController.stop()
+                }
                 onPageChanged(nextId)
             }
+        }
+    }
+
+    // A swipe across motion photos kills playback the moment it starts: the source resolver
+    // re-resolves mid-scroll and the old item's clip must not keep decoding off-screen.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }.collect { inProgress ->
+            if (inProgress) motionPhotoController.stop()
         }
     }
 

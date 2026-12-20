@@ -338,6 +338,9 @@ fun DeviceFolderDetailScreen(
             uploadStates = uploadStates,
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
+            gridScale = layout.gridScale,
+            onGridScaleChange = viewModel::previewGridScale,
+            onGridScaleCommit = viewModel::commitGridScale,
             contentPadding = PaddingValues(
                 top = statusBarHeight + FolderDetailTopBarHeight + 4.dp,
                 bottom = navBarBottom +
@@ -345,6 +348,7 @@ fun DeviceFolderDetailScreen(
             ),
             topBarHeight = FolderDetailTopBarHeight,
             topBarVisible = !isSelectionMode,
+            isOnline = isOnline,
             hiddenMediaId = hiddenMediaId,
             leadingContent = {
                 FolderControlsCard(

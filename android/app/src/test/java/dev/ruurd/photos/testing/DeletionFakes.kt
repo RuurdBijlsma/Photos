@@ -1,5 +1,6 @@
 package dev.ruurd.photos.testing
 
+import dev.ruurd.photos.core.common.CloudItemsChange
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.ShareFileStore
@@ -8,10 +9,14 @@ import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.repository.DeviceMediaDeleter
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Approves the first [approvedChunks] chunks and stops there, like a user denying the system prompt
@@ -91,17 +96,63 @@ class FakeShareFileStore : ShareFileStore {
 class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
     private val mutating = MutableStateFlow<Set<String>>(emptySet())
     private val stale = MutableStateFlow<Set<String>>(emptySet())
+    private val _cloudItemsChanges = MutableSharedFlow<CloudItemsChange>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val _changedCloudIds = MutableSharedFlow<Set<String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val _redirectedMediaIds = MutableSharedFlow<Pair<String, String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val redirects = ConcurrentHashMap<String, String>()
     val cloudChanges = mutableListOf<Pair<Collection<String>, Collection<String>>>()
     var syncNowCalls = 0
         private set
     var syncNowAndAwaitCalls = 0
         private set
 
+    override val cloudItemsChanges: Flow<CloudItemsChange> = _cloudItemsChanges.asSharedFlow()
+    override val changedCloudIds: Flow<Set<String>> = _changedCloudIds.asSharedFlow()
+    override val redirectedMediaIds: Flow<Pair<String, String>> = _redirectedMediaIds.asSharedFlow()
     override val mutatingMediaIds = mutating
     override val staleLocalOverwriteIds = stale
 
     override fun onCloudItemsChanged(upserted: Collection<String>, deleted: Collection<String>) {
         cloudChanges += upserted to deleted
+        val change = CloudItemsChange(upserted = upserted.toSet(), deleted = deleted.toSet())
+        if (!change.isEmpty) {
+            _cloudItemsChanges.tryEmit(change)
+            _changedCloudIds.tryEmit(change.all)
+        }
+    }
+
+    override fun redirectMutation(oldMediaId: String, newMediaId: String) {
+        if (oldMediaId == newMediaId) return
+        redirects[oldMediaId] = newMediaId
+        mutating.value = mutating.value + newMediaId
+        _redirectedMediaIds.tryEmit(oldMediaId to newMediaId)
+    }
+
+    override fun onItemIdRedirected(oldMediaId: String, newMediaId: String) {
+        if (oldMediaId == newMediaId) return
+        redirects[oldMediaId] = newMediaId
+        _redirectedMediaIds.tryEmit(oldMediaId to newMediaId)
+    }
+
+    override fun unredirect(oldMediaId: String, newMediaId: String) {
+        redirects.remove(oldMediaId, newMediaId)
+    }
+
+    override fun resolveRedirect(mediaId: String): String? {
+        var current = redirects[mediaId] ?: return null
+        repeat(16) {
+            current = redirects[current] ?: return current
+        }
+        return current
     }
 
     override fun startMutation(mediaId: String) {

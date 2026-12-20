@@ -649,6 +649,9 @@ pub async fn get_album_media_item(
     let Some(item) = MediaItemStore::find_by_id(pool, media_item_id).await? else {
         return Err(AppError::NotFound(album_id.to_string()));
     };
+    if item.deleted {
+        return Err(AppError::NotFound(album_id.to_string()));
+    }
     Ok(item.into())
 }
 

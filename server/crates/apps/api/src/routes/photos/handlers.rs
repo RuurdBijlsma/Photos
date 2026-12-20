@@ -40,6 +40,9 @@ pub async fn get_full_item_handler(
     let Some(item) = item else {
         return Err(AppError::NotFound(media_item_id));
     };
+    if item.deleted && item.user_id != user.id {
+        return Err(AppError::NotFound(media_item_id));
+    }
     if item.user_id != user.id && albums.is_empty() {
         return Err(AppError::NotFound(media_item_id));
     }
@@ -198,18 +201,28 @@ pub async fn reprocess_media_item_handler(
     Extension(user): Extension<ApiUser>,
     Path(media_item_id): Path<String>,
 ) -> Result<(), AppError> {
-    let Some(relative_path) =
-        MediaItemStore::find_relative_path_by_id(&context.pool, &media_item_id).await?
-    else {
+    let Some(item) = MediaItemStore::find_by_id(&context.pool, &media_item_id).await? else {
         return Err(AppError::NotFound("Media item not found".to_owned()));
     };
+    if item.user_id != user.id {
+        return Err(if item.deleted {
+            AppError::NotFound("Media item not found".to_owned())
+        } else {
+            AppError::Forbidden("Denied".to_owned())
+        });
+    }
+    if item.deleted {
+        return Err(AppError::BadRequest(
+            "Cannot reprocess a media item in the bin.".to_owned(),
+        ));
+    }
 
     reprocess_media_item(
         &context.pool,
         &context.settings.ingest,
         &media_item_id,
         user.id,
-        &relative_path,
+        &item.relative_path,
         ReprocessScope::Full,
     )
     .await?;

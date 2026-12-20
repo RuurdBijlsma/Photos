@@ -3,6 +3,7 @@ package dev.ruurd.photos.domain.usecase
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.domain.model.MonthHeaderUiItem
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineRowUiItem
 import org.junit.Assert.assertEquals
@@ -31,6 +32,7 @@ class CalculateTimelineLayoutUseCaseTest {
         ratio: Float = 1f,
         sortTimestamp: Long = 0L,
         timezoneOffsetMinutes: Int = 0,
+        isMotionPhoto: Boolean = false,
     ) = TimelineMediaProjection(
         id = id,
         cloudId = null,
@@ -43,6 +45,7 @@ class CalculateTimelineLayoutUseCaseTest {
         syncStatus = SyncStatus.LOCAL_ONLY,
         sortTimestamp = sortTimestamp,
         timezoneOffsetMinutes = timezoneOffsetMinutes,
+        isMotionPhoto = isMotionPhoto,
     )
 
     /** Width/height ratio of square items, so a full row is exactly two tiles. */
@@ -122,6 +125,21 @@ class CalculateTimelineLayoutUseCaseTest {
             480,
             capped.rows.filterIsInstance<TimelineRowUiItem>().single().thumbnailTargetHeightPx,
         )
+    }
+
+    @Test
+    fun `motion photo flag reaches the grid item`() {
+        val layout = useCase(
+            listOf(
+                media("motion", 202610, isMotionPhoto = true),
+                media("static", 202610, isMotionPhoto = false),
+            ),
+            params,
+        )
+        val items = layout.rows.filterIsInstance<TimelineRowUiItem>().single().items
+
+        assertTrue(items.first { it.id == "motion" }.isMotionPhoto)
+        assertFalse(items.first { it.id == "static" }.isMotionPhoto)
     }
 
     @Test
@@ -235,5 +253,193 @@ class CalculateTimelineLayoutUseCaseTest {
     fun `empty input and zero width produce an empty layout`() {
         assertTrue(useCase(emptyList(), params).isEmpty)
         assertTrue(useCase(listOf(square("a", 202610)), params.copy(containerWidthPx = 0)).isEmpty)
+    }
+
+    @Test
+    fun `square scales pick column counts for phone and tablet widths`() {
+        // 360.dp phone: 5 small columns, 3 normal columns.
+        assertEquals(5, CalculateTimelineLayoutUseCase.squareColumnCount(360f, TimelineGridScale.SMALL_SQUARES))
+        assertEquals(3, CalculateTimelineLayoutUseCase.squareColumnCount(360f, TimelineGridScale.NORMAL_SQUARES))
+        // A 1200.dp window scales up instead of staying at the phone minimum.
+        assertEquals(15, CalculateTimelineLayoutUseCase.squareColumnCount(1200f, TimelineGridScale.SMALL_SQUARES))
+        assertEquals(10, CalculateTimelineLayoutUseCase.squareColumnCount(1200f, TimelineGridScale.NORMAL_SQUARES))
+    }
+
+    @Test
+    fun `small squares chunk rows into flush columns with leftover pixels on the last tiles`() {
+        val squareParams = params.copy(gridScale = TimelineGridScale.SMALL_SQUARES)
+        // Ratios are ignored: square tiles never justify.
+        val layout = useCase((1..5).map { media("s$it", 202610, ratio = 3f) }, squareParams)
+        val row = layout.rows.filterIsInstance<TimelineRowUiItem>().single()
+
+        assertEquals(TimelineGridScale.SMALL_SQUARES, layout.gridScale)
+        assertEquals(5, row.items.size)
+        val widths = row.items.map { (it.widthDp * density).roundToInt() }
+        // 1080 = 5 * 211 + 4 * 6 px gap leaves 1 px, handed to the last tile.
+        assertEquals(listOf(211, 211, 211, 211, 212), widths)
+        assertEquals(containerWidthPx, widths.sum() + 4 * (CalculateTimelineLayoutUseCase.ITEM_GAP_DP * density).roundToInt())
+        // Row height equals the tile width, so the tiles stay square.
+        assertEquals(widths.first() / density.toFloat(), row.heightDp, 0.01f)
+    }
+
+    @Test
+    fun `tablet square rows spread the leftover pixels over the last tiles`() {
+        val tabletDensity = 2f
+        val tabletWidthPx = 2400
+        val tabletParams = TimelineLayoutParams(
+            containerWidthPx = tabletWidthPx,
+            density = tabletDensity,
+            gridScale = TimelineGridScale.SMALL_SQUARES,
+        )
+        val layout = useCase((1..15).map { media("s$it", 202610) }, tabletParams)
+        val row = layout.rows.filterIsInstance<TimelineRowUiItem>().single()
+        val widths = row.items.map { (it.widthDp * tabletDensity).roundToInt() }
+
+        assertEquals(15, widths.size)
+        // 2400 - 15 * 156 - 14 * 4 px gap = 4 leftover pixels.
+        assertEquals(List(11) { 156 } + List(4) { 157 }, widths)
+    }
+
+    @Test
+    fun `incomplete final square row stays square and does not stretch`() {
+        val squareParams = params.copy(gridScale = TimelineGridScale.SMALL_SQUARES)
+        val layout = useCase((1..7).map { media("s$it", 202610) }, squareParams)
+        val rows = layout.rows.filterIsInstance<TimelineRowUiItem>()
+
+        assertEquals(2, rows.size)
+        assertEquals(5, rows[0].items.size)
+        assertEquals(2, rows[1].items.size)
+        assertTrue(rows[1].isLastOfSection)
+        assertEquals(rows[0].heightDp, rows[1].heightDp, 0.01f)
+        assertEquals(
+            listOf(211, 211),
+            rows[1].items.map { (it.widthDp * density).roundToInt() },
+        )
+    }
+
+    @Test
+    fun `square rows step the thumbnail ladder down to 240 and 360 px`() {
+        val small = useCase(
+            (1..5).map { media("s$it", 202610) },
+            params.copy(gridScale = TimelineGridScale.SMALL_SQUARES),
+        )
+        assertEquals(240, small.rows.filterIsInstance<TimelineRowUiItem>().single().thumbnailTargetHeightPx)
+
+        val normal = useCase(
+            (1..3).map { media("n$it", 202610) },
+            params.copy(gridScale = TimelineGridScale.NORMAL_SQUARES),
+        )
+        assertEquals(360, normal.rows.filterIsInstance<TimelineRowUiItem>().single().thumbnailTargetHeightPx)
+    }
+
+    @Test
+    fun `stepped month end notches the penultimate row`() {
+        // Two flush rows of two squares, then a narrower final row.
+        val squareMode = useCase(
+            (1..7).map { media("s$it", 202610) },
+            params.copy(gridScale = TimelineGridScale.SMALL_SQUARES),
+        )
+        val squareRows = squareMode.rows.filterIsInstance<TimelineRowUiItem>()
+        assertTrue(squareRows[0].hasSteppedBottomEnd)
+        assertFalse(squareRows[1].hasSteppedBottomEnd)
+
+        // Justified: two squares fill the row, one left over ends 540 px short.
+        val justified = useCase((1..3).map { square("j$it", 202610) }, params)
+        val justifiedRows = justified.rows.filterIsInstance<TimelineRowUiItem>()
+        assertTrue(justifiedRows[0].hasSteppedBottomEnd)
+        assertFalse(justifiedRows[1].hasSteppedBottomEnd)
+
+        // No step when the last row is flush, so nothing is notched.
+        val flush = useCase((1..4).map { square("f$it", 202610) }, params)
+        assertFalse(flush.rows.filterIsInstance<TimelineRowUiItem>().any { it.hasSteppedBottomEnd })
+    }
+
+    @Test
+    fun `justified big rows use the taller desired height`() {
+        assertEquals(180f, CalculateTimelineLayoutUseCase.desiredRowHeightDp(360f, TimelineGridScale.JUSTIFIED_SMALL))
+        assertEquals(240f, CalculateTimelineLayoutUseCase.desiredRowHeightDp(800f, TimelineGridScale.JUSTIFIED_SMALL))
+        assertEquals(260f, CalculateTimelineLayoutUseCase.desiredRowHeightDp(360f, TimelineGridScale.JUSTIFIED_BIG))
+        assertEquals(340f, CalculateTimelineLayoutUseCase.desiredRowHeightDp(800f, TimelineGridScale.JUSTIFIED_BIG))
+
+        // A single portrait tile is capped at the desired height, so the step is visible directly.
+        val bigParams = params.copy(
+            gridScale = TimelineGridScale.JUSTIFIED_BIG,
+            desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(360f, TimelineGridScale.JUSTIFIED_BIG),
+        )
+        val single = media("only", 202610, ratio = 0.75f)
+        assertEquals(
+            260f,
+            useCase(listOf(single), bigParams).rows.filterIsInstance<TimelineRowUiItem>().single().heightDp,
+            0.01f,
+        )
+        assertEquals(
+            180f,
+            useCase(listOf(single), params).rows.filterIsInstance<TimelineRowUiItem>().single().heightDp,
+            0.01f,
+        )
+    }
+
+    @Test
+    fun `justified big keeps 9 by 16 portraits at their real aspect ratio`() {
+        val portraitRatio = 9f / 16f
+        val photos = listOf(
+            media("cube", 202612, ratio = 16f / 9f),
+            media("fries", 202612, ratio = 16f / 9f),
+            media("door", 202612, ratio = portraitRatio),
+            media("tree", 202612, ratio = portraitRatio),
+            media("birch", 202612, ratio = portraitRatio),
+            media("bush", 202612, ratio = portraitRatio),
+            media("grass", 202612, ratio = 16f / 9f),
+        )
+        listOf(412f, 448f).forEach { widthDp ->
+            val phoneParams = TimelineLayoutParams(
+                containerWidthPx = (widthDp * density).roundToInt(),
+                density = density,
+                desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                    widthDp,
+                    TimelineGridScale.JUSTIFIED_BIG,
+                ),
+                gridScale = TimelineGridScale.JUSTIFIED_BIG,
+            )
+            val rows = useCase(photos, phoneParams).rows.filterIsInstance<TimelineRowUiItem>()
+            assertEquals(listOf("cube"), rows[0].items.map { it.id })
+            assertEquals(listOf("fries"), rows[1].items.map { it.id })
+            assertEquals(listOf("door", "tree", "birch"), rows[2].items.map { it.id })
+            assertEquals(listOf("bush", "grass"), rows[3].items.map { it.id })
+
+            // Tiles are never cropped, so each tile's box aspect matches its media ratio.
+            rows.forEach { row ->
+                row.items.forEach { tile ->
+                    val item = photos.first { it.id == tile.id }
+                    val tileHeightPx = row.heightDp * density
+                    assertEquals(item.ratio, tile.widthDp * density / tileHeightPx, 0.01f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `justified big keeps consecutive 4 by 3 landscapes on separate rows`() {
+        val widthDp = 412f
+        val phoneParams = TimelineLayoutParams(
+            containerWidthPx = (widthDp * density).roundToInt(),
+            density = density,
+            desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                widthDp,
+                TimelineGridScale.JUSTIFIED_BIG,
+            ),
+            gridScale = TimelineGridScale.JUSTIFIED_BIG,
+        )
+        val rows = useCase(
+            listOf(
+                media("a", 202612, ratio = 4f / 3f),
+                media("b", 202612, ratio = 4f / 3f),
+            ),
+            phoneParams,
+        ).rows.filterIsInstance<TimelineRowUiItem>()
+
+        assertEquals(2, rows.size)
+        assertEquals(listOf("a"), rows[0].items.map { it.id })
+        assertEquals(listOf("b"), rows[1].items.map { it.id })
     }
 }

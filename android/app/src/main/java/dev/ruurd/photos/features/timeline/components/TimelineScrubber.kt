@@ -78,6 +78,8 @@ fun TimelineScrubber(
     topPaddingDp: Float = 0f,
     leadingItemCount: Int = 0,
     leadingContentHeightDp: Float = 0f,
+    /** Disabled (but still mounted) while a pinch owns the grid, so visibility state survives. */
+    enabled: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -247,7 +249,8 @@ fun TimelineScrubber(
             .width(ScrubberWidth + ScrubberOverhang)
             .offset(x = ScrubberOverhang)
             .onSizeChanged { sizePx = it }
-            .pointerInput(listState, density) {
+            .pointerInput(listState, density, enabled) {
+                if (!enabled) return@pointerInput
                 try {
                     detectVerticalDragGestures(
                         onDragStart = { offset ->

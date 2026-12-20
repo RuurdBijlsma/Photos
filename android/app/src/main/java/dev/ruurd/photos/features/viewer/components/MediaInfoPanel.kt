@@ -51,8 +51,11 @@ fun MediaInfoPanel(
     canEditDateTime: Boolean = false,
     canEditTimezone: Boolean = false,
     onEditDateTime: (focusTimezone: Boolean) -> Unit = {},
+    canEditCaption: Boolean = false,
+    onEditCaption: () -> Unit = {},
     baseUrl: String = "",
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed) {
         mediaInfoUiModel(
@@ -161,16 +164,30 @@ fun MediaInfoPanel(
             }
 
             // User Caption
-            model.caption?.let { caption ->
+            if (model.caption != null || canEditCaption) {
+                val captionShape = RoundedCornerShape(PhotosRadii.NestedCard)
                 Surface(
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                    shape = captionShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(captionShape)
+                        .then(
+                            if (canEditCaption) {
+                                Modifier.clickable(onClick = onEditCaption)
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
                     Text(
-                        text = caption,
+                        text = model.caption ?: "Add a caption…",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (model.caption != null) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
@@ -208,7 +225,10 @@ fun MediaInfoPanel(
 
             // Details Section
             if (model.hasDetailsSection) {
-                MediaDetailsSection(model = model)
+                MediaDetailsSection(
+                    model = model,
+                    onOpenCamera = onOpenCamera,
+                )
             }
         }
     }

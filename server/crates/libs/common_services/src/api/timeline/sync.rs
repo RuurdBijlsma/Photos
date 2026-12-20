@@ -58,7 +58,9 @@ async fn fetch_all_items(
             mi.duration_ms::INT AS duration_ms,
             ROUND(
                 EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0
-            )::INT AS "timezone_offset_minutes!"
+            )::INT AS "timezone_offset_minutes!",
+            mf.is_motion_photo,
+            mf.motion_photo_presentation_timestamp
         FROM media_item mi
         JOIN media_features mf ON mf.media_item_id = mi.id
         WHERE mi.user_id = $1
@@ -80,6 +82,8 @@ async fn fetch_all_items(
             size_bytes: r.size_bytes,
             duration_ms: r.duration_ms,
             timezone_offset_minutes: r.timezone_offset_minutes,
+            is_motion_photo: r.is_motion_photo,
+            motion_photo_presentation_timestamp_us: r.motion_photo_presentation_timestamp,
         })
         .collect())
 }
@@ -101,7 +105,9 @@ async fn fetch_updated_items(
             mi.duration_ms::INT AS duration_ms,
             ROUND(
                 EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0
-            )::INT AS "timezone_offset_minutes!"
+            )::INT AS "timezone_offset_minutes!",
+            mf.is_motion_photo,
+            mf.motion_photo_presentation_timestamp
         FROM media_item mi
         JOIN media_features mf ON mf.media_item_id = mi.id
         WHERE mi.user_id = $1
@@ -125,6 +131,8 @@ async fn fetch_updated_items(
             size_bytes: r.size_bytes,
             duration_ms: r.duration_ms,
             timezone_offset_minutes: r.timezone_offset_minutes,
+            is_motion_photo: r.is_motion_photo,
+            motion_photo_presentation_timestamp_us: r.motion_photo_presentation_timestamp,
         })
         .collect())
 }

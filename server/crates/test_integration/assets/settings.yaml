@@ -145,6 +145,7 @@ daily_cards:
       max_cards: 1
   estimatr:
     rounds_per_day: 3
+    excluded_top_clusters: 2
 
 scaler:
   tick_interval_secs: 5

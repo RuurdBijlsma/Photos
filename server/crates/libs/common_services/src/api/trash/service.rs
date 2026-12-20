@@ -21,10 +21,13 @@ pub async fn get_trash_items(
             is_video,
             has_thumbnails AS "has_thumbnails!",
             duration_ms::INT AS duration_ms,
-            (width::real / height::real) AS "ratio!"
+            (width::real / height::real) AS "ratio!",
+            ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT AS "sort_timestamp?",
+            ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT
+                AS "timezone_offset_minutes?"
         FROM media_item
         WHERE user_id = $1 AND deleted = true
-        ORDER BY sort_timestamp DESC
+        ORDER BY sort_timestamp DESC, id DESC
         "#,
         user_id
     )
@@ -39,8 +42,8 @@ pub async fn get_trash_items(
             has_thumbnails: r.has_thumbnails,
             duration_ms: r.duration_ms,
             ratio: r.ratio,
-            sort_timestamp: None,
-            timezone_offset_minutes: None,
+            sort_timestamp: r.sort_timestamp,
+            timezone_offset_minutes: r.timezone_offset_minutes,
         })
         .collect();
 

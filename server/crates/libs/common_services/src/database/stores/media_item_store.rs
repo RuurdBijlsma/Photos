@@ -180,6 +180,7 @@ impl MediaItemStore {
             mi.timezone_offset_seconds,
             mi.use_panorama_viewer,
             mi.has_thumbnails AS "has_thumbnails!",
+            mi.deleted AS "deleted!",
             mi.user_caption,
 
             COALESCE(va.data, '[]'::jsonb) AS "visual_analyses!: Json<Vec<ReadVisualAnalysis>>",
@@ -207,7 +208,7 @@ impl MediaItemStore {
 
         FROM media_item mi
         LEFT JOIN visual_analyses va ON mi.id = va.media_item_id
-        WHERE mi.id = $1 AND mi.deleted = false;
+        WHERE mi.id = $1;
         "#,
             id,
         )

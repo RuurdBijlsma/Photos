@@ -20,6 +20,7 @@ internal fun TimelineTopPinEffect(
     val currentLayout by rememberUpdatedState(layout)
     LaunchedEffect(listState) {
         var lastTopRowId: String? = null
+        var lastGridScale = layout.gridScale
         var atTopBeforeUpdate = true
         var pinnedTopRowId: String? = null
 
@@ -31,7 +32,11 @@ internal fun TimelineTopPinEffect(
             )
         }.collect { (activeLayout, firstIndex, firstOffset) ->
             val topRowId = activeLayout.rows.firstOrNull()?.id
-            val topChanged = topRowId != null && lastTopRowId != null && topRowId != lastTopRowId
+            // A pinch changes row heights without changing what is on top; never pin then.
+            val scaleChanged = activeLayout.gridScale != lastGridScale
+            lastGridScale = activeLayout.gridScale
+            val topChanged = !scaleChanged && topRowId != null &&
+                lastTopRowId != null && topRowId != lastTopRowId
             if (topChanged) {
                 pinnedTopRowId = if (atTopBeforeUpdate) topRowId else null
             }

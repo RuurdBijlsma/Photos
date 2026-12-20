@@ -76,6 +76,11 @@ class MediaSelectionControllerTest {
         // Dragging back up shrinks the active range back to m2..m3 while keeping pre-drag m1.
         controller.extendTo("m3", layout)
         assertEquals(setOf("m1", "m2", "m3"), controller.state.value.selectedIds)
+
+        // Same-row and reverse-direction ranges stay symmetric across month boundaries.
+        assertEquals(setOf("m2", "m3", "m4"), selectionRange(layout, anchorId = "m4", targetId = "m2"))
+        assertEquals(setOf("m1", "m2"), selectionRange(layout, anchorId = "m2", targetId = "m1"))
+        assertEquals(setOf("m3"), selectionRange(layout, anchorId = "m3", targetId = "m3"))
     }
 
     @Test

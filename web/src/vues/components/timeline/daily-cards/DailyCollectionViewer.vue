@@ -333,6 +333,7 @@ onUnmounted(() => {
               :src="currentVideoUrl"
               autoplay
               muted
+              playsinline
               class="story-media"
               @ended="nextSlide"
               :crossorigin="currentItem.hasThumbnails ? undefined : 'use-credentials'"
@@ -509,6 +510,11 @@ onUnmounted(() => {
   justify-content: flex-start;
   align-items: center;
   margin-left: 15px;
+  min-width: 0;
+}
+
+.story-card-info {
+  min-width: 0;
 }
 
 .story-card-info h3 {
@@ -516,6 +522,9 @@ onUnmounted(() => {
   font-size: 1.15rem;
   font-weight: 600;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .story-card-info .subtitle {
@@ -523,6 +532,9 @@ onUnmounted(() => {
   font-size: 0.85rem;
   opacity: 0.8;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .story-media-container {
@@ -654,5 +666,61 @@ onUnmounted(() => {
 
 .daily-timeline {
   height: 75vh;
+}
+
+/* Below this width a single row cannot fit the 300px-capped title next to the
+   centered bars without overlap: two-row header — close + centered progress on
+   top, title below */
+@media (max-width: 1200px) {
+  .story-top-controls {
+    grid-template-columns: 48px 1fr 48px;
+    row-gap: 4px;
+    padding: 0 12px;
+  }
+
+  .control-left {
+    display: contents;
+  }
+
+  .close-btn {
+    grid-column: 1;
+    grid-row: 1;
+    flex-shrink: 0;
+  }
+
+  .control-center {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .control-right {
+    display: none;
+  }
+
+  .story-progress-wrapper {
+    position: relative;
+    width: 100%;
+    max-width: none;
+    height: 32px;
+  }
+
+  /* park the pause button in the right spacer track so the bars stay centered */
+  .pause-btn {
+    position: absolute;
+    left: 100%;
+    top: 0;
+    margin-left: 8px;
+  }
+
+  .story-title-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin-left: 0;
+    justify-content: center;
+  }
+
+  .story-card-info {
+    text-align: center;
+  }
 }
 </style>

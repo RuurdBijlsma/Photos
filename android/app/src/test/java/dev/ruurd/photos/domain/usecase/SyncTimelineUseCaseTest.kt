@@ -84,7 +84,12 @@ class SyncTimelineUseCaseTest {
         }
     }
 
-    private fun item(id: String, sortTimestamp: Long = 1_730_000_000_000L) = CompactTimelineItem.newBuilder()
+    private fun item(
+        id: String,
+        sortTimestamp: Long = 1_730_000_000_000L,
+        isMotionPhoto: Boolean = false,
+        motionPhotoPresentationTimestampUs: Long? = null,
+    ) = CompactTimelineItem.newBuilder()
         .setId(id)
         .setSortTimestamp(sortTimestamp)
         .setRatio(1.5f)
@@ -92,6 +97,8 @@ class SyncTimelineUseCaseTest {
         .setHasThumbnails(true)
         .setSizeBytes(1024L)
         .setTimezoneOffsetMinutes(120)
+        .setIsMotionPhoto(isMotionPhoto)
+        .apply { motionPhotoPresentationTimestampUs?.let(::setMotionPhotoPresentationTimestampUs) }
         .build()
 
     private class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
@@ -169,6 +176,54 @@ class SyncTimelineUseCaseTest {
 
         assertEquals(1_730_000_005_000L, store.latestSyncTimestamp.value)
         assertEquals(SyncState.IDLE, useCase.syncState.value)
+    }
+
+    @Test
+    fun `full snapshot maps motion photo metadata into the entity`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository()
+        val api = FakePhotosApiService().apply {
+            response = Response.success(
+                TimelineSyncResponse.newBuilder()
+                    .setIsFullSnapshot(true)
+                    .setSyncTimestamp(1_730_000_005_000L)
+                    .addUpserted(
+                        item(
+                            id = "motionItem1",
+                            isMotionPhoto = true,
+                            motionPhotoPresentationTimestampUs = 1_500_000L,
+                        ),
+                    )
+                    .build(),
+            )
+        }
+
+        val result = useCase(api, repo, FakeSyncTimestampStore())()
+
+        assertTrue(result.isSuccess)
+        val saved = repo.getByCloudId("motionItem1")!!
+        assertTrue(saved.isMotionPhoto)
+        assertEquals(1_500_000L, saved.motionPhotoPresentationTimestampUs)
+    }
+
+    @Test
+    fun `full snapshot maps static items as non-motion`() = runTest(testDispatcher) {
+        val repo = FakeMediaRepository()
+        val api = FakePhotosApiService().apply {
+            response = Response.success(
+                TimelineSyncResponse.newBuilder()
+                    .setIsFullSnapshot(true)
+                    .setSyncTimestamp(1_730_000_005_000L)
+                    .addUpserted(item("staticItem1"))
+                    .build(),
+            )
+        }
+
+        val result = useCase(api, repo, FakeSyncTimestampStore())()
+
+        assertTrue(result.isSuccess)
+        val saved = repo.getByCloudId("staticItem1")!!
+        assertEquals(false, saved.isMotionPhoto)
+        assertNull(saved.motionPhotoPresentationTimestampUs)
     }
 
     @Test

@@ -18,6 +18,7 @@ object MediaInfoFormat {
     private const val COMPACT_DATE_TIME_PATTERN = "EEE, d MMM yyyy '•' HH:mm"
     private const val VIEWER_TOP_DATE_PATTERN = "d MMM yyyy"
     private const val VIEWER_TOP_TIME_PATTERN = "HH:mm"
+    private val CAMERA_MODEL_SUFFIX_REGEX = Regex("""\s*\(.*\)$""")
 
     fun resolveLocalDateTime(
         details: MediaDetails?,
@@ -163,6 +164,25 @@ object MediaInfoFormat {
     }
 
     fun cameraName(camera: CameraDetails?): String? = combineMakeAndModel(camera?.make, camera?.model)
+
+    /**
+     * Normalizes camera make/model for `/api/camera/{make}/{model}` routing, matching
+     * `MediaInfoPanel.vue` and `camera/service.rs`.
+     */
+    fun normalizeCameraRouteTarget(camera: CameraDetails?): Pair<String, String>? {
+        val normalizedMake = camera?.make?.trim() ?: return null
+        val rawModel = camera.model?.trim() ?: return null
+        val normalizedModel = rawModel.replace(CAMERA_MODEL_SUFFIX_REGEX, "").trim()
+        if (normalizedMake.isEmpty() ||
+            normalizedModel.isEmpty() ||
+            normalizedMake == "--" ||
+            normalizedModel == "--" ||
+            normalizedMake.equals("unknown", ignoreCase = true)
+        ) {
+            return null
+        }
+        return normalizedMake to normalizedModel
+    }
 
     fun lensName(camera: CameraDetails?): String? = combineMakeAndModel(camera?.lensMake, camera?.lensModel)
 

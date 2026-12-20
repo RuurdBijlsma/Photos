@@ -21,7 +21,9 @@ const settings = useSettingStore()
 const authStore = useAuthStore()
 
 const locationDialogOpen = ref(false)
-const canEdit = computed(() => authStore.isAuthenticated && 'user_id' in props.mediaItem)
+const canEdit = computed(
+  () => authStore.isAuthenticated && 'user_id' in props.mediaItem && !props.mediaItem.deleted,
+)
 
 const mapInstance = shallowRef<LibreMap | null>(null)
 let markerInstance: Marker | null = null

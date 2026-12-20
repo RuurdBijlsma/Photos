@@ -469,6 +469,7 @@ pub async fn handle(context: &WorkerContext, job: &Job) -> Result<JobResult> {
             session_centroids,
             clustering_settings.min_cluster_size,
             clustering_settings.min_samples,
+            true,
         )
         .await?;
 

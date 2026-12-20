@@ -61,6 +61,7 @@ pub async fn download_zip_stream_handler(
     for id in &ids {
         if let Some(item) = MediaItemStore::find_by_id(&context.pool, id).await?
             && item.user_id == user.id
+            && !item.deleted
         {
             let full_path = context.settings.ingest.media_root.join(&item.relative_path);
             files_to_zip.push((item.filename, full_path));

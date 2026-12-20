@@ -41,28 +41,38 @@ fun selectionSummaryOf(
     var hasCloud = false
     var hasOwnedCloud = false
     var hasUnownedCloud = false
-    for (row in layout.rows) {
-        if (row !is TimelineRowUiItem) continue
-        for (tile in row.items) {
-            if (tile.id !in selectedIds) continue
-            if (tile.localContentUri != null) hasLocal = true
-            if (tile.syncStatus == SyncStatus.LOCAL_ONLY) hasLocalOnly = true
-            if (tile.cloudId != null) {
-                hasCloud = true
-                if (tile.id in unownedIds) {
-                    hasUnownedCloud = true
-                } else {
-                    hasOwnedCloud = true
-                }
+
+    fun recordTile(id: String, localContentUri: String?, syncStatus: SyncStatus, cloudId: String?): Boolean {
+        if (localContentUri != null) hasLocal = true
+        if (syncStatus == SyncStatus.LOCAL_ONLY) hasLocalOnly = true
+        if (cloudId != null) {
+            hasCloud = true
+            if (id in unownedIds) {
+                hasUnownedCloud = true
+            } else {
+                hasOwnedCloud = true
             }
-            if (hasLocal && hasLocalOnly && hasOwnedCloud && (unownedIds.isEmpty() || hasUnownedCloud)) {
-                return SelectionSummary(
-                    hasLocal = true,
-                    hasLocalOnly = true,
-                    hasCloud = true,
-                    hasOwnedCloud = true,
-                    hasUnownedCloud = hasUnownedCloud,
-                )
+        }
+        return hasLocal && hasLocalOnly && hasOwnedCloud && (unownedIds.isEmpty() || hasUnownedCloud)
+    }
+
+    if (selectedIds.size <= SUMMARY_LOOKUP_THRESHOLD && layout.itemOffsets.isNotEmpty()) {
+        for (id in selectedIds) {
+            val rowIndex = layout.itemOffsets[id] ?: continue
+            val row = layout.rows.getOrNull(rowIndex) as? TimelineRowUiItem ?: continue
+            val tile = row.items.firstOrNull { it.id == id } ?: continue
+            if (recordTile(tile.id, tile.localContentUri, tile.syncStatus, tile.cloudId)) {
+                break
+            }
+        }
+    } else {
+        outer@ for (row in layout.rows) {
+            if (row !is TimelineRowUiItem) continue
+            for (tile in row.items) {
+                if (tile.id !in selectedIds) continue
+                if (recordTile(tile.id, tile.localContentUri, tile.syncStatus, tile.cloudId)) {
+                    break@outer
+                }
             }
         }
     }
@@ -84,12 +94,42 @@ fun selectionRange(
     anchorId: String,
     targetId: String,
 ): Set<String> {
-    val ids = layout.orderedMediaIds
-    val from = ids.indexOf(anchorId)
-    val to = ids.indexOf(targetId)
-    if (from < 0 || to < 0) return emptySet()
-    return ids.subList(minOf(from, to), maxOf(from, to) + 1).toSet()
+    val anchorRow = layout.itemOffsets[anchorId] ?: return emptySet()
+    val targetRow = layout.itemOffsets[targetId] ?: return emptySet()
+    val startRow = minOf(anchorRow, targetRow)
+    val endRow = maxOf(anchorRow, targetRow)
+
+    if (startRow == endRow) {
+        val row = layout.rows.getOrNull(startRow) as? TimelineRowUiItem ?: return emptySet()
+        val a = row.items.indexOfFirst { it.id == anchorId }
+        val b = row.items.indexOfFirst { it.id == targetId }
+        if (a < 0 || b < 0) return emptySet()
+        val from = minOf(a, b)
+        val to = maxOf(a, b)
+        return buildSet(to - from + 1) {
+            for (i in from..to) add(row.items[i].id)
+        }
+    }
+
+    val startId = if (anchorRow < targetRow) anchorId else targetId
+    val endId = if (anchorRow < targetRow) targetId else anchorId
+    val firstRow = layout.rows.getOrNull(startRow) as? TimelineRowUiItem ?: return emptySet()
+    val lastRow = layout.rows.getOrNull(endRow) as? TimelineRowUiItem ?: return emptySet()
+    val firstIndex = firstRow.items.indexOfFirst { it.id == startId }
+    val lastIndex = lastRow.items.indexOfFirst { it.id == endId }
+    if (firstIndex < 0 || lastIndex < 0) return emptySet()
+
+    return buildSet {
+        for (i in firstIndex..firstRow.items.lastIndex) add(firstRow.items[i].id)
+        for (rowIdx in (startRow + 1) until endRow) {
+            val row = layout.rows.getOrNull(rowIdx) as? TimelineRowUiItem ?: continue
+            for (tile in row.items) add(tile.id)
+        }
+        for (i in 0..lastIndex) add(lastRow.items[i].id)
+    }
 }
+
+private const val SUMMARY_LOOKUP_THRESHOLD = 256
 
 /**
  * Multi-selection state shared by the timeline and device folder grids. Toggling an id never

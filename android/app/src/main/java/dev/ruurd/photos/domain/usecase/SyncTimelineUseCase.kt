@@ -378,6 +378,9 @@ class SyncTimelineUseCase(
             durationMs = durationMs,
             hasThumbnails = item.hasThumbnails,
             sizeBytes = item.sizeBytes,
+            isMotionPhoto = item.isMotionPhoto,
+            motionPhotoPresentationTimestampUs = item.takeIf { it.hasMotionPhotoPresentationTimestampUs() }
+                ?.motionPhotoPresentationTimestampUs,
         ) ?: MediaEntity(
             id = "cloud_${item.id}",
             cloudId = item.id,
@@ -395,6 +398,9 @@ class SyncTimelineUseCase(
             durationMs = durationMs,
             hasThumbnails = item.hasThumbnails,
             syncStatus = SyncStatus.CLOUD_ONLY,
+            isMotionPhoto = item.isMotionPhoto,
+            motionPhotoPresentationTimestampUs = item.takeIf { it.hasMotionPhotoPresentationTimestampUs() }
+                ?.motionPhotoPresentationTimestampUs,
         )
     }
 

@@ -21,4 +21,13 @@ interface MediaMutationRepository {
 
     /** `POST /api/trash/restore`: undoes [softDelete]. */
     suspend fun restore(cloudIds: List<String>): Result<Unit>
+
+    /**
+     * `DELETE /api/trash/hard-delete`: permanently deletes binned items. Invokes
+     * [onChunkConfirmed] after each server-confirmed chunk so callers can evict per confirmed batch.
+     */
+    suspend fun hardDelete(
+        cloudIds: List<String>,
+        onChunkConfirmed: suspend (List<String>) -> Unit = {},
+    ): Result<Unit>
 }

@@ -42,6 +42,12 @@ const showAlbums = computed(
   () => authStore.isAuthenticated && props.albums !== undefined && props.albums.length > 0,
 )
 
+const canEdit = computed(
+  () =>
+    authStore.isAuthenticated &&
+    !(props.mediaItem && 'deleted' in props.mediaItem && props.mediaItem.deleted),
+)
+
 const dateTimeDialogOpen = ref(false)
 
 const takenAtDate = computed(() => {
@@ -68,7 +74,7 @@ function fullDateString(date: Date) {
 }
 
 async function editCaption() {
-  if (!props.mediaItem?.id) return
+  if (!props.mediaItem?.id || !canEdit.value) return
   const oldCaption = props.mediaItem?.user_caption ?? ''
   const newCaption = await dialogs.prompt({
     title: 'Edit Caption',
@@ -299,7 +305,7 @@ const showCameraSection = computed(() => {
           </div>
           <p class="no-caption" v-else>No caption</p>
           <v-btn
-            v-if="authStore.isAuthenticated"
+            v-if="canEdit"
             variant="plain"
             @click="editCaption"
             density="compact"
@@ -338,7 +344,7 @@ const showCameraSection = computed(() => {
                 rounded
                 color="primary"
                 class="edit-button"
-                v-if="authStore.isAuthenticated"
+                v-if="canEdit"
                 v-bind="activatorProps"
               >
                 Edit

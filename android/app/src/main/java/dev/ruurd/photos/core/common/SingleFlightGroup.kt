@@ -95,6 +95,15 @@ class SingleFlightGroup<K : Any, V>(
         inFlight.remove(key)?.job?.cancel()
     }
 
+    /** Cancels every running load whose key matches [predicate]. */
+    fun cancelIf(predicate: (K) -> Boolean) {
+        for (key in inFlight.keys.toList()) {
+            if (predicate(key)) {
+                inFlight.remove(key)?.job?.cancel()
+            }
+        }
+    }
+
     /** Cancels every running load and invalidates results produced from now on. */
     fun clear() {
         generationCounter.incrementAndGet()

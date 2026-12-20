@@ -46,6 +46,7 @@ internal class ViewerDateTimeCoordinator(
     private val onLocalMutationChanged: (mediaId: String, active: Boolean) -> Unit = { _, _ -> },
     private val onLocalStaleOverwriteChanged: (mediaId: String, stale: Boolean) -> Unit = { _, _ -> },
     private val onLocalImageRevisionBump: (mediaId: String) -> Unit = {},
+    private val onLocalFileBytesModified: (mediaId: String) -> Unit = {},
     private val onFullResRefreshNeeded: (TimelineMediaProjection) -> Unit = {},
 ) {
     private val grantedConsentIds = ConcurrentHashMap.newKeySet<String>()
@@ -198,14 +199,17 @@ internal class ViewerDateTimeCoordinator(
                     verifyWriteConsent = { uri -> requestAndAwaitWriteConsent(item.id, uri) },
                 ).also { result ->
                     val outcome = result.getOrNull()
-                    if (wasStale && outcome != null && outcome.localOverwriteSucceeded) {
-                        try {
-                            imageCacheEvictor?.evict(item)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            // Best-effort cache eviction after the commit already succeeded.
+                    if (outcome != null && !outcome.skippedNoOp && !item.isVideo && item.localContentUri != null && outcome.localOverwriteSucceeded) {
+                        if (wasStale) {
+                            try {
+                                imageCacheEvictor?.evict(item)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // Best-effort cache eviction after the commit already succeeded.
+                            }
                         }
+                        onLocalFileBytesModified(item.id)
                     }
                 }
             } finally {

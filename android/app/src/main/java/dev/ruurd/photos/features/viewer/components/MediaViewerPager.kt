@@ -33,6 +33,7 @@ internal fun MediaViewerPager(
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
     hdrCoordinator: ViewerHdrCoordinator,
     isUnmeteredWithoutDataSaver: () -> Boolean,
     onTapPage: () -> Unit,
@@ -42,7 +43,9 @@ internal fun MediaViewerPager(
     modifier: Modifier = Modifier,
     isTopEntry: Boolean = true,
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit = { _, _ -> },
+    onEditCaption: (mediaId: String) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
 ) {
     val items = uiState.items
     val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
@@ -92,8 +95,10 @@ internal fun MediaViewerPager(
                         isSettledPage = isSettledPage,
                         isOffscreen = isOffscreen,
                         infoPanelAlpha = infoPanelAlpha,
+                        isZoomed = isZoomed,
                         transition = transition,
                         videoController = videoController,
+                        motionPhotoController = motionPhotoController,
                         hdrCoordinator = hdrCoordinator,
                         isUnmeteredWithoutDataSaver = isUnmeteredWithoutDataSaver,
                         onTapPage = onTapPage,
@@ -101,7 +106,9 @@ internal fun MediaViewerPager(
                         onRequestFullRes = onRequestFullRes,
                         onZoomFractionChanged = onZoomFractionChanged,
                         onEditDateTime = onEditDateTime,
+                        onEditCaption = onEditCaption,
                         onOpenAlbum = onOpenAlbum,
+                        onOpenCamera = onOpenCamera,
                     )
                 }
             }
@@ -121,8 +128,10 @@ private fun MediaViewerPageContent(
     isSettledPage: Boolean,
     isOffscreen: Boolean,
     infoPanelAlpha: Float,
+    isZoomed: Boolean,
     transition: MediaViewerTransitionState,
     videoController: ViewerVideoController,
+    motionPhotoController: MotionPhotoController,
     hdrCoordinator: ViewerHdrCoordinator,
     isUnmeteredWithoutDataSaver: () -> Boolean,
     onTapPage: () -> Unit,
@@ -130,7 +139,9 @@ private fun MediaViewerPageContent(
     onRequestFullRes: (TimelineMediaProjection) -> Unit,
     onZoomFractionChanged: (page: Int, fraction: Float) -> Unit,
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit,
+    onEditCaption: (mediaId: String) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenCamera: ((make: String, model: String) -> Unit)?,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
     val itemLocalInfo = uiState.localInfoById[item.id]
@@ -158,6 +169,12 @@ private fun MediaViewerPageContent(
             isTransferring = isTransferring,
             isOwned = isOwned,
         )
+    val canEditCaption = MediaMutationPolicy.canEditCaption(
+        item = item,
+        details = itemDetails,
+        isOnline = isOnline,
+        isOwned = isOwned,
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -224,6 +241,17 @@ private fun MediaViewerPageContent(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                if (isCurrentPage && isSettledPage) {
+                    MotionPhotoOverlay(
+                        item = item,
+                        controller = motionPhotoController,
+                        isFailed = item.id in uiState.failedMotionIds,
+                        isZoomed = isZoomed,
+                        transition = transition,
+                        isTopEntry = isTopEntry,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
 
@@ -238,8 +266,11 @@ private fun MediaViewerPageContent(
                 canEditDateTime = canEditDateTime,
                 canEditTimezone = canEditTimezone,
                 onEditDateTime = { focusTimezone -> onEditDateTime(item.id, focusTimezone) },
+                canEditCaption = canEditCaption,
+                onEditCaption = { onEditCaption(item.id) },
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
+                onOpenCamera = onOpenCamera,
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
             )
@@ -328,8 +359,11 @@ private fun InlineMediaInfoPanelLayout(
     canEditDateTime: Boolean,
     canEditTimezone: Boolean,
     onEditDateTime: (focusTimezone: Boolean) -> Unit,
+    canEditCaption: Boolean,
+    onEditCaption: () -> Unit,
     baseUrl: String,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenCamera: ((make: String, model: String) -> Unit)?,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
 ) {
@@ -345,8 +379,11 @@ private fun InlineMediaInfoPanelLayout(
                 canEditDateTime = canEditDateTime,
                 canEditTimezone = canEditTimezone,
                 onEditDateTime = onEditDateTime,
+                canEditCaption = canEditCaption,
+                onEditCaption = onEditCaption,
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
+                onOpenCamera = onOpenCamera,
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },

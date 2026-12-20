@@ -5,6 +5,7 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaFileSharer
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaShareItem
+import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.database.entity.toTimelineProjection
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
@@ -27,18 +28,28 @@ class MediaSelectionUseCase(
     private val mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
 ) {
     suspend fun share(mediaIds: List<String>): Intent? = withContext(dispatchers.io) {
+        if (mediaIds.isEmpty()) return@withContext null
         val rows = mediaRepository.getByIds(mediaIds)
         if (rows.isEmpty()) return@withContext null
+        shareProjections(rows.map { it.toTimelineProjection() })
+    }
+
+    /**
+     * Projection-backed share path for remote collections whose items may be absent from Room's
+     * `media_item` table (such as Bin items or unowned shared-album items).
+     */
+    suspend fun shareProjections(items: List<TimelineMediaProjection>): Intent? = withContext(dispatchers.io) {
+        if (items.isEmpty()) return@withContext null
         val staleLocalIds = mediaRefreshCoordinator?.staleLocalOverwriteIds?.value.orEmpty()
-        val items = coroutineScope {
-            rows.map { row ->
+        val shareItems = coroutineScope {
+            items.map { item ->
                 async {
-                    val preferCloud = row.id in staleLocalIds
+                    val preferCloud = item.id in staleLocalIds
                     MediaShareItem(
-                        item = row.toTimelineProjection(),
+                        item = item,
                         // Details only matter for cloud staging: they carry the real filename and MIME.
-                        details = if (row.localContentUri == null || preferCloud) {
-                            row.cloudId?.let { mediaDetailsRepository.get(it) }
+                        details = if (item.localContentUri == null || preferCloud) {
+                            item.cloudId?.let { mediaDetailsRepository.get(it) }
                         } else {
                             null
                         },
@@ -46,8 +57,9 @@ class MediaSelectionUseCase(
                     )
                 }
             }.awaitAll()
-        }.filter { it.item.localContentUri != null || it.details?.isMissing != true }
-        mediaFileSharer.shareMultipleIntent(items)
+        }.filter { it.item.localContentUri != null || (it.item.cloudId != null && it.details?.isMissing != true) }
+        if (shareItems.isEmpty()) return@withContext null
+        mediaFileSharer.shareMultipleIntent(shareItems)
     }
 
     suspend fun backUp(mediaIds: List<String>) = enqueueBackupUseCase.enqueueManual(mediaIds)

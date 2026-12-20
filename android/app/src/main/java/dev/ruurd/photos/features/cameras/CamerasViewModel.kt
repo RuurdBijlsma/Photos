@@ -1,0 +1,234 @@
+package dev.ruurd.photos.features.cameras
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.network.dto.SortDirection
+import dev.ruurd.photos.domain.model.CameraSummary
+import dev.ruurd.photos.domain.repository.CameraRepository
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.IOException
+
+enum class CameraSortField(val label: String) {
+    PHOTO_COUNT("Photo count"),
+    MAKE("Brand"),
+    MODEL("Model"),
+}
+
+@Immutable
+data class CamerasUiState(
+    val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val cameras: ImmutableList<CameraSummary> = persistentListOf(),
+    val sortField: CameraSortField = CameraSortField.PHOTO_COUNT,
+    val sortDirection: SortDirection = SortDirection.Desc,
+    val errorMessage: String? = null,
+    val isOnline: Boolean = true,
+    val serverUrl: String = "",
+)
+
+class CamerasViewModel(
+    private val cameraRepository: CameraRepository,
+    private val isOnlineFlow: StateFlow<Boolean> = MutableStateFlow(true),
+    serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
+) : ViewModel() {
+
+    private val rawCameras = MutableStateFlow<List<CameraSummary>>(emptyList())
+    private val sortState = MutableStateFlow(CameraSortField.PHOTO_COUNT to SortDirection.Desc)
+    private val loadStatus = MutableStateFlow(LoadStatus())
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private var hasLoadedOnce = false
+
+    val uiState: StateFlow<CamerasUiState> = combine(
+        rawCameras,
+        sortState,
+        loadStatus,
+        isOnlineFlow,
+        serverUrlFlow,
+    ) { cameras, (field, direction), status, isOnline, serverUrl ->
+        CamerasUiState(
+            isLoading = status.isLoading,
+            isRefreshing = status.isRefreshing,
+            cameras = sortCameras(cameras, field, direction),
+            sortField = field,
+            sortDirection = direction,
+            errorMessage = status.errorMessage,
+            isOnline = isOnline,
+            serverUrl = serverUrl,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CamerasUiState())
+
+    init {
+        viewModelScope.launch {
+            isOnlineFlow.collect { online ->
+                if (online && (!hasLoadedOnce || loadStatus.value.errorMessage != null)) {
+                    refreshInternal(userTriggered = false)
+                } else if (!online && !hasLoadedOnce) {
+                    loadStatus.value = LoadStatus(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = "You're offline. Connect to load cameras.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { refreshInternal(userTriggered = true) }
+    }
+
+    fun setSortField(field: CameraSortField) {
+        val (currentField, currentDirection) = sortState.value
+        val nextDirection = if (field == currentField) {
+            toggleDirection(currentDirection)
+        } else {
+            if (field == CameraSortField.PHOTO_COUNT) SortDirection.Desc else SortDirection.Asc
+        }
+        sortState.value = field to nextDirection
+    }
+
+    fun setSort(field: CameraSortField, direction: SortDirection) {
+        sortState.value = field to direction
+    }
+
+    fun toggleSortDirection() {
+        val (field, direction) = sortState.value
+        sortState.value = field to toggleDirection(direction)
+    }
+
+    private suspend fun refreshInternal(userTriggered: Boolean) {
+        if (loadStatus.value.isRefreshing) return
+        if (!isOnlineFlow.value) {
+            val message = "You're offline. Connect to load cameras."
+            if (rawCameras.value.isEmpty()) {
+                loadStatus.value = LoadStatus(
+                    isLoading = false,
+                    isRefreshing = false,
+                    errorMessage = message,
+                )
+            } else if (userTriggered) {
+                _messages.tryEmit(message)
+            }
+            return
+        }
+
+        val showFullLoader = !hasLoadedOnce && rawCameras.value.isEmpty()
+        loadStatus.value = LoadStatus(
+            isLoading = showFullLoader,
+            isRefreshing = !showFullLoader,
+            errorMessage = null,
+        )
+        try {
+            cameraRepository.getCameras().fold(
+                onSuccess = { list ->
+                    hasLoadedOnce = true
+                    rawCameras.value = list
+                    loadStatus.value = LoadStatus(
+                        isLoading = false,
+                        isRefreshing = false,
+                        errorMessage = null,
+                    )
+                },
+                onFailure = { error ->
+                    val message = if (error is IOException) {
+                        "Couldn't reach server. Check your connection and try again."
+                    } else {
+                        "Couldn't load cameras."
+                    }
+                    if (rawCameras.value.isEmpty()) {
+                        loadStatus.value = LoadStatus(
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = message,
+                        )
+                    } else {
+                        loadStatus.value = LoadStatus(
+                            isLoading = false,
+                            isRefreshing = false,
+                            errorMessage = null,
+                        )
+                        if (userTriggered) {
+                            _messages.tryEmit(message)
+                        }
+                    }
+                },
+            )
+        } catch (e: CancellationException) {
+            throw e
+        }
+    }
+
+    private data class LoadStatus(
+        val isLoading: Boolean = true,
+        val isRefreshing: Boolean = false,
+        val errorMessage: String? = null,
+    )
+}
+
+internal fun sortCameras(
+    cameras: List<CameraSummary>,
+    field: CameraSortField,
+    direction: SortDirection,
+): ImmutableList<CameraSummary> {
+    if (cameras.isEmpty()) return persistentListOf()
+    val comparator = when (field) {
+        CameraSortField.PHOTO_COUNT -> {
+            if (direction == SortDirection.Desc) {
+                compareByDescending<CameraSummary> { it.photoCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.model }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.make }
+            } else {
+                compareBy<CameraSummary> { it.photoCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.model }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.make }
+            }
+        }
+
+        CameraSortField.MAKE -> {
+            if (direction == SortDirection.Desc) {
+                compareByDescending<CameraSummary, String>(String.CASE_INSENSITIVE_ORDER) { it.make }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.model }
+                    .thenByDescending { it.photoCount }
+            } else {
+                compareBy<CameraSummary, String>(String.CASE_INSENSITIVE_ORDER) { it.make }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.model }
+                    .thenByDescending { it.photoCount }
+            }
+        }
+
+        CameraSortField.MODEL -> {
+            if (direction == SortDirection.Desc) {
+                compareByDescending<CameraSummary, String>(String.CASE_INSENSITIVE_ORDER) { it.model }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.make }
+                    .thenByDescending { it.photoCount }
+            } else {
+                compareBy<CameraSummary, String>(String.CASE_INSENSITIVE_ORDER) { it.model }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.make }
+                    .thenByDescending { it.photoCount }
+            }
+        }
+    }
+    return cameras.sortedWith(comparator).toPersistentList()
+}
+
+private fun toggleDirection(direction: SortDirection): SortDirection = if (direction == SortDirection.Desc) {
+    SortDirection.Asc
+} else {
+    SortDirection.Desc
+}

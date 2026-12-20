@@ -456,5 +456,10 @@ class DeleteMediaUseCaseTest {
             restored += cloudIds
             return restoreFailure?.let { Result.failure(it) } ?: Result.success(Unit)
         }
+
+        override suspend fun hardDelete(
+            cloudIds: List<String>,
+            onChunkConfirmed: suspend (List<String>) -> Unit,
+        ): Result<Unit> = Result.success(Unit)
     }
 }

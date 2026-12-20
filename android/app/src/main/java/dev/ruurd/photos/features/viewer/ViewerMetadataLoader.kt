@@ -9,9 +9,11 @@ import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -32,10 +34,16 @@ internal class ViewerMetadataLoader(
     private val fullResFileCache: FullResFileStore,
     private val localMediaInfoReader: LocalMediaInfoSource,
     private val dispatchers: AppDispatchers,
+    private val localMotionPhotoReader: LocalMotionPhotoReaderSource? = null,
 ) {
     private var currentItemInfoJob: Job? = null
     private var settleJob: Job? = null
     private val fullResJobs = ConcurrentHashMap<String, Job>()
+    private val motionProbeJobs = ConcurrentHashMap<String, Job>()
+    private var settledMediaId: String? = null
+
+    /** Per-item probe identity (`uri#imageRevision`); a changed key re-probes, an equal one skips. */
+    private val motionProbeKeys = ConcurrentHashMap<String, String>()
 
     val isActiveInfoLoading: Boolean
         get() = currentItemInfoJob?.isActive == true
@@ -63,6 +71,11 @@ internal class ViewerMetadataLoader(
         currentItemInfoJob?.cancel()
         currentItemInfoJob = null
         cancelFullResExcept(activeCloudId = null)
+        val probeIterator = motionProbeJobs.entries.iterator()
+        while (probeIterator.hasNext()) {
+            probeIterator.next().value.cancel()
+            probeIterator.remove()
+        }
         uiState.update { current ->
             if (current.loadingDetailsIds.isEmpty()) {
                 current
@@ -97,6 +110,7 @@ internal class ViewerMetadataLoader(
         mediaId: String,
         hasLocalOverwriteFailure: (String) -> Boolean,
     ) {
+        settledMediaId = mediaId
         settleJob?.cancel()
         settleJob = scope.launch {
             val item = uiState.value.items.firstOrNull { it.id == mediaId } ?: return@launch
@@ -107,9 +121,67 @@ internal class ViewerMetadataLoader(
             if (item.localContentUri == null || hasLocalOverwriteFailure(item.id)) {
                 requestFullRes(item)
             }
+            probeMotion(item)
             prefetchNeighbors(mediaId)
             trimWindowCaches(mediaId)
         }
+    }
+
+    /**
+     * In-place mutations replaced the file: drop the probed result and cached-range bookkeeping so
+     * the next probe (or the settled page right now) reads the new file's XMP.
+     */
+    fun onImageRevisionBump(mediaIds: Set<String>) {
+        invalidateMotionProbes(mediaIds)
+        val settledId = settledMediaId ?: return
+        if (settledId !in mediaIds) return
+        uiState.value.items.firstOrNull { it.id == settledId }?.let(::probeMotion)
+    }
+
+    fun invalidateMotionProbes(mediaIds: Set<String>) {
+        if (mediaIds.isEmpty()) return
+        mediaIds.forEach(motionProbeKeys::remove)
+        uiState.update { current ->
+            if (current.motionVideosById.keys.none { it in mediaIds }) {
+                current
+            } else {
+                current.copy(
+                    motionVideosById = current.motionVideosById.filterKeys { it !in mediaIds }.toPersistentMap(),
+                )
+            }
+        }
+    }
+
+    /** Reads the settled/neighbor item's XMP on IO and publishes the motion range (or null). */
+    private fun probeMotion(item: TimelineMediaProjection) {
+        val reader = localMotionPhotoReader ?: return
+        if (item.isVideo) return
+        val uri = item.localContentUri ?: return
+        val revision = uiState.value.imageRevisionById[item.id] ?: 0
+        val probeKey = "$uri#$revision"
+        if (motionProbeKeys[item.id] == probeKey) return
+        motionProbeKeys[item.id] = probeKey
+        motionProbeJobs.remove(item.id)?.cancel()
+        lateinit var launched: Job
+        launched = scope.launch(dispatchers.io) {
+            try {
+                val video = reader.read(uri)
+                uiState.update { current ->
+                    // A newer probe (or a vanished item) supersedes this result.
+                    if (motionProbeKeys[item.id] != probeKey || current.items.none { it.id == item.id }) {
+                        current
+                    } else {
+                        current.copy(motionVideosById = (current.motionVideosById + (item.id to video)).toPersistentMap())
+                    }
+                }
+            } catch (e: CancellationException) {
+                motionProbeKeys.remove(item.id, probeKey)
+                throw e
+            } finally {
+                motionProbeJobs.remove(item.id, launched)
+            }
+        }
+        motionProbeJobs[item.id] = launched
     }
 
     fun requestFullRes(item: TimelineMediaProjection) {
@@ -162,8 +234,15 @@ internal class ViewerMetadataLoader(
             if (current.activeMediaId in affectedIds) {
                 activeToReload = current.items.firstOrNull { it.id == current.activeMediaId }
             }
+            // Keep the active item's details visible until loadActiveItemInfo replaces them so
+            // in-place edits (e.g. caption/date saves) never collapse the Info panel mid-refetch.
+            val evictNow = if (activeToReload != null) {
+                affectedIds - current.activeMediaId
+            } else {
+                affectedIds
+            }
             current.copy(
-                detailsById = current.detailsById.filterKeys { it !in affectedIds }.toPersistentMap(),
+                detailsById = current.detailsById.filterKeys { it !in evictNow }.toPersistentMap(),
                 loadingDetailsIds = current.loadingDetailsIds.filter { it !in affectedIds }.toPersistentSet(),
                 failedDetailsIds = current.failedDetailsIds.filter { it !in affectedIds }.toPersistentSet(),
             )
@@ -298,7 +377,10 @@ internal class ViewerMetadataLoader(
                 .filter { it in items.indices }
                 .forEach { neighborIdx ->
                     val neighbor = items[neighborIdx]
-                    launch { loadInfoForItem(neighbor) }
+                    launch {
+                        loadInfoForItem(neighbor)
+                        probeMotion(neighbor)
+                    }
                 }
         }
     }
@@ -310,7 +392,16 @@ internal class ViewerMetadataLoader(
         if (index < 0) return
         val fullResKeep = ((index - 1)..(index + 1)).mapNotNull { items.getOrNull(it)?.id }.toSet()
         val infoKeep = ((index - 2)..(index + 2)).mapNotNull { items.getOrNull(it)?.id }.toSet()
+        // Probe keys leave with the window so a re-settle re-probes instead of trusting a trimmed entry.
+        for (staleId in motionProbeKeys.keys.toList()) {
+            if (staleId !in infoKeep) motionProbeKeys.remove(staleId)
+        }
         uiState.update { current ->
+            val nextMotionVideos = if (current.motionVideosById.keys.all { it in infoKeep }) {
+                current.motionVideosById
+            } else {
+                current.motionVideosById.filterKeys { it in infoKeep }.toPersistentMap()
+            }
             val nextFullRes = if (current.fullResFiles.keys.all { it in fullResKeep }) {
                 current.fullResFiles
             } else {
@@ -330,6 +421,7 @@ internal class ViewerMetadataLoader(
                 fullResFiles = nextFullRes,
                 detailsById = nextDetails,
                 localInfoById = nextLocalInfo,
+                motionVideosById = nextMotionVideos,
                 loadingDetailsIds = current.loadingDetailsIds.filter { it in infoKeep }.toPersistentSet(),
                 failedDetailsIds = current.failedDetailsIds.filter { it in infoKeep }.toPersistentSet(),
                 transientVideoQualityById = current.transientVideoQualityById

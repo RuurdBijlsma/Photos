@@ -1,5 +1,6 @@
 package dev.ruurd.photos.testing
 
+import dev.ruurd.photos.core.database.dao.HashedLocalRowRef
 import dev.ruurd.photos.core.database.dao.LocalRowRef
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
@@ -65,6 +66,12 @@ class FakeMediaRepository : MediaRepository {
     override suspend fun getSyncedWithLocalUri(): List<MediaEntity> = items.values
         .filter { it.syncStatus == SyncStatus.SYNCED && it.localContentUri != null }
         .sortedBy { it.sortTimestamp }
+
+    override suspend fun getHashedLocalOnlyRows(): List<HashedLocalRowRef> = items.values
+        .mapNotNull { row ->
+            val hash = row.blake3Hash ?: return@mapNotNull null
+            if (row.syncStatus == SyncStatus.LOCAL_ONLY) HashedLocalRowRef(row.id, hash) else null
+        }
 
     override suspend fun getLocalRows(isVideo: Boolean): List<MediaEntity> = items.values.filter { it.localContentUri != null && it.isVideo == isVideo }
 

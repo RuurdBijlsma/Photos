@@ -29,6 +29,7 @@ import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.network.UploadTicketProvider
@@ -47,11 +48,14 @@ import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
 import dev.ruurd.photos.data.repository.AlbumProjectionSource
 import dev.ruurd.photos.data.repository.AlbumRepositoryImpl
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
+import dev.ruurd.photos.data.repository.BinRepositoryImpl
+import dev.ruurd.photos.data.repository.CameraRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
+import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
@@ -60,6 +64,8 @@ import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
+import dev.ruurd.photos.domain.repository.BinRepository
+import dev.ruurd.photos.domain.repository.CameraRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -67,6 +73,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
+import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
@@ -89,18 +96,24 @@ import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
+import dev.ruurd.photos.features.cameras.CameraDetailViewModel
+import dev.ruurd.photos.features.cameras.CamerasViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
+import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.work.AndroidBackupConstraintChecker
 import dev.ruurd.photos.work.PhotosWorkerFactory
 import dev.ruurd.photos.work.UploadQueueRunner
 import dev.ruurd.photos.work.WorkManagerBackupScheduler
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -143,13 +156,19 @@ interface AppContainer {
     val mediaWriteConsent: MediaWriteConsent
     val mediaDeleteConsent: MediaDeleteConsent
     val timelineProjectionStore: TimelineProjectionSource
+    val remoteMediaHydrator: RemoteMediaHydrator
     val bootstrapState: BootstrapState
     val mediaDetailsRepository: MediaDetailsRepository
     val fullResFileCache: FullResFileStore
     val shareCache: ShareCache
+    val motionPhotoCache: MotionPhotoCacheStore
+    val localMotionPhotoReader: LocalMotionPhotoReaderSource
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
+    val cameraRepository: CameraRepository
+    val binRepository: BinRepository
     val videoPreferencesStore: VideoPreferencesSource
+    val gridScalePreferencesSource: GridScalePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
     val uploadHistoryStore: UploadHistoryStore
@@ -174,6 +193,8 @@ interface AppContainer {
         startEditingTitle: Boolean = false,
     ): ViewModelProvider.Factory
     fun albumPickerViewModelFactory(): ViewModelProvider.Factory
+    fun camerasViewModelFactory(): ViewModelProvider.Factory
+    fun cameraDetailViewModelFactory(make: String, model: String): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -181,6 +202,8 @@ interface AppContainer {
     fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource = ViewerSource.Timeline,
+        projectionSourceOverride: TimelineProjectionSource? = null,
+        allowJumpToTimeline: Boolean = source != ViewerSource.Timeline && source != ViewerSource.Bin,
     ): ViewModelProvider.Factory
 
     /**
@@ -240,8 +263,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val mediaDeleteConsent: MediaDeleteConsent get() = storage.mediaDeleteConsent
     override val fullResFileCache: FullResFileStore get() = storage.fullResFileCache
     override val shareCache: ShareCache get() = storage.shareCache
+    override val motionPhotoCache: MotionPhotoCacheStore get() = storage.motionPhotoCache
+    override val localMotionPhotoReader: LocalMotionPhotoReaderSource get() = storage.localMotionPhotoReader
     override val localMediaInfoReader: LocalMediaInfoSource get() = storage.localMediaInfoReader
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
+    override val gridScalePreferencesSource: GridScalePreferencesSource
+        get() = storage.gridScalePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
@@ -452,6 +479,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             okHttpClient = okHttpClient,
             sessionManager = sessionManager,
             dispatchers = dispatchers,
+            imageLoader = imageLoader,
         )
     }
 
@@ -543,6 +571,41 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    override val remoteMediaHydrator: RemoteMediaHydrator by lazy {
+        RemoteMediaHydrator(
+            mediaRepository = mediaRepository,
+            dispatchers = dispatchers,
+        )
+    }
+
+    private val cameraRepositoryLazy = lazy {
+        CameraRepositoryImpl(
+            apiService = photosApiService,
+            mediaRepository = mediaRepository,
+            hydrator = remoteMediaHydrator,
+            dispatchers = dispatchers,
+        )
+    }
+    override val cameraRepository: CameraRepository by cameraRepositoryLazy
+
+    private val binRepositoryLazy = lazy {
+        BinRepositoryImpl(
+            apiService = photosApiService,
+            mediaMutationRepository = mediaMutationRepository,
+            mediaRepository = mediaRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            mediaDetailsRepository = mediaDetailsRepository,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            uploadQueueStore = uploadQueueStore,
+            passTwoReconciler = passTwoReconciler,
+            albumRepository = albumRepository,
+            dispatchers = dispatchers,
+            appScope = applicationScope,
+        )
+    }
+    override val binRepository: BinRepository by binRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -557,6 +620,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         mediaDeleteConsent.onResult(false)
         mediaImageRevisions.clear()
         mediaRefreshCoordinator.clearSessionState()
+        if (cameraRepositoryLazy.isInitialized()) {
+            cameraRepository.clearSessionState()
+        }
+        if (binRepositoryLazy.isInitialized()) {
+            binRepository.clearSessionState()
+        }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
         }
@@ -580,6 +649,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             mediaDetailsRepository.clear()
             fullResFileCache.clear()
             shareCache.clear()
+            motionPhotoCache.clear()
         }
         timelineProjectionStore.reset()
     }
@@ -637,6 +707,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 selectionUseCase = mediaSelectionUseCase,
+                gridScalePreferencesSource = gridScalePreferencesSource,
             )
         }
     }
@@ -666,6 +737,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 backupPreferencesSource = backupPreferencesStore,
                 enqueueBackupUseCase = enqueueBackupUseCase,
                 selectionUseCase = mediaSelectionUseCase,
+                gridScalePreferencesSource = gridScalePreferencesSource,
             )
         }
     }
@@ -702,6 +774,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 startEditingTitle = startEditingTitle,
+                gridScalePreferencesSource = gridScalePreferencesSource,
             )
         }
     }
@@ -713,6 +786,42 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 isOnlineFlow = networkMonitor.isOnline,
                 currentUserIdFlow = currentUserIdFlow,
+            )
+        }
+    }
+
+    override fun camerasViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            CamerasViewModel(
+                cameraRepository = cameraRepository,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+            )
+        }
+    }
+
+    override fun cameraDetailViewModelFactory(
+        make: String,
+        model: String,
+    ): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            CameraDetailViewModel(
+                make = make,
+                model = model,
+                cameraRepository = cameraRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
             )
         }
     }
@@ -763,15 +872,21 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override fun mediaViewerViewModelFactory(
         initialMediaId: String,
         source: ViewerSource,
+        projectionSourceOverride: TimelineProjectionSource?,
+        allowJumpToTimeline: Boolean,
     ): ViewModelProvider.Factory = viewModelFactory {
+        val effectiveAllowJump =
+            allowJumpToTimeline && source != ViewerSource.Timeline && source != ViewerSource.Bin
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
-                timelineProjectionStore = projectionSourceFor(source),
+                timelineProjectionStore = projectionSourceOverride ?: projectionSourceFor(source),
                 mediaRepository = mediaRepository,
                 mediaDetailsRepository = mediaDetailsRepository,
                 fullResFileCache = fullResFileCache,
                 localMediaInfoReader = localMediaInfoReader,
+                localMotionPhotoReader = localMotionPhotoReader,
+                motionPhotoCache = motionPhotoCache,
                 mediaFileSharer = mediaFileSharer,
                 dispatchers = dispatchers,
                 videoPreferencesStore = videoPreferencesStore,
@@ -788,7 +903,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 deleteMediaUseCase = deleteMediaUseCase,
                 isOnlineProvider = { networkMonitor.isOnline.value },
                 appScope = applicationScope,
-                mainTimelineProjectionSource = timelineProjectionStore.takeUnless { source == ViewerSource.Timeline },
+                mainTimelineProjectionSource = timelineProjectionStore.takeIf { effectiveAllowJump },
+                allowJumpToTimeline = effectiveAllowJump,
             )
         }
     }
@@ -810,6 +926,20 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             scope = applicationScope,
             dispatchers = dispatchers,
         )
+
+        is ViewerSource.Camera,
+        ViewerSource.Bin,
+        is ViewerSource.Person,
+        is ViewerSource.Location,
+        ViewerSource.Search,
+        ViewerSource.Map,
+        ViewerSource.Explore,
+        -> EmptyTimelineProjectionSource
+    }
+
+    private object EmptyTimelineProjectionSource : TimelineProjectionSource {
+        override val state: StateFlow<TimelineProjectionState> =
+            MutableStateFlow(TimelineProjectionState.Loaded(persistentListOf()))
     }
 
     private companion object {

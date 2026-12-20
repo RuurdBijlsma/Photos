@@ -62,29 +62,41 @@ class MediaMutationRepositoryImpl(
         call = apiService::restoreMedia,
     )
 
+    override suspend fun hardDelete(
+        cloudIds: List<String>,
+        onChunkConfirmed: suspend (List<String>) -> Unit,
+    ): Result<Unit> = trashBatch(
+        cloudIds = cloudIds,
+        call = apiService::hardDeleteMedia,
+        onChunkConfirmed = onChunkConfirmed,
+    )
+
     private suspend fun trashBatch(
         cloudIds: List<String>,
         call: suspend (TrashBatchRequestDto) -> Response<Unit>,
+        onChunkConfirmed: suspend (List<String>) -> Unit = {},
     ): Result<Unit> {
         if (cloudIds.isEmpty()) return Result.success(Unit)
-        return try {
-            // The server applies the batch in one statement; chunking only bounds the body size.
-            cloudIds.chunked(TRASH_BATCH_SIZE).forEach { chunk ->
+        // The server applies the batch in one statement; chunking only bounds the body size.
+        for (chunk in cloudIds.chunked(TRASH_BATCH_SIZE)) {
+            val failure = try {
                 val response = call(TrashBatchRequestDto(chunk))
                 if (!response.isSuccessful) {
                     val parsedMessage = parseErrorMessage(response.errorBody()?.string())
                         ?: "HTTP ${response.code()}"
-                    return Result.failure(
-                        MutationException(parsedMessage, httpCode = response.code()),
-                    )
+                    MutationException(parsedMessage, httpCode = response.code())
+                } else {
+                    null
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
             }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
+            if (failure != null) return Result.failure(failure)
+            onChunkConfirmed(chunk)
         }
+        return Result.success(Unit)
     }
 
     private companion object {

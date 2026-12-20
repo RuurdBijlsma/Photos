@@ -9,8 +9,14 @@ import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
+import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
+import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.model.uploadTileStates
@@ -28,7 +34,10 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -40,6 +49,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -105,6 +115,7 @@ class DeviceFolderDetailViewModel(
     backupPreferencesSource: BackupPreferencesSource? = null,
     private val enqueueBackupUseCase: EnqueueBackupUseCase? = null,
     private val selectionUseCase: MediaSelectionUseCase? = null,
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -118,6 +129,15 @@ class DeviceFolderDetailViewModel(
     /** Multi-selection lives beside [uiState] so toggling it never re-runs the layout pass. */
     val selection = MediaSelectionController()
 
+    private val viewportWithGridScale = combine(
+        viewport,
+        gridScalePreferencesSource.preferences
+            .map { it.gridScale(GridScaleViewer.DEVICE_FOLDER) }
+            .distinctUntilChanged(),
+    ) { currentViewport, gridScale ->
+        currentViewport to gridScale
+    }
+
     private val folder = deviceFolderRepository.observeAllFolders()
         .map { folders -> folders.firstOrNull { it.bucketId == bucketId } }
         .distinctUntilChanged()
@@ -127,48 +147,67 @@ class DeviceFolderDetailViewModel(
         ?.distinctUntilChanged()
         ?: flowOf(true)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<DeviceFolderDetailUiState> = combine(
         mediaRepository.getTimelineByBucket(bucketId)
             .distinctUntilChanged()
             .debounceAfterFirst(BACKGROUND_DEBOUNCE_MS),
-        viewport,
+        viewportWithGridScale,
         folder,
         globalAutoBackupEnabled,
-    ) { media, viewport, folder, isGlobalAutoBackup ->
-        val backedUpCount = media.count { it.syncStatus == SyncStatus.SYNCED }
-        if (viewport.widthPx <= 0) {
-            DeviceFolderDetailUiState(
-                isLoading = true,
-                displayName = folder?.displayName,
-                isGlobalAutoBackupEnabled = isGlobalAutoBackup,
-                itemCount = media.size,
-                backedUpCount = backedUpCount,
-            )
-        } else {
-            DeviceFolderDetailUiState(
-                isLoading = false,
-                layout = calculateTimelineLayoutUseCase(
+    ) { media, (viewport, gridScale), folder, isGlobalAutoBackup ->
+        FolderUiInputs(
+            media = media,
+            viewport = viewport,
+            gridScale = gridScale,
+            folder = folder,
+            isGlobalAutoBackup = isGlobalAutoBackup,
+        )
+    }
+        .mapLatest { inputs ->
+            currentCoroutineContext().ensureActive()
+            val media = inputs.media
+            val viewport = inputs.viewport
+            val gridScale = inputs.gridScale
+            val folder = inputs.folder
+            val backedUpCount = media.count { it.syncStatus == SyncStatus.SYNCED }
+            if (viewport.widthPx <= 0) {
+                DeviceFolderDetailUiState(
+                    isLoading = true,
+                    displayName = folder?.displayName,
+                    isGlobalAutoBackupEnabled = inputs.isGlobalAutoBackup,
+                    itemCount = media.size,
+                    backedUpCount = backedUpCount,
+                )
+            } else {
+                val layout = calculateTimelineLayoutUseCase(
                     media = media,
                     params = TimelineLayoutParams(
                         containerWidthPx = viewport.widthPx,
                         density = viewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                             viewport.widthPx / viewport.density,
+                            gridScale,
                         ),
+                        gridScale = gridScale,
                     ),
-                ),
-                displayName = folder?.displayName,
-                backupEnabled = folder?.backupEnabled == true,
-                isGlobalAutoBackupEnabled = isGlobalAutoBackup,
-                itemCount = media.size,
-                backedUpCount = backedUpCount,
-            )
+                )
+                currentCoroutineContext().ensureActive()
+                DeviceFolderDetailUiState(
+                    isLoading = false,
+                    layout = layout,
+                    displayName = folder?.displayName,
+                    backupEnabled = folder?.backupEnabled == true,
+                    isGlobalAutoBackupEnabled = inputs.isGlobalAutoBackup,
+                    itemCount = media.size,
+                    backedUpCount = backedUpCount,
+                )
+            }
         }
-    }
         .flowOn(dispatchers.default)
         .onEach { state ->
-            if (!state.isLoading) {
-                selection.pruneTo(state.layout.orderedMediaIds)
+            if (!state.isLoading && selection.state.value.isSelectionMode) {
+                selection.pruneTo(state.layout.itemOffsets.keys)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFolderDetailUiState())
@@ -216,6 +255,20 @@ class DeviceFolderDetailViewModel(
         }
     }
 
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.DEVICE_FOLDER) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.DEVICE_FOLDER, gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.DEVICE_FOLDER, gridScale)
+        }
+    }
+
     fun setBackupEnabled(enabled: Boolean) {
         viewModelScope.launch {
             deviceFolderRepository.setBackupEnabled(bucketId, enabled)
@@ -226,6 +279,14 @@ class DeviceFolderDetailViewModel(
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
+
+    private data class FolderUiInputs(
+        val media: List<TimelineMediaProjection>,
+        val viewport: Viewport,
+        val gridScale: TimelineGridScale,
+        val folder: DeviceFolderEntity?,
+        val isGlobalAutoBackup: Boolean,
+    )
 
     private companion object {
         const val BACKGROUND_DEBOUNCE_MS = 150L

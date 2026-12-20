@@ -13,12 +13,15 @@ import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
+import dev.ruurd.photos.core.network.dto.SystemStatsDto
 import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
+import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
+import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
@@ -85,6 +88,28 @@ interface PhotosApiService {
     suspend fun restoreMedia(
         @Body request: TrashBatchRequestDto,
     ): Response<Unit>
+
+    /** Retrofit's `@DELETE` forbids a body, so permanent deletion goes through `@HTTP`. */
+    @Headers("Content-Type: application/json")
+    @HTTP(method = "DELETE", path = "api/trash/hard-delete", hasBody = true)
+    suspend fun hardDeleteMedia(
+        @Body request: TrashBatchRequestDto,
+    ): Response<Unit>
+
+    @GET("api/trash")
+    suspend fun getTrash(): Response<OrderedMediaResponse>
+
+    @GET("api/camera")
+    suspend fun listCameras(): Response<ListCameraResponse>
+
+    @GET("api/camera/{make}/{model}")
+    suspend fun getCameraPhotos(
+        @Path("make") make: String,
+        @Path("model") model: String,
+    ): Response<FullCameraPhotosResponse>
+
+    @GET("api/system/stats")
+    suspend fun getSystemStats(): Response<SystemStatsDto>
 
     @Headers("Content-Type: application/json")
     @POST("api/upload/check-hashes")

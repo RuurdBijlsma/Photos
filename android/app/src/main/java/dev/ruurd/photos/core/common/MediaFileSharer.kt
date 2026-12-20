@@ -1,12 +1,22 @@
 package dev.ruurd.photos.core.common
 
+import android.app.WallpaperManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.Immutable
+import coil3.ImageLoader
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Scale
+import coil3.toBitmap
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.ShareCache
@@ -43,6 +53,17 @@ interface MediaFileSharer {
         localInfo: LocalMediaInfo? = null,
         preferCloud: Boolean = false,
     ): Boolean
+
+    /**
+     * Stages a still photo and returns the system wallpaper cropper intent (or an
+     * `ACTION_ATTACH_DATA` chooser fallback). `null` when the photo can't be resolved or decoded.
+     */
+    suspend fun wallpaperIntent(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo? = null,
+        preferCloud: Boolean = false,
+    ): Intent?
 }
 
 @Immutable
@@ -67,6 +88,7 @@ class DefaultMediaFileSharer(
     private val okHttpClient: OkHttpClient,
     private val sessionManager: SessionManager,
     private val dispatchers: AppDispatchers,
+    private val imageLoader: ImageLoader,
 ) : MediaFileSharer {
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
@@ -161,6 +183,107 @@ class DefaultMediaFileSharer(
             true
         }
     }
+
+    /** Stages a still photo and builds the system wallpaper cropper intent (or an attach-data chooser). */
+    override suspend fun wallpaperIntent(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        preferCloud: Boolean,
+    ): Intent? = withContext(dispatchers.io) {
+        if (item.isVideo) return@withContext null
+        shareCache.prune()
+        val localUri = if (preferCloud) null else item.localContentUri?.let(Uri::parse)
+        val resolvedMime = details?.mimeType
+            ?: localInfo?.mimeType
+            ?: localUri?.let(resolver::getType)
+        val knownName = details?.fileName ?: localInfo?.fileName
+
+        val (uri, mimeType) = if (isDirectWallpaperMime(resolvedMime)) {
+            val staged = stagedPhoto(item, localUri, details, knownName, resolvedMime)
+                ?: return@withContext null
+            val stagedUri = shareCache.uriFor(staged)
+            stagedUri to (resolvedMime ?: resolver.getType(stagedUri) ?: "image/jpeg")
+        } else {
+            val source = if (localUri != null && isReadable(localUri)) {
+                localUri
+            } else {
+                if (details?.isMissing == true) return@withContext null
+                val cloudId = item.cloudId ?: return@withContext null
+                fullResFileCache.get(cloudId, details?.fileName) ?: return@withContext null
+            }
+            val jpeg = transcodeToWallpaperJpeg(item, source) ?: return@withContext null
+            shareCache.uriFor(jpeg) to "image/jpeg"
+        }
+        buildWallpaperIntent(uri, mimeType)
+    }
+
+    /**
+     * Some wallpaper croppers don't decode AVIF/HEIC/GIF/TIFF/TGA, so those are decoded to a
+     * software bitmap and re-encoded as JPEG in an isolated cache folder (sharing `folderKey`
+     * would delete the original staged for Share and make `ShareCache.peek` hand out the JPEG).
+     */
+    private suspend fun transcodeToWallpaperJpeg(
+        item: TimelineMediaProjection,
+        source: Any,
+    ): File? {
+        val result = imageLoader.execute(
+            ImageRequest.Builder(appContext)
+                .data(source)
+                .size(MAX_WALLPAPER_EDGE_PX, MAX_WALLPAPER_EDGE_PX)
+                .scale(Scale.FIT)
+                .allowHardware(false)
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .build(),
+        )
+        val image = (result as? SuccessResult)?.image ?: return null
+        val bitmap = try {
+            image.toBitmap()
+        } catch (_: Exception) {
+            return null
+        }
+        return try {
+            shareCache.stageInto(
+                id = "wallpaper_${folderKey(item)}",
+                fileName = "wallpaper.jpg",
+                isVideo = false,
+                mimeType = "image/jpeg",
+            ) { output ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, WALLPAPER_JPEG_QUALITY, output)) {
+                    throw IOException("Could not encode wallpaper JPEG")
+                }
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun buildWallpaperIntent(uri: Uri, mimeType: String): Intent {
+        val cropIntent = try {
+            WallpaperManager.getInstance(appContext).getCropAndSetWallpaperIntent(uri)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: ActivityNotFoundException) {
+            null
+        }
+        if (cropIntent != null) {
+            return cropIntent.apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri(null, uri)
+            }
+        }
+        val attachIntent = Intent(Intent.ACTION_ATTACH_DATA).apply {
+            setDataAndType(uri, mimeType)
+            clipData = ClipData.newRawUri(null, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(attachIntent, "Set as wallpaper").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun isDirectWallpaperMime(mimeType: String?): Boolean = mimeType?.lowercase(Locale.US) in DIRECT_WALLPAPER_MIME_TYPES
 
     private suspend fun stagedPhoto(
         item: TimelineMediaProjection,
@@ -309,4 +432,10 @@ class DefaultMediaFileSharer(
     }
 
     private fun defaultMime(isVideo: Boolean): String = if (isVideo) "video/*" else "image/*"
+
+    private companion object {
+        val DIRECT_WALLPAPER_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
+        const val MAX_WALLPAPER_EDGE_PX = 4096
+        const val WALLPAPER_JPEG_QUALITY = 90
+    }
 }
