@@ -350,8 +350,10 @@
       dialog for viewer/Person page). It is a Material 3 dialog/sheet with `PhotosRadii.Dialog = 28.dp`, 24dp padding,
       Montserrat title `"Edit person name"` (matching web), name `OutlinedTextField` with leading icon, clear (`X`) trailing
       button, and supporting text. Autocomplete
-      is a dropdown/list of other **named** people from `peopleRepository.people`, excluding the current person, sorted
-      case-insensitively by trimmed name; each row shows a 36dp avatar, name, and photo count, and selecting fills the field.
+      is a `LazyColumn` dropdown/list of other **named** people from `peopleRepository.people`, excluding the current person,
+      pre-sorted once per `people` emission with precomputed lowercase search keys (not re-sorted/lowercased per keystroke) and
+      capped to the top ~`20–30` matches; each row shows a 36dp avatar (via the shared `256×256` Coil helper), name, and photo
+      count, and selecting fills the field.
       If the people list is not loaded, call `ensurePeopleLoaded()` and show a small progress row inside the suggestions area;
       keep Save disabled until loaded successfully so duplicate-name detection is never skipped (clearing to blank cannot
       collide, though disabling Save until loaded keeps the state machine simple and consistent). Offline or load failure shows
@@ -391,17 +393,20 @@
         `LazyVerticalGrid` (never inside the lazy grid) that tracks the pointer in root coordinates with a slight scale
         (`1.04f`), elevation/shadow, and translation so the card visibly lifts. This avoids Compose lazy-grid scroll-anchoring
         fighting live reorder/removal (see `android/AGENTS.md` lazy-grid gotcha).
-      * Record each visible card's root bounds via `onGloballyPositioned`/`boundsInRoot` (~map keyed by person ID, prune
-        entries that leave composition). While dragging, disable user scroll (`userScrollEnabled = !isDragging`) but implement
-        edge auto-scroll: when pointer is within 72dp of the grid viewport top/bottom, scroll the grid with
-        `LazyGridState.scrollBy` at a speed proportional to edge proximity (frame loop, ~12–16dp/frame max), updating target
-        hit-testing from the latest root bounds each frame.
+      * Record each visible card's root bounds in a **plain mutable registry object** (like `TimelineTileBoundsRegistry`,
+        **never** `mutableStateOf`) via `onGloballyPositioned`/`boundsInRoot`, pruning entries that leave composition. Drive
+        the lifted ghost card's translation and scale strictly inside `Modifier.graphicsLayer { ... }` (draw/layout phase only)
+        so 60–120 Hz pointer `MOVE` events never recompose `PeopleOverviewScreen` or `LazyVerticalGrid`. While dragging,
+        disable user scroll (`userScrollEnabled = !isDragging`) and implement edge auto-scroll: when pointer is within 72dp of
+        the grid viewport top/bottom, scroll the grid with `LazyGridState.scrollBy` at a speed proportional to edge proximity
+        (frame loop, ~12–16dp/frame max), updating target hit-testing from the latest root bounds each frame.
       * Target hover: consider cards other than the dragged one whose bounds (expanded by ~8dp for forgiveness, with ~6dp
         hysteresis against the previous target to prevent flicker) contain the pointer or whose center is nearest within a
-        24dp threshold. The hovered target animates to `scale = 1.03f` with a 2dp `primary` ring/tonal emphasis and switches
-        the ghost to a "drop to merge" hint; emit a light haptic tick (`TextHandleMove`/segment tick) when the target
-        changes. Exclude the dragged card and cards scrolled out of view. If the pointer leaves the screen or gesture is
-        cancelled (back/cancel), settle the ghost and clear hover without a dialog.
+        24dp threshold. Only update `hoveredTargetId` state when the target ID actually changes (never on every move event).
+        The hovered target animates to `scale = 1.03f` with a 2dp `primary` ring/tonal emphasis and switches the ghost to a
+        "drop to merge" hint; emit a light haptic tick (`TextHandleMove`/segment tick) when the target changes. Exclude the
+        dragged card and cards scrolled out of view. If the pointer leaves the screen or gesture is cancelled (back/cancel),
+        settle the ghost and clear hover without a dialog.
       * On release over a valid target: clear drag visuals, re-enable scrolling, then decide:
         * Let `source = dropped-on card` (survives) and `target = dragged card` (deleted), matching web's comment and web
           `PeopleLibrary.vue` behavior. Never reverse this.
