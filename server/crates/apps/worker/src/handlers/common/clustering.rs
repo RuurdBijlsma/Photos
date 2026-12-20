@@ -36,13 +36,23 @@ pub fn l2_distance(a: &[f32], b: &[f32]) -> Result<f32> {
 }
 
 /// Runs HDBSCAN on Tokio's blocking thread pool so clustering cannot stall async workers.
+///
+/// When `normalize_centroids` is true, returned centroids are L2-normalized to unit length,
+/// which is required for CLIP-style embeddings. Pass false for raw values like lat/lon
+/// coordinates, where normalization would destroy them.
 pub async fn run_hdbscan(
     embeddings: Vec<Vec<f32>>,
     min_cluster_size: usize,
     min_samples: usize,
+    normalize_centroids: bool,
 ) -> Result<(Vec<i32>, Vec<Vec<f32>>)> {
     tokio::task::spawn_blocking(move || {
-        run_hdbscan_blocking(&embeddings, min_cluster_size, min_samples)
+        run_hdbscan_blocking(
+            &embeddings,
+            min_cluster_size,
+            min_samples,
+            normalize_centroids,
+        )
     })
     .await
     .map_err(|error| eyre!("HDBSCAN task failed: {error}"))?
@@ -53,6 +63,7 @@ fn run_hdbscan_blocking(
     embeddings: &[Vec<f32>],
     min_cluster_size: usize,
     min_samples: usize,
+    normalize_centroids: bool,
 ) -> Result<(Vec<i32>, Vec<Vec<f32>>)> {
     if embeddings.len() <= min_samples {
         return Ok((Vec::new(), Vec::new()));
@@ -70,9 +81,11 @@ fn run_hdbscan_blocking(
     debug!("HDBSCAN clustering finished in {:?}", now.elapsed());
 
     let mut centroids = clusterer.calc_centers(Center::Centroid, &labels)?;
-    // Normalize centroids back to unit length so distances remain consistent
-    for centroid in &mut centroids {
-        normalize_vector(centroid);
+    if normalize_centroids {
+        // Normalize centroids back to unit length so distances remain consistent
+        for centroid in &mut centroids {
+            normalize_vector(centroid);
+        }
     }
 
     Ok((labels, centroids))

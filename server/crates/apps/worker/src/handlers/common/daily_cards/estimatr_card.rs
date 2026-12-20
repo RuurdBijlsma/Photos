@@ -35,20 +35,39 @@ impl DailyCardGenerator for LocationEstimatrCardGenerator {
         let cards_to_generate = 7 - count;
         let limit = settings.daily_cards.estimatr.rounds_per_day;
 
-        // Fetch user most frequent location and calculated total area
-        let most_frequent_location =
-            KeyJsonStore::get_value(&mut **tx, "most_frequent_location", Some(user_id)).await?;
+        // Fetch user's frequent GPS locations (largest cluster first) and calculated total area
+        let frequent_locations =
+            KeyJsonStore::get_value(&mut **tx, "frequent_locations", Some(user_id)).await?;
         let total_area_sq_km =
             KeyJsonStore::get_value(&mut **tx, "total_area_sq_km", Some(user_id)).await?;
 
-        let (home_lat, home_lon, exclusion_radius) = if let Some(loc_val) = most_frequent_location
-            && let Some(lat) = loc_val.get("latitude").and_then(serde_json::Value::as_f64)
-            && let Some(lon) = loc_val.get("longitude").and_then(serde_json::Value::as_f64)
-        {
-            (lat, lon, 10.0) // 10 km exclusion zone
+        // Exclude the N most frequent locations so home photos don't make the game trivial
+        let excluded_top_clusters = settings.daily_cards.estimatr.excluded_top_clusters;
+        let mut exclusion_zones: Vec<(f64, f64)> = frequent_locations
+            .as_ref()
+            .and_then(serde_json::Value::as_array)
+            .map_or_else(Vec::new, |entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let lat = entry.get("latitude").and_then(serde_json::Value::as_f64)?;
+                        let lon = entry.get("longitude").and_then(serde_json::Value::as_f64)?;
+                        Some((lat, lon))
+                    })
+                    .collect()
+            });
+        exclusion_zones.truncate(excluded_top_clusters);
+        let exclusion_radius = if exclusion_zones.is_empty() {
+            0.0
         } else {
-            (0.0, 0.0, 0.0)
+            10.0 // 10 km exclusion zone per location
         };
+        let zones_json = serde_json::Value::Array(
+            exclusion_zones
+                .iter()
+                .map(|(lat, lon)| serde_json::json!({ "latitude": lat, "longitude": lon }))
+                .collect(),
+        );
 
         let area_km2 = total_area_sq_km
             .and_then(|v| v.as_f64())
@@ -56,7 +75,8 @@ impl DailyCardGenerator for LocationEstimatrCardGenerator {
             .unwrap_or(10_530_000.0); // Fallback to a default size if not calculated
 
         for _ in 0..cards_to_generate {
-            // Select random media items with valid GPS, prioritizing those outside the exclusion zone.
+            // Select random media items with valid GPS, prioritizing those outside all
+            // exclusion zones (the N most frequent locations).
             let mut items = sqlx::query!(
                 r#"
                 SELECT m.id, m.width, m.height, m.is_video, m.use_panorama_viewer,
@@ -67,18 +87,21 @@ impl DailyCardGenerator for LocationEstimatrCardGenerator {
                   AND g.latitude != 0.0 AND g.longitude != 0.0
                 ORDER BY
                   (CASE
-                    WHEN $4::double precision = 0.0 THEN 1
-                    WHEN (sqrt(power((g.longitude - $3::double precision) * cos(radians($2::double precision)), 2) + power(g.latitude - $2::double precision, 2)) * 111.32) > $4::double precision THEN 1
+                    WHEN $2::double precision = 0.0 THEN 1
+                    WHEN NOT EXISTS (
+                      SELECT 1
+                      FROM jsonb_array_elements($4::jsonb) AS zones(value)
+                      WHERE sqrt(power((g.longitude - (zones.value->>'longitude')::double precision) * cos(radians((zones.value->>'latitude')::double precision)), 2) + power(g.latitude - (zones.value->>'latitude')::double precision, 2)) * 111.32 <= $2::double precision
+                    ) THEN 1
                     ELSE 0
                   END) DESC,
                   random()
-                LIMIT $5
+                LIMIT $3
                 "#,
                 user_id,
-                home_lat,
-                home_lon,
                 exclusion_radius,
-                limit
+                limit,
+                zones_json,
             )
                 .fetch_all(&mut **tx)
                 .await?;

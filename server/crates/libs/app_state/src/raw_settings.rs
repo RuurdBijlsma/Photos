@@ -259,6 +259,8 @@ pub struct DailyCardsSettings {
 #[derive(Debug, Deserialize, Clone, Serialize)]
 pub struct EstimatrSettings {
     pub rounds_per_day: i64,
+    /// How many of the user's most frequent GPS clusters are excluded from estimatr rounds.
+    pub excluded_top_clusters: usize,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
