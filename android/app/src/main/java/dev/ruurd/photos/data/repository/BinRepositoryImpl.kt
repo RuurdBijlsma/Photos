@@ -16,7 +16,9 @@ import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class BinRepositoryImpl(
@@ -38,6 +41,7 @@ class BinRepositoryImpl(
     private val passTwoReconciler: PassTwoReconciler,
     private val albumRepository: AlbumRepository?,
     private val dispatchers: AppDispatchers,
+    private val appScope: CoroutineScope? = null,
 ) : BinRepository {
 
     private val _allowFileDeletion = MutableStateFlow(false)
@@ -88,10 +92,8 @@ class BinRepositoryImpl(
 
         val result = mediaMutationRepository.hardDelete(distinctIds) { chunk ->
             mediaDetailsRepository.evict(chunk)
-            chunk.forEach { cloudId ->
-                fullResFileCache.evict(cloudId)
-                shareCache.evict(cloudId)
-            }
+            fullResFileCache.evict(chunk)
+            shareCache.evict(chunk)
             _removedBinCloudIds.tryEmit(chunk.toSet())
         }
         val failure = result.exceptionOrNull()
@@ -119,10 +121,18 @@ class BinRepositoryImpl(
             }
         } finally {
             // `removedBinCloudIds` can auto-dismiss Bin's viewer on the last item and cancel the
-            // caller's scope before reconciliation runs, so finish it non-cancellably.
+            // caller's scope before reconciliation runs, so finish it outside the caller's job.
             if (restoredCloudIds.isNotEmpty()) {
-                withContext(NonCancellable) {
-                    reconcileRestoredItems(restoredCloudIds)
+                val snapshot = restoredCloudIds.toList()
+                val scope = appScope
+                if (scope != null) {
+                    scope.async(dispatchers.io) {
+                        reconcileRestoredItems(snapshot, scope)
+                    }.await()
+                } else {
+                    withContext(NonCancellable) {
+                        reconcileRestoredItems(snapshot, scope = null)
+                    }
                 }
             }
         }
@@ -137,7 +147,10 @@ class BinRepositoryImpl(
      * Every step here runs after the server already committed `deleted = false`, so a transient
      * failure must never surface as a failed restore that leaves items showing in Bin.
      */
-    private suspend fun reconcileRestoredItems(restoredCloudIds: List<String>) {
+    private suspend fun reconcileRestoredItems(
+        restoredCloudIds: List<String>,
+        scope: CoroutineScope?,
+    ) {
         bestEffort { mediaRefreshCoordinator.invalidateCloudItems(restoredCloudIds) }
         bestEffort { relinkLocalHashes(restoredCloudIds.toSet()) }
         bestEffort { uploadQueueStore.pruneOrphaned() }
@@ -148,7 +161,14 @@ class BinRepositoryImpl(
         } catch (_: Exception) {
             bestEffort { mediaRefreshCoordinator.syncNow() }
         }
-        bestEffort { albumRepository?.refreshCachedAlbums() }
+        if (scope != null) {
+            // Cached album refreshes hit `1 + N` sequential endpoints; keep them off restore's critical path.
+            scope.launch(dispatchers.io) {
+                bestEffort { albumRepository?.refreshCachedAlbums() }
+            }
+        } else {
+            bestEffort { albumRepository?.refreshCachedAlbums() }
+        }
     }
 
     private suspend fun relinkLocalHashes(restoredCloudIds: Set<String>) {
@@ -156,9 +176,7 @@ class BinRepositoryImpl(
             .filterNot { row -> mediaRefreshCoordinator.hasPendingOrActiveMutation(row.id) }
         if (rows.isEmpty()) return
 
-        val hashes = rows.mapNotNull { it.blake3Hash }.distinct()
-        if (hashes.isEmpty()) return
-
+        val hashes = rows.map { it.blake3Hash }.distinct()
         val matchesByHash = HashMap<String, List<String>>()
         for (chunk in hashes.chunked(CHECK_HASHES_BATCH_SIZE)) {
             val response = apiService.checkHashes(CheckHashesRequestDto(hashes = chunk))
@@ -169,15 +187,31 @@ class BinRepositoryImpl(
                 if (restoredMatches.isNotEmpty()) matchesByHash[hash] = restoredMatches
             }
         }
+        if (matchesByHash.isEmpty()) return
 
-        for (row in rows) {
-            val hash = row.blake3Hash ?: continue
-            val cloudIds = matchesByHash[hash] ?: continue
-            try {
-                passTwoReconciler.reconcile(mediaId = row.id, cloudIds = cloudIds, hash = hash)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+        val redirects = mutableListOf<Pair<String, String>>()
+        try {
+            mediaRepository.withTransaction {
+                for (row in rows) {
+                    val cloudIds = matchesByHash[row.blake3Hash] ?: continue
+                    passTwoReconciler.reconcileInTransaction(
+                        mediaId = row.id,
+                        cloudIds = cloudIds,
+                        hash = row.blake3Hash,
+                    ) { oldId, newId ->
+                        mediaRefreshCoordinator.onItemIdRedirected(oldId, newId)
+                        redirects += oldId to newId
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            redirects.forEach { (oldId, newId) ->
+                mediaRefreshCoordinator.unredirect(oldId, newId)
+            }
+            throw e
+        } catch (_: Exception) {
+            redirects.forEach { (oldId, newId) ->
+                mediaRefreshCoordinator.unredirect(oldId, newId)
             }
         }
     }

@@ -22,6 +22,7 @@ import dev.ruurd.photos.testing.FakeShareFileStore
 import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.StubPhotosApiService
 import dev.ruurd.photos.testing.TestAppDispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
@@ -58,6 +59,7 @@ class BinRepositoryImplTest {
         shareCache: FakeShareFileStore = FakeShareFileStore(),
         uploadQueueStore: UploadQueueStore = FakeUploadQueueStore(),
         albumRepository: AlbumRepository? = FakeAlbumRepository(),
+        appScope: CoroutineScope? = null,
     ): BinRepositoryImpl = BinRepositoryImpl(
         apiService = api,
         mediaMutationRepository = MediaMutationRepositoryImpl(api),
@@ -70,6 +72,7 @@ class BinRepositoryImplTest {
         passTwoReconciler = PassTwoReconciler(mediaRepository, coordinator),
         albumRepository = albumRepository,
         dispatchers = dispatchers,
+        appScope = appScope,
     )
 
     private fun localRow(
@@ -436,6 +439,7 @@ class BinRepositoryImplTest {
             mediaRepository = backing,
             coordinator = coordinator,
             albumRepository = albumRepository,
+            appScope = backgroundScope,
         )
         lateinit var restoreJob: Job
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -453,6 +457,38 @@ class BinRepositoryImplTest {
         assertEquals("c1", backing.getById("local_1")?.cloudId)
         assertEquals(1, coordinator.syncNowAndAwaitCalls)
         assertEquals(1, albumRepository.refreshCachedCalls)
+    }
+
+    @Test
+    fun `restore re-links multiple matched rows in a single Room transaction`() = runTest(testDispatcher) {
+        val backing = FakeMediaRepository().apply {
+            upsert(localRow("local_1", "content://1", "hash-1"))
+            upsert(localRow("local_2", "content://2", "hash-2"))
+            upsert(localRow("local_3", "content://3", "hash-3"))
+        }
+        val api = object : StubPhotosApiService() {
+            override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+
+            override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> = Response.success(
+                CheckHashesResponseDto(
+                    hashes = mapOf(
+                        "hash-1" to listOf("c1"),
+                        "hash-2" to listOf("c2"),
+                        "hash-3" to listOf("c3"),
+                    ),
+                ),
+            )
+        }
+        val repository = createRepository(api = api, mediaRepository = backing)
+
+        val result = repository.restore(listOf("c1", "c2", "c3"))
+        advanceUntilIdle()
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, backing.transactionCount)
+        assertEquals(SyncStatus.SYNCED, backing.getById("local_1")?.syncStatus)
+        assertEquals(SyncStatus.SYNCED, backing.getById("local_2")?.syncStatus)
+        assertEquals(SyncStatus.SYNCED, backing.getById("local_3")?.syncStatus)
     }
 
     @Test

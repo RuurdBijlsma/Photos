@@ -29,6 +29,11 @@ interface FullResFileStore {
 
     suspend fun evict(cloudId: String)
 
+    /** Batch eviction using one dispatcher hop and one lock acquisition. */
+    suspend fun evict(cloudIds: Collection<String>) {
+        cloudIds.forEach { evict(it) }
+    }
+
     suspend fun clear()
 }
 
@@ -77,6 +82,19 @@ class FullResFileCache internal constructor(
         withContext(dispatchers.io) {
             synchronized(trimLock) {
                 directoryFor(cloudId).deleteRecursively()
+            }
+            Unit
+        }
+    }
+
+    override suspend fun evict(cloudIds: Collection<String>) {
+        if (cloudIds.isEmpty()) return
+        cloudIds.forEach { downloads.cancel(it) }
+        withContext(dispatchers.io) {
+            synchronized(trimLock) {
+                cloudIds.forEach { cloudId ->
+                    directoryFor(cloudId).deleteRecursively()
+                }
             }
             Unit
         }

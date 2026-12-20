@@ -4,6 +4,7 @@ import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.database.AppDatabase
+import dev.ruurd.photos.core.database.dao.HashedLocalRowRef
 import dev.ruurd.photos.core.database.dao.LocalRowRef
 import dev.ruurd.photos.core.database.dao.MediaDao
 import dev.ruurd.photos.core.database.entity.MediaEntity
@@ -29,7 +30,7 @@ class MediaRepositoryImpl(
 
     override suspend fun getSyncedWithLocalUri(): List<MediaEntity> = mediaDao.getSyncedWithLocalUri()
 
-    override suspend fun getHashedLocalOnlyRows(): List<MediaEntity> = mediaDao.getHashedLocalOnlyRows()
+    override suspend fun getHashedLocalOnlyRows(): List<HashedLocalRowRef> = mediaDao.getHashedLocalOnlyRows()
 
     override suspend fun updateBlake3Hash(id: String, hash: String?) = mediaDao.updateBlake3Hash(id, hash)
 

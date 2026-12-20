@@ -597,6 +597,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             passTwoReconciler = passTwoReconciler,
             albumRepository = albumRepository,
             dispatchers = dispatchers,
+            appScope = applicationScope,
         )
     }
     override val binRepository: BinRepository by binRepositoryLazy

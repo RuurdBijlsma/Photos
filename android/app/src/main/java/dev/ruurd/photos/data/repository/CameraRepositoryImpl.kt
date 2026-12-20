@@ -26,8 +26,7 @@ class CameraRepositoryImpl(
             }
 
             val thumbnailIds = body.camerasList
-                .map { it.thumbnailId.takeIf(String::isNotBlank) }
-                .filterNotNull()
+                .mapNotNull { it.thumbnailId.takeIf(String::isNotBlank) }
                 .distinct()
             val preferredByCloudId = if (thumbnailIds.isEmpty()) {
                 emptyMap()

@@ -11,6 +11,11 @@ import java.io.OutputStream
 
 interface ShareFileStore {
     suspend fun evict(id: String)
+
+    /** Batch eviction using a single dispatcher hop. */
+    suspend fun evict(ids: Collection<String>) {
+        ids.forEach { evict(it) }
+    }
 }
 
 /**
@@ -88,9 +93,20 @@ class ShareCache(
 
     override suspend fun evict(id: String) {
         withContext(dispatchers.io) {
-            directory.resolve(id).deleteRecursively()
-            directory.resolve("wallpaper_$id").deleteRecursively()
+            evictFiles(id)
         }
+    }
+
+    override suspend fun evict(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        withContext(dispatchers.io) {
+            ids.forEach(::evictFiles)
+        }
+    }
+
+    private fun evictFiles(id: String) {
+        directory.resolve(id).deleteRecursively()
+        directory.resolve("wallpaper_$id").deleteRecursively()
     }
 
     /** Drops files older than a day so shared originals do not accumulate in the cache. */

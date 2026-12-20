@@ -17,6 +17,14 @@ data class LocalRowRef(
     val localContentUri: String,
 )
 
+data class HashedLocalRowRef(
+    @ColumnInfo(name = "id")
+    val id: String,
+
+    @ColumnInfo(name = "blake3_hash")
+    val blake3Hash: String,
+)
+
 @Dao
 interface MediaDao {
 
@@ -88,14 +96,14 @@ interface MediaDao {
     )
     suspend fun getSyncedWithLocalUri(): List<MediaEntity>
 
-    /** `LOCAL_ONLY` rows with a BLAKE3 digest, for Bin restore hash re-linking. */
+    /** Slim projection of `LOCAL_ONLY` rows with a BLAKE3 digest, for Bin restore hash re-linking. */
     @Query(
         """
-        SELECT * FROM media_item
+        SELECT id, blake3_hash FROM media_item
         WHERE sync_status = 'LOCAL_ONLY' AND blake3_hash IS NOT NULL
         """,
     )
-    suspend fun getHashedLocalOnlyRows(): List<MediaEntity>
+    suspend fun getHashedLocalOnlyRows(): List<HashedLocalRowRef>
 
     @Query("UPDATE media_item SET blake3_hash = :hash WHERE id = :id")
     suspend fun updateBlake3Hash(id: String, hash: String?)
