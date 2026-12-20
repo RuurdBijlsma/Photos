@@ -128,4 +128,23 @@ class MediaMutationRepositoryImplTest {
         assertEquals(403, failure.httpCode)
         assertEquals("HTTP 403", failure.message)
     }
+
+    @Test
+    fun `hardDelete does not swallow exceptions thrown by onChunkConfirmed`() = runTest {
+        val api = object : StubPhotosApiService() {
+            override suspend fun hardDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+        }
+        val repository = MediaMutationRepositoryImpl(api)
+        var caught: IllegalStateException? = null
+
+        try {
+            repository.hardDelete(listOf("c1")) {
+                throw IllegalStateException("evict failed")
+            }
+        } catch (e: IllegalStateException) {
+            caught = e
+        }
+
+        assertEquals("evict failed", caught?.message)
+    }
 }

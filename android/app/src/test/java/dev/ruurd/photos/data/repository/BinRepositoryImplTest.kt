@@ -23,6 +23,7 @@ import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.StubPhotosApiService
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -414,5 +415,80 @@ class BinRepositoryImplTest {
                 upserted.toList() == ids.take(500)
             },
         )
+    }
+
+    @Test
+    fun `restore finishes reconciling confirmed chunks when the caller is cancelled`() = runTest(testDispatcher) {
+        val backing = FakeMediaRepository().apply {
+            upsert(localRow("local_1", "content://1", "hash-1"))
+        }
+        val coordinator = FakeMediaRefreshCoordinator()
+        val albumRepository = FakeAlbumRepository()
+        val api = object : StubPhotosApiService() {
+            override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+
+            override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> = Response.success(
+                CheckHashesResponseDto(hashes = mapOf("hash-1" to listOf("c1"))),
+            )
+        }
+        val repository = createRepository(
+            api = api,
+            mediaRepository = backing,
+            coordinator = coordinator,
+            albumRepository = albumRepository,
+        )
+        lateinit var restoreJob: Job
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repository.removedBinCloudIds.collect {
+                // Mirrors ViewerSource.Bin auto-dismissing the viewer on last-item restore.
+                restoreJob.cancel()
+            }
+        }
+
+        restoreJob = launch { repository.restore(listOf("c1")) }
+        advanceUntilIdle()
+
+        assertTrue(restoreJob.isCancelled)
+        assertEquals(SyncStatus.SYNCED, backing.getById("local_1")?.syncStatus)
+        assertEquals("c1", backing.getById("local_1")?.cloudId)
+        assertEquals(1, coordinator.syncNowAndAwaitCalls)
+        assertEquals(1, albumRepository.refreshCachedCalls)
+    }
+
+    @Test
+    fun `restore keeps earlier checkHashes matches when a later chunk fails`() = runTest(testDispatcher) {
+        val backing = FakeMediaRepository().apply {
+            (1..501).forEach { i ->
+                upsert(localRow("local_$i", "content://$i", "hash-$i"))
+            }
+        }
+        val checkHashesCalls = mutableListOf<List<String>>()
+        var firstChunkHash: String? = null
+        val api = object : StubPhotosApiService() {
+            override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+
+            override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> {
+                checkHashesCalls += request.hashes
+                return if (checkHashesCalls.size == 1) {
+                    val matchedHash = request.hashes.first().also { firstChunkHash = it }
+                    Response.success(
+                        CheckHashesResponseDto(hashes = mapOf(matchedHash to listOf("c1"))),
+                    )
+                } else {
+                    Response.error(500, "".toResponseBody())
+                }
+            }
+        }
+        val repository = createRepository(api = api, mediaRepository = backing)
+
+        val result = repository.restore(listOf("c1"))
+        advanceUntilIdle()
+
+        assertTrue(result.isSuccess)
+        assertEquals(listOf(500, 1), checkHashesCalls.map { it.size })
+        val matchedRow = backing.items.values.first { it.blake3Hash == firstChunkHash }
+        assertEquals(SyncStatus.SYNCED, matchedRow.syncStatus)
+        assertEquals("c1", matchedRow.cloudId)
+        assertFalse(matchedRow.autoBackupSuppressed)
     }
 }

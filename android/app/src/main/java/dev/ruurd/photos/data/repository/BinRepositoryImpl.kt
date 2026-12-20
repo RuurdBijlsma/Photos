@@ -16,6 +16,7 @@ import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -106,17 +107,24 @@ class BinRepositoryImpl(
 
         val restoredCloudIds = mutableListOf<String>()
         var failure: Throwable? = null
-        for (chunk in distinctIds.chunked(RESTORE_BATCH_SIZE)) {
-            val result = mediaMutationRepository.restore(chunk)
-            if (result.isFailure) {
-                failure = result.exceptionOrNull()
-                break
+        try {
+            for (chunk in distinctIds.chunked(RESTORE_BATCH_SIZE)) {
+                val result = mediaMutationRepository.restore(chunk)
+                if (result.isFailure) {
+                    failure = result.exceptionOrNull()
+                    break
+                }
+                restoredCloudIds += chunk
+                _removedBinCloudIds.tryEmit(chunk.toSet())
             }
-            restoredCloudIds += chunk
-            _removedBinCloudIds.tryEmit(chunk.toSet())
-        }
-        if (restoredCloudIds.isNotEmpty()) {
-            reconcileRestoredItems(restoredCloudIds)
+        } finally {
+            // `removedBinCloudIds` can auto-dismiss Bin's viewer on the last item and cancel the
+            // caller's scope before reconciliation runs, so finish it non-cancellably.
+            if (restoredCloudIds.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    reconcileRestoredItems(restoredCloudIds)
+                }
+            }
         }
         failure?.let { Result.failure(it) } ?: Result.success(Unit)
     }
@@ -155,7 +163,7 @@ class BinRepositoryImpl(
         for (chunk in hashes.chunked(CHECK_HASHES_BATCH_SIZE)) {
             val response = apiService.checkHashes(CheckHashesRequestDto(hashes = chunk))
             val body = response.body()
-            if (!response.isSuccessful || body == null) return
+            if (!response.isSuccessful || body == null) break
             for ((hash, cloudIds) in body.hashes) {
                 val restoredMatches = cloudIds.filter { it in restoredCloudIds }
                 if (restoredMatches.isNotEmpty()) matchesByHash[hash] = restoredMatches
