@@ -66,6 +66,9 @@ class FakeMediaRepository : MediaRepository {
         .filter { it.syncStatus == SyncStatus.SYNCED && it.localContentUri != null }
         .sortedBy { it.sortTimestamp }
 
+    override suspend fun getHashedLocalOnlyRows(): List<MediaEntity> = items.values
+        .filter { it.syncStatus == SyncStatus.LOCAL_ONLY && it.blake3Hash != null }
+
     override suspend fun getLocalRows(isVideo: Boolean): List<MediaEntity> = items.values.filter { it.localContentUri != null && it.isVideo == isVideo }
 
     override suspend fun getLocalRowRefs(isVideo: Boolean): List<LocalRowRef> = items.values.mapNotNull { row ->

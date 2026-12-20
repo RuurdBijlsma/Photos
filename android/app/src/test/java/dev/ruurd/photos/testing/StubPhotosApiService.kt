@@ -14,12 +14,15 @@ import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
+import dev.ruurd.photos.core.network.dto.SystemStatsDto
 import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
+import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
+import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
@@ -47,6 +50,19 @@ open class StubPhotosApiService : PhotosApiService {
     override suspend fun softDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
 
     override suspend fun restoreMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+
+    override suspend fun hardDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
+
+    override suspend fun getTrash(): Response<OrderedMediaResponse> = Response.success(OrderedMediaResponse.getDefaultInstance())
+
+    override suspend fun listCameras(): Response<ListCameraResponse> = Response.success(ListCameraResponse.getDefaultInstance())
+
+    override suspend fun getCameraPhotos(
+        make: String,
+        model: String,
+    ): Response<FullCameraPhotosResponse> = Response.success(FullCameraPhotosResponse.getDefaultInstance())
+
+    override suspend fun getSystemStats(): Response<SystemStatsDto> = Response.success(SystemStatsDto())
 
     override suspend fun checkHashes(request: CheckHashesRequestDto): Response<CheckHashesResponseDto> = Response.success(CheckHashesResponseDto())
 

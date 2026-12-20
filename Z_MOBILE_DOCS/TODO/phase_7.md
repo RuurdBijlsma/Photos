@@ -67,7 +67,7 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
 **Goal:** Wire Camera, Bin, and System Stats endpoints/repositories cleanly with `allowFileDeletion` gating,
 `hardDelete` cache eviction, and Room hash re-linking on Bin restores.
 
-- [ ] **API contracts & DTOs (`PhotosApiService.kt`, `SystemStatsDto.kt`):**
+- [x] **API contracts & DTOs (`PhotosApiService.kt`, `SystemStatsDto.kt`):**
     - Cameras: `@GET("api/camera")` (`Response<ListCameraResponse>`) and `@GET("api/camera/{make}/{model}")`
       (`Response<FullCameraPhotosResponse>`).
     - Bin: `@GET("api/trash")` (`Response<OrderedMediaResponse>`) and
@@ -76,7 +76,7 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
     - System stats: `@GET("api/system/stats")` (`Response<SystemStatsDto>` with `allowFileDeletion: Boolean`,
       `allowFileModifications: Boolean`, `isIngesting: Boolean`, `mediaFolderAvailable: Boolean`, parsed with
       `ignoreUnknownKeys = true`).
-- [ ] **Extend `MediaMutationRepository` & `MediaDao`:**
+- [x] **Extend `MediaMutationRepository` & `MediaDao`:**
     - Add `hardDelete(cloudIds: List<String>, onChunkConfirmed: suspend (List<String>) -> Unit = {}): Result<Unit>`
       (or return confirmed chunk IDs / chunk at `BinRepository` level in batches of `200`–`500`) to
       `MediaMutationRepository` / `MediaMutationRepositoryImpl` (reusing `trashBatch` and preserving HTTP `403` / `400`
@@ -85,7 +85,7 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
       still evicts caches and removes items for already-confirmed chunks (matching `DeleteMediaUseCase.deleteFromServer`).
     - Add `getHashedLocalOnlyRows()` (`WHERE sync_status = 'LOCAL_ONLY' AND blake3_hash IS NOT NULL`) on `MediaDao` /
       `MediaRepository` for Bin restore re-linking.
-- [ ] **Implement `CameraRepository`:**
+- [x] **Implement `CameraRepository`:**
     - Fetch `GET /api/camera` and enrich non-blank `CameraInfo.thumbnailId` (`.takeIf { it.isNotBlank() }`) cover
       `hasThumbnails` / `localContentUri` from Room via `MediaRepository.getAllByCloudIds(...)` +
       `RemoteMediaHydrator.indexPreferredByCloudId` (collapsing duplicate `SYNCED` copies deterministically, and falling
@@ -95,7 +95,7 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
       cannot produce `//`), treating HTTP `404` on both initial load and refreshes as an empty item list (`0` items) so
       binning the last photo of a camera, restoring an emptied camera after process death, or opening a recently emptied
       camera from the Info panel degrades cleanly to an empty camera state instead of surfacing an error banner.
-- [ ] **Implement `BinRepository` (`GET /api/trash`, `GET /api/system/stats`, `restore`, `hardDelete`):**
+- [x] **Implement `BinRepository` (`GET /api/trash`, `GET /api/system/stats`, `restore`, `hardDelete`):**
     - Fetch `GET /api/trash` and `GET /api/system/stats`, exposing `allowFileDeletion: StateFlow<Boolean>` (defaulting
       conservatively to `false` until confirmed `true` so `"Empty Bin"` and `"Delete permanently"` never flash enabled
       when disabled or unreachable, updating reactively for process-death-restored `ViewerSource.Bin`, and resetting to
@@ -125,10 +125,10 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
           `albumRepository.refreshCachedAlbums()` so restored items reappear immediately in the timeline and cached
           albums. Wrap all post-`restore` reconciliation/sync/album steps in non-cancellation `try/catch` blocks so a
           transient failure after the server committed never leaves restored items in `BinScreen`.
-- [ ] **Session cleanup (`AppContainer.kt`):**
+- [x] **Session cleanup (`AppContainer.kt`):**
     - Clear any in-memory `CameraRepository` / `BinRepository` / `SystemStats` state (resetting `allowFileDeletion` to
       `false`) inside `DefaultAppContainer.clearSessionData()` on sign-out or 401 revocation.
-- [ ] **Verification (7B):**
+- [x] **Verification (7B):**
     - JVM unit tests for `MediaMutationRepositoryImpl` (`hardDelete` chunking, per-chunk confirmation on partial
       failure, and `403`/`400` parsing), `CameraRepository` (Room enrichment via `indexPreferredByCloudId`, blank
       make/model & `thumbnailId` guards, and `404` empty refresh), and `BinRepository` (`allowFileDeletion`

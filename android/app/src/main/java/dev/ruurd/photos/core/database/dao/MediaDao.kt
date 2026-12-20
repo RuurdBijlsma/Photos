@@ -88,6 +88,15 @@ interface MediaDao {
     )
     suspend fun getSyncedWithLocalUri(): List<MediaEntity>
 
+    /** `LOCAL_ONLY` rows with a BLAKE3 digest, for Bin restore hash re-linking. */
+    @Query(
+        """
+        SELECT * FROM media_item
+        WHERE sync_status = 'LOCAL_ONLY' AND blake3_hash IS NOT NULL
+        """,
+    )
+    suspend fun getHashedLocalOnlyRows(): List<MediaEntity>
+
     @Query("UPDATE media_item SET blake3_hash = :hash WHERE id = :id")
     suspend fun updateBlake3Hash(id: String, hash: String?)
 

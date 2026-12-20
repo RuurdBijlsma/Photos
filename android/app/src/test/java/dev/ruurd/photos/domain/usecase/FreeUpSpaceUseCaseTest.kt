@@ -197,5 +197,10 @@ class FreeUpSpaceUseCaseTest {
         }
 
         override suspend fun restore(cloudIds: List<String>): Result<Unit> = Result.success(Unit)
+
+        override suspend fun hardDelete(
+            cloudIds: List<String>,
+            onChunkConfirmed: suspend (List<String>) -> Unit,
+        ): Result<Unit> = Result.success(Unit)
     }
 }

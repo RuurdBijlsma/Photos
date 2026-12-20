@@ -48,6 +48,8 @@ import dev.ruurd.photos.data.datasource.local.MediaStoreUploadFiles
 import dev.ruurd.photos.data.repository.AlbumProjectionSource
 import dev.ruurd.photos.data.repository.AlbumRepositoryImpl
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
+import dev.ruurd.photos.data.repository.BinRepositoryImpl
+import dev.ruurd.photos.data.repository.CameraRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
@@ -62,6 +64,8 @@ import dev.ruurd.photos.domain.model.AuthState
 import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
+import dev.ruurd.photos.domain.repository.BinRepository
+import dev.ruurd.photos.domain.repository.CameraRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -159,6 +163,8 @@ interface AppContainer {
     val localMotionPhotoReader: LocalMotionPhotoReaderSource
     val localMediaInfoReader: LocalMediaInfoSource
     val mediaFileSharer: MediaFileSharer
+    val cameraRepository: CameraRepository
+    val binRepository: BinRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
@@ -568,6 +574,33 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    private val cameraRepositoryLazy = lazy {
+        CameraRepositoryImpl(
+            apiService = photosApiService,
+            mediaRepository = mediaRepository,
+            hydrator = remoteMediaHydrator,
+            dispatchers = dispatchers,
+        )
+    }
+    override val cameraRepository: CameraRepository by cameraRepositoryLazy
+
+    private val binRepositoryLazy = lazy {
+        BinRepositoryImpl(
+            apiService = photosApiService,
+            mediaMutationRepository = mediaMutationRepository,
+            mediaRepository = mediaRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            mediaDetailsRepository = mediaDetailsRepository,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            uploadQueueStore = uploadQueueStore,
+            passTwoReconciler = passTwoReconciler,
+            albumRepository = albumRepository,
+            dispatchers = dispatchers,
+        )
+    }
+    override val binRepository: BinRepository by binRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -582,6 +615,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         mediaDeleteConsent.onResult(false)
         mediaImageRevisions.clear()
         mediaRefreshCoordinator.clearSessionState()
+        if (cameraRepositoryLazy.isInitialized()) {
+            cameraRepository.clearSessionState()
+        }
+        if (binRepositoryLazy.isInitialized()) {
+            binRepository.clearSessionState()
+        }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
         }

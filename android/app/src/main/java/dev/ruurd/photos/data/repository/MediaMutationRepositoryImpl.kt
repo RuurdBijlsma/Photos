@@ -62,9 +62,19 @@ class MediaMutationRepositoryImpl(
         call = apiService::restoreMedia,
     )
 
+    override suspend fun hardDelete(
+        cloudIds: List<String>,
+        onChunkConfirmed: suspend (List<String>) -> Unit,
+    ): Result<Unit> = trashBatch(
+        cloudIds = cloudIds,
+        call = apiService::hardDeleteMedia,
+        onChunkConfirmed = onChunkConfirmed,
+    )
+
     private suspend fun trashBatch(
         cloudIds: List<String>,
         call: suspend (TrashBatchRequestDto) -> Response<Unit>,
+        onChunkConfirmed: suspend (List<String>) -> Unit = {},
     ): Result<Unit> {
         if (cloudIds.isEmpty()) return Result.success(Unit)
         return try {
@@ -78,6 +88,7 @@ class MediaMutationRepositoryImpl(
                         MutationException(parsedMessage, httpCode = response.code()),
                     )
                 }
+                onChunkConfirmed(chunk)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

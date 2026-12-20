@@ -28,6 +28,9 @@ interface MediaRepository {
     /** `SYNCED` rows that still have a phone copy, for `FreeUpSpaceUseCase`. */
     suspend fun getSyncedWithLocalUri(): List<MediaEntity>
 
+    /** `LOCAL_ONLY` rows that have a BLAKE3 digest, for Bin restore hash re-linking. */
+    suspend fun getHashedLocalOnlyRows(): List<MediaEntity>
+
     suspend fun updateBlake3Hash(id: String, hash: String?)
     suspend fun clearAutoBackupSuppressed(ids: List<String>)
     suspend fun suppressAutoBackup(ids: List<String>) = Unit
