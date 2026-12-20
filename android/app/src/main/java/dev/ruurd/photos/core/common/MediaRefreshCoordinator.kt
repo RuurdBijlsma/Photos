@@ -43,6 +43,14 @@ interface MediaRefreshCoordinator {
     val redirectedMediaIds: Flow<Pair<String, String>>
         get() = emptyFlow()
 
+    /**
+     * `cloudId`s whose local copy was removed via `DEVICE_ONLY` deletion (last copy transitioned to
+     * `CLOUD_ONLY` or a duplicate local sibling was deleted). Observers re-hydrate from Room
+     * without evicting `/item` details or `full_res_cache`.
+     */
+    val localCopiesRemoved: Flow<Set<String>>
+        get() = emptyFlow()
+
     /** `SYNCED` rows whose server `PUT` succeeded while the phone's local overwrite failed. */
     val staleLocalOverwriteIds: StateFlow<Set<String>>
         get() = MutableStateFlow(emptySet())
@@ -53,6 +61,9 @@ interface MediaRefreshCoordinator {
     fun invalidateCloudItems(cloudIds: Collection<String>) {
         onCloudItemsChanged(upserted = cloudIds, deleted = emptyList())
     }
+
+    /** Notifies remote collection projections to re-hydrate [cloudIds] after local-copy removal. */
+    fun onLocalCopiesRemoved(cloudIds: Collection<String>) {}
 
     fun startMutation(mediaId: String) {}
 
@@ -119,6 +130,12 @@ class DefaultMediaRefreshCoordinator(
     )
     override val redirectedMediaIds: Flow<Pair<String, String>> = _redirectedMediaIds.asSharedFlow()
 
+    private val _localCopiesRemoved = MutableSharedFlow<Set<String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    override val localCopiesRemoved: Flow<Set<String>> = _localCopiesRemoved.asSharedFlow()
+
     private val _staleLocalOverwriteIds = MutableStateFlow<Set<String>>(emptySet())
     override val staleLocalOverwriteIds: StateFlow<Set<String>> =
         _staleLocalOverwriteIds.asStateFlow()
@@ -143,6 +160,12 @@ class DefaultMediaRefreshCoordinator(
         }
         _cloudItemsChanges.tryEmit(change)
         _changedCloudIds.tryEmit(changed)
+    }
+
+    override fun onLocalCopiesRemoved(cloudIds: Collection<String>) {
+        val set = cloudIds.toSet()
+        if (set.isEmpty()) return
+        _localCopiesRemoved.tryEmit(set)
     }
 
     override fun startMutation(mediaId: String) {

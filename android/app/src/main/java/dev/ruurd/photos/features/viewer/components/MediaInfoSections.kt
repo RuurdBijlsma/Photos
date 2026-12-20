@@ -222,6 +222,7 @@ internal fun MediaLocationSection(
 internal fun MediaDetailsSection(
     model: MediaInfoUiModel,
     modifier: Modifier = Modifier,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     Column(
@@ -248,11 +249,25 @@ internal fun MediaDetailsSection(
             model.detailCardTypes.forEachIndexed { index, cardType ->
                 val shape = groupedCardShape(index, model.detailCardTypes.size)
                 when (cardType) {
-                    DetailGroupCard.CAMERA_HEADER -> CameraHeaderCard(
-                        shape = shape,
-                        cameraName = model.cameraName,
-                        lensName = model.lensName,
-                    )
+                    DetailGroupCard.CAMERA_HEADER -> {
+                        val cameraTarget = model.cameraRouteTarget
+                        val onCameraClick: (() -> Unit)? = if (
+                            model.hasCloudId &&
+                            model.isOnline &&
+                            cameraTarget != null &&
+                            onOpenCamera != null
+                        ) {
+                            { onOpenCamera(cameraTarget.first, cameraTarget.second) }
+                        } else {
+                            null
+                        }
+                        CameraHeaderCard(
+                            shape = shape,
+                            cameraName = model.cameraName,
+                            lensName = model.lensName,
+                            onClick = onCameraClick,
+                        )
+                    }
 
                     DetailGroupCard.EXIF_METRICS -> ExifMetricsCard(
                         shape = shape,

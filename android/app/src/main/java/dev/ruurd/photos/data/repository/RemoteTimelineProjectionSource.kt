@@ -66,6 +66,11 @@ class RemoteTimelineProjectionSource(
                     handleRedirect(oldId = oldId, newId = newId)
                 }
             }
+            launch {
+                mediaRefreshCoordinator.localCopiesRemoved.collect { cloudIds ->
+                    handleLocalCopiesRemoved(cloudIds)
+                }
+            }
         }
     }
 
@@ -139,55 +144,11 @@ class RemoteTimelineProjectionSource(
             }
 
             if (linkLocalCopies && change.upserted.isNotEmpty() && working.isNotEmpty()) {
-                val targetCloudIds = HashSet<String>(change.upserted.size * 2).apply {
-                    addAll(change.upserted)
-                    for (oldCloudId in change.upserted) {
-                        mediaRefreshCoordinator.resolveRedirect("cloud_$oldCloudId")
-                            ?.removePrefix("cloud_")
-                            ?.takeIf { it.isNotEmpty() }
-                            ?.let(::add)
-                    }
-                }
-                val affected = working.filter { item -> item.cloudId in targetCloudIds }
-                if (affected.isNotEmpty()) {
-                    val cloudIdsToFetch = affected.mapNotNullTo(LinkedHashSet()) { it.cloudId }.toList()
-                    val idsToFetch = affected.mapTo(LinkedHashSet()) { it.id }.toList()
-                    val (rowsByCloud, rowsById) = withContext(dispatchers.io) {
-                        val cloudRows = if (cloudIdsToFetch.isNotEmpty()) {
-                            mediaRepository.getAllByCloudIds(cloudIdsToFetch)
-                        } else {
-                            emptyList()
-                        }
-                        val idRows = if (idsToFetch.isNotEmpty()) {
-                            mediaRepository.getByIds(idsToFetch)
-                        } else {
-                            emptyList()
-                        }
-                        cloudRows to idRows
-                    }
-                    val preferredByCloudId = hydrator.indexPreferredByCloudId(rowsByCloud)
-                    val byIdMap = rowsById.associateBy { it.id }
-
-                    var anyUpsertApplied = false
-                    val refreshed = working.map { item ->
-                        if (item.cloudId !in targetCloudIds) {
-                            item
-                        } else {
-                            val entity = item.cloudId?.let(preferredByCloudId::get)
-                                ?: byIdMap[item.id]?.takeIf { it.cloudId != null }
-                            val replacement = entity?.toTimelineProjection()
-                            if (replacement != null && replacement != item) {
-                                anyUpsertApplied = true
-                                replacement
-                            } else {
-                                item
-                            }
-                        }
-                    }
-                    if (anyUpsertApplied) {
-                        working = refreshed
-                        modified = true
-                    }
+                val targetCloudIds = expandWithRedirects(change.upserted)
+                val refreshed = refreshCloudIdsFromRoom(working, targetCloudIds)
+                if (refreshed != null) {
+                    working = refreshed
+                    modified = true
                 }
             }
 
@@ -199,6 +160,75 @@ class RemoteTimelineProjectionSource(
                 }
             }
         }
+    }
+
+    private suspend fun handleLocalCopiesRemoved(cloudIds: Set<String>) {
+        if (!linkLocalCopies || cloudIds.isEmpty()) return
+        mutationMutex.withLock {
+            val epoch = stateEpoch.get()
+            val current = _state.value as? TimelineProjectionState.Loaded ?: return
+            if (current.items.isEmpty()) return
+            val targetCloudIds = expandWithRedirects(cloudIds)
+            val refreshed = refreshCloudIdsFromRoom(current.items, targetCloudIds) ?: return
+            synchronized(stateLock) {
+                if (stateEpoch.get() == epoch) {
+                    _state.value = TimelineProjectionState.Loaded(finalizeItems(refreshed))
+                }
+            }
+        }
+    }
+
+    private fun expandWithRedirects(cloudIds: Set<String>): Set<String> = HashSet<String>(cloudIds.size * 2).apply {
+        addAll(cloudIds)
+        for (oldCloudId in cloudIds) {
+            mediaRefreshCoordinator.resolveRedirect("cloud_$oldCloudId")
+                ?.removePrefix("cloud_")
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(::add)
+        }
+    }
+
+    private suspend fun refreshCloudIdsFromRoom(
+        existingItems: List<TimelineMediaProjection>,
+        targetCloudIds: Set<String>,
+    ): List<TimelineMediaProjection>? {
+        val affected = existingItems.filter { item -> item.cloudId in targetCloudIds }
+        if (affected.isEmpty()) return null
+        val cloudIdsToFetch = affected.mapNotNullTo(LinkedHashSet()) { it.cloudId }.toList()
+        val idsToFetch = affected.mapTo(LinkedHashSet()) { it.id }.toList()
+        val (rowsByCloud, rowsById) = withContext(dispatchers.io) {
+            val cloudRows = if (cloudIdsToFetch.isNotEmpty()) {
+                mediaRepository.getAllByCloudIds(cloudIdsToFetch)
+            } else {
+                emptyList()
+            }
+            val idRows = if (idsToFetch.isNotEmpty()) {
+                mediaRepository.getByIds(idsToFetch)
+            } else {
+                emptyList()
+            }
+            cloudRows to idRows
+        }
+        val preferredByCloudId = hydrator.indexPreferredByCloudId(rowsByCloud)
+        val byIdMap = rowsById.associateBy { it.id }
+
+        var anyUpsertApplied = false
+        val refreshed = existingItems.map { item ->
+            if (item.cloudId !in targetCloudIds) {
+                item
+            } else {
+                val entity = item.cloudId?.let(preferredByCloudId::get)
+                    ?: byIdMap[item.id]?.takeIf { it.cloudId != null }
+                val replacement = entity?.toTimelineProjection()
+                if (replacement != null && replacement != item) {
+                    anyUpsertApplied = true
+                    replacement
+                } else {
+                    item
+                }
+            }
+        }
+        return if (anyUpsertApplied) refreshed else null
     }
 
     private suspend fun handleRedirect(oldId: String, newId: String) {

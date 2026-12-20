@@ -55,6 +55,7 @@ fun MediaInfoPanel(
     onEditCaption: () -> Unit = {},
     baseUrl: String = "",
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed) {
         mediaInfoUiModel(
@@ -224,7 +225,10 @@ fun MediaInfoPanel(
 
             // Details Section
             if (model.hasDetailsSection) {
-                MediaDetailsSection(model = model)
+                MediaDetailsSection(
+                    model = model,
+                    onOpenCamera = onOpenCamera,
+                )
             }
         }
     }

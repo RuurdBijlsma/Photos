@@ -35,6 +35,18 @@ data object UploadActivityRoute
 @Serializable
 data object FreeUpSpaceRoute
 
+@Serializable
+data object CamerasRoute
+
+@Serializable
+data class CameraDetailRoute(
+    val make: String,
+    val model: String,
+)
+
+@Serializable
+data object BinRoute
+
 /**
  * Generic source contract for the media viewer across local, album, and remote collection screens.
  * Route-reconstructible sources persist across process death; ephemeral session-only sources

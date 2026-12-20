@@ -96,6 +96,8 @@ import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
+import dev.ruurd.photos.features.cameras.CameraDetailViewModel
+import dev.ruurd.photos.features.cameras.CamerasViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
@@ -191,6 +193,8 @@ interface AppContainer {
         startEditingTitle: Boolean = false,
     ): ViewModelProvider.Factory
     fun albumPickerViewModelFactory(): ViewModelProvider.Factory
+    fun camerasViewModelFactory(): ViewModelProvider.Factory
+    fun cameraDetailViewModelFactory(make: String, model: String): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -782,6 +786,42 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 isOnlineFlow = networkMonitor.isOnline,
                 currentUserIdFlow = currentUserIdFlow,
+            )
+        }
+    }
+
+    override fun camerasViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            CamerasViewModel(
+                cameraRepository = cameraRepository,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+            )
+        }
+    }
+
+    override fun cameraDetailViewModelFactory(
+        make: String,
+        model: String,
+    ): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            CameraDetailViewModel(
+                make = make,
+                model = model,
+                cameraRepository = cameraRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
             )
         }
     }

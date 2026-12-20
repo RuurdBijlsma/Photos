@@ -107,6 +107,7 @@ fun MediaViewerScreen(
     deleteScope: CoroutineScope? = null,
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
     onJumpToTimeline: (mediaId: String) -> Unit = {},
@@ -487,6 +488,7 @@ fun MediaViewerScreen(
                 onEditDateTime = viewModel::openDateTimeEditor,
                 onEditCaption = { mediaId -> viewModel.openCaptionEditor(mediaId) },
                 onOpenAlbum = onOpenAlbum,
+                onOpenCamera = onOpenCamera,
             )
         }
 

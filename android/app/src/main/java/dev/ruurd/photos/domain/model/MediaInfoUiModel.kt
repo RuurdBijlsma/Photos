@@ -34,6 +34,7 @@ data class MediaInfoUiModel(
     val hasDetailsFailed: Boolean,
     val cameraName: String?,
     val lensName: String?,
+    val cameraRouteTarget: Pair<String, String>? = null,
     val primaryExifMetrics: List<Pair<String, String>>,
     val secondaryExifMetrics: List<Pair<String, String>>,
     val fileName: String?,
@@ -71,6 +72,7 @@ fun mediaInfoUiModel(
     val camera = details?.camera ?: localInfo?.camera
     val cameraName = MediaInfoFormat.cameraName(camera)
     val lensName = MediaInfoFormat.lensName(camera)
+    val cameraRouteTarget = MediaInfoFormat.normalizeCameraRouteTarget(camera)
     val aperture = MediaInfoFormat.apertureLabel(camera?.aperture)
     val shutter = MediaInfoFormat.exposureLabel(camera?.exposureTime)
     val focal = MediaInfoFormat.focalLabel(camera?.focalLength, camera?.focalLengthIn35mm)
@@ -132,6 +134,7 @@ fun mediaInfoUiModel(
         hasDetailsFailed = hasDetailsFailed,
         cameraName = cameraName,
         lensName = lensName,
+        cameraRouteTarget = cameraRouteTarget,
         primaryExifMetrics = primaryExifMetrics,
         secondaryExifMetrics = secondaryExifMetrics,
         fileName = fileName,

@@ -20,8 +20,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
@@ -87,6 +90,8 @@ fun CollectionsTabContent(
     contentPadding: PaddingValues = PaddingValues(),
     onAlbumCreated: (albumId: String) -> Unit = onAlbumClick,
     onCreateAlbumError: (String) -> Unit = {},
+    onCamerasClick: () -> Unit = {},
+    onBinClick: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var isCreatingAlbum by remember { mutableStateOf(false) }
@@ -267,6 +272,107 @@ fun CollectionsTabContent(
             PlaceholderSectionCard(
                 icon = Icons.Outlined.Face,
                 text = "People and pets will appear here in a later update.",
+            )
+        }
+        item(key = "library_section") {
+            Spacer(modifier = Modifier.height(12.dp))
+            SectionHeader(title = "Library")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                CollectionNavigationCard(
+                    icon = Icons.Outlined.CameraAlt,
+                    title = "Cameras",
+                    subtitle = "Browse photos by camera",
+                    shape = RoundedCornerShape(
+                        topStart = PhotosRadii.NestedCard,
+                        topEnd = PhotosRadii.NestedCard,
+                        bottomStart = 6.dp,
+                        bottomEnd = 6.dp,
+                    ),
+                    onClick = onCamerasClick,
+                )
+                CollectionNavigationCard(
+                    icon = Icons.Outlined.DeleteOutline,
+                    title = "Bin",
+                    subtitle = "Restore or permanently delete items",
+                    shape = RoundedCornerShape(
+                        topStart = 6.dp,
+                        topEnd = 6.dp,
+                        bottomStart = PhotosRadii.NestedCard,
+                        bottomEnd = PhotosRadii.NestedCard,
+                    ),
+                    onClick = onBinClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionNavigationCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
     }

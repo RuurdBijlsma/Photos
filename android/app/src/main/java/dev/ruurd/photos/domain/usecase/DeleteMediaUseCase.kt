@@ -176,15 +176,22 @@ class DeleteMediaUseCase(
             val removed = mediaRepository.withTransaction {
                 applyDeviceDeletion(chunkRows)
             }
+            val affectedSyncedCloudIds = LinkedHashSet<String>()
             for (row in chunkRows) {
                 acc.affectedMediaIds += row.id
                 acc.deviceDeletedMediaIds += row.id
                 shareCache.evict(row.id)
+                if (row.syncStatus == SyncStatus.SYNCED) {
+                    row.cloudId?.let(affectedSyncedCloudIds::add)
+                }
             }
             for (row in removed) {
                 acc.removedMediaIds += row.id
                 memoryCacheKeyRegistry.remove(row.id)
                 row.cloudId?.let { shareCache.evict(it) }
+            }
+            if (affectedSyncedCloudIds.isNotEmpty()) {
+                mediaRefreshCoordinator.onLocalCopiesRemoved(affectedSyncedCloudIds)
             }
             onDeviceProgress(acc.deviceDeletedMediaIds.size, localRows.size)
         }

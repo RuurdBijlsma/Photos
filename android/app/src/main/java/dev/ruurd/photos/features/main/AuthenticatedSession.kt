@@ -6,14 +6,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +74,9 @@ import dev.ruurd.photos.core.navigation.AlbumsRoute
 import dev.ruurd.photos.core.navigation.BackupDeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.BackupOptionsRoute
 import dev.ruurd.photos.core.navigation.BackupSettingsRoute
+import dev.ruurd.photos.core.navigation.BinRoute
+import dev.ruurd.photos.core.navigation.CameraDetailRoute
+import dev.ruurd.photos.core.navigation.CamerasRoute
 import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.FreeUpSpaceRoute
@@ -87,6 +104,10 @@ import dev.ruurd.photos.features.backup.FreeUpSpaceScreen
 import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityScreen
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
+import dev.ruurd.photos.features.cameras.CameraDetailScreen
+import dev.ruurd.photos.features.cameras.CameraDetailViewModel
+import dev.ruurd.photos.features.cameras.CamerasOverviewScreen
+import dev.ruurd.photos.features.cameras.CamerasViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
@@ -293,6 +314,29 @@ internal fun AuthenticatedSession(
             }
         }
 
+        fun openCameraFromViewer(
+            sourceEntryId: String,
+            make: String,
+            model: String,
+        ) {
+            val topEntry = navController.currentBackStackEntry
+            if (topEntry == null || topEntry.id != sourceEntryId) return
+            val alreadyOnCamera = topEntry.destination.hasRoute<CameraDetailRoute>() &&
+                topEntry.toRoute<CameraDetailRoute>().let { route ->
+                    route.make.trim().equals(make.trim(), ignoreCase = true) &&
+                        route.model.trim().equals(model.trim(), ignoreCase = true)
+                }
+            hiddenMediaByEntry.remove(sourceEntryId)
+            if (alreadyOnCamera) {
+                pendingScrollSignals[sourceEntryId]?.clear()
+                viewerStack.remove(sourceEntryId)
+                sessionHolder.clearViewerStore(sourceEntryId)
+            } else {
+                viewerStack.suspendForPush(sourceEntryId)
+                navController.navigate(CameraDetailRoute(make = make, model = model))
+            }
+        }
+
         fun jumpToTimeline(mediaId: String) {
             val resolvedId = container.mediaRefreshCoordinator.resolveRedirect(mediaId) ?: mediaId
             sessionHolder.clearAllViewerStores()
@@ -422,6 +466,9 @@ internal fun AuthenticatedSession(
                         onOpenNewAlbum = { albumId ->
                             openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
                         },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
+                        },
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
                         },
@@ -462,6 +509,8 @@ internal fun AuthenticatedSession(
                             onCreateAlbum = albumsViewModel::createAlbum,
                             onOpenBackupSettings = { navController.navigate(BackupSettingsRoute) },
                             onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
+                            onOpenCameras = { navController.navigate(CamerasRoute) },
+                            onOpenBin = { navController.navigate(BinRoute) },
                             onUndoAvailable = ::offerUndo,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
@@ -535,6 +584,9 @@ internal fun AuthenticatedSession(
                         onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
                         onOpenNewAlbum = { albumId ->
                             openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
+                        },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
                         },
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
@@ -620,6 +672,9 @@ internal fun AuthenticatedSession(
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
+                        },
                         onAlbumAdded = { targetAlbumId, message ->
                             offerAlbumAdded(entryId, targetAlbumId, message)
                         },
@@ -658,6 +713,106 @@ internal fun AuthenticatedSession(
                             },
                         )
                     }
+                }
+                composable<CamerasRoute> { backStackEntry ->
+                    val camerasViewModel: CamerasViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_cameras",
+                        factory = container.camerasViewModelFactory(),
+                    )
+                    CamerasOverviewScreen(
+                        viewModel = camerasViewModel,
+                        onBack = { navController.popBackStack() },
+                        onCameraClick = { make, model ->
+                            navController.navigate(CameraDetailRoute(make = make, model = model))
+                        },
+                    )
+                }
+                composable<CameraDetailRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val route = backStackEntry.toRoute<CameraDetailRoute>()
+                    val mainUiState by mainViewModel.uiState.collectAsState()
+                    val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val cameraDetailViewModel: CameraDetailViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_camera_${route.make.length}:${route.make}:${route.model}",
+                        factory = container.cameraDetailViewModelFactory(
+                            make = route.make,
+                            model = route.model,
+                        ),
+                    )
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            if (mediaId != null) {
+                                hiddenMediaByEntry[entryId] = mediaId
+                            } else {
+                                hiddenMediaByEntry.remove(entryId)
+                            }
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack.updateActiveMediaId(entryId, activeId)
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry.remove(entryId)
+                            viewerStack.remove(entryId)
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenNewAlbum = { targetAlbumId ->
+                            openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
+                        },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
+                        },
+                        onAlbumAdded = { targetAlbumId, message ->
+                            offerAlbumAdded(entryId, targetAlbumId, message)
+                        },
+                        onJumpToTimeline = ::jumpToTimeline,
+                        projectionSourceOverride = cameraDetailViewModel.projectionSource,
+                        allowJumpToTimeline = true,
+                    ) { _, entryHiddenMediaId, pendingScrollSignal ->
+                        CameraDetailScreen(
+                            viewModel = cameraDetailViewModel,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
+                            hiddenMediaId = entryHiddenMediaId,
+                            pendingScrollSignal = pendingScrollSignal,
+                            onUndoAvailable = ::offerUndo,
+                            onOpenAlbum = { targetAlbumId ->
+                                navController.navigate(AlbumDetailRoute(targetAlbumId))
+                            },
+                            onAlbumCreated = ::openNewAlbum,
+                            onBack = { navController.popBackStack() },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Camera(route.make, route.model),
+                                )
+                            },
+                        )
+                    }
+                }
+                composable<BinRoute> {
+                    BinRoutePlaceholder(onBack = { navController.popBackStack() })
                 }
                 composable<BackupSettingsRoute> {
                     val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
@@ -766,6 +921,7 @@ private fun ViewerHost(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
     projectionSourceOverride: TimelineProjectionSource? = null,
@@ -830,6 +986,7 @@ private fun ViewerHost(
                         albumPickerActions = albumPickerActions,
                         onOpenAlbum = onOpenAlbum,
                         onOpenNewAlbum = onOpenNewAlbum,
+                        onOpenCamera = onOpenCamera,
                         onAlbumAdded = onAlbumAdded,
                         onRegisterOpaqueCheck = { check -> opaqueViewerCheck = check },
                         onJumpToTimeline = onJumpToTimeline,
@@ -1033,6 +1190,7 @@ private fun SessionMediaViewer(
     albumPickerActions: AlbumPickerActions,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
@@ -1080,8 +1238,51 @@ private fun SessionMediaViewer(
         albumPickerActions = albumPickerActions,
         onOpenAlbum = onOpenAlbum,
         onOpenNewAlbum = onOpenNewAlbum,
+        onOpenCamera = onOpenCamera.takeIf { source != ViewerSource.Bin },
         onAlbumAdded = onAlbumAdded,
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,
         onJumpToTimeline = onJumpToTimeline,
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun BinRoutePlaceholder(
+    onBack: () -> Unit,
+) {
+    val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
+        .asPaddingValues()
+        .calculateTopPadding()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(top = statusBarHeight),
+    ) {
+        TopAppBar(
+            title = { Text("Bin") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                    )
+                }
+            },
+            windowInsets = WindowInsets(0, 0, 0, 0),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Bin will appear here in the next update.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

@@ -127,6 +127,8 @@ fun MainScreen(
         { _, _, _ -> Result.failure(IllegalStateException("Album creation is unavailable.")) },
     onOpenBackupSettings: () -> Unit = {},
     onOpenFreeUpSpace: () -> Unit = {},
+    onOpenCameras: () -> Unit = {},
+    onOpenBin: () -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -311,6 +313,8 @@ fun MainScreen(
                     onCreateAlbumError = { msg ->
                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
+                    onCamerasClick = onOpenCameras,
+                    onBinClick = onOpenBin,
                 )
             }
 
