@@ -84,7 +84,7 @@ changing anything on the startup path. Practical rules:
 ## Networking & media data
 
 - Retrofit converter order is `Scalars` → `Proto` → `kotlinx-serialization` (`photosApiConverterFactories()` in
-  `di/AppContainer.kt`). kotlinx-serialization claims every type and throws for protobuf responses, and Retrofit 3
+  `di/NetworkModule.kt`). kotlinx-serialization claims every type and throws for protobuf responses, and Retrofit 3
   resolves converters lazily on the first call, so a wrong order fails at runtime (sync notification), not at
   `create()`. `di/PhotosApiConvertersTest.kt` guards it.
 - Photo endpoints key on the server's `cloudId`, never Room's surrogate `id`.

@@ -58,9 +58,12 @@
         and `p.face_thumb_id`, and order deterministically for the mobile panel: named people first, case-insensitive by
         trimmed name, then unnamed people by `p.id` (or equivalently let the client apply the same stable ordering; the server
         order should already be deterministic).
-    * Fetch people alongside the existing item/albums lookup in `get_full_item_handler` after the ownership/album-access check
-      (or in the same `try_join!` and discard when access fails), and include them in the JSON response. Do **not** add people
-      to the `PUT /api/photos/{cloudId}/item` response.
+    * Fetch people in `get_full_item_handler` **only after** verifying `item.user_id == user.id && !item.deleted` (avoiding
+      unnecessary queries for unowned shared-album items or soft-deleted items), and include `people` in the JSON response.
+      Soft-deleted items viewed in **Bin** (Phase 7A) therefore intentionally return `people: []` (matching `albums: []` and
+      preventing links to a person page that excludes the deleted photo). Update the `MediaItemWithAlbums` struct literal in
+      `server/crates/apps/api/src/routes/photos/handlers.rs` (and optionally `web/src/scripts/types/api/fullPhoto.ts` if web
+      should type the new field). Do **not** add people to the `PUT /api/photos/{cloudId}/item` response.
     * The people list must include **both named and unnamed** recognized people: the viewer needs unnamed rows so the user can
       tap **"Unnamed"** to name them (see 8E). `face_thumb_id` remains optional; clients fall back to
       `GET /api/people/{id}/thumbnail`, which redirects to `/hosted/face-clusters/{clusterId}.webp` (using `face_thumb_id` if
@@ -74,7 +77,7 @@
       LEFT JOIN face_cluster fc ON fc.person_id = p.id
       LEFT JOIN face f ON f.face_cluster_id = fc.id
       LEFT JOIN visual_analysis va ON f.visual_analysis_id = va.id AND va.deleted = false
-      LEFT JOIN media_item mi ON mi.media_item_id = va.media_item_id
+      LEFT JOIN media_item mi ON mi.id = va.media_item_id
           AND mi.deleted = false AND mi.user_id = p.user_id
       ```
       with `COUNT(DISTINCT mi.id)::INT AS "photo_count!"` (or `COUNT(DISTINCT CASE WHEN mi.id IS NOT NULL THEN va.media_item_id END)`),
@@ -90,11 +93,16 @@
     * `GET /api/people` (`ListPeopleResponse`, Protobuf), `GET /api/people/{id}` (`FullPersonMediaResponse`, Protobuf),
       `PATCH /api/people/{id}`, `POST /api/people/{id}/merge`, and `POST /api/people/{id}/unmerge` are already routed under
       `people_protected_router` and scoped to `ApiUser.id`; confirm every handler returns `AppError::NotFound` for another
-      user's person ID and propagates 401 through the existing auth middleware.
+      user's person ID and propagates 401 through the existing auth middleware. Also note
+      `get_person_thumbnail_redirect_handler` currently falls back to `SELECT id FROM face_cluster WHERE person_id = $1` with
+      `.fetch_one(&pool)` (no `ORDER BY id LIMIT 1`, and no explicit `RowNotFound` → `AppError::NotFound` mapping when a
+      person is missing or has zero clusters); tighten that query while touching `people` handlers if desired.
     * `PATCH` uses `UpdateField<String>`: omitted fields stay unchanged, `"name": null` clears the name (so the person becomes
       **Unnamed**), `"name": "Ada"` sets it, and `"faceThumbId": "<clusterId>"` sets the cover. There is no server-side
-      uniqueness check on names; duplicate-name merging is a client flow (8C/8E). Blank strings are technically accepted by
-      the server, so Android must validate and send `null` when clearing, never `""`.
+      uniqueness check on names; duplicate-name merging is a client flow (8C/8E). The server also does not verify that
+      `face_thumb_id` belongs to `person_id`/`user_id` (only FK existence in `face_cluster`), so Android must validate
+      membership client-side (8B/8D). Blank strings are technically accepted by the server, so Android must validate and send
+      `null` when clearing, never `""`.
     * `POST /api/people/{id}/merge` takes `{ "targetPersonId": "<id>" }` in camelCase. Path `{id}` is the **source/survivor**;
       target is deleted. The server moves all target clusters to source, deletes target, keeps `COALESCE(source.name, target.name)`
       and `COALESCE(source.face_thumb_id, target.face_thumb_id)`, and treats `source == target` as a no-op after checking the
@@ -176,7 +184,9 @@
         cached list and expose an error without blanking the UI. `ensurePeopleLoaded()` fetches only when the cache is empty
         and no request is in flight.
       * `suspend fun refreshPersonMedia(personId: String, force: Boolean = false): Result<PersonMedia>` →
-        `GET /api/people/{id}`; deduplicate in-flight requests per ID. Update `personMedia[personId]` and also merge the
+        `GET /api/people/{id}`; deduplicate in-flight requests per ID when `force == false`. When `force == true` (such as
+        post-mutation refreshes), cancel/fence any pre-mutation in-flight load via a generation counter so a stale response can
+        neither be awaited nor overwrite the refreshed cache. Update `personMedia[personId]` and also merge the
         returned `person` summary into the cached `people` list so overview/carousel counts/names stay consistent. A `404`
         removes the person from the list and detail cache and returns a typed not-found result; network errors keep the last
         cached data and return a retryable failure.
@@ -185,23 +195,24 @@
       * Mutations (all require connectivity; return a typed `Result` distinguishing HTTP/offline/cancelled so screens can keep
         dialogs open on failure and show retryable messages):
         * `suspend fun updatePersonName(personId, name: String?): Result<Unit>` → `PATCH` with
-          `name = name?.trim()?.takeIf { it.isNotEmpty() }?.let(PatchField.Value) ?: PatchField.SetNull`. On success refresh
-          `GET /api/people/{id}` and `GET /api/people` (in parallel where possible; dedicated update returns 200 with empty
-          body, so refetch is required to learn server-normalized state) and emit invalidation for the person ID + affected
-          viewer caches.
+          `name = name?.trim()?.takeIf { it.isNotEmpty() }?.let(PatchField.Value) ?: PatchField.SetNull`. On success run
+          `mediaDetailsRepository.clear()`, then emit invalidation, then force-refresh `GET /api/people/{id}` and
+          `GET /api/people` (in parallel where possible; dedicated update returns 200 with empty body, so refetch is required
+          to learn server-normalized state).
         * `suspend fun updatePersonCover(personId, clusterId: String): Result<Unit>` → `PATCH { faceThumbId: Value(clusterId) }`;
-          validate `clusterId` is in the cached person's `faceClusterIds`, no-op if it is already the current cover; refresh
-          and invalidate.
+          validate `clusterId` is in the cached person's `faceClusterIds`, no-op if it is already the current cover; on success
+          run `mediaDetailsRepository.clear()`, emit invalidation, then force-refresh.
         * `suspend fun mergePeople(sourcePersonId: String, targetPersonId: String): Result<Unit>` → `POST /api/people/{sourceId}/merge`
-          with `MergePersonRequestDto(targetPersonId)`. Source survives; target must be removed from cached `people` and
-          `personMedia` on success, source detail refreshed (and target's active projection snapshot handled in 8D/8E). Emit
-          invalidation on success.
-        * `suspend fun unmergePerson(personId: String): Result<Unit>` → `POST /api/people/{id}/unmerge`; on success refresh
-          person detail (if still present) and people list, emit invalidation. Newly created unnamed people arrive via
-          `GET /api/people`; the kept person remains with the kept cluster.
-      * After every successful mutation, call the existing `mediaDetailsRepository.clear()` on `MediaDetailsRepository`
-        (implemented by `MediaDetailsRepositoryImpl` with a 64-entry `LruCache<String, MediaDetails>` plus
-        `SingleFlightGroup`: `peek` is cache-only, `get` single-flights `GET /item`, `evict(cloudIds)` cancels in-flight
+          with `MergePersonRequestDto(targetPersonId)`. Source survives; on success remove target from cached `people` and
+          `personMedia`, run `mediaDetailsRepository.clear()`, emit invalidation, then force-refresh source detail and people
+          list (target's active projection snapshot is retained in 8D/8E).
+        * `suspend fun unmergePerson(personId: String): Result<Unit>` → `POST /api/people/{id}/unmerge`; on success run
+          `mediaDetailsRepository.clear()`, emit invalidation, then force-refresh person detail (if still present) and people
+          list. Newly created unnamed people arrive via `GET /api/people`; the kept person remains with the kept cluster.
+      * Every successful mutation must follow the strict order **`mediaDetailsRepository.clear()` → emit `PeopleInvalidation`
+        → force-refresh `people` / `personMedia`** so any collector reacting to the invalidation never hits a stale LRU entry
+        before `clear()` runs. `MediaDetailsRepositoryImpl` backs `clear()` with a 64-entry `LruCache<String, MediaDetails>`
+        plus `SingleFlightGroup` (`peek` is cache-only, `get` single-flights `GET /item`, `evict(cloudIds)` cancels in-flight
         fetches and removes entries, `clear()` calls `fetches.clear()` and `cache.evictAll()`). `evict(cloudIds)` is not
         enough for person mutations because we do not know every photo containing a person; clearing the small 64-item LRU
         is intentional and cheap. In `DefaultAppContainer.clearSessionData()`, keep the existing sequence
@@ -312,7 +323,9 @@
       * Root `Surface` with `RoundedCornerShape(PhotosRadii.Card)`, height roughly 160–168dp at 3-column width (~132dp),
         tonal container chosen deterministically from `person.id.hashCode()` across a small set of Material role pairs
         (`primaryContainer`, `secondaryContainer`, `tertiaryContainer`, `primaryFixedDim`, `secondaryFixedDim`,
-        `tertiaryFixedDim`); pair with the corresponding `on*` color for contrast in light/dark theme. Add one soft oversized
+        `tertiaryFixedDim`); pair `*Container` with `on*Container` and `*FixedDim` with `on*Fixed` / `on*FixedVariant`
+        (not `on*Container`), and verify dark-mode saturation/contrast on device (falling back to standard container roles if
+        `*FixedDim` looks too bright in dark theme). Add one soft oversized
         decorative circle in `drawBehind` clipped to the card (low alpha) and a subtle 1dp inner border if needed for dark
         theme separation. No gradient over the face image.
       * Circular avatar 72–80dp centered near the top, with a 5–6dp outer halo ring (`colorScheme.surface`/container at
@@ -340,7 +353,8 @@
       is a dropdown/list of other **named** people from `peopleRepository.people`, excluding the current person, sorted
       case-insensitively by trimmed name; each row shows a 36dp avatar, name, and photo count, and selecting fills the field.
       If the people list is not loaded, call `ensurePeopleLoaded()` and show a small progress row inside the suggestions area;
-      keep Save disabled until loaded successfully so duplicate-name detection is never skipped. Offline or load failure shows
+      keep Save disabled until loaded successfully so duplicate-name detection is never skipped (clearing to blank cannot
+      collide, though disabling Save until loaded keeps the state machine simple and consistent). Offline or load failure shows
       `"Couldn't load existing names"` with Retry and disables Save.
     * Initial field text = current `name ?: ""`; autofocus only after the dialog settles (keyboard does not cover actions; use
       `imePadding`/inset-aware dialog). Actions: `Cancel` text button and `Save` tonal/filled button; Save shows inline spinner
@@ -365,11 +379,13 @@
         already succeeded, matching web); merge failure keeps the merge dialog open with a retryable error.
 * **Drag-to-merge on the overview (`PeopleOverviewScreen` / `PeopleViewModel`):**
     * **Gesture & visual feedback:**
-      * Attach a long-press-drag detector to each card (`pointerInput(person.id)` with `detectDragGesturesAfterLongPress`
-        or equivalent; do not use `combinedClickable` alone because drag movement is required). Normal taps still open detail
-        or the Unnamed pill as specified; the long-press timer uses `ViewConfiguration.longPressTimeoutMillis` (~500ms). On
-        `onDragStart` emit `HapticFeedbackType.LongPress`; if offline or a mutation/dialog is already active, cancel the drag
-        and show a short snackbar ("Connect to merge people." offline).
+      * Host the long-press-drag detector (`detectDragGesturesAfterLongPress`) on the **container `Box` above
+        `LazyVerticalGrid`**, hit-testing the starting card from the recorded root-bounds map (same pattern as
+        `JustifiedMediaGrid`'s drag-select) rather than attaching `pointerInput(person.id)` to individual grid cards. Otherwise
+        edge auto-scroll disposing the dragged card mid-scroll would cancel the active drag coroutine. Normal taps still open
+        detail or the Unnamed pill as specified; the long-press timer uses `ViewConfiguration.longPressTimeoutMillis` (~500ms).
+        On `onDragStart` emit `HapticFeedbackType.LongPress`; if offline or a mutation/dialog is already active, cancel the
+        drag and show a short snackbar ("Connect to merge people." offline).
       * Do **not** reorder or remove the dragged card in the grid while dragging. Keep the original slot in place at
         `alpha = 0.35f` with a dashed `primary` outline; render a lifted ghost card in a root `Box` overlay above the
         `LazyVerticalGrid` (never inside the lazy grid) that tracks the pointer in root coordinates with a slight scale
@@ -393,9 +409,10 @@
           `NameMergedPersonDialog`: title `"Name merged person"`, description `"Give this person a name before merging these
           two groups."`, text field (initial blank, autofocus), confirm button `"Merge"` disabled while blank/saving, Cancel.
           On confirm: trim validation (`isNotEmpty`), sequentially `PATCH source` with `{ name: trimmed }`; only after that
-          succeeds call `POST source/merge { targetPersonId: target.id }`. On name PATCH failure keep the dialog open and show
-          `"Couldn't name this person"`; on merge failure keep it open with `"Couldn't merge people"` and allow retry (name
-          is already set; retry must only repeat the merge). On success dismiss and show a brief confirmation snackbar
+          succeeds call `POST source/merge { targetPersonId: target.id }`. Track an explicit `hasNamedSourceForMerge: Boolean`
+          (or compare `source.name?.trim() == trimmed`) so if the name PATCH succeeds and the merge fails, retrying only
+          repeats `POST source/merge`. On name PATCH failure keep the dialog open and show `"Couldn't name this person"`; on
+          merge failure keep it open with `"Couldn't merge people"`. On success dismiss and show a brief confirmation snackbar
           (e.g. `"Merged into ${trimmed}"`). This prompt intentionally has no duplicate-name autocomplete/cascade, matching
           web's generic prompt for the both-unnamed overview case.
         * At least one named: open shared `MergePersonDialog(source, target)` without mutating; confirm calls
@@ -403,7 +420,8 @@
         * No target (dropped on empty space or same card): animate the ghost back/cancel and do nothing.
     * **`NameMergedPersonDialog` and `MergePersonDialog` (shared UI):**
       * `MergePersonDialog` uses `Dialog`/`AlertDialog` with `PhotosRadii.Dialog = 28.dp`, `surfaceContainerHigh` background,
-        icon badge (`AccountMultiplePlus`), title `"Are these the same person?"`, subtitle `"They can be merged together"`.
+        icon badge (Material equivalent such as `Icons.Outlined.GroupAdd` or `Icons.Outlined.MergeType` — web's
+        `AccountMultiplePlus` is MDI-only), title `"Are these the same person?"`, subtitle `"They can be merged together"`.
         Preview: target avatar 64dp + arrow (`→`) + source avatar 72dp with photo counts, divider, `"MERGED"` uppercase label
         (letterSpacing ~0.05em), result avatar 96–104dp (use source cover if source has `faceThumbId`, else target cover if
         present, else source's cluster/fallback; matching server COALESCE), result name = trimmed source name, else trimmed
@@ -480,9 +498,11 @@
         `hiddenMediaId = hiddenMediaByEntry[entryId]`, `pendingScrollSignal = pendingScrollSignalFor(entryId)`,
         `projectionSourceOverride = personDetailViewModel.projectionSource`, and the other existing `ViewerHost` callbacks.
         `ViewerHost` invokes its content with `(isViewerOpen, hiddenMediaId, pendingScrollSignal)`; the screen still needs
-        `isTopEntry = entryId == currentTopEntryId`, `isTopEntryViewerOpen` (compare `currentBackStackEntry` route to `PersonDetailRoute`),
-        and `skipStatusBarRestoreOnDispose` mirroring `AlbumDetailScreen`'s guard so a restored suspended viewer's system bars are not
-        clobbered on dispose.
+        `isTopEntry = entryId == currentTopEntryId`, session-level `isTopEntryViewerOpen` (`currentTopEntryId != null &&
+        currentTopEntryId in viewerStack`, matching `AuthenticatedSession.kt:576`), and `skipStatusBarRestoreOnDispose`
+        mirroring `AlbumDetailScreen`'s guard (only include `PersonDetailRoute` in `AlbumDetailScreen`'s
+        `skipStatusBarRestoreOnDispose` check if `PersonDetailScreen` actually uses dark-hero status bars rather than standard
+        tonal surface bars) so a restored suspended viewer's system bars are not clobbered on dispose.
       * `onOpenAlbum`/`onOpenNewAlbum` from the viewer reuse `openAlbumFromViewer(entryId, albumId, ...)`; `onAlbumAdded` uses
         `offerAlbumAdded`; `onJumpToTimeline = ::jumpToTimeline`; `onOpenPerson = { targetId -> openPersonFromViewer(entryId,
         targetId) }` (8E).
@@ -500,8 +520,10 @@
       * Update `DefaultAppContainer.projectionSourceFor(ViewerSource.Person)` from `EmptyTimelineProjectionSource` to a real source
         construction as a fallback for any viewer created without the entry override (e.g. a restored/detached Person viewer). Prefer
         a thin `stateIn(WhileSubscribed(5_000))` adapter that maps `peopleRepository.observePersonMedia(personId)` through
-        `RemoteMediaHydrator` (so it does not leak a `RemoteTimelineProjectionSource` observer in `applicationScope`), or add a
-        stop/close hook to `RemoteTimelineProjectionSource` before using it with application scope. Do not leave the Person branch on
+        `RemoteMediaHydrator` — mapping `null` (not cached yet) to `TimelineProjectionState.Loading` (never `Loaded(emptyList())`)
+        and triggering `refreshPersonMedia(personId)` if the cache is empty when started (so it does not leak a
+        `RemoteTimelineProjectionSource` observer in `applicationScope`), or add a stop/close hook to
+        `RemoteTimelineProjectionSource` before using it with application scope. Do not leave the Person branch on
         `EmptyTimelineProjectionSource`.
       * On init, observe `peopleRepository.observePersonMedia(personId)` and ensure a fresh load:
         * If cached media exists, render it immediately from `hydrateAndSet(items)` and silently refresh
@@ -515,8 +537,9 @@
         call `setLoading()`/`setItems(emptyList())` during a refresh that already has items; retain the last successful projection
         while a refresh or deletion-triggering merge is in flight so swipe/drag/rotation never snaps to empty. On a 404/first-load
         failure without cached items, clear the source to `Loaded(emptyList())`/not-found so stale items never show. If the active
-        person is deleted as a merge target while a viewer in this entry is open, keep the last `Loaded` items for the open viewer
-        until the entry/viewer is closed; new viewers opened from the survivor use the survivor ID.
+        person is deleted as a merge target while a viewer in this entry is open, ignore `null` emissions from
+        `observePersonMedia(personId)` once `projectionSource` already holds `Loaded` items so the open viewer keeps its last
+        snapshot until the entry/viewer is closed; new viewers opened from the survivor use the survivor ID.
       * All person items belong to the current user, so `unownedMediaIds` stays empty. Hydration links local copies through Room rows
         (usable local `id`/`localContentUri` when present, else `cloud_${cloudId}` `CLOUD_ONLY`) so delete/share/backup use the same
         IDs as album/folder screens. `PersonStore::get_person_media_items` only orders by `sort_timestamp DESC`; the hydrator's
@@ -600,8 +623,9 @@
           clusterId }`, optimistically shows a small spinner/disabled strip until completion, then refreshes header and
           overview; offline shows `"Connect to change the main photo."` and does not PATCH. Long-press tooltip optional but
           content descriptions mandatory.
-        * Unmerge action: alongside/under the strip when `faceClusterIds.size > 1`, a tonal `FilledTonalButton` with
-          `AccountMultipleRemove` icon and label `"Separate"` (or icon button + visible label; ensure discoverability and
+        * Unmerge action: alongside/under the strip when `faceClusterIds.size > 1`, a tonal `FilledTonalButton` with a
+          Material icon equivalent (e.g. `Icons.Outlined.CallSplit` or `Icons.Outlined.GroupRemove` — web's
+          `AccountMultipleRemove` is MDI-only) and label `"Separate"` (or icon button + visible label; ensure discoverability and
           48dp target). Tapping opens confirmation `AlertDialog` (28dp dialog radius): title `"Separate merged people?"`,
           body `"This will split this person into separate groups."`, warning/supporting line explaining that all other face
           groups become new unnamed people while this person keeps the main group/name, cancel `"Cancel"`, confirm
@@ -667,7 +691,8 @@
       `onEditDateTime = {}`, `canEditCaption = false`, `onEditCaption = {}`, `baseUrl = ""`, `onOpenAlbum = {}`) add
       `onOpenPerson: (personId: String) -> Unit = {}`, `onEditPersonName: (personId: String) -> Unit = {}`, and
       `onMergePerson: (personId: String) -> Unit = {}`. Render a `People` section (using the existing `MediaInfoSectionTitle`
-      style) **after Albums and before Location**, only when `model.people.isNotEmpty()`. Do not reserve an empty section or
+      style) **after Albums and before Location**, only when `model.people.isNotEmpty()` (soft-deleted items in Bin
+      intentionally return `people: []`, so the section stays hidden there). Do not reserve an empty section or
       placeholder when nobody is recognized. Rows are rounded `Surface`/row containers (nested-card corner or expressive pill);
       the panel's existing vertical spacing (16dp) and horizontal 20dp padding stay unchanged. Keep content height stable during
       merge by refreshing the whole list atomically.
@@ -675,14 +700,16 @@
       `MediaAlbumPreviewRow`):** 42–44dp circular avatar (`AsyncImage` from
       `"$baseUrl/hosted/face-clusters/$faceThumbId.webp"` if `faceThumbId != null`, else
       `"$baseUrl/api/people/$personId/thumbnail"`; fallback `Person` icon on tonal circle), name/Unnamed label with weight
-      1f, and a trailing merge icon button (`Icons.Outlined.AccountMultiplePlus` or equivalent, 48dp touch target,
+      1f, and a trailing merge icon button (Material equivalent such as `Icons.Outlined.GroupAdd` or
+      `Icons.Outlined.MergeType` — web's `AccountMultiplePlus` is MDI-only, 48dp touch target,
       contentDescription `"Merge ${displayName} with another person"`). Taps:
         * Avatar/photo, named name text, row background/count area → `onOpenPerson(person.id)`.
         * **Only** the italic `"Unnamed"` label on an unnamed row → `onEditPersonName(person.id)`. Make it a visually tappable
-          tertiary pill/text + tiny edit glyph with a 48dp-high interactive hit region, implemented as a foreground clickable
-          sibling over the row's background open-detail clickable (same layering rule as 8C) so the rest of the row still
-          opens the person page. Named rows have no name-edit tap in the viewer (they open detail; rename lives on the person
-          page, matching the agreed tap rules); the trailing merge action (`onMergePerson(person.id)`) is available for all rows.
+          tertiary pill/text + tiny edit glyph with a 48dp-high interactive hit region, laid out as a sibling inside the `Row`
+          between the avatar and trailing spacer/merge icon (not overlaid across the row) so its touch target never overlaps
+          the avatar or merge icon and the rest of the row still opens the person page. Named rows have no name-edit tap in
+          the viewer (they open detail; rename lives on the person page, matching the agreed tap rules); the trailing merge
+          action (`onMergePerson(person.id)`) is available for all rows.
         * Row content must not leak into the gesture-dismiss area of the info panel; rows remain inside the panel's existing
           scroll/drag mechanism, and merge icon taps do not trigger viewer drag/tap-to-hide-chrome.
 * **Viewer plumbing & actions (`MediaViewerScreen`, `MediaViewerPager`, `MediaViewerViewModel`, `AuthenticatedSession`):**
@@ -707,19 +734,20 @@
       Expose `peopleListState` (or collect repository state in the screen via ViewModel) and methods returning result objects
       for: `ensurePeopleLoaded`, `updatePersonName`, `mergePeople`, and `nameAndMerge` (both-unnamed flow), all delegating to
       `PeopleRepository` so cache-clearing/invalidation is centralized.
-    * `onOpenPerson` is passed from session; name/merge dialog state lives in a dedicated `ViewerPeopleCoordinator` following
-      the existing `ViewerCaptionCoordinator`/`ViewerDateTimeCoordinator` pattern (a class constructed in `MediaViewerViewModel`
-      with `viewModelScope`, `appScope`, `uiState`, `peopleRepository`, `mediaDetailsRepository`, and an image/details
-      invalidator), exposing dialog state in one flow and continuing to work while the viewer is suspended behind Person
-      detail. Keep dialog state savable where practical (person IDs / dialog mode), and clear it when the viewer is dismissed,
-      the active media item changes, or `onDismissFinished` runs (so rotation/restoration cannot apply a person edit to the
-      wrong photo). Never leave pending dialog state across an active item switch.
+    * `onOpenPerson` is passed from session; viewer-scoped people handling lives in a dedicated `ViewerPeopleCoordinator`
+      following the existing `ViewerCaptionCoordinator`/`ViewerDateTimeCoordinator` pattern (constructed in
+      `MediaViewerViewModel` with `viewModelScope`, `appScope`, `uiState`, `peopleRepository`, `mediaDetailsRepository`, and
+      an image/details invalidator), delegating name/collision/merge dialog state and mutations to the shared
+      `PeopleEditController` below so state is not duplicated across coordinators. Keep dialog state savable where practical
+      (person IDs / dialog mode), and clear it when the viewer is dismissed, the active media item changes, or
+      `onDismissFinished` runs (so rotation/restoration cannot apply a person edit to the wrong photo). Never leave pending
+      dialog state across an active item switch.
     * Keep the existing info panel refresh/paging behavior; the People section is data-driven from `uiState.detailsById`,
       so it appears automatically when `/item` details arrive for each active page and hides while details are loading/failed.
 * **Viewer naming, merge picker & both-unnamed flow (shared coordinator/dialogs):**
-    * Extract one shared `PeopleEditController`/state holder (or equivalent reusable suspend helper + composable dialog host)
-      used by `PeopleOverviewScreen`, `PersonDetailScreen`, and `MediaViewerScreen` for name/collision/merge prompts so the
-      three entry points cannot drift. It owns dialog state and performs sequential operations through `PeopleRepository`;
+    * Extract one shared `PeopleEditController`/state holder (and composable dialog host) wrapped by `PeopleViewModel`,
+      `PersonDetailViewModel`, and `ViewerPeopleCoordinator` so the three entry points cannot drift or duplicate dialog state.
+      It owns dialog state and performs sequential operations through `PeopleRepository`;
       screens only supply presentation flags (`isOnline`) and handle navigation results (`Merged(sourceId, targetId)`,
       `Renamed(personId)`, `NameCleared(personId)`, `Unmerged`).
     * Unnamed row tap in viewer:
@@ -778,9 +806,11 @@
           item until the next successful load—never show pre-mutation people. `MediaDetailsRepository.clear()` already cancels
           in-flight single-flight fetches, so a stale pre-mutation `/item` response cannot repopulate the cache.
         * Viewer mutation success messages come from the dialog/controller; failure messages do not invalidate caches.
-        * When a viewer is suspended behind Person detail (`setActive(false)` stops projection observers), invalidation
-          stripping and active-item reload still run in `viewModelScope`. If metadata loading is gated on the active state,
-          re-evaluate it on resume so returning to the suspended viewer never shows stale people from `detailsById`.
+        * When a viewer is suspended behind Person detail (`setActive(false)` stops projection observers and calls
+          `metadataLoader.cancelNonEssentialWork()`), synchronously strip `people` from `detailsById` in `viewModelScope`, but
+          do **not** call `loadActiveItemInfo()` while inactive. On resume, `setActive(true)`'s existing
+          `metadataLoader.evictStaleDetails(mediaDetailsRepository)` already detects every entry cleared by
+          `mediaDetailsRepository.clear()` and reloads the active item cleanly without wasted background fetches.
     * Navigation/consistency edge cases:
         * Person renamed/merged/unmerged while a Person detail entry for the deleted target is underneath or on top: redirect
          /replace dead `PersonDetailRoute(targetId)` entries to the survivor as described in 8C/8D; popping back must not land
