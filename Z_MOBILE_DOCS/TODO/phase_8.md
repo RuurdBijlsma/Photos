@@ -70,19 +70,44 @@
       set, else the first `face_cluster`). That public thumbnail route is unauthenticated and cacheable for 300s, so **never**
       put private cluster IDs in it; cluster IDs are only used through the existing public hosted face-cluster URL.
 * **Fix soft-deleted media in `PersonStore` counts:**
-    * `PersonStore::list_by_user_id` and `PersonStore::find_by_id` currently left-join `visual_analysis`/`media_item` without
-      filtering `deleted`, so `photo_count` and the list ordering count photos that `get_person_media_items` excludes. Update
-      both queries so the `LEFT JOIN` clauses carry the filters and preserve people with zero visible photos:
+    * `PersonStore::list_by_user_id` and `PersonStore::find_by_id` currently left-join `visual_analysis` without filtering
+      `deleted`, so `photo_count` and the list ordering count photos that `get_person_media_items` excludes. Also, aggregating
+      `COUNT(DISTINCT ...)` and `array_agg(DISTINCT fc.id)` in the same join multiplies `fc.id` across every face row (sorting
+      thousands of duplicate cluster IDs instead of a handful per person). Because `trg_media_item_soft_delete` in
+      `20251105174807_triggers.sql` keeps `visual_analysis.deleted` in sync with `media_item.deleted` (for both soft-deletes
+      and restores) and hard deletes cascade from `media_item` to `visual_analysis`, you can avoid joining `media_item` at all
+      and split cluster IDs and photo counts into separate per-person aggregates:
       ```sql
-      LEFT JOIN face_cluster fc ON fc.person_id = p.id
-      LEFT JOIN face f ON f.face_cluster_id = fc.id
-      LEFT JOIN visual_analysis va ON f.visual_analysis_id = va.id AND va.deleted = false
-      LEFT JOIN media_item mi ON mi.id = va.media_item_id
-          AND mi.deleted = false AND mi.user_id = p.user_id
+      WITH cluster_ids AS (
+          SELECT fc.person_id, array_agg(fc.id ORDER BY fc.id) AS face_cluster_ids
+          FROM face_cluster fc
+          WHERE fc.user_id = $1
+          GROUP BY fc.person_id
+      ),
+      photo_counts AS (
+          SELECT fc.person_id, COUNT(DISTINCT va.media_item_id)::INT AS photo_count
+          FROM face_cluster fc
+          JOIN face f ON f.face_cluster_id = fc.id
+          JOIN visual_analysis va ON f.visual_analysis_id = va.id
+              AND va.deleted = false AND va.user_id = $1
+          WHERE fc.user_id = $1
+          GROUP BY fc.person_id
+      )
+      SELECT
+          p.id,
+          p.name,
+          p.face_thumb_id,
+          COALESCE(pc.photo_count, 0) AS "photo_count!",
+          COALESCE(ci.face_cluster_ids, '{}') AS "face_cluster_ids!"
+      FROM person p
+      LEFT JOIN cluster_ids ci ON ci.person_id = p.id
+      LEFT JOIN photo_counts pc ON pc.person_id = p.id
+      WHERE p.user_id = $1
+      ORDER BY "photo_count!" DESC, p.id ASC
       ```
-      with `COUNT(DISTINCT mi.id)::INT AS "photo_count!"` (or `COUNT(DISTINCT CASE WHEN mi.id IS NOT NULL THEN va.media_item_id END)`),
-      and keep `COALESCE(array_agg(DISTINCT fc.id) FILTER (WHERE fc.id IS NOT NULL), '{}')` unchanged. `mi.user_id = p.user_id`
-      must be part of the join predicate so the count equals what `get_person_media_items` returns for that user.
+      (Apply the same split pattern scoped to `p.id = $1 AND p.user_id = $2` in `find_by_id`.) If you prefer joining
+      `media_item` for defense-in-depth, join on `mi.id = va.media_item_id AND mi.deleted = false AND mi.user_id = p.user_id`
+      — never `mi.media_item_id`.
     * Do not move non-deleted filters into `WHERE`: that would drop people with zero remaining photos and break cluster-only
       people created by `unmerge`. Verify a person whose only photo is soft-deleted still appears with `photo_count = 0`
       (matching web's `people` array membership) while `photo_count` is no longer inflated.
@@ -175,8 +200,9 @@
     * `PeopleRepository` interface + implementation, application-scoped and cleared on sign-out/session revocation:
       * `val people: StateFlow<ImmutableList<Person>>` (last successful list in memory; no Room schema this phase) and
         `val peopleLoadState: StateFlow<PeopleLoadState>` (`Idle`, `Loading`, `Refreshing`, `Loaded`, `Error(message)`).
-      * `val personMedia: StateFlow<Map<String, PersonMedia>>` (recent detail responses cached in memory, LRU-capped at 16–32
-        entries; evict oldest non-active entries when exceeded) or equivalent per-person observable cache.
+      * `val personMedia: StateFlow<Map<String, PersonMedia>>` (recent detail responses cached in memory, capped tightly —
+        e.g. `8–12` entries or ~`20k` total `SimpleTimelineItem`s across cached people, evicting oldest non-active entries
+        first — since top people can each hold thousands of items and the overview/carousel only need `people` summaries).
       * `val invalidations: SharedFlow<PeopleInvalidation>` (or a revision counter) emitted after successful person
         name/cover/merge/unmerge operations.
       * `suspend fun refreshPeople(force: Boolean = true): Result<Unit>` → `GET /api/people`; coalesce concurrent calls with
@@ -261,7 +287,9 @@
     * Add a session-scoped `PeopleViewModel` in `AuthenticatedSession` (`viewModel(key = "${userKey}_people", factory =
       container.peopleViewModelFactory())`) backed by `PeopleRepository`. Collect its `people`/`loadState` and pass
       `people`, `peopleLoading`, `onPersonClick`, `onViewAllPeopleClick`, and `onRefreshPeople` through `MainScreen` into
-      `CollectionsTabContent`. Do not put People networking into `MainViewModel` or `DeviceFoldersViewModel`.
+      `CollectionsTabContent`. Because `AuthenticatedSession` instantiates session ViewModels eagerly on mount, keep
+      `PeopleViewModel.init` free of network calls and keep `peopleRepository` out of `AppContainer.warmUp()` so cold-start
+      TTID/TTFD are unaffected. Do not put People networking into `MainViewModel` or `DeviceFoldersViewModel`.
     * Extend `CollectionsTabContent` (`features/folders/CollectionsTabContent.kt`, currently taking `folders`, `albums`,
       `isAutoBackupEnabled`, `baseUrl`, `isOnline`, folder/album callbacks, `onCreateAlbum`, `modifier`, `contentPadding`,
       `onAlbumCreated`, `onCreateAlbumError`) with optional People params defaulting to empty/loading-safe values so existing
@@ -286,10 +314,14 @@
         and clickable retry (`onRefreshPeople`). If offline with no cache, show "Connect to load people." with retry.
       * Trigger `onRefreshPeople()` lazily when the Collections destination becomes active (e.g. `LaunchedEffect` gated on
         `MainDestination.COLLECTIONS` and repository state; repository dedupes), and on app resume/pull if desired—do not poll.
-    * Make the tab's People avatar URLs safe: direct cluster URL `"$baseUrl/hosted/face-clusters/$clusterId.webp"` when a
-      `clusterId` exists (`faceThumbId ?: faceClusterIds.firstOrNull()`), else `"$baseUrl/api/people/$personId/thumbnail"` with
-      a local tonal fallback icon (`Icons.Outlined.Person` inside `CircleShape`). The URL changes when cover changes, so Coil
-      does not show a stale cover.
+    * Route all People avatar loads (carousel, overview, detail header, subcluster strip, dialogs, viewer info rows) through
+      one shared Coil helper (alongside `MediaImageRequests`) that prefers direct cluster URL
+      `"$baseUrl/hosted/face-clusters/$clusterId.webp"` when a `clusterId` exists (`faceThumbId ?: faceClusterIds.firstOrNull()`,
+      falling back to `"$baseUrl/api/people/$personId/thumbnail"` only when no cluster ID is known — avoiding the
+      `Redirect::temporary` round-trip and duplicate cache key), buckets pixel sizes to two shared tiers (`256×256` for avatars
+      `<= 80dp`, `384×384` for the `104–128dp` detail header) so one WebP decode hits memory cache across every surface,
+      sets `crossfade(false)` in scrolling lists/grids/carousels, and provides a local tonal fallback icon
+      (`Icons.Outlined.Person` inside `CircleShape`). The URL changes when cover changes, so Coil does not show a stale cover.
 * **Expressive People overview (`features/people/PeopleOverviewScreen.kt`, `PeopleViewModel.kt`, shared `PeopleComponents.kt`):**
     * **Visual direction:** Material 3 Expressive, not a web copy: warm tonal group headers, large shape personalities,
       oversized circular avatars framed by soft themed halos, pill-shaped labels/counts, and a light, spacious grid. Use existing
@@ -310,9 +342,11 @@
           into giant portrait posters.
       * **Section order must match web `PeopleLibrary.vue`:** named people first with **no "Named" header**, then the
         **"Unnamed"** section only if non-empty. Within each section sort `photoCount DESC` (tie-break by existing server order,
-        then `id`; do not reorder unstable web-like counts differently). Full-span header (`GridItemSpan(maxLineSpan)`) for
-        Unnamed: title `"Unnamed"` + tonal count pill `"${count}"` + optional one-line hint `"Tap a name to name this person."`.
-        Do not render an empty Named section or empty state header.
+        then `id`; do not reorder unstable web-like counts differently). Compute this partitioned/sorted state once in
+        `PeopleViewModel` (not in composable `remember`), and assign explicit `contentType` values (`"person_card"` and
+        `"unnamed_header"`) in `LazyVerticalGrid`. Full-span header (`GridItemSpan(maxLineSpan)`) for Unnamed: title
+        `"Unnamed"` + tonal count pill `"${count}"` + optional one-line hint `"Tap a name to name this person."`. Do not render
+        an empty Named section or empty state header.
       * Initial loading (no cache): delayed-by-150ms centered `CircularProgressIndicator` + `"Loading people…"` or skeleton
         cards in the grid. Pull refresh with existing data keeps cards visible and shows the pull indicator. No-cache error:
         centered illustration icon (`CloudOff`/`Outline`), `"Couldn't load people"`, secondary reason (`"Connect to load
@@ -533,7 +567,8 @@
       * On init, observe `peopleRepository.observePersonMedia(personId)` and ensure a fresh load:
         * If cached media exists, render it immediately from `hydrateAndSet(items)` and silently refresh
           (`refreshPersonMedia(personId, force = true)` when online; on failure keep cached items and surface non-fatal
-          offline/snackbar feedback).
+          offline/snackbar feedback). Short-circuit no-op silent refreshes (`newMedia == cachedMedia` — same `person` and
+          `items`) so re-opening a cached top person doesn't trigger redundant chunked Room queries, sorting, and layout work.
         * If no cache, show loading header/state and call `refreshPersonMedia(personId, force = true)`; on 404 show a
           non-retryable `"Person not found"` state with Back to People (and remove stale cached entry); on network error show
           retry.
@@ -563,8 +598,9 @@
         `val selection = MediaSelectionController()` and `imageRevisions` (mirroring `AlbumDetailViewModel`).
       * Viewport/layout recomputation combines `viewport` (`onViewportChanged(widthPx, density)`) with the grid-scale flow
         `gridScalePreferencesSource.preferences.map { it.gridScale(GridScaleViewer.PERSON) }.distinctUntilChanged()` exactly like
-        `AlbumDetailViewModel` builds `viewportWithGridScale`; feed `calculateTimelineLayoutUseCase(...)` with the hydrated
-        projections and retain the previous layout while refreshing. Add `GridScaleViewer.PERSON("grid_scale_person",
+        `AlbumDetailViewModel` builds `viewportWithGridScale`; run `calculateTimelineLayoutUseCase(...)` downstream through
+        `.mapLatest { ... }` with `debounceAfterFirst` (so overlapping refreshes or pinch steps cancel superseded layout
+        passes) and retain the previous layout while refreshing. Add `GridScaleViewer.PERSON("grid_scale_person",
         TimelineGridScale.JUSTIFIED_SMALL)` to `domain/model/TimelineGridScale.kt` (persisted by `GridScalePreferencesStore`, which
         iterates `GridScaleViewer.entries`), with `previewGridScale()`/`commitGridScale()` methods calling
         `gridScalePreferencesSource.previewGridScale`/`commitGridScale` like `AlbumDetailViewModel`; if the team prefers no new
@@ -619,8 +655,9 @@
           onSurfaceVariant); if `faceClusterIds.size > 1`, a `"Main photo"` label row and horizontally scrollable subcluster
           avatar strip. At `>= 600.dp` (tablet/landscape), enlarge avatar to 120–128dp and title to `headlineMedium`, keeping
           the same controls; ensure header max width/centering feels intentional rather than stretched edge-to-edge.
-        * Subcluster strip (only when `faceClusterIds.size > 1`): 44–48dp circular `AsyncImage`s from
-          `"$baseUrl/hosted/face-clusters/$clusterId.webp"`, spacing 8dp, each wrapped in a 48dp touch target. The current
+        * Subcluster strip (only when `faceClusterIds.size > 1`): `LazyRow` with `key = { it }` of 44–48dp circular avatars
+          (loaded through the shared `256×256` Coil helper with `crossfade(false)`), spacing 8dp, each wrapped in a 48dp touch
+          target — so heavily merged people (20–40+ clusters) don't compose and decode offscreen avatars up front. The current
           cover: highlight the cluster matching `currentClusterId = faceThumbId ?: faceClusterIds.firstOrNull()` (when
           `faceThumbId` is null the server falls back to the first cluster) with a 2dp primary ring and no click indication,
           disabled click, contentDescription `"Current main photo"`.
@@ -697,8 +734,11 @@
       `onOpenPerson: (personId: String) -> Unit = {}`, `onEditPersonName: (personId: String) -> Unit = {}`, and
       `onMergePerson: (personId: String) -> Unit = {}`. Render a `People` section (using the existing `MediaInfoSectionTitle`
       style) **after Albums and before Location**, only when `model.people.isNotEmpty()` (soft-deleted items in Bin
-      intentionally return `people: []`, so the section stays hidden there). Do not reserve an empty section or
-      placeholder when nobody is recognized. Rows are rounded `Surface`/row containers (nested-card corner or expressive pill);
+      intentionally return `people: []`, so the section stays hidden there). Because `InlineMediaInfoPanelLayout` measures
+      `MediaInfoPanel` with `Constraints.Infinity` height, consider collapsing very large group photos (e.g. > ~12 faces)
+      behind a `"Show all N"` toggle so swiping onto a crowd shot doesn't eagerly compose dozens of rows and avatar requests.
+      Do not reserve an empty section or placeholder when nobody is recognized. Rows are rounded `Surface`/row containers
+      (nested-card corner or expressive pill);
       the panel's existing vertical spacing (16dp) and horizontal 20dp padding stay unchanged. Keep content height stable during
       merge by refreshing the whole list atomically.
     * **Person row (`MediaPersonPreviewRow`, new composable in `MediaInfoSections.kt`, sharing the row rhythm of
@@ -769,12 +809,13 @@
           and simply reloads people.
     * Merge control on a viewer row:
         * Tapping the trailing merge icon opens a searchable `MergePersonPickerSheet` (`ModalBottomSheet`, `PhotosRadii.Sheet =
-          30.dp`, or width-capped dialog in landscape/tablet) titled `"Merge with…"`, excluding the current person. Search
-          filters case-insensitively by display name (Unnamed matches `"unnamed"`); rows show avatar, name/Unnamed, photo
-          count, and radio-free tap-to-choose semantics. When the picker opens, `ensurePeopleLoaded()` runs; show loading
-          rows/error with retry. If available, show a top `"In this photo"` group with other recognized people from the current
-          photo first, then `"All people"` sorted named alphabetically (case-insensitive) followed by unnamed by count/id;
-          dedupe by person ID. Selecting a target immediately closes the picker and hands off to the shared merge flow:
+          30.dp`, or width-capped dialog in landscape/tablet) titled `"Merge with…"`, excluding the current person. Pre-derive
+          the `"In this photo"` and `"All people"` groups (named alphabetically case-insensitive, then unnamed by count/id,
+          deduped by person ID) along with lowercase search keys once per open/emission rather than inside item lambdas, and
+          render in a `LazyColumn` with explicit `key` and `contentType`. Search filters case-insensitively by display name
+          (Unnamed matches `"unnamed"`); rows show avatar (shared `256×256` Coil helper), name/Unnamed, photo count, and
+          radio-free tap-to-choose semantics. When the picker opens, `ensurePeopleLoaded()` runs; show loading rows/error with
+          retry. Selecting a target immediately closes the picker and hands off to the shared merge flow:
           * Both source (tapped row, **survives**) and target (picked person, deleted) unnamed: open `NameMergedPersonDialog`
             (same copy/validation as 8C) and on confirm perform `PATCH source name` then `POST source/merge { target }`
             (stop on PATCH failure; retry only merge after name succeeds).
