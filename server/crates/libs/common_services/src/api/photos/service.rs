@@ -610,12 +610,22 @@ pub async fn update_media_item(
 ) -> Result<UpdateMediaItemResponse, AppError> {
     let mut current_id = media_item_id.to_owned();
 
-    let media_user_id = MediaItemStore::find_user_by_id(pool, media_item_id)
+    let existing_item = MediaItemStore::find_by_id(pool, media_item_id)
         .await?
         .ok_or_else(|| AppError::NotFound(media_item_id.to_owned()))?;
 
-    if media_user_id != user_id {
-        return Err(AppError::Forbidden("Denied".to_owned()));
+    if existing_item.user_id != user_id {
+        return Err(if existing_item.deleted {
+            AppError::NotFound(media_item_id.to_owned())
+        } else {
+            AppError::Forbidden("Denied".to_owned())
+        });
+    }
+
+    if existing_item.deleted {
+        return Err(AppError::BadRequest(
+            "Cannot modify a media item in the bin.".to_owned(),
+        ));
     }
 
     let UpdateMediaItemRequest {

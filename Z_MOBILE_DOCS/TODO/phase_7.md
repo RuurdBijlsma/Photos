@@ -12,46 +12,52 @@
 **Goal:** Consolidate Camera protos into `common.proto` and fix server `/item` and `/trash` gaps so Bin works
 consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
 
-- [ ] **Move Camera protos into `common.proto`:**
+- [x] **Move Camera protos into `common.proto`:**
     - Move `CameraInfo`, `ListCameraResponse`, and `FullCameraPhotosResponse` from
       `server/crates/libs/common_types/proto/web.proto` into `server/crates/libs/common_types/proto/common.proto`
       (`common_types/build.rs` already configures serde attributes for `.api.CameraInfo`, `.api.ListCameraResponse`, and
       `.api.FullCameraPhotosResponse`).
     - Keep `web/src/proto/` and `android/app/src/main/proto/` in sync, run `npm run proto:gen` in `web/`, update web
       imports (`cameraService.ts`, `cameraStore.ts`, `CamerasLibrary.vue`, etc.) from `generated/web` to
-      `generated/common`, verify `npm run lint` + `npm run build`, and commit a fresh `web/tests/perf/results/*.json`
-      file for CI's `perf-gate.yml`.
-- [ ] **Allow owners to inspect soft-deleted items via `GET /api/photos/{id}/item` (`media_item.rs`,
+      `generated/common` (plus `encodeURIComponent` in `cameraService.get`), verify `npm run lint` + `npm run build`,
+      and commit a fresh `web/tests/perf/results/*.json` file for CI's `perf-gate.yml`.
+- [x] **Allow owners to inspect soft-deleted items via `GET /api/photos/{id}/item` (`media_item.rs`,
   `media_item_store.rs`, `photos/handlers.rs`, `zip_handler.rs`):**
     - Add `pub deleted: bool` to `FullMediaItem` / `FullMediaItemRow`
       (`server/crates/libs/common_services/src/database/tables/media_item/media_item.rs`) and remove
       `AND mi.deleted = false` from `MediaItemStore::find_by_id` so soft-deleted items still return full metadata
-      instead of `404` when viewed in Bin on Android or Web (`ViewPhoto.vue`).
-    - Audit every `MediaItemStore::find_by_id` caller:
+      instead of `404` when viewed in Bin on Android or Web (`ViewPhoto.vue`, which hides Rotate / Move to bin / options
+      when `deleted` is true).
+    - Audit every `MediaItemStore::find_by_id` caller and soft-deleted mutation endpoints:
         - `photos/handlers.rs::get_full_item_handler`: explicitly reject non-owner access to soft-deleted items
           (`if item.deleted && item.user_id != user.id { return Err(AppError::NotFound(media_item_id)); }`). Note
           `AlbumStore::list_for_media_item` already joins `AND mi.deleted = false`, so `albums` returns `[]` for
           soft-deleted items (preventing stale album chips in Bin).
+        - `photos/service.rs::update_media_item` and `photos/handlers.rs::reprocess_media_item_handler`: reject
+          `deleted = true` items (`400 BadRequest` for owner, `404 NotFound` for non-owner) so binned items cannot be
+          mutated or reprocessed.
         - `album/service.rs::get_album_media_item`: already checks `AlbumStore::has_media_item` (`mi.deleted = false`);
           keep defensive `!item.deleted` enforcement.
         - `photos/zip_handler.rs::download_zip_stream_handler`: filter `!item.deleted` alongside
           `item.user_id == user.id` so library zip exports do not bundle soft-deleted items.
         - `photos/handlers.rs::get_pano_config`: on `photos_public_router`, keeping deleted panorama configs reachable
           by ID is accepted since they hold no sensitive data.
-    - Verify collaborator access controls: `AlbumStore::can_user_view_media_item` already filters `mi.deleted = false`,
-      so `download_full_file_by_id` and `stream_video_handler` cannot expose soft-deleted items to non-owner
-      shared-album collaborators, while `cached_store().get_rel_path_and_user_id_for_media_item` omits `deleted = false`
-      so owners can still preview, download, and stream soft-deleted items in Bin.
-- [ ] **Populate timestamps in `GET /api/trash` (`trash/service.rs::get_trash_items`):**
+    - Verify collaborator access controls: `AlbumStore::can_user_view_media_item` already filters `mi.deleted = false`
+      and `trash/service.rs` calls `cached_store().invalidate_all_album_view_access()`, so `download_full_file_by_id`
+      and `stream_video_handler` cannot expose soft-deleted items to non-owner shared-album collaborators, while
+      `cached_store().get_rel_path_and_user_id_for_media_item` omits `deleted = false` so owners can still preview,
+      download, and stream soft-deleted items in Bin.
+- [x] **Populate timestamps in `GET /api/trash` (`trash/service.rs::get_trash_items`):**
     - Update `get_trash_items` SQL to select
       `ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT AS "sort_timestamp?"` and
       `ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT AS "timezone_offset_minutes?"`
       (matching `camera/service.rs::get_camera_photos` and `album_store.rs::list_sorted_media_items`, and ordering by
       `sort_timestamp DESC, id DESC` for deterministic `FLAT` tie-breaking) so trashed items display accurate local
       capture timestamps in `ViewerTopBar` / `MediaInfoPanel` even offline or before `/item` resolves.
-- [ ] **Verification (7A):**
-    - Add `test_integration` coverage for `GET /api/photos/{id}/item` on soft-deleted owner items vs. non-owner
-      shared-album collaborators, `/api/trash` timestamps, and `/api/trash/restore` / `/api/trash/hard-delete`.
+- [x] **Verification (7A):**
+    - Add `test_integration` coverage for `GET /api/photos/{id}/item` and `/download` on soft-deleted owner items vs.
+      non-owner shared-album collaborators, soft-deleted `PUT /item` & `POST /reprocess` rejection, `/api/trash`
+      timestamps, and `/api/trash/restore` / `/api/trash/hard-delete`.
     - Regenerate `server/.sqlx/` (`./scripts/update_sqlx.ps1`) and run `just clippy` + `just test`.
 
 ---

@@ -79,7 +79,12 @@ pub async fn test_soft_deleted_item_access(context: &TestContext) -> Result<()> 
     assert_eq!(response.status(), StatusCode::OK);
 
     let item_url = format!("{base_url}/api/photos/{media_id}/item");
+    let download_url = format!("{base_url}/api/photos/{media_id}/download");
+    let reprocess_url = format!("{base_url}/api/photos/{media_id}/reprocess");
     let response = collaborator_client.get(&item_url).send().await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    // Warm the collaborator view-access cache before soft-deleting.
+    let response = collaborator_client.get(&download_url).send().await?;
     assert_eq!(response.status(), StatusCode::OK);
 
     let response = context
@@ -90,15 +95,30 @@ pub async fn test_soft_deleted_item_access(context: &TestContext) -> Result<()> 
         .await?;
     assert_eq!(response.status(), StatusCode::OK);
 
-    // Owners can still inspect soft-deleted items; albums are hidden.
+    // Owners can still inspect and download soft-deleted items; albums are hidden.
     let response = context.http_client.get(&item_url).send().await?;
     assert_eq!(response.status(), StatusCode::OK);
     let owner_item: MediaItemWithAlbums = response.json().await?;
     assert!(owner_item.media_item.deleted);
     assert!(owner_item.albums.is_empty());
+    let response = context.http_client.get(&download_url).send().await?;
+    assert_eq!(response.status(), StatusCode::OK);
 
-    // Collaborators lose access through shared albums once the item is in Bin.
+    // Binned items cannot be mutated or reprocessed.
+    let response = context
+        .http_client
+        .put(&item_url)
+        .json(&serde_json::json!({ "userCaption": "blocked while binned" }))
+        .send()
+        .await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = context.http_client.post(&reprocess_url).send().await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    // Collaborators lose both metadata and download access once the item is in Bin.
     let response = collaborator_client.get(&item_url).send().await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = collaborator_client.get(&download_url).send().await?;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let response = context
@@ -110,6 +130,8 @@ pub async fn test_soft_deleted_item_access(context: &TestContext) -> Result<()> 
     assert_eq!(response.status(), StatusCode::OK);
 
     let response = collaborator_client.get(&item_url).send().await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = collaborator_client.get(&download_url).send().await?;
     assert_eq!(response.status(), StatusCode::OK);
 
     Ok(())

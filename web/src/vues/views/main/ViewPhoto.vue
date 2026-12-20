@@ -201,6 +201,7 @@ const isVideo = computed<boolean>(
 )
 
 const isMissing = computed<boolean>(() => !!fullImage.value?.missing_since)
+const isDeleted = computed<boolean>(() => !!fullImage.value?.deleted)
 
 const rotation = computed(() => (id.value ? (viewPhotoStore.rotatedPhotos.get(id.value) ?? 0) : 0))
 
@@ -567,6 +568,7 @@ useDetailTitle(mediaDetailTitle, { fallback: 'Photo' })
         <template v-if="authStore.isAuthenticated">
           <v-btn
             v-if="
+              !isDeleted &&
               !isMissing &&
               fullImage &&
               !isVideo &&
@@ -621,12 +623,12 @@ useDetailTitle(mediaDetailTitle, { fallback: 'Photo' })
             rounded="xl"
             :icon="MdiTrashCanOutline"
             variant="plain"
-            v-if="id"
+            v-if="id && !isDeleted"
             @click="moveToBin()"
             :loading="binStore.softDeleteLoading"
             v-tooltip="{ text: 'Move to bin', location: 'bottom', attach: true, width: 140 }"
           />
-          <v-menu v-model="optionsOpen">
+          <v-menu v-if="!isDeleted" v-model="optionsOpen">
             <template v-slot:activator="{ props }">
               <v-btn rounded="xl" :icon="MdiDotsHorizontal" variant="plain" v-bind="props" />
             </template>

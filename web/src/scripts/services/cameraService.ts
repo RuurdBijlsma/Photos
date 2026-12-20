@@ -11,9 +11,12 @@ const cameraService = {
   },
 
   async get(make: string, model: string): Promise<FullCameraPhotosResponse> {
-    const response = await apiClient.get(`/camera/${make}/${model}`, {
-      responseType: 'arraybuffer',
-    })
+    const response = await apiClient.get(
+      `/camera/${encodeURIComponent(make)}/${encodeURIComponent(model)}`,
+      {
+        responseType: 'arraybuffer',
+      },
+    )
     const buffer = new Uint8Array(response.data)
     return FullCameraPhotosResponse.decode(buffer)
   },
