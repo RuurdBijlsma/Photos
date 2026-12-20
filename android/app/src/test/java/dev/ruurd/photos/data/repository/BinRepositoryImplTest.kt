@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -451,6 +452,9 @@ class BinRepositoryImplTest {
 
         restoreJob = launch { repository.restore(listOf("c1")) }
         advanceUntilIdle()
+        // Reconciliation is detached into `appScope` (here: backgroundScope) so it survives the
+        // cancelled caller. advanceUntilIdle stops once only background work remains, so drain it.
+        runCurrent()
 
         assertTrue(restoreJob.isCancelled)
         assertEquals(SyncStatus.SYNCED, backing.getById("local_1")?.syncStatus)
