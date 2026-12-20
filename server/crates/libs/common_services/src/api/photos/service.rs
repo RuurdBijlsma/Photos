@@ -601,6 +601,8 @@ async fn apply_datetime_write(
     Ok(())
 }
 
+// The three update stages (orientation, GPS/datetime, caption) are one linear flow; splitting would only add plumbing
+#[allow(clippy::too_many_lines)]
 pub async fn update_media_item(
     pool: &PgPool,
     settings: &IngestSettings,

@@ -18,6 +18,7 @@ use reqwest::cookie::Jar;
 use std::sync::Arc;
 use tokio::fs;
 
+#[allow(clippy::too_many_lines)]
 pub async fn test_soft_deleted_item_access(context: &TestContext) -> Result<()> {
     login(context).await?;
     let base_url = &context.settings.api.public_url;
