@@ -921,9 +921,9 @@ private fun ViewerHost(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
-    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     projectionSourceOverride: TimelineProjectionSource? = null,
     allowJumpToTimeline: Boolean = true,
     content: @Composable (
@@ -1190,10 +1190,10 @@ private fun SessionMediaViewer(
     albumPickerActions: AlbumPickerActions,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
-    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
+    onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     projectionSourceOverride: TimelineProjectionSource? = null,
     allowJumpToTimeline: Boolean = true,
 ) {
