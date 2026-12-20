@@ -201,7 +201,11 @@ const isVideo = computed<boolean>(
 )
 
 const isMissing = computed<boolean>(() => !!fullImage.value?.missing_since)
-const isDeleted = computed<boolean>(() => !!fullImage.value?.deleted)
+const isDeleted = computed<boolean>(() => {
+  // Shared items never carry `deleted` (the server rejects trashed items on shared links)
+  const item = fullImage.value
+  return item != null && 'deleted' in item && !!item.deleted
+})
 
 const rotation = computed(() => (id.value ? (viewPhotoStore.rotatedPhotos.get(id.value) ?? 0) : 0))
 
