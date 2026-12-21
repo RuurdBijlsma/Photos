@@ -131,11 +131,10 @@ pub async fn perma_delete_items(
     // Delete original files from disk and then clean up DB and thumbnails
     for item in items {
         let file_path = media_root.join(&item.relative_path);
-        if file_path.exists() {
-            info!("Removing original media file: {}", file_path.display());
-            if let Err(e) = fs::remove_file(&file_path).await {
-                // Return an error if we fail to remove an existing file.
-                // If the file is already missing, delete_item_and_thumbnails will still clean up the DB.
+        match fs::remove_file(&file_path).await {
+            Ok(()) => info!("Removing original media file: {}", file_path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
                 return Err(AppError::Internal(color_eyre::eyre::eyre!(
                     "Failed to delete original file {}: {}",
                     item.relative_path,

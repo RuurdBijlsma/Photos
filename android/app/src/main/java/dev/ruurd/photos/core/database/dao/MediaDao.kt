@@ -96,11 +96,13 @@ interface MediaDao {
     )
     suspend fun getSyncedWithLocalUri(): List<MediaEntity>
 
-    /** Slim projection of `LOCAL_ONLY` rows with a BLAKE3 digest, for Bin restore hash re-linking. */
+    /** Slim projection of suppressed `LOCAL_ONLY` rows with a BLAKE3 digest, for Bin restore hash re-linking. */
     @Query(
         """
         SELECT id, blake3_hash FROM media_item
-        WHERE sync_status = 'LOCAL_ONLY' AND blake3_hash IS NOT NULL
+        WHERE sync_status = 'LOCAL_ONLY'
+          AND auto_backup_suppressed = 1
+          AND blake3_hash IS NOT NULL
         """,
     )
     suspend fun getHashedLocalOnlyRows(): List<HashedLocalRowRef>

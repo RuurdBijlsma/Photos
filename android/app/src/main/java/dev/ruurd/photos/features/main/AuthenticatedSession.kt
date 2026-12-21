@@ -104,6 +104,8 @@ import dev.ruurd.photos.features.backup.FreeUpSpaceScreen
 import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityScreen
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
+import dev.ruurd.photos.features.bin.BinScreen
+import dev.ruurd.photos.features.bin.BinViewModel
 import dev.ruurd.photos.features.cameras.CameraDetailScreen
 import dev.ruurd.photos.features.cameras.CameraDetailViewModel
 import dev.ruurd.photos.features.cameras.CamerasOverviewScreen
@@ -527,6 +529,11 @@ internal fun AuthenticatedSession(
                         onFolderClick = { bucketId ->
                             navController.navigate(DeviceFolderDetailRoute(bucketId))
                         },
+                        onSortSelected = deviceFoldersViewModel::setSort,
+                        onToggleViewMode = deviceFoldersViewModel::toggleViewMode,
+                        onOpenSearch = deviceFoldersViewModel::openSearch,
+                        onSearchQueryChanged = deviceFoldersViewModel::onSearchQueryChanged,
+                        onCloseSearch = deviceFoldersViewModel::closeSearch,
                     )
                 }
                 composable<AlbumsRoute> {
@@ -811,8 +818,74 @@ internal fun AuthenticatedSession(
                         )
                     }
                 }
-                composable<BinRoute> {
-                    BinRoutePlaceholder(onBack = { navController.popBackStack() })
+                composable<BinRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val mainUiState by mainViewModel.uiState.collectAsState()
+                    val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val binViewModel: BinViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_bin",
+                        factory = container.binViewModelFactory(),
+                    )
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            if (mediaId != null) {
+                                hiddenMediaByEntry[entryId] = mediaId
+                            } else {
+                                hiddenMediaByEntry.remove(entryId)
+                            }
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack.updateActiveMediaId(entryId, activeId)
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry.remove(entryId)
+                            viewerStack.remove(entryId)
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenNewAlbum = { targetAlbumId ->
+                            openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
+                        },
+                        onAlbumAdded = { targetAlbumId, message ->
+                            offerAlbumAdded(entryId, targetAlbumId, message)
+                        },
+                        onJumpToTimeline = ::jumpToTimeline,
+                        projectionSourceOverride = binViewModel.projectionSource,
+                        allowJumpToTimeline = false,
+                    ) { _, entryHiddenMediaId, pendingScrollSignal ->
+                        BinScreen(
+                            viewModel = binViewModel,
+                            onBack = { navController.popBackStack() },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Bin,
+                                )
+                            },
+                            hiddenMediaId = entryHiddenMediaId,
+                            pendingScrollSignal = pendingScrollSignal,
+                        )
+                    }
                 }
                 composable<BackupSettingsRoute> {
                     val backupSettingsViewModel: BackupSettingsViewModel = viewModel(
@@ -1243,46 +1316,4 @@ private fun SessionMediaViewer(
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,
         onJumpToTimeline = onJumpToTimeline,
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun BinRoutePlaceholder(
-    onBack: () -> Unit,
-) {
-    val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
-        .asPaddingValues()
-        .calculateTopPadding()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(top = statusBarHeight),
-    ) {
-        TopAppBar(
-            title = { Text("Bin") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                    )
-                }
-            },
-            windowInsets = WindowInsets(0, 0, 0, 0),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "Bin will appear here in the next update.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }

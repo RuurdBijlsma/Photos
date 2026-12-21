@@ -151,7 +151,7 @@ private fun MediaViewerPageContent(
     val isMutating = item.id in uiState.mutatingIds || pendingRotationDegrees != 0
     val isTransferring = item.id in uiState.activeTransferIds
     val isOwned = uiState.isOwned(item.id)
-    val canEditDateTime = !isMutating &&
+    val canEditDateTime = !uiState.isBinMode && !isMutating &&
         MediaMutationPolicy.canEditDateTime(
             item,
             itemDetails,
@@ -160,7 +160,7 @@ private fun MediaViewerPageContent(
             isTransferring = isTransferring,
             isOwned = isOwned,
         )
-    val canEditTimezone = !isMutating &&
+    val canEditTimezone = !uiState.isBinMode && !isMutating &&
         MediaMutationPolicy.canEditTimezone(
             item,
             itemDetails,
@@ -169,12 +169,13 @@ private fun MediaViewerPageContent(
             isTransferring = isTransferring,
             isOwned = isOwned,
         )
-    val canEditCaption = MediaMutationPolicy.canEditCaption(
-        item = item,
-        details = itemDetails,
-        isOnline = isOnline,
-        isOwned = isOwned,
-    )
+    val canEditCaption = !uiState.isBinMode &&
+        MediaMutationPolicy.canEditCaption(
+            item = item,
+            details = itemDetails,
+            isOnline = isOnline,
+            isOwned = isOwned,
+        )
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -270,9 +271,10 @@ private fun MediaViewerPageContent(
                 onEditCaption = { onEditCaption(item.id) },
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
-                onOpenCamera = onOpenCamera,
+                onOpenCamera = onOpenCamera.takeIf { isOwned && !uiState.isBinMode },
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
+                isBinMode = uiState.isBinMode,
             )
         }
     }
@@ -366,6 +368,7 @@ private fun InlineMediaInfoPanelLayout(
     onOpenCamera: ((make: String, model: String) -> Unit)?,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
+    isBinMode: Boolean,
 ) {
     Layout(
         content = {
@@ -387,6 +390,7 @@ private fun InlineMediaInfoPanelLayout(
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },
+                isBinMode = isBinMode,
             )
         },
     ) { measurables, constraints ->

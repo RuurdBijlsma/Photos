@@ -66,6 +66,11 @@ fun ViewerChromeOverlay(
     videoChromeState: ViewerVideoChromeState? = null,
     canJumpToTimeline: Boolean = false,
     onJumpToTimeline: () -> Unit = {},
+    isBinMode: Boolean = false,
+    isBinActionEnabled: Boolean = false,
+    isPermanentDeleteVisible: Boolean = false,
+    onRestore: () -> Unit = {},
+    onDeletePermanently: () -> Unit = {},
 ) {
     // Ignoring visibility keeps the top bar anchored when statusBars() animates back in on tap.
     val statusBarPadding = WindowInsets.statusBarsIgnoringVisibility
@@ -121,6 +126,7 @@ fun ViewerChromeOverlay(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = statusBarPadding + 6.dp, start = 8.dp, end = 8.dp),
+            isBinMode = isBinMode,
         )
 
         if (alpha > 0.01f) {
@@ -151,6 +157,11 @@ fun ViewerChromeOverlay(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarPadding + 14.dp)
                     .graphicsLayer { this.alpha = alpha },
+                isBinMode = isBinMode,
+                isBinActionEnabled = isBinActionEnabled,
+                isPermanentDeleteVisible = isPermanentDeleteVisible,
+                onRestore = onRestore,
+                onDeletePermanently = onDeletePermanently,
             )
         }
     }

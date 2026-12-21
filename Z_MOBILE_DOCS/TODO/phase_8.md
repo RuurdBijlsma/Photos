@@ -323,7 +323,8 @@
       sets `crossfade(false)` in scrolling lists/grids/carousels, and provides a local tonal fallback icon
       (`Icons.Outlined.Person` inside `CircleShape`). The URL changes when cover changes, so Coil does not show a stale cover.
 * **Expressive People overview (`features/people/PeopleOverviewScreen.kt`, `PeopleViewModel.kt`, shared `PeopleComponents.kt`):**
-    * **Visual direction:** Material 3 Expressive, not a web copy: warm tonal group headers, large shape personalities,
+    * **Visual direction:** Material 3 Expressive, not a web copy (intentional exception to the standard square-cover
+      `CollectionOverviewComponents` pattern in `Style_and_Layout.md §6.8`): warm tonal group headers, large shape personalities,
       oversized circular avatars framed by soft themed halos, pill-shaped labels/counts, and a light, spacious grid. Use existing
       theme roles (`primaryContainer`, `secondaryContainer`, `tertiaryContainer`, `surfaceContainer*`, matching `on*` roles),
       existing `PhotosRadii` tokens (`Sheet = 30.dp`, `Dialog = 28.dp`, `Card = 24.dp`, `NestedCard = 16.dp`), Montserrat for

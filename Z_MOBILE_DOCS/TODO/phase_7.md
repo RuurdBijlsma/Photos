@@ -142,7 +142,7 @@ consistently for both Android and Web (`ViewPhoto.vue` / `BinView.vue`).
 **Goal:** Wire Cameras and Bin into Collections, build `CamerasOverviewScreen` and `CameraDetailScreen`, and make the
 Info sheet's camera card clickable.
 
-- [ ] **Navigation & `ViewerHost` wiring (`NavRoutes.kt`, `AuthenticatedSession.kt`):**
+- [x] **Navigation & `ViewerHost` wiring (`NavRoutes.kt`, `AuthenticatedSession.kt`):**
     - Add `@Serializable data object CamerasRoute`,
       `@Serializable data class CameraDetailRoute(val make: String, val model: String)`, and
       `@Serializable data object BinRoute` to `NavRoutes.kt`.
@@ -151,18 +151,19 @@ Info sheet's camera card clickable.
       `allowJumpToTimeline = false` and `BinViewModel`'s `RemoteTimelineProjectionSource`) in `AuthenticatedSession.kt`
       's `NavHost` (note `CameraDetailScreen` and `BinScreen` use standard background top bars rather than
       `AlbumDetailScreen`'s dark hero cover, so neither needs `skipStatusBarRestoreOnDispose`).
-- [ ] **Collections tab updates (`CollectionsTabContent.kt`, `MainScreen.kt`):**
+- [x] **Collections tab updates (`CollectionsTabContent.kt`, `MainScreen.kt`):**
     - Add **Cameras** (`CamerasRoute`) and **Bin** (`BinRoute`) navigation entries/cards under a dedicated Library /
       Utilities section **below** the `people_section` item (keeping it cleanly separated from Phase 8C's
       `people_section` replacement, using the existing tonal card styling).
-- [ ] **Cameras overview (`CamerasOverviewScreen`, `CamerasViewModel`):**
-    - 2-column grid of camera cards (`PhotosRadii.Card` / `PhotosRadii.NestedCard`, 1:1 cover thumbnail via
-      `MediaImageRequests.previewModel` with a camera icon fallback if image loading fails, model title, make subtitle,
-      and formatted item count).
-    - Sort selector matching `CamerasLibrary.vue`: sort field (`Photo count`, `Brand`, `Model`, using
-      `String.CASE_INSENSITIVE_ORDER` + deterministic tie-breakers) + ascending/descending toggle (default
-      `Photo count` descending), pull-to-refresh, loading, offline/error retry, and empty state (`"No cameras found"`).
-- [ ] **Camera detail (`CameraDetailScreen`, `CameraDetailViewModel`):**
+- [x] **Cameras overview (`CamerasOverviewScreen`, `CamerasViewModel`):**
+    - Reuse `CollectionOverviewComponents` (`Style_and_Layout.md §6.8`, matching `AlbumsOverviewScreen`): clean top bar
+      + inline search (filtering by model or make), sort/direction dropdown (`Photo count`, `Brand`, `Model`, using
+      `String.CASE_INSENSITIVE_ORDER` + deterministic tie-breakers; default `Photo count` descending), grid/list
+      toggle, frameless 2-column `16.dp` grid cards / `64.dp` (`12.dp` radius) list rows, 1:1 cover thumbnail via
+      `MediaImageRequests.previewModel` at server ladder heights (`480` grid / `240` list) with camera icon fallback,
+      model title, `"$make • $formattedCount"` subtitle, pull-to-refresh, loading, offline/error retry, and empty /
+      search-empty states.
+- [x] **Camera detail (`CameraDetailScreen`, `CameraDetailViewModel`):**
     - Hydrate `GET /api/camera/{make}/{model}` through `RemoteMediaHydrator` (`TimelineGroupingMode.BY_MONTH`, sorting
       contiguously by `(yearMonth, sortTimestamp, id) DESC` since `camera/service.rs` orders only by
       `sort_timestamp DESC`) into a screen-owned
@@ -191,7 +192,7 @@ Info sheet's camera card clickable.
           `CLOUD_ONLY` (or lose a local sibling), and observe it in `RemoteTimelineProjectionSource` to re-hydrate those
           `cloudId`s from Room without evicting `MediaDetailsRepository` or `FullResFileStore`—handling `DEVICE_ONLY`
           deletes from both `CameraDetailScreen` multi-select and `MediaViewerScreen(ViewerSource.Camera)`.
-- [ ] **Clickable camera header in Info panel (`MediaInfoFormat.kt`, `MediaInfoUiModel.kt`, `MediaDetailCards.kt`,
+- [x] **Clickable camera header in Info panel (`MediaInfoFormat.kt`, `MediaInfoUiModel.kt`, `MediaDetailCards.kt`,
   `MediaInfoSections.kt`, `MediaInfoPanel.kt`, `MediaViewerPager.kt`, `MediaViewerScreen.kt`,
   `AuthenticatedSession.kt`):**
     - Add camera route normalization in `MediaInfoFormat` matching `MediaInfoPanel.vue` and `camera/service.rs`: trim
@@ -202,14 +203,14 @@ Info sheet's camera card clickable.
     - Plumb `onOpenCamera: ((make: String, model: String) -> Unit)?` through `ViewerHost` / `SessionMediaViewer` →
       `MediaViewerScreen` → `MediaViewerPager` (`MediaViewerPageContent` & `InlineMediaInfoPanelLayout`) →
       `MediaInfoPanel` → `MediaDetailsSection` → `CameraHeaderCard` (adding a subtle trailing chevron/tap affordance),
-      enabled only when `item.cloudId != null && isOnline && model.cameraRouteTarget != null && onOpenCamera != null`
-      (disabled in `ViewerSource.Bin`, `LOCAL_ONLY`, and offline).
+      enabled only when `isOwned && item.cloudId != null && isOnline && model.cameraRouteTarget != null &&
+      onOpenCamera != null` (disabled in `ViewerSource.Bin`, unowned shared-album items, `LOCAL_ONLY`, and offline).
     - In `AuthenticatedSession.kt`, implement `openCameraFromViewer(sourceEntryId, make, model)` mirroring
       `openAlbumFromViewer`: if the top back-stack entry is already `CameraDetailRoute` for the same camera
       (`route.make.trim().equals(make.trim(), ignoreCase = true)` and
       `route.model.trim().equals(model.trim(), ignoreCase = true)`), dismiss the viewer instead of pushing a duplicate
       route; otherwise call `viewerStack.suspendForPush(sourceEntryId)` and navigate to `CameraDetailRoute(make, model)`.
-- [ ] **Verification (7C):**
+- [x] **Verification (7C):**
     - JVM unit tests for camera make/model normalization (`"Pixel 8 Pro (USA)"` → `"Pixel 8 Pro"`, `"--"` / `"unknown"`
       excluded, `MediaInfoUiModel.cameraRouteTarget`), `CamerasViewModel` sorting, `RemoteTimelineProjectionSource`
       `localCopiesRemoved` re-hydration (preserving `MediaDetailsRepository`), and `CameraDetailViewModel` (`404` and
@@ -222,7 +223,7 @@ Info sheet's camera card clickable.
 **Goal:** Build `BinScreen` and gate `MediaViewerScreen` under `ViewerSource.Bin` so trashed photos and videos can be
 inspected, restored, or permanently deleted without exposing library mutations.
 
-- [ ] **Bin screen (`BinScreen`, `BinViewModel`):**
+- [x] **Bin screen (`BinScreen`, `BinViewModel`):**
     - Hydrate `GET /api/trash` through `RemoteMediaHydrator` into a screen-owned
       `RemoteTimelineProjectionSource(groupingMode = TimelineGroupingMode.FLAT, linkLocalCopies = false, removeOnCloudDelete = false)`
       so trashed items render in server `sort_timestamp DESC` order as `"cloud_${id}"` `CLOUD_ONLY` projections (never
@@ -251,7 +252,7 @@ inspected, restored, or permanently deleted without exposing library mutations.
       cannot be undone, guard against duplicate submits and set
       `DialogProperties(dismissOnBackPress = !isBusy, dismissOnClickOutside = !isBusy)` while in flight, and surface
       `403` (also updating `allowFileDeletion` to `false`) / `400` / network errors cleanly.
-- [ ] **Bin-mode Media Viewer (`ViewerSource.Bin`, `AppContainer.kt`, `AuthenticatedSession.kt`, `MediaViewerScreen`,
+- [x] **Bin-mode Media Viewer (`ViewerSource.Bin`, `AppContainer.kt`, `AuthenticatedSession.kt`, `MediaViewerScreen`,
   `MediaViewerPager`, `MediaViewerViewModel`, `ViewerChromeOverlay`, `ViewerTopBar`, `ViewerBottomBar`,
   `MediaInfoSections`, `MediaInfoPanel`):**
     - Pass `isBinMode = (source == ViewerSource.Bin)` and observe `BinRepository.allowFileDeletion` into

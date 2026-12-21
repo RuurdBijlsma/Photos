@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -222,7 +221,6 @@ fun CameraDetailScreen(
         ) {
             CameraDetailTopBar(
                 title = displayModel,
-                isRefreshing = uiState.isRefreshing,
                 onBack = onBack,
             )
         }
@@ -265,7 +263,6 @@ fun CameraDetailScreen(
 @Composable
 private fun CameraDetailTopBar(
     title: String,
-    isRefreshing: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -284,19 +281,6 @@ private fun CameraDetailTopBar(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
                 )
-            }
-        },
-        actions = {
-            if (isRefreshing) {
-                Box(
-                    modifier = Modifier.padding(end = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
             }
         },
         windowInsets = WindowInsets.statusBarsIgnoringVisibility,

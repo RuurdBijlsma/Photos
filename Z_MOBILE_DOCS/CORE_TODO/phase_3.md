@@ -275,8 +275,9 @@ badges.
       `"View all"` navigating to `DeviceFoldersRoute`) alongside placeholders for Albums/People.
     * Build `DeviceFoldersOverviewScreen`, `DeviceFolderDetailScreen`, and `DeviceFoldersViewModel` /
       `DeviceFolderDetailViewModel`:
-        * Overview: 2-column grid of discovered `DeviceFolderSummary` items with cover thumbnail, item count, and
-          off-backup indicator.
+        * Overview: shared `CollectionOverviewComponents` (`Style_and_Layout.md §6.8`) — frameless 2-column grid / list
+          toggle, inline search, sort/direction dropdown (`Item count`, `Folder name`), cover thumbnail
+          (`480`/`240` ladder heights), formatted item count, and off-backup indicator.
         * Folder detail (`DeviceFolderDetailRoute(bucketId)`): justified horizontal row grid
           (`CalculateTimelineLayoutUseCase` over `getTimelineByBucket(bucketId)`, reusing `JustifiedMediaGrid`),
           `FolderControlsCard` **Back up** switch (which also controls main-timeline visibility for `LOCAL_ONLY` items),

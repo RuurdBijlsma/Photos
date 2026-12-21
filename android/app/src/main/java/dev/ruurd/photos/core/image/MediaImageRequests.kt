@@ -106,11 +106,18 @@ object MediaImageRequests {
     ): String? {
         if (cloudId.isNullOrBlank() || baseUrl.isBlank()) return null
         return if (hasThumbnails) {
-            "$baseUrl/thumbnails/$cloudId/${heightPx}p.avif"
+            val ladderHeight = snapToThumbnailLadder(heightPx)
+            "$baseUrl/thumbnails/$cloudId/${ladderHeight}p.avif"
         } else {
             "$baseUrl/api/photos/$cloudId/thumbnail?size=$heightPx"
         }
     }
+
+    /**
+     * Pre-generated AVIF thumbnails exist only at the server's configured ladder heights
+     * (`server/config/settings.yaml -> ingest.thumbnails.heights`).
+     */
+    internal fun snapToThumbnailLadder(heightPx: Int): Int = SERVER_THUMBNAIL_LADDER.firstOrNull { it >= heightPx } ?: SERVER_THUMBNAIL_LADDER.last()
 
     /** Every disk-cache key a preview for this item can have written. */
     fun previewDiskCacheKeys(
@@ -134,6 +141,7 @@ object MediaImageRequests {
         }
     }
 
+    private val SERVER_THUMBNAIL_LADDER = intArrayOf(144, 240, 360, 480, 720, 1080, 1440)
     private const val PHOTO_PREVIEW_HEIGHT_PX = 1440
     private const val VIDEO_PREVIEW_HEIGHT_PX = 720
 }

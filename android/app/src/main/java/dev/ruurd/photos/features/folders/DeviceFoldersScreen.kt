@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -64,6 +64,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,15 +73,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
@@ -90,11 +90,25 @@ import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHei
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
+import dev.ruurd.photos.ui.components.COLLECTION_GRID_THUMB_HEIGHT_PX
+import dev.ruurd.photos.ui.components.COLLECTION_LIST_THUMB_HEIGHT_PX
+import dev.ruurd.photos.ui.components.CollectionCoverImage
+import dev.ruurd.photos.ui.components.CollectionEmptyMessage
+import dev.ruurd.photos.ui.components.CollectionGridCard
+import dev.ruurd.photos.ui.components.CollectionGridHorizontalGap
+import dev.ruurd.photos.ui.components.CollectionGridVerticalGap
+import dev.ruurd.photos.ui.components.CollectionListRow
+import dev.ruurd.photos.ui.components.CollectionListVerticalGap
+import dev.ruurd.photos.ui.components.CollectionOverviewTopBar
+import dev.ruurd.photos.ui.components.CollectionSearchTopBar
+import dev.ruurd.photos.ui.components.CollectionSortAndLayoutRow
+import dev.ruurd.photos.ui.components.formatCollectionItemCount
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.collections.immutable.toPersistentList
 
 /**
- * Full grid of all discovered device folders ("On this device" -> "View all"), sorted by item
- * count descending.
+ * Full grid/list of all discovered device folders ("On this device" -> "View all"), styled to
+ * match [dev.ruurd.photos.features.albums.AlbumsOverviewScreen].
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -103,12 +117,23 @@ fun DeviceFoldersOverviewScreen(
     baseUrl: String,
     onBack: () -> Unit,
     onFolderClick: (bucketId: String) -> Unit,
+    onSortSelected: (DeviceFolderSortField, SortDirection) -> Unit,
+    onToggleViewMode: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onSearchQueryChanged: (String) -> Unit,
+    onCloseSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var searchAutoFocusPending by rememberSaveable { mutableStateOf(false) }
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
         .asPaddingValues()
         .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    BackHandler(enabled = uiState.isSearchActive) {
+        searchAutoFocusPending = false
+        onCloseSearch()
+    }
 
     Column(
         modifier = modifier
@@ -116,7 +141,44 @@ fun DeviceFoldersOverviewScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(top = statusBarHeight),
     ) {
-        FoldersTopBar(title = "On this device", onBack = onBack)
+        if (uiState.isSearchActive) {
+            CollectionSearchTopBar(
+                query = uiState.searchQuery,
+                placeholder = "Search folders",
+                autoFocusPending = searchAutoFocusPending,
+                onAutoFocusConsumed = { searchAutoFocusPending = false },
+                onQueryChange = onSearchQueryChanged,
+                onClose = {
+                    searchAutoFocusPending = false
+                    onCloseSearch()
+                },
+            )
+        } else {
+            CollectionOverviewTopBar(
+                title = "On this device",
+                onBack = {
+                    searchAutoFocusPending = false
+                    onCloseSearch()
+                    onBack()
+                },
+                onSearchClick = {
+                    searchAutoFocusPending = true
+                    onOpenSearch()
+                },
+                searchContentDescription = "Search folders",
+            )
+        }
+
+        CollectionSortAndLayoutRow(
+            options = FOLDER_SORT_OPTIONS,
+            selectedOption = uiState.sortField,
+            sortDirection = uiState.sortDirection,
+            optionLabel = DeviceFolderSortField::label,
+            defaultDirectionFor = DeviceFolderSortField::defaultDirection,
+            isListView = uiState.isListView,
+            onSortSelected = onSortSelected,
+            onToggleViewMode = onToggleViewMode,
+        )
 
         when {
             uiState.isLoading -> Box(
@@ -126,36 +188,65 @@ fun DeviceFoldersOverviewScreen(
                 CircularProgressIndicator()
             }
 
-            uiState.folders.isEmpty() -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "No device folders found yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            else -> {
+                val columns = if (uiState.isListView) 1 else 2
+                val verticalGap = if (uiState.isListView) {
+                    CollectionListVerticalGap
+                } else {
+                    CollectionGridVerticalGap
+                }
 
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = navBarBottom + 24.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(uiState.folders, key = { it.bucketId }) { folder ->
-                    DeviceFolderOverviewCard(
-                        folder = folder,
-                        isBackupEnabled = uiState.isAutoBackupEnabled && folder.backupEnabled,
-                        baseUrl = baseUrl,
-                        onClick = { onFolderClick(folder.bucketId) },
-                    )
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = navBarBottom + 24.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(CollectionGridHorizontalGap),
+                    verticalArrangement = Arrangement.spacedBy(verticalGap),
+                ) {
+                    items(uiState.filteredFolders, key = { it.bucketId }) { folder ->
+                        val isBackupEnabled = uiState.isAutoBackupEnabled && folder.backupEnabled
+                        if (uiState.isListView) {
+                            DeviceFolderListRow(
+                                folder = folder,
+                                isBackupEnabled = isBackupEnabled,
+                                baseUrl = baseUrl,
+                                onClick = { onFolderClick(folder.bucketId) },
+                            )
+                        } else {
+                            DeviceFolderGridCard(
+                                folder = folder,
+                                isBackupEnabled = isBackupEnabled,
+                                baseUrl = baseUrl,
+                                onClick = { onFolderClick(folder.bucketId) },
+                            )
+                        }
+                    }
+
+                    if (uiState.filteredFolders.isEmpty()) {
+                        item(key = "empty_notice", span = { GridItemSpan(maxLineSpan) }) {
+                            val trimmedQuery = uiState.searchQuery.trim()
+                            val message = if (trimmedQuery.isNotEmpty()) {
+                                "No folders match \"$trimmedQuery\"."
+                            } else {
+                                "No device folders found yet."
+                            }
+                            CollectionEmptyMessage(
+                                icon = Icons.Outlined.Folder,
+                                message = message,
+                                actionLabel = if (trimmedQuery.isNotEmpty()) "Clear search" else null,
+                                onAction = if (trimmedQuery.isNotEmpty()) {
+                                    { onSearchQueryChanged("") }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -163,106 +254,85 @@ fun DeviceFoldersOverviewScreen(
 }
 
 @Composable
-private fun DeviceFolderOverviewCard(
+private fun rememberFolderCoverModel(
+    folder: DeviceFolderSummary,
+    baseUrl: String,
+    heightPx: Int,
+): Any? = remember(
+    folder.coverLocalContentUri,
+    folder.coverCloudId,
+    folder.coverIsVideo,
+    folder.coverHasThumbnails,
+    baseUrl,
+    heightPx,
+) {
+    MediaImageRequests.previewModel(
+        localContentUri = folder.coverLocalContentUri,
+        cloudId = folder.coverCloudId,
+        isVideo = folder.coverIsVideo == true,
+        hasThumbnails = folder.coverHasThumbnails == true,
+        baseUrl = baseUrl,
+        heightPx = heightPx,
+        bypassPlatformThumbnail = false,
+    )
+}
+
+@Composable
+private fun DeviceFolderGridCard(
     folder: DeviceFolderSummary,
     isBackupEnabled: Boolean,
     baseUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val coverModel = remember(
-        folder.coverLocalContentUri,
-        folder.coverCloudId,
-        folder.coverIsVideo,
-        folder.coverHasThumbnails,
-        baseUrl,
+    val coverModel = rememberFolderCoverModel(folder, baseUrl, COLLECTION_GRID_THUMB_HEIGHT_PX)
+    val subtitle = remember(folder.itemCount) { formatCollectionItemCount(folder.itemCount) }
+
+    CollectionGridCard(
+        title = folder.displayName,
+        subtitle = subtitle,
+        onClick = onClick,
+        coverOverlayIcon = if (!isBackupEnabled) Icons.Outlined.CloudOff else null,
+        coverOverlayContentDescription = if (!isBackupEnabled) "Backup is off" else null,
+        modifier = modifier,
     ) {
-        MediaImageRequests.previewModel(
-            localContentUri = folder.coverLocalContentUri,
-            cloudId = folder.coverCloudId,
-            isVideo = folder.coverIsVideo == true,
-            hasThumbnails = folder.coverHasThumbnails == true,
-            baseUrl = baseUrl,
-            heightPx = 420,
-            bypassPlatformThumbnail = false,
+        CollectionCoverImage(
+            model = coverModel,
+            contentDescription = folder.displayName,
+            placeholderIcon = Icons.Outlined.Folder,
+            heightPx = COLLECTION_GRID_THUMB_HEIGHT_PX,
+            modifier = Modifier.fillMaxSize(),
         )
     }
+}
 
-    Surface(
-        shape = RoundedCornerShape(PhotosRadii.Card),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(PhotosRadii.Card))
-            .clickable(onClick = onClick),
+@Composable
+private fun DeviceFolderListRow(
+    folder: DeviceFolderSummary,
+    isBackupEnabled: Boolean,
+    baseUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val coverModel = rememberFolderCoverModel(folder, baseUrl, COLLECTION_LIST_THUMB_HEIGHT_PX)
+    val subtitle = remember(folder.itemCount) { formatCollectionItemCount(folder.itemCount) }
+
+    CollectionListRow(
+        title = folder.displayName,
+        subtitle = subtitle,
+        onClick = onClick,
+        trailingIcon = if (!isBackupEnabled) Icons.Outlined.CloudOff else null,
+        trailingIconContentDescription = if (!isBackupEnabled) "Backup is off" else null,
+        modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            ) {
-                if (coverModel != null) {
-                    AsyncImage(
-                        model = coverModel,
-                        contentDescription = folder.displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Folder,
-                        contentDescription = folder.displayName,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(32.dp),
-                    )
-                }
-
-                if (!isBackupEnabled) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Black.copy(alpha = 0.36f),
-                                    1.0f to Color.Transparent,
-                                ),
-                            ),
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = "Backup is off",
-                        tint = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(18.dp),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = folder.displayName,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Text(
-                text = if (folder.itemCount == 1) "1 item" else "${folder.itemCount} items",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
-            )
-        }
+        CollectionCoverImage(
+            model = coverModel,
+            contentDescription = folder.displayName,
+            placeholderIcon = Icons.Outlined.Folder,
+            placeholderIconSize = 24.dp,
+            heightPx = COLLECTION_LIST_THUMB_HEIGHT_PX,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -661,36 +731,6 @@ private fun FolderControlRow(
     }
 }
 
-@Composable
-private fun FoldersTopBar(
-    title: String,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
 private fun buildBackupSubtitle(
     backupEnabled: Boolean,
     isGlobalAutoBackupEnabled: Boolean,
@@ -723,6 +763,7 @@ private fun buildBackupSubtitle(
     }
 }
 
+private val FOLDER_SORT_OPTIONS = DeviceFolderSortField.entries.toPersistentList()
 private val FolderDetailTopBarHeight = 64.dp
 private val FOLDER_STATUS_BAR_SCRIM_TAIL = 24.dp
 private const val DETAIL_HEADER_ITEM_COUNT = 1

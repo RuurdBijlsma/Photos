@@ -89,6 +89,7 @@ internal fun ViewerTopBar(
     isMotionPlaying: Boolean,
     onToggleMotion: () -> Unit,
     modifier: Modifier = Modifier,
+    isBinMode: Boolean = false,
 ) {
     Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -212,6 +213,7 @@ internal fun ViewerTopBar(
                     onBackUp = onBackUp,
                     onSetWallpaper = onSetWallpaper,
                     modifier = Modifier.graphicsLayer { this.alpha = alpha },
+                    isBinMode = isBinMode,
                 )
             }
         }
@@ -297,6 +299,7 @@ private fun ViewerOverflowMenuButton(
     onBackUp: () -> Unit,
     onSetWallpaper: () -> Unit,
     modifier: Modifier = Modifier,
+    isBinMode: Boolean = false,
 ) {
     var isMenuExpanded by remember { mutableStateOf(false) }
     var showSpeedDialog by remember { mutableStateOf(false) }
@@ -312,7 +315,7 @@ private fun ViewerOverflowMenuButton(
             expanded = isMenuExpanded,
             onDismissRequest = { isMenuExpanded = false },
         ) {
-            if (isBackUpVisible) {
+            if (!isBinMode && isBackUpVisible) {
                 DropdownMenuItem(
                     text = { Text("Back up") },
                     leadingIcon = {
@@ -368,7 +371,7 @@ private fun ViewerOverflowMenuButton(
                     },
                 )
             }
-            if (currentItem != null && !currentItem.isVideo && isCopyEnabled) {
+            if (!isBinMode && currentItem != null && !currentItem.isVideo && isCopyEnabled) {
                 DropdownMenuItem(
                     text = { Text(if (isCopying) "Copying…" else "Copy") },
                     enabled = !isCopying,
@@ -381,7 +384,7 @@ private fun ViewerOverflowMenuButton(
                     },
                 )
             }
-            if (isRotateVisible) {
+            if (!isBinMode && isRotateVisible) {
                 DropdownMenuItem(
                     text = { Text("Rotate") },
                     enabled = isRotateEnabled,
@@ -397,7 +400,7 @@ private fun ViewerOverflowMenuButton(
                     },
                 )
             }
-            if (isReprocessVisible) {
+            if (!isBinMode && isReprocessVisible) {
                 DropdownMenuItem(
                     text = { Text("Reprocess") },
                     enabled = isReprocessEnabled,
@@ -410,7 +413,7 @@ private fun ViewerOverflowMenuButton(
                     },
                 )
             }
-            if (isWallpaperVisible) {
+            if (!isBinMode && isWallpaperVisible) {
                 DropdownMenuItem(
                     text = {
                         Text(if (isSettingWallpaper) "Setting wallpaper…" else "Set as wallpaper")

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +27,8 @@ import dev.ruurd.photos.core.database.entity.AlbumSort
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.ui.components.COLLECTION_GRID_THUMB_HEIGHT_PX
+import dev.ruurd.photos.ui.components.CollectionCoverImage
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -89,29 +90,14 @@ fun AlbumCoverImage(
         }
     }
 
-    var hasLoadError by remember(model) { mutableStateOf(false) }
-
-    Box(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (model != null && !hasLoadError) {
-            AsyncImage(
-                model = model,
-                contentDescription = album.name,
-                contentScale = ContentScale.Crop,
-                onError = { hasLoadError = true },
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Outlined.PhotoLibrary,
-                contentDescription = album.name,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(placeholderIconSize),
-            )
-        }
-    }
+    CollectionCoverImage(
+        model = model,
+        contentDescription = album.name,
+        placeholderIcon = Icons.Outlined.PhotoLibrary,
+        placeholderIconSize = placeholderIconSize,
+        heightPx = heightPx,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -211,5 +197,5 @@ fun formatAlbumDateRange(
     }
 }
 
-internal const val ALBUM_COVER_THUMB_HEIGHT_PX = 480
+internal const val ALBUM_COVER_THUMB_HEIGHT_PX = COLLECTION_GRID_THUMB_HEIGHT_PX
 private const val AVATAR_THUMB_HEIGHT_PX = 144

@@ -19,9 +19,10 @@ pub async fn delete_item_and_thumbnails(
     // 2. Perform thumbnail cleanup if the item was found.
     if let Some(id) = deleted_id {
         let thumb_dir = thumbnail_root.join(id);
-        if thumb_dir.exists() {
-            info!("Removing thumbnails for media item {}", relative_path);
-            fs::remove_dir_all(thumb_dir).await?;
+        match fs::remove_dir_all(&thumb_dir).await {
+            Ok(()) => info!("Removing thumbnails for media item {}", relative_path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
     }
 

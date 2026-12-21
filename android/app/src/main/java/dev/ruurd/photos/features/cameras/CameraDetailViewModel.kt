@@ -9,7 +9,7 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.common.selectionSummaryOf
-import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RemoteTimelineProjectionSource
 import dev.ruurd.photos.domain.model.TimelineGridScale
@@ -26,7 +26,6 @@ import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
-import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
@@ -35,12 +34,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 @Immutable
@@ -76,7 +78,7 @@ class CameraDetailViewModel(
     remoteMediaHydrator: RemoteMediaHydrator,
     private val calculateTimelineLayoutUseCase: CalculateTimelineLayoutUseCase,
     uploadQueueStore: UploadQueueStore,
-    dispatchers: AppDispatchers,
+    private val dispatchers: AppDispatchers,
     private val selectionUseCase: MediaSelectionUseCase? = null,
     val imageRevisions: StateFlow<ImmutableMap<String, Int>> = MutableStateFlow(persistentMapOf()),
     private val isOnlineFlow: StateFlow<Boolean> = MutableStateFlow(true),
@@ -109,57 +111,52 @@ class CameraDetailViewModel(
     private val cameraMeta = MutableStateFlow(make to model)
     private val isRefreshingState = MutableStateFlow(false)
     private val errorMessageState = MutableStateFlow<String?>(null)
-    private val latestItems = MutableStateFlow<ImmutableList<TimelineMediaProjection>>(persistentListOf())
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var hasLoadedOnce = false
     private var refreshPending = false
+    private var pendingUserTriggered = false
+    private var refreshDirty = false
+    private var lastRemoteItems: List<SimpleTimelineItem>? = null
+    private val isUiActive = MutableStateFlow(false)
 
-    val uiState: StateFlow<CameraDetailUiState> = combine(
+    private val uiSharingStarted = SharingStarted { subscriptionCount ->
+        channelFlow {
+            launch {
+                subscriptionCount.collect { count -> isUiActive.value = count > 0 }
+            }
+            SharingStarted.WhileSubscribed(5_000)
+                .command(subscriptionCount)
+                .collect(::send)
+        }
+    }
+
+    // Keep layout computation isolated from refresh/connectivity/error flips so toggling spinners
+    // never triggers redundant full-library layout passes.
+    private val layoutState: Flow<LayoutResult> = combine(
         projectionSource.state,
         viewport,
-        cameraMeta,
-        combine(isRefreshingState, errorMessageState) { refreshing, error -> refreshing to error },
-        combine(isOnlineFlow, serverUrlFlow) { online, url -> online to url },
-    ) { projectionState, currentViewport, (resolvedMake, resolvedModel), (refreshing, error), (isOnline, serverUrl) ->
-        Inputs(
-            projectionState = projectionState,
-            viewport = currentViewport,
-            make = resolvedMake,
-            model = resolvedModel,
-            isRefreshing = refreshing,
-            errorMessage = error,
-            isOnline = isOnline,
-            serverUrl = serverUrl,
-        )
-    }
-        .mapLatest { inputs ->
+    ) { projectionState, currentViewport -> projectionState to currentViewport }
+        .mapLatest { (projectionState, currentViewport) ->
             currentCoroutineContext().ensureActive()
-            val loaded = inputs.projectionState as? TimelineProjectionState.Loaded
+            val loaded = projectionState as? TimelineProjectionState.Loaded
             val items = loaded?.items ?: persistentListOf()
-            latestItems.value = items
-
-            if (loaded == null || inputs.viewport.widthPx <= 0) {
-                CameraDetailUiState(
+            if (loaded == null || currentViewport.widthPx <= 0) {
+                LayoutResult(
                     isLoading = true,
-                    isRefreshing = inputs.isRefreshing,
-                    make = inputs.make,
-                    model = inputs.model,
                     itemCount = items.size,
-                    isOnline = inputs.isOnline,
-                    serverUrl = inputs.serverUrl,
-                    errorMessage = inputs.errorMessage,
+                    layout = TimelineLayoutIndex(),
                 )
             } else {
                 val layout = calculateTimelineLayoutUseCase(
                     media = items,
                     params = TimelineLayoutParams(
-                        containerWidthPx = inputs.viewport.widthPx,
-                        density = inputs.viewport.density,
+                        containerWidthPx = currentViewport.widthPx,
+                        density = currentViewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
-                            inputs.viewport.widthPx / inputs.viewport.density,
+                            currentViewport.widthPx / currentViewport.density,
                             TimelineGridScale.JUSTIFIED_SMALL,
                         ),
                         groupingMode = TimelineGroupingMode.BY_MONTH,
@@ -167,20 +164,33 @@ class CameraDetailViewModel(
                     ),
                 )
                 currentCoroutineContext().ensureActive()
-                CameraDetailUiState(
+                LayoutResult(
                     isLoading = false,
-                    isRefreshing = inputs.isRefreshing,
-                    make = inputs.make,
-                    model = inputs.model,
                     itemCount = items.size,
                     layout = layout,
-                    isOnline = inputs.isOnline,
-                    serverUrl = inputs.serverUrl,
-                    errorMessage = inputs.errorMessage,
                 )
             }
         }
         .flowOn(dispatchers.default)
+
+    val uiState: StateFlow<CameraDetailUiState> = combine(
+        layoutState,
+        cameraMeta,
+        combine(isRefreshingState, errorMessageState) { refreshing, error -> refreshing to error },
+        combine(isOnlineFlow, serverUrlFlow) { online, url -> online to url },
+    ) { layoutResult, (resolvedMake, resolvedModel), (refreshing, error), (isOnline, serverUrl) ->
+        CameraDetailUiState(
+            isLoading = layoutResult.isLoading,
+            isRefreshing = refreshing,
+            make = resolvedMake,
+            model = resolvedModel,
+            itemCount = layoutResult.itemCount,
+            layout = layoutResult.layout,
+            isOnline = isOnline,
+            serverUrl = serverUrl,
+            errorMessage = error,
+        )
+    }
         .onEach { state ->
             if (!state.isLoading && selection.state.value.isSelectionMode) {
                 selection.pruneTo(state.layout.itemOffsets.keys)
@@ -188,7 +198,7 @@ class CameraDetailViewModel(
         }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = uiSharingStarted,
             initialValue = CameraDetailUiState(make = make, model = model),
         )
 
@@ -200,26 +210,58 @@ class CameraDetailViewModel(
     init {
         viewModelScope.launch {
             isOnlineFlow.collect { online ->
-                if (online && (!hasLoadedOnce || errorMessageState.value != null)) {
+                if (online &&
+                    (
+                        !hasLoadedOnce ||
+                            errorMessageState.value != null ||
+                            (refreshDirty && isUiActive.value)
+                        )
+                ) {
                     refreshInternal(userTriggered = false)
                 } else if (!online && !hasLoadedOnce) {
                     errorMessageState.value = "You're offline. Connect to load this camera."
                     if (projectionSource.state.value !is TimelineProjectionState.Loaded) {
+                        lastRemoteItems = null
                         projectionSource.setItems(persistentListOf())
                     }
                 }
             }
         }
 
+        // Invalidate the remote-response fingerprint on local deletions or local-copy removals so
+        // an undo or subsequent refresh returning the same server list still re-hydrates Room.
+        viewModelScope.launch {
+            mediaRefreshCoordinator.cloudItemsChanges
+                .filter { it.deleted.isNotEmpty() }
+                .collect { lastRemoteItems = null }
+        }
+        viewModelScope.launch {
+            mediaRefreshCoordinator.localCopiesRemoved
+                .filter { it.isNotEmpty() }
+                .collect { lastRemoteItems = null }
+        }
+
+        viewModelScope.launch {
+            var wasActive = false
+            isUiActive.collect { isActive ->
+                if (isActive && !wasActive && refreshDirty && isOnlineFlow.value) {
+                    refreshInternal(userTriggered = false)
+                }
+                wasActive = isActive
+            }
+        }
+
         // Coalesce back-to-back upserts (e.g. DeleteMediaUseCase.undo invalidating + syncing)
-        // into a single GET /api/camera/{make}/{model} refresh.
+        // into a single GET /api/camera/{make}/{model} refresh, deferring while off-screen.
         viewModelScope.launch {
             mediaRefreshCoordinator.cloudItemsChanges
                 .filter { it.upserted.isNotEmpty() }
                 .debounce(upsertRefreshDebounceMs)
                 .collect {
-                    if (isOnlineFlow.value) {
+                    if (isUiActive.value && isOnlineFlow.value) {
                         refreshInternal(userTriggered = false)
+                    } else {
+                        refreshDirty = true
                     }
                 }
         }
@@ -255,8 +297,9 @@ class CameraDetailViewModel(
     suspend fun shareSelection(): Intent? {
         val selectedIds = selection.state.value.selectedIds
         if (selectedIds.isEmpty()) return null
-        val byId = latestItems.value.associateBy { it.id }
-        val selectedProjections = selectedIds.mapNotNull(byId::get)
+        val items = (projectionSource.state.value as? TimelineProjectionState.Loaded)?.items
+            ?: emptyList()
+        val selectedProjections = items.filter { it.id in selectedIds }
         return if (selectedProjections.isNotEmpty()) {
             selectionUseCase?.shareProjections(selectedProjections)
         } else {
@@ -281,12 +324,14 @@ class CameraDetailViewModel(
     private suspend fun refreshInternal(userTriggered: Boolean) {
         if (isRefreshingState.value) {
             refreshPending = true
+            if (userTriggered) pendingUserTriggered = true
             return
         }
         if (!isOnlineFlow.value) {
             val message = "You're offline. Connect to refresh this camera."
             if (projectionSource.state.value !is TimelineProjectionState.Loaded) {
                 errorMessageState.value = message
+                lastRemoteItems = null
                 projectionSource.setItems(persistentListOf())
             } else if (userTriggered) {
                 _messages.tryEmit(message)
@@ -294,19 +339,35 @@ class CameraDetailViewModel(
             return
         }
 
+        var currentUserTriggered = userTriggered
         isRefreshingState.value = true
         try {
             do {
                 refreshPending = false
+                pendingUserTriggered = false
                 cameraRepository.getCameraPhotos(make, model).fold(
                     onSuccess = { response ->
                         hasLoadedOnce = true
+                        refreshDirty = false
                         errorMessageState.value = null
                         val info = response.camera
                         val nextMake = info?.make?.takeIf { it.isNotBlank() } ?: make
                         val nextModel = info?.model?.takeIf { it.isNotBlank() } ?: model
                         cameraMeta.value = nextMake to nextModel
-                        projectionSource.hydrateAndSet(response.itemsList)
+                        val nextItems = response.itemsList
+                        val previousRemoteItems = lastRemoteItems
+                        val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
+                        val snapshot = withContext(dispatchers.default) {
+                            if (isLoaded && previousRemoteItems == nextItems) {
+                                null
+                            } else {
+                                nextItems.toList()
+                            }
+                        }
+                        if (snapshot != null) {
+                            lastRemoteItems = snapshot
+                            projectionSource.hydrateAndSet(nextItems)
+                        }
                     },
                     onFailure = { error ->
                         val message = if (error is IOException) {
@@ -318,31 +379,30 @@ class CameraDetailViewModel(
                             // Unblock a process-death-restored ViewerSource.Camera instead of
                             // leaving it stuck in Loading forever.
                             errorMessageState.value = message
+                            lastRemoteItems = null
                             projectionSource.setItems(persistentListOf())
-                        } else if (userTriggered) {
+                        } else if (currentUserTriggered) {
                             _messages.tryEmit(message)
                         }
                     },
                 )
+                currentUserTriggered = pendingUserTriggered
             } while (refreshPending && isOnlineFlow.value)
         } catch (e: CancellationException) {
             throw e
         } finally {
+            refreshPending = false
+            pendingUserTriggered = false
             isRefreshingState.value = false
         }
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
 
-    private data class Inputs(
-        val projectionState: TimelineProjectionState,
-        val viewport: Viewport,
-        val make: String,
-        val model: String,
-        val isRefreshing: Boolean,
-        val errorMessage: String?,
-        val isOnline: Boolean,
-        val serverUrl: String,
+    private data class LayoutResult(
+        val isLoading: Boolean,
+        val itemCount: Int,
+        val layout: TimelineLayoutIndex,
     )
 
     companion object {

@@ -108,8 +108,13 @@ class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
         extraBufferCapacity = 32,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+    private val _localCopiesRemoved = MutableSharedFlow<Set<String>>(
+        extraBufferCapacity = 32,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     private val redirects = ConcurrentHashMap<String, String>()
     val cloudChanges = mutableListOf<Pair<Collection<String>, Collection<String>>>()
+    val localCopiesRemovedBatches = mutableListOf<Set<String>>()
     var syncNowCalls = 0
         private set
     var syncNowAndAwaitCalls = 0
@@ -118,6 +123,7 @@ class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
     override val cloudItemsChanges: Flow<CloudItemsChange> = _cloudItemsChanges.asSharedFlow()
     override val changedCloudIds: Flow<Set<String>> = _changedCloudIds.asSharedFlow()
     override val redirectedMediaIds: Flow<Pair<String, String>> = _redirectedMediaIds.asSharedFlow()
+    override val localCopiesRemoved: Flow<Set<String>> = _localCopiesRemoved.asSharedFlow()
     override val mutatingMediaIds = mutating
     override val staleLocalOverwriteIds = stale
 
@@ -128,6 +134,13 @@ class FakeMediaRefreshCoordinator : MediaRefreshCoordinator {
             _cloudItemsChanges.tryEmit(change)
             _changedCloudIds.tryEmit(change.all)
         }
+    }
+
+    override fun onLocalCopiesRemoved(cloudIds: Collection<String>) {
+        val set = cloudIds.toSet()
+        if (set.isEmpty()) return
+        localCopiesRemovedBatches += set
+        _localCopiesRemoved.tryEmit(set)
     }
 
     override fun redirectMutation(oldMediaId: String, newMediaId: String) {

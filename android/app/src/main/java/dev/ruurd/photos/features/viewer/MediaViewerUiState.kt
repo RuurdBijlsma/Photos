@@ -94,6 +94,10 @@ data class MediaViewerUiState(
     val isSettingWallpaper: Boolean = false,
     /** True when the active item is reachable in the main Photos timeline. */
     val canJumpToTimeline: Boolean = false,
+    /** True when opened from Bin; hides library mutations and shows Restore/Delete permanently. */
+    val isBinMode: Boolean = false,
+    /** `allow_file_deletion`, observed from `BinRepository` while in Bin mode. */
+    val allowPermanentDelete: Boolean = false,
 ) {
     val activeDetails: MediaDetails?
         get() = detailsById[activeMediaId]

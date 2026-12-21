@@ -224,10 +224,12 @@ A,B,C Done
       cards
       (`"View all"` → `AlbumsRoute`, plus a `"New"` / `+` create-album button), matching `"On this device"` and keeping
       `"People and pets"` below until Phase 6.
-    * Build `AlbumsOverviewScreen` (`AlbumsRoute`): 2-column grid of album cards (`24.dp` outer / `16.dp` nested radii,
-      cover thumbnail with fallback to first pending item if `thumbnailId == null` or `mediaCount == 0` or on image load
-      error, title, item count, shared/public indicator), sort-order selector (`UpdatedAt`, `LatestPhoto`, `Name`), and
-      `"New album"` dialog (validating `name.trim().isNotEmpty()`).
+    * Build `AlbumsOverviewScreen` (`AlbumsRoute`): source of truth for `CollectionOverviewComponents`
+      (`Style_and_Layout.md §6.8`) — frameless 2-column grid (`16.dp` cover radius) / `64.dp` list toggle, inline
+      search, filter pills (`All`, `Shared with me`, `My albums`), sort/direction dropdown (`UpdatedAt`, `LatestPhoto`,
+      `Name`), cover thumbnail (`480`/`240` ladder heights, with fallback to first pending item if
+      `thumbnailId == null` or `mediaCount == 0` or on image load error), title, formatted item count, shared/public
+      indicator, and `"New album"` action.
 * **`AlbumDetailScreen` (`AlbumDetailRoute(albumId)`):**
     * Reuse `JustifiedMediaGrid` + `rememberTimelineLazyListState()` +
       `scrollToMediaIfNeeded(..., leadingItemCount = 1)`

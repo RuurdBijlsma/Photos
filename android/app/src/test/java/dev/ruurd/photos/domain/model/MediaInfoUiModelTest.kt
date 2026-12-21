@@ -89,6 +89,38 @@ class MediaInfoUiModelTest {
     }
 
     @Test
+    fun `cameraRouteTarget is normalized when routable and null for excluded placeholders`() {
+        val routable = mediaInfoUiModel(
+            details = MediaDetails(
+                cloudId = "c1",
+                camera = CameraDetails(make = "Google", model = "Pixel 8 Pro (USA)"),
+            ),
+            localInfo = null,
+            item = null,
+        )
+        assertEquals("Google" to "Pixel 8 Pro", routable.cameraRouteTarget)
+
+        val unknownMake = mediaInfoUiModel(
+            details = MediaDetails(
+                cloudId = "c2",
+                camera = CameraDetails(make = "unknown", model = "Pixel 8 Pro"),
+            ),
+            localInfo = null,
+            item = null,
+        )
+        assertNull(unknownMake.cameraRouteTarget)
+
+        val dashedModel = mediaInfoUiModel(
+            details = null,
+            localInfo = LocalMediaInfo(
+                camera = CameraDetails(make = "Canon", model = "--"),
+            ),
+            item = null,
+        )
+        assertNull(dashedModel.cameraRouteTarget)
+    }
+
+    @Test
     fun `a cloud item with no metadata still shows its sync status`() {
         val item = TimelineMediaProjection(
             id = "cloud_c1",
@@ -109,5 +141,49 @@ class MediaInfoUiModelTest {
         assertEquals(SyncStatus.CLOUD_ONLY, model.syncStatus)
         assertTrue(model.hasDetailsSection)
         assertTrue(model.detailCardTypes.isEmpty())
+    }
+
+    @Test
+    fun `bin mode hides album chips and sync status while keeping read-only details`() {
+        val item = TimelineMediaProjection(
+            id = "cloud_c1",
+            cloudId = "c1",
+            localContentUri = null,
+            yearMonth = 202405,
+            ratio = 1.5f,
+            isVideo = false,
+            durationMs = null,
+            hasThumbnails = true,
+            syncStatus = SyncStatus.CLOUD_ONLY,
+        )
+        val details = MediaDetails(
+            cloudId = "c1",
+            fileName = "trashed.jpg",
+            camera = CameraDetails(make = "Canon", model = "R5"),
+            albums = listOf(AlbumRef(id = "a1", name = "Trip")),
+        )
+
+        val model = mediaInfoUiModel(
+            details = details,
+            localInfo = null,
+            item = item,
+            isBinMode = true,
+        )
+
+        assertNull(model.syncStatus)
+        assertTrue(model.albums.isEmpty())
+        assertEquals("Canon R5", model.cameraName)
+        assertEquals("trashed.jpg", model.fileName)
+        assertTrue(model.detailCardTypes.contains(DetailGroupCard.FILE_SPECS))
+        assertTrue(model.hasDetailsSection)
+
+        val noMetadataModel = mediaInfoUiModel(
+            details = null,
+            localInfo = null,
+            item = item,
+            isBinMode = true,
+        )
+        assertNull(noMetadataModel.syncStatus)
+        assertFalse(noMetadataModel.hasDetailsSection)
     }
 }

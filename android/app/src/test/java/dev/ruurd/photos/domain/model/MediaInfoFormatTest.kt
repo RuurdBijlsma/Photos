@@ -143,6 +143,31 @@ class MediaInfoFormatTest {
     }
 
     @Test
+    fun `normalizeCameraRouteTarget strips trailing parenthetical suffix and rejects placeholders`() {
+        assertEquals(
+            "Google" to "Pixel 8 Pro",
+            MediaInfoFormat.normalizeCameraRouteTarget(
+                CameraDetails(make = " Google ", model = "Pixel 8 Pro (USA)"),
+            ),
+        )
+        assertEquals(
+            "Apple" to "iPhone 15 Pro",
+            MediaInfoFormat.normalizeCameraRouteTarget(
+                CameraDetails(make = "Apple", model = "iPhone 15 Pro"),
+            ),
+        )
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(null))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = null, model = "Pixel 8")))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = "Google", model = null)))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = " ", model = "Pixel 8")))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = "Google", model = " (USA)")))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = "--", model = "Pixel 8")))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = "Google", model = "--")))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = "Google", model = "-- (USA)")))
+        assertNull(MediaInfoFormat.normalizeCameraRouteTarget(CameraDetails(make = "UnKnOwN", model = "Camera")))
+    }
+
+    @Test
     fun `location label and map links`() {
         val place = PlaceDetails(
             latitude = 52.09,
