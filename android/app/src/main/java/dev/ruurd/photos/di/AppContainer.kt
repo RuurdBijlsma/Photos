@@ -826,6 +826,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
             )
         }
     }

@@ -9,9 +9,12 @@ import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.common.selectionSummaryOf
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RemoteTimelineProjectionSource
+import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
@@ -86,6 +89,7 @@ class CameraDetailViewModel(
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
     private val upsertRefreshDebounceMs: Long = UPSERT_REFRESH_DEBOUNCE_MS,
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     val projectionSource = RemoteTimelineProjectionSource(
@@ -108,6 +112,16 @@ class CameraDetailViewModel(
             Viewport()
         },
     )
+
+    private val viewportWithGridScale = combine(
+        viewport,
+        gridScalePreferencesSource.preferences
+            .map { it.gridScale(GridScaleViewer.CAMERA) }
+            .distinctUntilChanged(),
+    ) { currentViewport, gridScale ->
+        currentViewport to gridScale
+    }
+
     private val cameraMeta = MutableStateFlow(make to model)
     private val isRefreshingState = MutableStateFlow(false)
     private val errorMessageState = MutableStateFlow<String?>(null)
@@ -137,9 +151,10 @@ class CameraDetailViewModel(
     // never triggers redundant full-library layout passes.
     private val layoutState: Flow<LayoutResult> = combine(
         projectionSource.state,
-        viewport,
-    ) { projectionState, currentViewport -> projectionState to currentViewport }
-        .mapLatest { (projectionState, currentViewport) ->
+        viewportWithGridScale,
+    ) { projectionState, viewportWithScale -> projectionState to viewportWithScale }
+        .mapLatest { (projectionState, viewportWithScale) ->
+            val (currentViewport, gridScale) = viewportWithScale
             currentCoroutineContext().ensureActive()
             val loaded = projectionState as? TimelineProjectionState.Loaded
             val items = loaded?.items ?: persistentListOf()
@@ -157,10 +172,10 @@ class CameraDetailViewModel(
                         density = currentViewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                             currentViewport.widthPx / currentViewport.density,
-                            TimelineGridScale.JUSTIFIED_SMALL,
+                            gridScale,
                         ),
                         groupingMode = TimelineGroupingMode.BY_MONTH,
-                        gridScale = TimelineGridScale.JUSTIFIED_SMALL,
+                        gridScale = gridScale,
                     ),
                 )
                 currentCoroutineContext().ensureActive()
@@ -276,6 +291,20 @@ class CameraDetailViewModel(
         val current = viewport.value
         if (current.widthPx != widthPx || current.density != density) {
             viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.CAMERA) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.CAMERA, gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.CAMERA, gridScale)
         }
     }
 

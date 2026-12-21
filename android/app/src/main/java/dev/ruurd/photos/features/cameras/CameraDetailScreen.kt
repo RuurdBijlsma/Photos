@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.image.TileCornerRadii
-import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
@@ -155,8 +154,9 @@ fun CameraDetailScreen(
             uploadStates = uploadStates,
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
-            gridScale = TimelineGridScale.JUSTIFIED_SMALL,
-            onGridScaleChange = null,
+            gridScale = layout.gridScale,
+            onGridScaleChange = viewModel::previewGridScale,
+            onGridScaleCommit = viewModel::commitGridScale,
             contentPadding = PaddingValues(
                 top = statusBarHeight + CameraDetailTopBarHeight + 4.dp,
                 bottom = navBarBottom +
