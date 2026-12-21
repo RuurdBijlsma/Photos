@@ -201,6 +201,7 @@ fun MediaInfoPanel(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     MediaInfoSectionTitle("Albums")
                     model.albums.forEach { album ->
+                        val isCurrentAlbum = album.id == sourceAlbumId
                         val openAlbum = { onOpenAlbum(album.id) }
                         MediaAlbumPreviewRow(
                             title = album.name,
@@ -212,7 +213,8 @@ fun MediaInfoPanel(
                             thumbnailId = album.thumbnailId,
                             baseUrl = baseUrl,
                             // The album the viewer was opened from stays inert; others still navigate.
-                            onClick = if (album.id == sourceAlbumId) null else openAlbum,
+                            onClick = if (isCurrentAlbum) null else openAlbum,
+                            isCurrentAlbum = isCurrentAlbum,
                         )
                     }
                 }
