@@ -57,6 +57,7 @@ fun MediaInfoPanel(
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     isBinMode: Boolean = false,
+    sourceAlbumId: String? = null,
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed, isBinMode) {
         mediaInfoUiModel(
@@ -200,6 +201,7 @@ fun MediaInfoPanel(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     MediaInfoSectionTitle("Albums")
                     model.albums.forEach { album ->
+                        val openAlbum = { onOpenAlbum(album.id) }
                         MediaAlbumPreviewRow(
                             title = album.name,
                             subtitle = when {
@@ -209,7 +211,8 @@ fun MediaInfoPanel(
                             },
                             thumbnailId = album.thumbnailId,
                             baseUrl = baseUrl,
-                            onClick = { onOpenAlbum(album.id) },
+                            // The album the viewer was opened from stays inert; others still navigate.
+                            onClick = if (album.id == sourceAlbumId) null else openAlbum,
                         )
                     }
                 }

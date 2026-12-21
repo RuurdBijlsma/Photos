@@ -903,6 +903,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         val effectiveAllowJump =
             allowJumpToTimeline && source != ViewerSource.Timeline && source != ViewerSource.Bin
         val isBinMode = source == ViewerSource.Bin
+        val sourceAlbumId = (source as? ViewerSource.Album)?.albumId
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
@@ -933,6 +934,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 allowJumpToTimeline = effectiveAllowJump,
                 binRepository = binRepository.takeIf { isBinMode },
                 isBinMode = isBinMode,
+                sourceAlbumId = sourceAlbumId,
             )
         }
     }

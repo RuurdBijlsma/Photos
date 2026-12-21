@@ -2630,6 +2630,29 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `sourceAlbumId surfaces in ui state so the panel can inert the current album row`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1")
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            sourceAlbumId = "album-1",
+        )
+        runCurrent()
+
+        assertEquals("album-1", viewModel.uiState.value.sourceAlbumId)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun `restoreActiveItem guards duplicate submits while mutation is in flight`() = testScope.runTest {
         val source = FakeProjectionSource()
         source.emit("cloud_c1", "cloud_c2")
