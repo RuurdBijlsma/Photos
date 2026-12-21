@@ -784,9 +784,8 @@ internal fun AuthenticatedSession(
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
-                        onOpenCamera = { make, model ->
-                            openCameraFromViewer(entryId, make, model)
-                        },
+                        // No onOpenCamera here: the viewer's camera chip must not navigate to the
+                        // camera page the viewer was already opened from.
                         onAlbumAdded = { targetAlbumId, message ->
                             offerAlbumAdded(entryId, targetAlbumId, message)
                         },
