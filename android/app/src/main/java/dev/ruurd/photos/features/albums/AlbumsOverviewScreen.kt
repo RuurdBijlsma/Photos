@@ -306,11 +306,14 @@ fun AlbumsOverviewScreen(
                                 val trimmedQuery = uiState.searchQuery.trim()
                                 val message = when {
                                     trimmedQuery.isNotEmpty() -> "No albums match \"$trimmedQuery\"."
+
                                     uiState.selectedFilter == AlbumFilter.SHARED_WITH_ME ->
                                         "No albums have been shared with you yet."
+
                                     uiState.selectedFilter == AlbumFilter.MY_ALBUMS &&
                                         uiState.albums.isNotEmpty() ->
                                         "You haven't created any albums yet."
+
                                     else -> "Create an album to organize and share your photos."
                                 }
                                 CollectionEmptyMessage(

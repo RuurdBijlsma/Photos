@@ -6,6 +6,7 @@ use color_eyre::eyre::eyre;
 use common_services::api::photos::removal::delete_item_and_thumbnails;
 use common_services::database::jobs::Job;
 use common_services::database::media_item_store::MediaItemStore;
+use tokio::fs;
 
 /// Handles the removal of a media item from the database and filesystem.
 ///
@@ -18,14 +19,14 @@ pub async fn handle(context: &WorkerContext, job: &Job) -> Result<JobResult> {
     let media_root = &context.settings.ingest.media_root;
     let file_path = media_root.join(relative_path);
 
-    if file_path.exists() {
+    if fs::try_exists(&file_path).await? {
         // Soft delete: keep the original file and thumbnails.
         MediaItemStore::soft_delete_by_relative_path(&context.pool, relative_path).await?;
     } else {
         if let Some(result) = require_media_mounted_fresh(&context.pool, media_root).await? {
             return Ok(result);
         }
-        if file_path.exists() {
+        if fs::try_exists(&file_path).await? {
             MediaItemStore::soft_delete_by_relative_path(&context.pool, relative_path).await?;
             return Ok(JobResult::Done);
         }

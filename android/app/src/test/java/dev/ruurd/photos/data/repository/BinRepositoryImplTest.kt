@@ -211,6 +211,7 @@ class BinRepositoryImplTest {
         val backing = FakeMediaRepository().apply {
             upsert(localRow("local_1", "content://1", "hash-1"))
             upsert(localRow("local_active", "content://2", "hash-active"))
+            upsert(localRow("local_queued", "content://3", "hash-queued").copy(autoBackupSuppressed = false))
         }
         val baseCoordinator = FakeMediaRefreshCoordinator().apply { startMutation("local_active") }
         val coordinator = object : MediaRefreshCoordinator by baseCoordinator {
@@ -287,6 +288,9 @@ class BinRepositoryImplTest {
         val active = backing.getById("local_active")!!
         assertEquals(SyncStatus.LOCAL_ONLY, active.syncStatus)
         assertNull(active.cloudId)
+        val queued = backing.getById("local_queued")!!
+        assertEquals(SyncStatus.LOCAL_ONLY, queued.syncStatus)
+        assertNull(queued.cloudId)
         assertEquals(
             listOf(
                 "restore:500",

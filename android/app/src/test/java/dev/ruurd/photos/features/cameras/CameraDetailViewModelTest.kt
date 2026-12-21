@@ -172,10 +172,12 @@ class CameraDetailViewModelTest {
                 callIndex++
                 return when (callIndex) {
                     1 -> Result.success(photosResponse(make, model, listOf("c1")))
+
                     2 -> {
                         bgGate.await()
                         Result.success(photosResponse(make, model, listOf("c1")))
                     }
+
                     else -> Result.failure(IOException("failed"))
                 }
             }

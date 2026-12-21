@@ -117,8 +117,7 @@ object MediaImageRequests {
      * Pre-generated AVIF thumbnails exist only at the server's configured ladder heights
      * (`server/config/settings.yaml -> ingest.thumbnails.heights`).
      */
-    internal fun snapToThumbnailLadder(heightPx: Int): Int =
-        SERVER_THUMBNAIL_LADDER.firstOrNull { it >= heightPx } ?: SERVER_THUMBNAIL_LADDER.last()
+    internal fun snapToThumbnailLadder(heightPx: Int): Int = SERVER_THUMBNAIL_LADDER.firstOrNull { it >= heightPx } ?: SERVER_THUMBNAIL_LADDER.last()
 
     /** Every disk-cache key a preview for this item can have written. */
     fun previewDiskCacheKeys(

@@ -70,7 +70,11 @@ class FakeMediaRepository : MediaRepository {
     override suspend fun getHashedLocalOnlyRows(): List<HashedLocalRowRef> = items.values
         .mapNotNull { row ->
             val hash = row.blake3Hash ?: return@mapNotNull null
-            if (row.syncStatus == SyncStatus.LOCAL_ONLY) HashedLocalRowRef(row.id, hash) else null
+            if (row.syncStatus == SyncStatus.LOCAL_ONLY && row.autoBackupSuppressed) {
+                HashedLocalRowRef(row.id, hash)
+            } else {
+                null
+            }
         }
 
     override suspend fun getLocalRows(isVideo: Boolean): List<MediaEntity> = items.values.filter { it.localContentUri != null && it.isVideo == isVideo }

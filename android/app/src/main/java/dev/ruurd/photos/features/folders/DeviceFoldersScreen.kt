@@ -300,6 +300,7 @@ private fun DeviceFolderGridCard(
             model = coverModel,
             contentDescription = folder.displayName,
             placeholderIcon = Icons.Outlined.Folder,
+            heightPx = COLLECTION_GRID_THUMB_HEIGHT_PX,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -329,6 +330,7 @@ private fun DeviceFolderListRow(
             contentDescription = folder.displayName,
             placeholderIcon = Icons.Outlined.Folder,
             placeholderIconSize = 24.dp,
+            heightPx = COLLECTION_LIST_THUMB_HEIGHT_PX,
             modifier = Modifier.fillMaxSize(),
         )
     }

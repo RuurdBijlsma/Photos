@@ -95,6 +95,7 @@ fun AlbumCoverImage(
         contentDescription = album.name,
         placeholderIcon = Icons.Outlined.PhotoLibrary,
         placeholderIconSize = placeholderIconSize,
+        heightPx = heightPx,
         modifier = modifier,
     )
 }

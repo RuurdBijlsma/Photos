@@ -181,10 +181,12 @@ class CamerasViewModelTest {
                 callIndex++
                 return when (callIndex) {
                     1 -> Result.success(listOf(CameraSummary("Sony", "A7 III", 4, "c1")))
+
                     2 -> {
                         firstGate.await()
                         Result.success(listOf(CameraSummary("Sony", "A7 III", 3, "c1")))
                     }
+
                     else -> Result.failure(IOException("server error"))
                 }
             }

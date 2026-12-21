@@ -196,6 +196,7 @@ fun CamerasOverviewScreen(
                         items(
                             items = uiState.filteredCameras,
                             key = { "${it.make.length}:${it.make}:${it.model}" },
+                            contentType = { if (uiState.isListView) "camera_list" else "camera_grid" },
                         ) { camera ->
                             if (uiState.isListView) {
                                 CameraListRow(
@@ -213,7 +214,11 @@ fun CamerasOverviewScreen(
                         }
 
                         if (uiState.filteredCameras.isEmpty()) {
-                            item(key = "empty_notice", span = { GridItemSpan(maxLineSpan) }) {
+                            item(
+                                key = "empty_notice",
+                                span = { GridItemSpan(maxLineSpan) },
+                                contentType = "empty_notice",
+                            ) {
                                 val trimmedQuery = uiState.searchQuery.trim()
                                 val message = if (trimmedQuery.isNotEmpty()) {
                                     "No cameras match \"$trimmedQuery\"."
@@ -298,6 +303,7 @@ private fun CameraGridCard(
             model = coverModel,
             contentDescription = modelTitle,
             placeholderIcon = Icons.Outlined.CameraAlt,
+            heightPx = COLLECTION_GRID_THUMB_HEIGHT_PX,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -328,6 +334,7 @@ private fun CameraListRow(
             contentDescription = modelTitle,
             placeholderIcon = Icons.Outlined.CameraAlt,
             placeholderIconSize = 24.dp,
+            heightPx = COLLECTION_LIST_THUMB_HEIGHT_PX,
             modifier = Modifier.fillMaxSize(),
         )
     }

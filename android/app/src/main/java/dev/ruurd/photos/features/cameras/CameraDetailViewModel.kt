@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 @Immutable
@@ -77,7 +78,7 @@ class CameraDetailViewModel(
     remoteMediaHydrator: RemoteMediaHydrator,
     private val calculateTimelineLayoutUseCase: CalculateTimelineLayoutUseCase,
     uploadQueueStore: UploadQueueStore,
-    dispatchers: AppDispatchers,
+    private val dispatchers: AppDispatchers,
     private val selectionUseCase: MediaSelectionUseCase? = null,
     val imageRevisions: StateFlow<ImmutableMap<String, Int>> = MutableStateFlow(persistentMapOf()),
     private val isOnlineFlow: StateFlow<Boolean> = MutableStateFlow(true),
@@ -354,9 +355,17 @@ class CameraDetailViewModel(
                         val nextModel = info?.model?.takeIf { it.isNotBlank() } ?: model
                         cameraMeta.value = nextMake to nextModel
                         val nextItems = response.itemsList
+                        val previousRemoteItems = lastRemoteItems
                         val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
-                        if (!isLoaded || lastRemoteItems != nextItems) {
-                            lastRemoteItems = nextItems.toList()
+                        val snapshot = withContext(dispatchers.default) {
+                            if (isLoaded && previousRemoteItems == nextItems) {
+                                null
+                            } else {
+                                nextItems.toList()
+                            }
+                        }
+                        if (snapshot != null) {
+                            lastRemoteItems = snapshot
                             projectionSource.hydrateAndSet(nextItems)
                         }
                     },

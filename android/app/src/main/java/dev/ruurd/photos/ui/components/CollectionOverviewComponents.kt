@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +66,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import dev.ruurd.photos.core.image.MediaStoreThumbnail
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
@@ -367,16 +370,28 @@ fun CollectionCoverImage(
     placeholderIcon: ImageVector,
     modifier: Modifier = Modifier,
     placeholderIconSize: Dp = 32.dp,
+    heightPx: Int = COLLECTION_GRID_THUMB_HEIGHT_PX,
 ) {
+    val context = LocalContext.current
     var hasLoadError by remember(model) { mutableStateOf(false) }
+    val sizedModel = remember(model, context, heightPx) {
+        if (model is MediaStoreThumbnail) {
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(heightPx, heightPx)
+                .build()
+        } else {
+            model
+        }
+    }
 
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
-        if (model != null && !hasLoadError) {
+        if (sizedModel != null && !hasLoadError) {
             AsyncImage(
-                model = model,
+                model = sizedModel,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 onError = { hasLoadError = true },
