@@ -15,6 +15,7 @@ import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
@@ -54,37 +55,155 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class DeviceFolderSortField(
+    val label: String,
+    val defaultDirection: SortDirection,
+) {
+    ITEM_COUNT("Item count", SortDirection.Desc),
+    NAME("Folder name", SortDirection.Asc),
+}
+
 @Immutable
 data class DeviceFoldersUiState(
     val isLoading: Boolean = true,
+    /** Non-empty folders sorted largest first (used by the Collections tab carousel). */
     val folders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
+    /** Folders after applying overview sort and search controls. */
+    val filteredFolders: ImmutableList<DeviceFolderSummary> = persistentListOf(),
+    val sortField: DeviceFolderSortField = DeviceFolderSortField.ITEM_COUNT,
+    val sortDirection: SortDirection = SortDirection.Desc,
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val isListView: Boolean = false,
     val isAutoBackupEnabled: Boolean = true,
 )
 
-/** Folder summaries for the Collections tab's "On this device" strip, sorted largest first. */
+/** Folder summaries for the Collections tab's "On this device" strip and overview screen. */
 class DeviceFoldersViewModel(
     deviceFolderRepository: DeviceFolderRepository,
     backupPreferencesSource: BackupPreferencesSource,
 ) : ViewModel() {
 
+    private val sortState = MutableStateFlow(DeviceFolderSortField.ITEM_COUNT to SortDirection.Desc)
+    private val searchQuery = MutableStateFlow("")
+    private val isSearchActive = MutableStateFlow(false)
+    private val isListView = MutableStateFlow(false)
+
+    private val controlsFlow = combine(
+        sortState,
+        searchQuery,
+        isSearchActive,
+        isListView,
+    ) { (field, direction), query, searching, listView ->
+        OverviewControls(
+            sortField = field,
+            sortDirection = direction,
+            searchQuery = query,
+            isSearchActive = searching,
+            isListView = listView,
+        )
+    }
+
     val uiState: StateFlow<DeviceFoldersUiState> = combine(
         deviceFolderRepository.observeFolderSummaries(),
         backupPreferencesSource.preferences,
-    ) { folders, prefs ->
-        val sorted = folders
-            .asSequence()
-            .filter { it.itemCount > 0 }
-            .sortedWith(
-                compareByDescending<DeviceFolderSummary> { it.itemCount }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName },
-            )
-            .toPersistentList()
+        controlsFlow,
+    ) { folders, prefs, controls ->
+        val defaultSorted = sortAndFilterFolders(
+            folders = folders,
+            field = DeviceFolderSortField.ITEM_COUNT,
+            direction = SortDirection.Desc,
+            query = "",
+        )
+        val filtered = sortAndFilterFolders(
+            folders = defaultSorted,
+            field = controls.sortField,
+            direction = controls.sortDirection,
+            query = controls.searchQuery,
+        )
         DeviceFoldersUiState(
             isLoading = false,
-            folders = sorted,
+            folders = defaultSorted,
+            filteredFolders = filtered,
+            sortField = controls.sortField,
+            sortDirection = controls.sortDirection,
+            searchQuery = controls.searchQuery,
+            isSearchActive = controls.isSearchActive,
+            isListView = controls.isListView,
             isAutoBackupEnabled = prefs.isAutoBackupEnabled,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeviceFoldersUiState())
+
+    fun setSort(field: DeviceFolderSortField, direction: SortDirection) {
+        sortState.value = field to direction
+    }
+
+    fun openSearch() {
+        isSearchActive.value = true
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        searchQuery.value = query
+    }
+
+    fun closeSearch() {
+        isSearchActive.value = false
+        searchQuery.value = ""
+    }
+
+    fun toggleViewMode() {
+        isListView.value = !isListView.value
+    }
+
+    private data class OverviewControls(
+        val sortField: DeviceFolderSortField,
+        val sortDirection: SortDirection,
+        val searchQuery: String,
+        val isSearchActive: Boolean,
+        val isListView: Boolean,
+    )
+}
+
+internal fun sortAndFilterFolders(
+    folders: List<DeviceFolderSummary>,
+    field: DeviceFolderSortField,
+    direction: SortDirection,
+    query: String,
+): ImmutableList<DeviceFolderSummary> {
+    val trimmed = query.trim()
+    val comparator = when (field) {
+        DeviceFolderSortField.ITEM_COUNT -> {
+            if (direction == SortDirection.Desc) {
+                compareByDescending<DeviceFolderSummary> { it.itemCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+            } else {
+                compareBy<DeviceFolderSummary> { it.itemCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.displayName }
+            }
+        }
+
+        DeviceFolderSortField.NAME -> {
+            if (direction == SortDirection.Desc) {
+                compareByDescending<DeviceFolderSummary, String>(String.CASE_INSENSITIVE_ORDER) {
+                    it.displayName
+                }.thenByDescending { it.itemCount }
+            } else {
+                compareBy<DeviceFolderSummary, String>(String.CASE_INSENSITIVE_ORDER) {
+                    it.displayName
+                }.thenByDescending { it.itemCount }
+            }
+        }
+    }
+    return folders
+        .asSequence()
+        .filter { it.itemCount > 0 }
+        .filter {
+            trimmed.isEmpty() ||
+                it.displayName.contains(trimmed, ignoreCase = true) ||
+                it.relativePath.contains(trimmed, ignoreCase = true)
+        }
+        .sortedWith(comparator)
+        .toPersistentList()
 }
 
 @Immutable

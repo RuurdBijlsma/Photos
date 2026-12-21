@@ -527,6 +527,11 @@ internal fun AuthenticatedSession(
                         onFolderClick = { bucketId ->
                             navController.navigate(DeviceFolderDetailRoute(bucketId))
                         },
+                        onSortSelected = deviceFoldersViewModel::setSort,
+                        onToggleViewMode = deviceFoldersViewModel::toggleViewMode,
+                        onOpenSearch = deviceFoldersViewModel::openSearch,
+                        onSearchQueryChanged = deviceFoldersViewModel::onSearchQueryChanged,
+                        onCloseSearch = deviceFoldersViewModel::closeSearch,
                     )
                 }
                 composable<AlbumsRoute> {

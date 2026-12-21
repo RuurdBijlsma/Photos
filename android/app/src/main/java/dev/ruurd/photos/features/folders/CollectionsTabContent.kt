@@ -62,6 +62,7 @@ import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
 import dev.ruurd.photos.features.albums.AlbumCoverImage
+import dev.ruurd.photos.ui.components.COLLECTION_GRID_THUMB_HEIGHT_PX
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.CancellationException
@@ -632,4 +633,4 @@ private fun DeviceFolderCard(
     }
 }
 
-private const val FOLDER_CARD_THUMB_HEIGHT_PX = 420
+private const val FOLDER_CARD_THUMB_HEIGHT_PX = COLLECTION_GRID_THUMB_HEIGHT_PX

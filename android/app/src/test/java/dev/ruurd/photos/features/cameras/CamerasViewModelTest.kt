@@ -285,6 +285,59 @@ class CamerasViewModelTest {
         assertEquals(6, viewModel.uiState.value.cameras.single().photoCount)
     }
 
+    @Test
+    fun `search filters filteredCameras by model or make while keeping cameras intact`() = testScope.runTest {
+        val repo = FakeCameraRepository(
+            listResults = mutableListOf(
+                Result.success(
+                    listOf(
+                        CameraSummary("Google", "Pixel 8 Pro", 20, "c1"),
+                        CameraSummary("OnePlus", "ONEPLUS A6013", 10, "c2"),
+                        CameraSummary("samsung", "Galaxy Nexus", 5, "c3"),
+                    ),
+                ),
+            ),
+        )
+        val viewModel = createViewModel(repo)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(3, viewModel.uiState.value.filteredCameras.size)
+
+        viewModel.openSearch()
+        viewModel.onSearchQueryChanged("  oneplus ")
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isSearchActive)
+        assertEquals(listOf("ONEPLUS A6013"), viewModel.uiState.value.filteredCameras.map { it.model })
+        assertEquals(3, viewModel.uiState.value.cameras.size)
+
+        viewModel.onSearchQueryChanged("pixel")
+        runCurrent()
+        assertEquals(listOf("Pixel 8 Pro"), viewModel.uiState.value.filteredCameras.map { it.model })
+
+        viewModel.closeSearch()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isSearchActive)
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        assertEquals(3, viewModel.uiState.value.filteredCameras.size)
+    }
+
+    @Test
+    fun `toggleViewMode switches between grid and list layouts`() = testScope.runTest {
+        val repo = FakeCameraRepository()
+        val viewModel = createViewModel(repo)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.isListView)
+        viewModel.toggleViewMode()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isListView)
+        viewModel.toggleViewMode()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isListView)
+    }
+
     private fun createViewModel(
         repository: CameraRepository,
         isOnlineFlow: MutableStateFlow<Boolean> = MutableStateFlow(true),

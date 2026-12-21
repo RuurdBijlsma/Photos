@@ -29,30 +29,15 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,7 +45,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,15 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,11 +66,26 @@ import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
+import dev.ruurd.photos.ui.components.COLLECTION_LIST_THUMB_HEIGHT_PX
+import dev.ruurd.photos.ui.components.CollectionEmptyMessage
+import dev.ruurd.photos.ui.components.CollectionGridCard
+import dev.ruurd.photos.ui.components.CollectionGridHorizontalGap
+import dev.ruurd.photos.ui.components.CollectionGridThumbShape
+import dev.ruurd.photos.ui.components.CollectionGridVerticalGap
+import dev.ruurd.photos.ui.components.CollectionListRow
+import dev.ruurd.photos.ui.components.CollectionListThumbShape
+import dev.ruurd.photos.ui.components.CollectionListThumbSize
+import dev.ruurd.photos.ui.components.CollectionListVerticalGap
+import dev.ruurd.photos.ui.components.CollectionOverviewTopBar
+import dev.ruurd.photos.ui.components.CollectionSearchTopBar
+import dev.ruurd.photos.ui.components.CollectionSortAndLayoutRow
+import dev.ruurd.photos.ui.components.collectionTitleTextStyle
+import dev.ruurd.photos.ui.components.formatCollectionItemCount
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.IOException
-import java.text.NumberFormat
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -170,8 +161,9 @@ fun AlbumsOverviewScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (uiState.isSearchActive) {
-                AlbumsSearchTopBar(
+                CollectionSearchTopBar(
                     query = uiState.searchQuery,
+                    placeholder = "Search albums",
                     autoFocusPending = searchAutoFocusPending,
                     onAutoFocusConsumed = { searchAutoFocusPending = false },
                     onQueryChange = viewModel::onSearchQueryChanged,
@@ -181,9 +173,8 @@ fun AlbumsOverviewScreen(
                     },
                 )
             } else {
-                AlbumsTopBar(
-                    isOnline = uiState.isOnline,
-                    isCreatingAlbum = isCreatingAlbum,
+                CollectionOverviewTopBar(
+                    title = "Albums",
                     onBack = {
                         searchAutoFocusPending = false
                         viewModel.closeSearch()
@@ -193,7 +184,27 @@ fun AlbumsOverviewScreen(
                         searchAutoFocusPending = true
                         viewModel.openSearch()
                     },
-                    onCreateClick = ::requestCreateAlbum,
+                    searchContentDescription = "Search albums",
+                    actions = {
+                        IconButton(onClick = ::requestCreateAlbum, enabled = !isCreatingAlbum) {
+                            if (isCreatingAlbum) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "New album",
+                                    tint = if (uiState.isOnline) {
+                                        MaterialTheme.colorScheme.onBackground
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                )
+                            }
+                        }
+                    },
                 )
             }
 
@@ -203,9 +214,14 @@ fun AlbumsOverviewScreen(
                 modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
             )
 
-            AlbumsSortAndLayoutRow(
-                sortField = uiState.sortField,
+            CollectionSortAndLayoutRow(
+                options = ALBUM_SORT_OPTIONS,
+                selectedOption = uiState.sortField,
                 sortDirection = uiState.sortDirection,
+                optionLabel = AlbumSortField::displayLabel,
+                defaultDirectionFor = { field ->
+                    if (field == AlbumSortField.Name) SortDirection.Asc else SortDirection.Desc
+                },
                 isListView = uiState.isListView,
                 onSortSelected = viewModel::setSort,
                 onToggleViewMode = viewModel::toggleViewMode,
@@ -227,7 +243,11 @@ fun AlbumsOverviewScreen(
                     val showNewAlbumTile = uiState.searchQuery.isBlank() &&
                         uiState.selectedFilter != AlbumFilter.SHARED_WITH_ME
                     val columns = if (uiState.isListView) 1 else 2
-                    val verticalGap = if (uiState.isListView) 12.dp else 20.dp
+                    val verticalGap = if (uiState.isListView) {
+                        CollectionListVerticalGap
+                    } else {
+                        CollectionGridVerticalGap
+                    }
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
@@ -238,7 +258,7 @@ fun AlbumsOverviewScreen(
                             top = 6.dp,
                             bottom = navBarBottom + 24.dp,
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(CollectionGridHorizontalGap),
                         verticalArrangement = Arrangement.spacedBy(verticalGap),
                     ) {
                         if (!uiState.isOnline || uiState.isOfflineNotice) {
@@ -283,11 +303,25 @@ fun AlbumsOverviewScreen(
 
                         if (uiState.filteredAlbums.isEmpty()) {
                             item(key = "empty_notice", span = { GridItemSpan(maxLineSpan) }) {
-                                AlbumsEmptyMessage(
-                                    searchQuery = uiState.searchQuery,
-                                    selectedFilter = uiState.selectedFilter,
-                                    hasAnyAlbums = uiState.albums.isNotEmpty(),
-                                    onClearSearch = { viewModel.onSearchQueryChanged("") },
+                                val trimmedQuery = uiState.searchQuery.trim()
+                                val message = when {
+                                    trimmedQuery.isNotEmpty() -> "No albums match \"$trimmedQuery\"."
+                                    uiState.selectedFilter == AlbumFilter.SHARED_WITH_ME ->
+                                        "No albums have been shared with you yet."
+                                    uiState.selectedFilter == AlbumFilter.MY_ALBUMS &&
+                                        uiState.albums.isNotEmpty() ->
+                                        "You haven't created any albums yet."
+                                    else -> "Create an album to organize and share your photos."
+                                }
+                                CollectionEmptyMessage(
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    message = message,
+                                    actionLabel = if (trimmedQuery.isNotEmpty()) "Clear search" else null,
+                                    onAction = if (trimmedQuery.isNotEmpty()) {
+                                        { viewModel.onSearchQueryChanged("") }
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
                         }
@@ -303,144 +337,6 @@ fun AlbumsOverviewScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
-    }
-}
-
-@Composable
-private fun AlbumsTopBar(
-    isOnline: Boolean,
-    isCreatingAlbum: Boolean,
-    onBack: () -> Unit,
-    onSearchClick: () -> Unit,
-    onCreateClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = "Albums",
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Normal,
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        IconButton(onClick = onSearchClick) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = "Search albums",
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-        IconButton(onClick = onCreateClick, enabled = !isCreatingAlbum) {
-            if (isCreatingAlbum) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp),
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "New album",
-                    tint = if (isOnline) {
-                        MaterialTheme.colorScheme.onBackground
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AlbumsSearchTopBar(
-    query: String,
-    autoFocusPending: Boolean,
-    onAutoFocusConsumed: () -> Unit,
-    onQueryChange: (String) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val focusRequester = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-
-    LaunchedEffect(autoFocusPending) {
-        if (autoFocusPending) {
-            focusRequester.requestFocus()
-            onAutoFocusConsumed()
-        }
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onClose) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Close search",
-                tint = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = "Search albums",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onBackground,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-            )
-        }
-        if (query.isNotEmpty()) {
-            IconButton(onClick = { onQueryChange("") }) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Clear search",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }
 
@@ -539,163 +435,12 @@ private fun AlbumsFilterRow(
 }
 
 @Composable
-private fun AlbumsSortAndLayoutRow(
-    sortField: AlbumSortField,
-    sortDirection: SortDirection,
-    isListView: Boolean,
-    onSortSelected: (AlbumSortField, SortDirection) -> Unit,
-    onToggleViewMode: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var sortMenuExpanded by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { sortMenuExpanded = true }
-                    .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.SwapVert,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = sortField.displayLabel(),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Icon(
-                    imageVector = if (sortDirection == SortDirection.Desc) {
-                        Icons.Default.ArrowDownward
-                    } else {
-                        Icons.Default.ArrowUpward
-                    },
-                    contentDescription = if (sortDirection == SortDirection.Desc) {
-                        "Descending"
-                    } else {
-                        "Ascending"
-                    },
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-
-            DropdownMenu(
-                expanded = sortMenuExpanded,
-                onDismissRequest = { sortMenuExpanded = false },
-            ) {
-                AlbumSortField.entries.forEach { field ->
-                    DropdownMenuItem(
-                        text = { Text(field.displayLabel()) },
-                        trailingIcon = if (field == sortField) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onClick = {
-                            sortMenuExpanded = false
-                            val nextDirection = if (field == sortField) {
-                                if (sortDirection == SortDirection.Desc) {
-                                    SortDirection.Asc
-                                } else {
-                                    SortDirection.Desc
-                                }
-                            } else {
-                                if (field == AlbumSortField.Name) {
-                                    SortDirection.Asc
-                                } else {
-                                    SortDirection.Desc
-                                }
-                            }
-                            onSortSelected(field, nextDirection)
-                        },
-                    )
-                }
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            if (sortDirection == SortDirection.Desc) {
-                                "Descending"
-                            } else {
-                                "Ascending"
-                            },
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (sortDirection == SortDirection.Desc) {
-                                Icons.Default.ArrowDownward
-                            } else {
-                                Icons.Default.ArrowUpward
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        sortMenuExpanded = false
-                        val toggled = if (sortDirection == SortDirection.Desc) {
-                            SortDirection.Asc
-                        } else {
-                            SortDirection.Desc
-                        }
-                        onSortSelected(sortField, toggled)
-                    },
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        IconButton(onClick = onToggleViewMode) {
-            Icon(
-                imageVector = if (isListView) {
-                    Icons.Outlined.GridView
-                } else {
-                    Icons.AutoMirrored.Filled.FormatListBulleted
-                },
-                contentDescription = if (isListView) {
-                    "Switch to grid view"
-                } else {
-                    "Switch to list view"
-                },
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
 private fun NewAlbumGridTile(
     isOnline: Boolean,
     isCreating: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tileShape = RoundedCornerShape(PhotosRadii.NestedCard)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -705,7 +450,7 @@ private fun NewAlbumGridTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(tileShape)
+                .clip(CollectionGridThumbShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
@@ -730,12 +475,7 @@ private fun NewAlbumGridTile(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = "New album",
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
-                letterSpacing = 0.sp,
-                fontWeight = FontWeight.Normal,
-            ),
+            style = collectionTitleTextStyle(),
             color = if (isOnline) {
                 MaterialTheme.colorScheme.onBackground
             } else {
@@ -754,7 +494,6 @@ private fun NewAlbumListTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tileShape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -764,8 +503,8 @@ private fun NewAlbumListTile(
     ) {
         Box(
             modifier = Modifier
-                .size(64.dp)
-                .clip(tileShape)
+                .size(CollectionListThumbSize)
+                .clip(CollectionListThumbShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             contentAlignment = Alignment.Center,
         ) {
@@ -790,12 +529,7 @@ private fun NewAlbumListTile(
         Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = "New album",
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
-                letterSpacing = 0.sp,
-                fontWeight = FontWeight.Normal,
-            ),
+            style = collectionTitleTextStyle(),
             color = if (isOnline) {
                 MaterialTheme.colorScheme.onBackground
             } else {
@@ -815,77 +549,18 @@ private fun AlbumGridCard(
     modifier: Modifier = Modifier,
 ) {
     val isShared = album.userRole != null && album.userRole != AlbumRole.Owner
-    val coverShape = RoundedCornerShape(PhotosRadii.NestedCard)
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+    CollectionGridCard(
+        title = album.name,
+        subtitle = albumCountSubtitle(album.effectiveMediaCount, isShared),
+        onClick = onClick,
+        coverOverlayIcon = if (album.isPublic) Icons.Outlined.Public else null,
+        coverOverlayContentDescription = if (album.isPublic) "Public album" else null,
+        modifier = modifier,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .clip(coverShape),
-        ) {
-            AlbumCoverImage(
-                album = album,
-                baseUrl = baseUrl,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            if (album.isPublic) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.36f),
-                                1.0f to Color.Transparent,
-                            ),
-                        ),
-                )
-                Icon(
-                    imageVector = Icons.Outlined.Public,
-                    contentDescription = "Public album",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(18.dp),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = album.name,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
-                letterSpacing = 0.sp,
-                fontWeight = FontWeight.Normal,
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Text(
-            text = albumCountSubtitle(album.effectiveMediaCount, isShared),
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                letterSpacing = 0.1.sp,
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        AlbumCoverImage(
+            album = album,
+            baseUrl = baseUrl,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
@@ -898,62 +573,21 @@ private fun AlbumListRow(
     modifier: Modifier = Modifier,
 ) {
     val isShared = album.userRole != null && album.userRole != AlbumRole.Owner
-    val coverShape = RoundedCornerShape(12.dp)
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    CollectionListRow(
+        title = album.name,
+        subtitle = albumCountSubtitle(album.effectiveMediaCount, isShared),
+        onClick = onClick,
+        trailingIcon = if (album.isPublic) Icons.Outlined.Public else null,
+        trailingIconContentDescription = if (album.isPublic) "Public album" else null,
+        modifier = modifier,
     ) {
         AlbumCoverImage(
             album = album,
             baseUrl = baseUrl,
-            heightPx = 240,
+            heightPx = COLLECTION_LIST_THUMB_HEIGHT_PX,
             placeholderIconSize = 24.dp,
-            modifier = Modifier
-                .size(64.dp)
-                .clip(coverShape),
+            modifier = Modifier.fillMaxSize(),
         )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = album.name,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
-                    letterSpacing = 0.sp,
-                    fontWeight = FontWeight.Normal,
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = albumCountSubtitle(album.effectiveMediaCount, isShared),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    letterSpacing = 0.1.sp,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (album.isPublic) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.Outlined.Public,
-                contentDescription = "Public album",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
     }
 }
 
@@ -987,54 +621,12 @@ private fun AlbumsOfflineBanner(
     }
 }
 
-@Composable
-private fun AlbumsEmptyMessage(
-    searchQuery: String,
-    selectedFilter: AlbumFilter,
-    hasAnyAlbums: Boolean,
-    onClearSearch: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val trimmedQuery = searchQuery.trim()
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.PhotoLibrary,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(32.dp),
-        )
-        val message = when {
-            trimmedQuery.isNotEmpty() -> "No albums match \"$trimmedQuery\"."
-            selectedFilter == AlbumFilter.SHARED_WITH_ME -> "No albums have been shared with you yet."
-            selectedFilter == AlbumFilter.MY_ALBUMS && hasAnyAlbums -> "You haven't created any albums yet."
-            else -> "Create an album to organize and share your photos."
-        }
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (trimmedQuery.isNotEmpty()) {
-            TextButton(onClick = onClearSearch) {
-                Text("Clear search")
-            }
-        }
-    }
-}
-
 private fun albumCountSubtitle(count: Int, isShared: Boolean): String {
-    val formattedCount = NumberFormat.getIntegerInstance().format(count)
-    val unit = if (count == 1) "item" else "items"
-    return if (isShared) "$formattedCount $unit • Shared" else "$formattedCount $unit"
+    val base = formatCollectionItemCount(count)
+    return if (isShared) "$base • Shared" else base
 }
 
+private val ALBUM_SORT_OPTIONS = AlbumSortField.entries.toPersistentList()
 private val FILTER_CHIP_HEIGHT = 40.dp
 private val FILTER_CHIP_OUTER_RADIUS = 20.dp
 private val FILTER_CHIP_INNER_RADIUS = 8.dp

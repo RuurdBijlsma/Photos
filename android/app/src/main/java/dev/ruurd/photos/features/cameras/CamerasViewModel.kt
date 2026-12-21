@@ -27,10 +27,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
 
-enum class CameraSortField(val label: String) {
-    PHOTO_COUNT("Photo count"),
-    MAKE("Brand"),
-    MODEL("Model"),
+enum class CameraSortField(
+    val label: String,
+    val defaultDirection: SortDirection,
+) {
+    PHOTO_COUNT("Photo count", SortDirection.Desc),
+    MAKE("Brand", SortDirection.Asc),
+    MODEL("Model", SortDirection.Asc),
 }
 
 @Immutable
@@ -38,6 +41,10 @@ data class CamerasUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val cameras: ImmutableList<CameraSummary> = persistentListOf(),
+    val filteredCameras: ImmutableList<CameraSummary> = persistentListOf(),
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val isListView: Boolean = false,
     val sortField: CameraSortField = CameraSortField.PHOTO_COUNT,
     val sortDirection: SortDirection = SortDirection.Desc,
     val errorMessage: String? = null,
@@ -56,6 +63,9 @@ class CamerasViewModel(
 
     private val rawCameras = MutableStateFlow<List<CameraSummary>>(emptyList())
     private val sortState = MutableStateFlow(CameraSortField.PHOTO_COUNT to SortDirection.Desc)
+    private val searchQuery = MutableStateFlow("")
+    private val isSearchActive = MutableStateFlow(false)
+    private val isListView = MutableStateFlow(false)
     private val loadStatus = MutableStateFlow(LoadStatus())
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -85,22 +95,51 @@ class CamerasViewModel(
         sortCameras(cameras, field, direction)
     }
 
-    val uiState: StateFlow<CamerasUiState> = combine(
-        sortedCameras,
+    private val viewControlsFlow = combine(
+        searchQuery,
+        isSearchActive,
+        isListView,
+    ) { query, searching, listView ->
+        ViewControls(
+            searchQuery = query,
+            isSearchActive = searching,
+            isListView = listView,
+        )
+    }
+
+    private val statusAndEnvFlow = combine(
         sortState,
         loadStatus,
         isOnlineFlow,
         serverUrlFlow,
-    ) { cameras, (field, direction), status, isOnline, serverUrl ->
-        CamerasUiState(
-            isLoading = status.isLoading,
-            isRefreshing = status.isRefreshing,
-            cameras = cameras,
+    ) { (field, direction), status, isOnline, serverUrl ->
+        StatusAndEnv(
             sortField = field,
             sortDirection = direction,
-            errorMessage = status.errorMessage,
+            status = status,
             isOnline = isOnline,
             serverUrl = serverUrl,
+        )
+    }
+
+    val uiState: StateFlow<CamerasUiState> = combine(
+        sortedCameras,
+        viewControlsFlow,
+        statusAndEnvFlow,
+    ) { cameras, controls, env ->
+        CamerasUiState(
+            isLoading = env.status.isLoading,
+            isRefreshing = env.status.isRefreshing,
+            cameras = cameras,
+            filteredCameras = filterCameras(cameras, controls.searchQuery),
+            searchQuery = controls.searchQuery,
+            isSearchActive = controls.isSearchActive,
+            isListView = controls.isListView,
+            sortField = env.sortField,
+            sortDirection = env.sortDirection,
+            errorMessage = env.status.errorMessage,
+            isOnline = env.isOnline,
+            serverUrl = env.serverUrl,
         )
     }.stateIn(viewModelScope, uiSharingStarted, CamerasUiState())
 
@@ -162,7 +201,7 @@ class CamerasViewModel(
         val nextDirection = if (field == currentField) {
             toggleDirection(currentDirection)
         } else {
-            if (field == CameraSortField.PHOTO_COUNT) SortDirection.Desc else SortDirection.Asc
+            field.defaultDirection
         }
         sortState.value = field to nextDirection
     }
@@ -174,6 +213,23 @@ class CamerasViewModel(
     fun toggleSortDirection() {
         val (field, direction) = sortState.value
         sortState.value = field to toggleDirection(direction)
+    }
+
+    fun openSearch() {
+        isSearchActive.value = true
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        searchQuery.value = query
+    }
+
+    fun closeSearch() {
+        isSearchActive.value = false
+        searchQuery.value = ""
+    }
+
+    fun toggleViewMode() {
+        isListView.value = !isListView.value
     }
 
     private suspend fun refreshInternal(userTriggered: Boolean) {
@@ -268,9 +324,35 @@ class CamerasViewModel(
         val errorMessage: String? = null,
     )
 
+    private data class ViewControls(
+        val searchQuery: String,
+        val isSearchActive: Boolean,
+        val isListView: Boolean,
+    )
+
+    private data class StatusAndEnv(
+        val sortField: CameraSortField,
+        val sortDirection: SortDirection,
+        val status: LoadStatus,
+        val isOnline: Boolean,
+        val serverUrl: String,
+    )
+
     companion object {
         const val REFRESH_DEBOUNCE_MS = 250L
     }
+}
+
+internal fun filterCameras(
+    cameras: ImmutableList<CameraSummary>,
+    query: String,
+): ImmutableList<CameraSummary> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return cameras
+    return cameras.filter { camera ->
+        camera.model.contains(trimmed, ignoreCase = true) ||
+            camera.make.contains(trimmed, ignoreCase = true)
+    }.toPersistentList()
 }
 
 internal fun sortCameras(
