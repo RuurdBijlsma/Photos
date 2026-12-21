@@ -602,6 +602,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             albumRepository = albumRepository,
             dispatchers = dispatchers,
             appScope = applicationScope,
+            memoryCacheKeyRegistry = memoryCacheKeyRegistry,
         )
     }
     override val binRepository: BinRepository by binRepositoryLazy

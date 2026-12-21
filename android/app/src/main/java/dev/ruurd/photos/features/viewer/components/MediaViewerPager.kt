@@ -270,7 +270,7 @@ private fun MediaViewerPageContent(
                 onEditCaption = { onEditCaption(item.id) },
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
-                onOpenCamera = onOpenCamera,
+                onOpenCamera = onOpenCamera.takeIf { isOwned },
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
             )

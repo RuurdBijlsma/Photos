@@ -3,6 +3,7 @@ package dev.ruurd.photos.data.repository
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.image.FullResFileStore
+import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareFileStore
 import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
@@ -42,6 +43,7 @@ class BinRepositoryImpl(
     private val albumRepository: AlbumRepository?,
     private val dispatchers: AppDispatchers,
     private val appScope: CoroutineScope? = null,
+    private val memoryCacheKeyRegistry: MemoryCacheKeyRegistry? = null,
 ) : BinRepository {
 
     private val _allowFileDeletion = MutableStateFlow(false)
@@ -94,6 +96,7 @@ class BinRepositoryImpl(
             mediaDetailsRepository.evict(chunk)
             fullResFileCache.evict(chunk)
             shareCache.evict(chunk)
+            chunk.forEach { cloudId -> memoryCacheKeyRegistry?.remove("cloud_$cloudId") }
             _removedBinCloudIds.tryEmit(chunk.toSet())
         }
         val failure = result.exceptionOrNull()
