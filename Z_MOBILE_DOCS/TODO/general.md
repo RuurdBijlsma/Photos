@@ -26,6 +26,12 @@ current Android (`android/`), backend (`server/`), and web (`web/`) codebases.
 - Reuse `JustifiedMediaGrid`, `SelectionChrome`, and a shared `SimpleTimelineItem` → `TimelineMediaProjection`
   Room-hydration mapper (`MediaRepository` lookup when owned for local playback/zoom, falling back to `CLOUD_ONLY`
   projection) across all new collection screens.
+- **Standard collection overview screens ("View all"):** Reuse `ui/components/CollectionOverviewComponents.kt`
+  (`Style_and_Layout.md §6.8`, with `AlbumsOverviewScreen` as source of truth): clean top bar + inline search, sort
+  dropdown with divider & direction row, grid/list toggle, frameless `16.dp` 2-column grid cards, `64.dp` (`12.dp`
+  radius) list rows, and `COLLECTION_GRID_THUMB_HEIGHT_PX` (`480`) / `COLLECTION_LIST_THUMB_HEIGHT_PX` (`240`) matching
+  the server AVIF ladder (`[144, 240, 360, 480, 720, 1080, 1440]`). Keep `MediaImageRequests` ladder-snapped so
+  pre-generated cloud thumbnails never 404.
 - **`TimelineGroupingMode.BY_MONTH`** for chronological collections (`People`, `Camera`, `Location`, date-sorted
   `Search`, date-sorted `Map` selections) with year/month `TimelineScrubber` and `FloatingDatePillOverlay`. Callers must
   guarantee contiguous `yearMonth` runs sorted by `(yearMonth, sortTimestamp, id) DESC` before invoking

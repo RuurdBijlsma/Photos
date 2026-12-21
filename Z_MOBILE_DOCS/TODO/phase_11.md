@@ -12,7 +12,10 @@
       `BY_MONTH` grouping, date scrubbing, and offline viewer titles.
     - Render the **Visited Places** carousel/overview under `Collections → Places` (after the Map entry card; note
       `get_visited_places` shuffles results with `fastrand::shuffle`, so treat it as a discovery strip rather than a
-      deterministically ordered paginated list).
+      deterministically ordered paginated list). If adding a dedicated "View all" Visited Places overview screen, reuse
+      `CollectionOverviewComponents` (`Style_and_Layout.md §6.8`: clean top bar + inline search, sort/direction
+      dropdown, grid/list toggle, frameless `16.dp` 2-column grid / `64.dp` list rows, and `480`/`240` server ladder
+      thumbnail heights).
     - Build `LocationDetailScreen` (`LocationDetailRoute(locationKey)`) matching `LocationView.vue`:
         - Top header combining a MapLibre map of photo dots in the area with overlaid location title, clickable
           higher-admin context links (`admin1:<UPPER_COUNTRY>:<name>`, `country:<UPPER_COUNTRY>`), and item count.

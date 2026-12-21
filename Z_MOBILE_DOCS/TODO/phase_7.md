@@ -156,12 +156,13 @@ Info sheet's camera card clickable.
       Utilities section **below** the `people_section` item (keeping it cleanly separated from Phase 8C's
       `people_section` replacement, using the existing tonal card styling).
 - [ ] **Cameras overview (`CamerasOverviewScreen`, `CamerasViewModel`):**
-    - 2-column grid of camera cards (`PhotosRadii.Card` / `PhotosRadii.NestedCard`, 1:1 cover thumbnail via
-      `MediaImageRequests.previewModel` with a camera icon fallback if image loading fails, model title, make subtitle,
-      and formatted item count).
-    - Sort selector matching `CamerasLibrary.vue`: sort field (`Photo count`, `Brand`, `Model`, using
-      `String.CASE_INSENSITIVE_ORDER` + deterministic tie-breakers) + ascending/descending toggle (default
-      `Photo count` descending), pull-to-refresh, loading, offline/error retry, and empty state (`"No cameras found"`).
+    - Reuse `CollectionOverviewComponents` (`Style_and_Layout.md §6.8`, matching `AlbumsOverviewScreen`): clean top bar
+      + inline search (filtering by model or make), sort/direction dropdown (`Photo count`, `Brand`, `Model`, using
+      `String.CASE_INSENSITIVE_ORDER` + deterministic tie-breakers; default `Photo count` descending), grid/list
+      toggle, frameless 2-column `16.dp` grid cards / `64.dp` (`12.dp` radius) list rows, 1:1 cover thumbnail via
+      `MediaImageRequests.previewModel` at server ladder heights (`480` grid / `240` list) with camera icon fallback,
+      model title, `"$make • $formattedCount"` subtitle, pull-to-refresh, loading, offline/error retry, and empty /
+      search-empty states.
 - [ ] **Camera detail (`CameraDetailScreen`, `CameraDetailViewModel`):**
     - Hydrate `GET /api/camera/{make}/{model}` through `RemoteMediaHydrator` (`TimelineGroupingMode.BY_MONTH`, sorting
       contiguously by `(yearMonth, sortTimestamp, id) DESC` since `camera/service.rs` orders only by

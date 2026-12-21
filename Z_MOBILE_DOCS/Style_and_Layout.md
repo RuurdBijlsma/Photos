@@ -75,8 +75,8 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
 |-----------------------------------|-------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
 | **Pills & Circular Buttons**      | `CircleShape` (`50%`)               | Floating bottom nav bar, active tab indicator, detached Search button, connectivity pill, viewer action pills, scrubber tooltip |
 | **Modal Bottom Sheets & Dialogs** | `28.dp`–`32.dp`                     | Top corners on bottom sheets (Avatar menu, Selection sheet, Info/EXIF sheet, Delete confirmation); all corners on dialogs       |
-| **Content Cards & Month Blocks**  | `24.dp`                             | Month photo grid outer corners, Daily Cards, Album cards, Device Folder cards                                                   |
-| **Nested Thumbnails / Sub-cards** | `16.dp`                             | E.g. `24.dp` card with `8.dp` padding, or `28.dp` sheet with `12.dp` padding                                                    |
+| **Content Cards & Month Blocks**  | `24.dp`                             | Month photo grid outer corners, Daily Cards, detail header cards (collection overview covers are frameless `16.dp`; see §6.8)  |
+| **Nested Thumbnails / Sub-cards** | `16.dp`                             | E.g. `24.dp` card with `8.dp` padding, `28.dp` sheet with `12.dp` padding, or frameless collection overview grid covers (§6.8) |
 | **Grouped Settings / List Rows**  | `20.dp` outer / `4.dp`–`8.dp` inner | Expressive segmented card groups (first/last items rounded `20.dp`, middle gaps `2.dp`–`4.dp`)                                  |
 | **Inner Timeline Grid Items**     | `0.dp`                              | Sharp corners between adjacent grid items (`2.dp` gap)                                                                          |
 | **In-Grid Micro Overlays**        | `6.dp`                              | Video duration pill in top-right of grid tile                                                                                   |
@@ -305,6 +305,25 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
       Material 3 `DatePicker` + `TimePicker` (preserving the item's existing `:ss` seconds) and `±HH:MM` offset controls
       (tracking date/time vs. offset dirtiness independently), showing an inline saving spinner while updating and
       keeping the viewer anchored on the item even if its date moves it to another month.
+
+### 6.8 Collection Overview Screens (`Albums`, `Cameras`, `On this device`)
+
+**`AlbumsOverviewScreen` is the visual and interaction source of truth** for standard square-cover collection "View all" screens (`Albums`, `Cameras`, `On this device`, and future standard collection overviews). Reuse the shared composables in `ui/components/CollectionOverviewComponents.kt` rather than duplicating bars, menus, or card chrome:
+
+* **Top Bar (`CollectionOverviewTopBar`):** `60.dp` height, back arrow, clean title (`22.sp`, Montserrat `FontWeight.Normal`, no count subtitle), trailing `Search` icon button, and optional screen-specific actions (e.g., `+` to create an album on `Albums`).
+* **Inline Search (`CollectionSearchTopBar`):** Replaces the top bar with a back arrow (closes search), auto-focused single-line `BasicTextField` with placeholder (e.g. `"Search albums"`, `"Search cameras"`, `"Search folders"`), and clear `×` button. System `BackHandler` and top-bar back clear/close search.
+* **Optional Filter Row:** Only include filter chips when the collection has meaningful filters (e.g., Albums' connected `All` / `Shared with me` / `My albums` pills). Omit on collections without relevant filters (`Cameras`, `On this device`).
+* **Sort & Layout Toggle Row (`CollectionSortAndLayoutRow`):**
+  * Start: clickable `CircleShape` trigger (`SwapVert` icon + active sort label + inline `ArrowDownward`/`ArrowUpward` arrow) opening a `DropdownMenu` with sort options (trailing `Check` on the active option), a `HorizontalDivider`, and a direction toggle item (`Descending` / `Ascending`). Tapping the active option toggles direction; tapping a different option uses its natural default direction.
+  * End: `IconButton` toggling between 2-column grid (`FormatListBulleted`) and 1-column list (`GridView`).
+* **Frameless Grid & List Layouts:**
+  * **Grid (`2` columns):** `16.dp` horizontal padding, `14.dp` horizontal gap, `20.dp` vertical gap. **No outer `Surface` card box or inner card padding** — place the `1:1` cover directly in `CollectionGridThumbShape` (`16.dp` / `PhotosRadii.NestedCard`, `surfaceContainerHighest` background) via `CollectionGridCard`. Optional top-end status icon (`18.dp` white, e.g., `Public`, `CloudOff`) sits over a `42.dp` top vertical gradient scrim (`Black 36%` → `Transparent`). Below the cover: `8.dp` gap, title (`16.sp` / `20.sp` line height, `FontWeight.Normal`, max 2 lines, ellipsis), `2.dp` gap, optional locale-formatted subtitle (`13.sp`, `onSurfaceVariant`, max 1 line, via `formatCollectionItemCount`).
+  * **List (`1` column):** `12.dp` vertical gap, `4.dp` vertical row padding via `CollectionListRow`. `64.dp` square cover (`CollectionListThumbShape`, `12.dp`), `14.dp` gap, single-line title + optional single-line subtitle, and optional trailing `18.dp` status icon (`Public`, `CloudOff`) in `onSurfaceVariant`.
+* **Cover Thumbnails & Server Ladder (`CollectionCoverImage`):**
+  * Pre-generated AVIF thumbnails exist only at the server ladder `[144, 240, 360, 480, 720, 1080, 1440]` (`server/config/settings.yaml -> ingest.thumbnails.heights`). Always use `COLLECTION_GRID_THUMB_HEIGHT_PX` (`480`) for grid covers and `COLLECTION_LIST_THUMB_HEIGHT_PX` (`240`) for list covers.
+  * `MediaImageRequests.cloudThumbnailUrl` snaps `hasThumbnails == true` requests up to the ladder so non-ladder sizes never 404. Always fall back to a centered tonal icon when the model is null or fails to load.
+* **Empty & Search-Empty States (`CollectionEmptyMessage`):** Full-span `LazyVerticalGrid` item with icon, concise message, and optional `"Clear search"` button when a query yields no matches.
+* **Exception:** `PeopleOverviewScreen` (Phase 8) intentionally uses its own Material 3 Expressive circular-avatar grid for drag-to-merge and inline naming.
 
 ---
 
