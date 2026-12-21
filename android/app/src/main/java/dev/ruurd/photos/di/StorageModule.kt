@@ -20,6 +20,8 @@ import dev.ruurd.photos.core.image.PhotosImageLoader
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.BackupPreferencesStore
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesStore
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
@@ -116,6 +118,10 @@ internal class StorageModule(
 
     val gridScalePreferencesSource: GridScalePreferencesSource by lazy {
         GridScalePreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val collectionViewModePreferencesSource: CollectionViewModePreferencesSource by lazy {
+        CollectionViewModePreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val blake3Hasher: Blake3Hasher by lazy {

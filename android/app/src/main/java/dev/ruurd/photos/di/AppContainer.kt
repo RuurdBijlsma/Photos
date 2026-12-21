@@ -29,6 +29,7 @@ import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
@@ -170,6 +171,7 @@ interface AppContainer {
     val binRepository: BinRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
+    val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
     val uploadHistoryStore: UploadHistoryStore
@@ -271,6 +273,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
     override val gridScalePreferencesSource: GridScalePreferencesSource
         get() = storage.gridScalePreferencesSource
+    override val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
+        get() = storage.collectionViewModePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
@@ -720,6 +724,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             DeviceFoldersViewModel(
                 deviceFolderRepository = deviceFolderRepository,
                 backupPreferencesSource = backupPreferencesStore,
+                collectionViewModePreferencesSource = collectionViewModePreferencesSource,
             )
         }
     }
@@ -752,6 +757,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 isOnlineFlow = networkMonitor.isOnline,
                 currentUserIdFlow = currentUserIdFlow,
+                collectionViewModePreferencesSource = collectionViewModePreferencesSource,
             )
         }
     }
@@ -800,6 +806,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 isOnlineFlow = networkMonitor.isOnline,
                 serverUrlFlow = authRepository.serverUrl,
                 mediaRefreshCoordinator = mediaRefreshCoordinator,
+                collectionViewModePreferencesSource = collectionViewModePreferencesSource,
             )
         }
     }
