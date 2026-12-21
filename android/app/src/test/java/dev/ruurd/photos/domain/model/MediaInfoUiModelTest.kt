@@ -142,4 +142,48 @@ class MediaInfoUiModelTest {
         assertTrue(model.hasDetailsSection)
         assertTrue(model.detailCardTypes.isEmpty())
     }
+
+    @Test
+    fun `bin mode hides album chips and sync status while keeping read-only details`() {
+        val item = TimelineMediaProjection(
+            id = "cloud_c1",
+            cloudId = "c1",
+            localContentUri = null,
+            yearMonth = 202405,
+            ratio = 1.5f,
+            isVideo = false,
+            durationMs = null,
+            hasThumbnails = true,
+            syncStatus = SyncStatus.CLOUD_ONLY,
+        )
+        val details = MediaDetails(
+            cloudId = "c1",
+            fileName = "trashed.jpg",
+            camera = CameraDetails(make = "Canon", model = "R5"),
+            albums = listOf(AlbumRef(id = "a1", name = "Trip")),
+        )
+
+        val model = mediaInfoUiModel(
+            details = details,
+            localInfo = null,
+            item = item,
+            isBinMode = true,
+        )
+
+        assertNull(model.syncStatus)
+        assertTrue(model.albums.isEmpty())
+        assertEquals("Canon R5", model.cameraName)
+        assertEquals("trashed.jpg", model.fileName)
+        assertTrue(model.detailCardTypes.contains(DetailGroupCard.FILE_SPECS))
+        assertTrue(model.hasDetailsSection)
+
+        val noMetadataModel = mediaInfoUiModel(
+            details = null,
+            localInfo = null,
+            item = item,
+            isBinMode = true,
+        )
+        assertNull(noMetadataModel.syncStatus)
+        assertFalse(noMetadataModel.hasDetailsSection)
+    }
 }

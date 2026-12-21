@@ -39,6 +39,7 @@ import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
 import dev.ruurd.photos.features.viewer.components.LocalMotionVideo
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
+import dev.ruurd.photos.testing.FakeBinRepository
 import dev.ruurd.photos.testing.FakeDeviceMediaDeleter
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
@@ -50,6 +51,7 @@ import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -2591,6 +2593,154 @@ class MediaViewerViewModelTest {
         assertEquals(2, viewModel.uiState.value.items.size)
         assertEquals("cloud_c1", viewModel.uiState.value.activeMediaId)
         assertFalse(viewModel.uiState.value.isProjectionLoading)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `bin mode reflects allowFileDeletion and never advertises timeline jump`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1")
+        val binRepo = FakeBinRepository(initialAllowFileDeletion = true)
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            allowJumpToTimeline = false,
+            binRepository = binRepo,
+            isBinMode = true,
+        )
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isBinMode)
+        assertTrue(viewModel.uiState.value.allowPermanentDelete)
+        assertFalse(viewModel.uiState.value.canJumpToTimeline)
+
+        binRepo.setAllowFileDeletion(false)
+        runCurrent()
+        assertFalse(viewModel.uiState.value.allowPermanentDelete)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `restoreActiveItem guards duplicate submits while mutation is in flight`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1", "cloud_c2")
+        val gate = CompletableDeferred<Unit>()
+        val binRepo = FakeBinRepository(initialAllowFileDeletion = true).apply {
+            restoreGate = gate
+        }
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            allowJumpToTimeline = false,
+            binRepository = binRepo,
+            isBinMode = true,
+        )
+        runCurrent()
+
+        val pending = async { viewModel.restoreActiveItem() }
+        runCurrent()
+
+        assertTrue("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        assertEquals(listOf(listOf("c1")), binRepo.restoreCalls)
+        assertNull(viewModel.restoreActiveItem())
+        assertEquals(1, binRepo.restoreCalls.size)
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(pending.await()!!.isSuccess)
+        assertFalse("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `hardDeleteActiveItem guards duplicate submits while mutation is in flight`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1", "cloud_c2")
+        val gate = CompletableDeferred<Unit>()
+        val binRepo = FakeBinRepository(initialAllowFileDeletion = true).apply {
+            hardDeleteGate = gate
+        }
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            allowJumpToTimeline = false,
+            binRepository = binRepo,
+            isBinMode = true,
+        )
+        runCurrent()
+
+        val pending = async { viewModel.hardDeleteActiveItem() }
+        runCurrent()
+
+        assertTrue("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        assertEquals(listOf(listOf("c1")), binRepo.hardDeleteCalls)
+        assertNull(viewModel.hardDeleteActiveItem())
+        assertEquals(1, binRepo.hardDeleteCalls.size)
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(pending.await()!!.isSuccess)
+        assertFalse("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `hardDeleteActiveItem advances to the next bin item and flags missing when the bin empties`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1", "cloud_c2")
+        val binRepo = FakeBinRepository(initialAllowFileDeletion = true)
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            allowJumpToTimeline = false,
+            binRepository = binRepo,
+            isBinMode = true,
+        )
+        runCurrent()
+
+        val result = viewModel.hardDeleteActiveItem()
+        runCurrent()
+        assertTrue(result!!.isSuccess)
+        assertEquals(listOf(listOf("c1")), binRepo.hardDeleteCalls)
+
+        // BinViewModel drops the removed id from the shared projection.
+        source.emit("cloud_c2")
+        runCurrent()
+        assertEquals("cloud_c2", viewModel.uiState.value.activeMediaId)
+        assertFalse(viewModel.uiState.value.isActiveItemMissing)
+
+        source.emit()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isActiveItemMissing)
 
         viewModel.viewModelScope.cancel()
     }

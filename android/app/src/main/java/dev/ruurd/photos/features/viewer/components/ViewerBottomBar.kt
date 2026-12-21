@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -82,6 +84,11 @@ internal fun ViewerBottomBar(
     isDeleteVisible: Boolean = true,
     isDeleteEnabled: Boolean = false,
     onDelete: () -> Unit = {},
+    isBinMode: Boolean = false,
+    isBinActionEnabled: Boolean = false,
+    isPermanentDeleteVisible: Boolean = false,
+    onRestore: () -> Unit = {},
+    onDeletePermanently: () -> Unit = {},
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -103,7 +110,7 @@ internal fun ViewerBottomBar(
                 onSelectQuality = videoChromeState.onSelectQuality,
             )
             Spacer(modifier = Modifier.height(10.dp))
-        } else if (isLocalOverwriteFailed) {
+        } else if (!isBinMode && isLocalOverwriteFailed) {
             LocalOverwriteRetryPill(
                 isRetrying = isRetryingLocalOverwrite,
                 onRetry = onRetryLocalOverwrite,
@@ -127,26 +134,43 @@ internal fun ViewerBottomBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ViewerPillAction(
-                    imageVector = Icons.Default.Share,
-                    label = if (isSharing) "Preparing…" else "Share",
-                    enabled = isShareEnabled && !isSharing,
-                    isLoading = isSharing,
-                    onClick = onShare,
-                )
-                ViewerPillAction(
-                    imageVector = Icons.Default.Add,
-                    label = "Add to",
-                    enabled = isAddToEnabled,
-                    onClick = onAddTo,
-                )
-                if (isDeleteVisible) {
+                if (isBinMode) {
                     ViewerPillAction(
-                        imageVector = Icons.Outlined.Delete,
-                        label = "Bin",
-                        enabled = isDeleteEnabled,
-                        onClick = onDelete,
+                        imageVector = Icons.Default.RestoreFromTrash,
+                        label = "Restore",
+                        enabled = isBinActionEnabled,
+                        onClick = onRestore,
                     )
+                    if (isPermanentDeleteVisible) {
+                        ViewerPillAction(
+                            imageVector = Icons.Default.DeleteForever,
+                            label = "Delete permanently",
+                            enabled = isBinActionEnabled,
+                            onClick = onDeletePermanently,
+                        )
+                    }
+                } else {
+                    ViewerPillAction(
+                        imageVector = Icons.Default.Share,
+                        label = if (isSharing) "Preparing…" else "Share",
+                        enabled = isShareEnabled && !isSharing,
+                        isLoading = isSharing,
+                        onClick = onShare,
+                    )
+                    ViewerPillAction(
+                        imageVector = Icons.Default.Add,
+                        label = "Add to",
+                        enabled = isAddToEnabled,
+                        onClick = onAddTo,
+                    )
+                    if (isDeleteVisible) {
+                        ViewerPillAction(
+                            imageVector = Icons.Outlined.Delete,
+                            label = "Bin",
+                            enabled = isDeleteEnabled,
+                            onClick = onDelete,
+                        )
+                    }
                 }
             }
         }

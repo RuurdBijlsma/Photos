@@ -17,6 +17,7 @@ import dev.ruurd.photos.data.datasource.local.LocalMediaInfoSource
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
+import dev.ruurd.photos.domain.repository.BinRepository
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
@@ -83,6 +84,8 @@ class MediaViewerViewModel(
     private val mainTimelineProjectionSource: TimelineProjectionSource? = null,
     /** Explicit opt-out for sources such as `ViewerSource.Bin` where jumping to Timeline makes no sense. */
     private val allowJumpToTimeline: Boolean = true,
+    private val binRepository: BinRepository? = null,
+    private val isBinMode: Boolean = false,
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -96,6 +99,8 @@ class MediaViewerViewModel(
         MediaViewerUiState(
             activeMediaId = effectiveInitialMediaId,
             videoPreferences = videoPreferencesStore.preferences.value,
+            isBinMode = isBinMode,
+            allowPermanentDelete = isBinMode && binRepository?.allowFileDeletion?.value == true,
         ),
     )
     val uiState: StateFlow<MediaViewerUiState> = _uiState.asStateFlow()
@@ -170,6 +175,7 @@ class MediaViewerViewModel(
     private var hasUserToggledChrome = false
     private var hasResolvedInitialChrome = false
     private var observerJob: Job? = null
+    private val localMutatingIds = MutableStateFlow<Set<String>>(emptySet())
 
     /** IDs of the main timeline, so eligibility is an O(1) lookup instead of an O(N) scan. */
     private val mainTimelineIds = MutableStateFlow<Set<String>>(emptySet())
@@ -216,6 +222,15 @@ class MediaViewerViewModel(
             observeUploadTransfers(this)
             observeUnownedMediaIds(this)
             observeProjectionUpdates(this)
+            if (isBinMode) {
+                binRepository?.let { repository ->
+                    launch {
+                        repository.allowFileDeletion.collect { allowed ->
+                            _uiState.update { it.copy(allowPermanentDelete = allowed) }
+                        }
+                    }
+                }
+            }
             startMainTimelineTracking(this)
             mediaRefreshCoordinator?.let { coordinator ->
                 launch {
@@ -298,9 +313,7 @@ class MediaViewerViewModel(
 
     private fun observeCoordinatorFlows(scope: CoroutineScope) {
         scope.launch {
-            rotationCoordinator.mutatingIdsSource.collect { ids ->
-                _uiState.update { it.copy(mutatingIds = ids.toPersistentSet()) }
-            }
+            rotationCoordinator.mutatingIdsSource.collect(::updateMutatingIds)
         }
         scope.launch {
             rotationCoordinator.staleOverwriteSource.collect { ids ->
@@ -317,6 +330,16 @@ class MediaViewerViewModel(
                 if (changedIds.isNotEmpty()) onImageRevisionsChanged(changedIds)
             }
         }
+    }
+
+    private fun updateMutatingIds(rotationIds: Set<String>) {
+        val merged = (rotationIds + localMutatingIds.value).toPersistentSet()
+        _uiState.update { if (it.mutatingIds == merged) it else it.copy(mutatingIds = merged) }
+    }
+
+    private fun setLocalMutating(mediaId: String, busy: Boolean) {
+        localMutatingIds.update { if (busy) it + mediaId else it - mediaId }
+        updateMutatingIds(rotationCoordinator.mutatingIdsSource.value)
     }
 
     /** An in-place mutation replaced the file: cached motion bytes and XMP probes are stale now. */
@@ -707,6 +730,30 @@ class MediaViewerViewModel(
         val item = _uiState.value.items.firstOrNull { it.id == _uiState.value.activeMediaId } ?: return null
         item.localContentUri?.let { uri -> motionPhotoCache?.evict(uri) }
         return useCase.delete(listOf(item.id), mode)
+    }
+
+    suspend fun restoreActiveItem(): Result<Unit>? = mutateActiveBinItem { cloudIds ->
+        binRepository?.restore(cloudIds)
+    }
+
+    suspend fun hardDeleteActiveItem(): Result<Unit>? = mutateActiveBinItem { cloudIds ->
+        binRepository?.hardDelete(cloudIds)
+    }
+
+    private suspend fun mutateActiveBinItem(
+        block: suspend (List<String>) -> Result<Unit>?,
+    ): Result<Unit>? {
+        if (!isBinMode) return null
+        val state = _uiState.value
+        val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return null
+        val cloudId = item.cloudId ?: return null
+        if (item.id in state.mutatingIds) return null
+        setLocalMutating(item.id, true)
+        return try {
+            block(listOf(cloudId))
+        } finally {
+            setLocalMutating(item.id, false)
+        }
     }
 
     fun flushPendingRotation() = rotationCoordinator.flushPendingRotation()

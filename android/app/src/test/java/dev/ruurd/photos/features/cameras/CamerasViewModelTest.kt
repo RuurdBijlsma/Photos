@@ -206,12 +206,12 @@ class CamerasViewModelTest {
         runCurrent()
 
         // Start a background refresh and hold it open.
-        coordinator.onLocalCopiesRemoved(listOf("c1"))
+        coordinator.onCloudItemsChanged(upserted = listOf("c1"), deleted = emptyList())
         advanceTimeBy(300L)
         runCurrent()
         assertEquals(2, callIndex)
 
-        // Start a background refresh via cloud invalidation and hold it open.
+        // Another invalidation while in flight queues a follow-up refresh.
         coordinator.onCloudItemsChanged(upserted = listOf("c1"), deleted = emptyList())
         advanceTimeBy(300L)
         runCurrent()

@@ -52,6 +52,11 @@ import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerBottomSheet
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.deletion.DeleteMediaSheet
+import dev.ruurd.photos.features.deletion.PermanentDeleteConfirmDialog
+import dev.ruurd.photos.features.deletion.permanentDeleteFailureMessage
+import dev.ruurd.photos.features.deletion.permanentDeleteMessage
+import dev.ruurd.photos.features.deletion.permanentDeleteTitle
+import dev.ruurd.photos.features.deletion.restoreFailureMessage
 import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
@@ -142,6 +147,7 @@ fun MediaViewerScreen(
     }
     val activeLocalInfo = activeItem?.let { item -> uiState.localInfoById[item.id] }
     var showDeleteSheet by remember { mutableStateOf(false) }
+    var showPermanentDeleteDialog by remember { mutableStateOf(false) }
     var showAlbumPicker by remember { mutableStateOf(false) }
     val isActiveOwned = activeItem != null && uiState.isOwned(activeItem.id)
     val deleteSummary = remember(activeItem, isActiveOwned) {
@@ -189,6 +195,17 @@ fun MediaViewerScreen(
 
                 else -> "Moved to bin."
             }
+            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun restoreActiveItem() {
+        effectiveDeleteScope.launch {
+            val result = viewModel.restoreActiveItem() ?: return@launch
+            val message = result.fold(
+                onSuccess = { "Restored 1 item." },
+                onFailure = { restoreFailureMessage(it) },
+            )
             Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
         }
     }
@@ -710,6 +727,14 @@ fun MediaViewerScreen(
                 onAddTo = { showAlbumPicker = true },
                 canJumpToTimeline = uiState.canJumpToTimeline,
                 onJumpToTimeline = { activeItem?.let { onJumpToTimeline(it.id) } },
+                isBinMode = uiState.isBinMode,
+                isBinActionEnabled = isOnline && !(
+                    activeItem != null &&
+                        activeItem.id in uiState.mutatingIds
+                    ),
+                isPermanentDeleteVisible = uiState.allowPermanentDelete,
+                onRestore = ::restoreActiveItem,
+                onDeletePermanently = { showPermanentDeleteDialog = true },
             )
         }
 
@@ -748,6 +773,33 @@ fun MediaViewerScreen(
                 onDelete = { mode ->
                     showDeleteSheet = false
                     deleteActiveItem(mode)
+                },
+            )
+        }
+
+        val binActiveItem = activeItem
+        if (showPermanentDeleteDialog && binActiveItem != null) {
+            val isBinBusy = binActiveItem.id in uiState.mutatingIds
+            PermanentDeleteConfirmDialog(
+                title = permanentDeleteTitle(1),
+                message = permanentDeleteMessage(1),
+                confirmLabel = "Delete permanently",
+                isBusy = isBinBusy,
+                onDismiss = { if (!isBinBusy) showPermanentDeleteDialog = false },
+                onConfirm = {
+                    if (!isBinBusy) {
+                        effectiveDeleteScope.launch {
+                            val result = viewModel.hardDeleteActiveItem()
+                            showPermanentDeleteDialog = false
+                            if (result != null) {
+                                val message = result.fold(
+                                    onSuccess = { "Deleted 1 item permanently." },
+                                    onFailure = { permanentDeleteFailureMessage(it) },
+                                )
+                                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
                 },
             )
         }

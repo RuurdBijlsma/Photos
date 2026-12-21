@@ -96,6 +96,7 @@ import dev.ruurd.photos.features.backup.BackupDeviceFoldersViewModel
 import dev.ruurd.photos.features.backup.BackupSettingsViewModel
 import dev.ruurd.photos.features.backup.FreeUpSpaceViewModel
 import dev.ruurd.photos.features.backup.UploadActivityViewModel
+import dev.ruurd.photos.features.bin.BinViewModel
 import dev.ruurd.photos.features.cameras.CameraDetailViewModel
 import dev.ruurd.photos.features.cameras.CamerasViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
@@ -195,6 +196,7 @@ interface AppContainer {
     fun albumPickerViewModelFactory(): ViewModelProvider.Factory
     fun camerasViewModelFactory(): ViewModelProvider.Factory
     fun cameraDetailViewModelFactory(make: String, model: String): ViewModelProvider.Factory
+    fun binViewModelFactory(): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -828,6 +830,25 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
+    override fun binViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            BinViewModel(
+                binRepository = binRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                dispatchers = dispatchers,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+            )
+        }
+    }
+
     override fun backupSettingsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             BackupSettingsViewModel(
@@ -879,6 +900,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     ): ViewModelProvider.Factory = viewModelFactory {
         val effectiveAllowJump =
             allowJumpToTimeline && source != ViewerSource.Timeline && source != ViewerSource.Bin
+        val isBinMode = source == ViewerSource.Bin
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
@@ -907,6 +929,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 appScope = applicationScope,
                 mainTimelineProjectionSource = timelineProjectionStore.takeIf { effectiveAllowJump },
                 allowJumpToTimeline = effectiveAllowJump,
+                binRepository = binRepository.takeIf { isBinMode },
+                isBinMode = isBinMode,
             )
         }
     }

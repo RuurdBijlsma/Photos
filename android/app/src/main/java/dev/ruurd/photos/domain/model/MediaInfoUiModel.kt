@@ -58,6 +58,7 @@ fun mediaInfoUiModel(
     isOnline: Boolean = true,
     isDetailsLoading: Boolean = false,
     hasDetailsFailed: Boolean = false,
+    isBinMode: Boolean = false,
 ): MediaInfoUiModel {
     val captureDateTime = MediaInfoFormat.resolveLocalDateTime(details, item, localInfo)
         ?.let(MediaInfoFormat::formatCompactDateTime)
@@ -121,12 +122,12 @@ fun mediaInfoUiModel(
         captureDateTime = captureDateTime,
         timezone = MediaInfoFormat.timezoneLabel(offsetSeconds, details?.timezoneName),
         caption = details?.userCaption,
-        albums = details?.albums.orEmpty(),
+        albums = if (isBinMode) emptyList() else details?.albums.orEmpty(),
         latitude = latitude,
         longitude = longitude,
         placeLabel = MediaInfoFormat.locationLabel(place),
         coordinates = MediaInfoFormat.coordinates(latitude, longitude),
-        syncStatus = item?.syncStatus,
+        syncStatus = if (isBinMode) null else item?.syncStatus,
         hasCloudId = item?.cloudId != null,
         hasServerDetails = details != null,
         isOnline = isOnline,

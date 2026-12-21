@@ -223,7 +223,7 @@ Info sheet's camera card clickable.
 **Goal:** Build `BinScreen` and gate `MediaViewerScreen` under `ViewerSource.Bin` so trashed photos and videos can be
 inspected, restored, or permanently deleted without exposing library mutations.
 
-- [ ] **Bin screen (`BinScreen`, `BinViewModel`):**
+- [x] **Bin screen (`BinScreen`, `BinViewModel`):**
     - Hydrate `GET /api/trash` through `RemoteMediaHydrator` into a screen-owned
       `RemoteTimelineProjectionSource(groupingMode = TimelineGroupingMode.FLAT, linkLocalCopies = false, removeOnCloudDelete = false)`
       so trashed items render in server `sort_timestamp DESC` order as `"cloud_${id}"` `CLOUD_ONLY` projections (never
@@ -252,7 +252,7 @@ inspected, restored, or permanently deleted without exposing library mutations.
       cannot be undone, guard against duplicate submits and set
       `DialogProperties(dismissOnBackPress = !isBusy, dismissOnClickOutside = !isBusy)` while in flight, and surface
       `403` (also updating `allowFileDeletion` to `false`) / `400` / network errors cleanly.
-- [ ] **Bin-mode Media Viewer (`ViewerSource.Bin`, `AppContainer.kt`, `AuthenticatedSession.kt`, `MediaViewerScreen`,
+- [x] **Bin-mode Media Viewer (`ViewerSource.Bin`, `AppContainer.kt`, `AuthenticatedSession.kt`, `MediaViewerScreen`,
   `MediaViewerPager`, `MediaViewerViewModel`, `ViewerChromeOverlay`, `ViewerTopBar`, `ViewerBottomBar`,
   `MediaInfoSections`, `MediaInfoPanel`):**
     - Pass `isBinMode = (source == ViewerSource.Bin)` and observe `BinRepository.allowFileDeletion` into

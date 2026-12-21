@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -286,8 +287,95 @@ fun SelectionChrome(
     }
 }
 
+/**
+ * Selection chrome for Bin: same top chrome and peek-height bottom surface, but only Restore and
+ * (when allowed) Delete permanently, without the expand drag gesture or album strip.
+ */
 @Composable
-private fun SelectionTopChrome(
+fun BinSelectionChrome(
+    selection: State<MediaSelectionState>,
+    isOnline: Boolean,
+    isBusy: Boolean,
+    allowFileDeletion: Boolean,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state = selection.value
+    if (!state.isSelectionMode) return
+    Box(modifier = modifier.fillMaxSize()) {
+        SelectionTopChrome(
+            selectedCount = state.selectedIds.size,
+            onSelectAll = onSelectAll,
+            onClear = onClear,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        BinSelectionActionSheet(
+            isOnline = isOnline,
+            isBusy = isBusy,
+            allowFileDeletion = allowFileDeletion,
+            onRestore = onRestore,
+            onDeletePermanently = onDeletePermanently,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+@Composable
+private fun BinSelectionActionSheet(
+    isOnline: Boolean,
+    isBusy: Boolean,
+    allowFileDeletion: Boolean,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val enabled = isOnline && !isBusy
+    Surface(
+        shape = RoundedCornerShape(topStart = SelectionSheetCorner, topEnd = SelectionSheetCorner),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(SelectionBottomSheetPeekHeight + navBottom)
+            // Absorb taps on blank areas so they never toggle tiles behind the sheet.
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 8.dp, end = 8.dp, top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SelectionAction(
+                icon = Icons.Default.RestoreFromTrash,
+                label = "Restore",
+                enabled = enabled,
+                onClick = onRestore,
+            )
+            if (allowFileDeletion) {
+                SelectionAction(
+                    icon = Icons.Default.DeleteForever,
+                    label = "Delete permanently",
+                    enabled = enabled,
+                    onClick = onDeletePermanently,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SelectionTopChrome(
     selectedCount: Int,
     onSelectAll: () -> Unit,
     onClear: () -> Unit,
@@ -529,18 +617,21 @@ private fun SelectionActionSheet(
 }
 
 @Composable
-private fun SelectionAction(
+internal fun SelectionAction(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     isBusy: Boolean = false,
 ) {
+    val isActionEnabled = enabled && !isBusy
+    val contentAlpha = if (isActionEnabled || isBusy) 1f else 0.38f
     Column(
         modifier = modifier
             .width(84.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = !isBusy, onClick = onClick)
+            .clickable(enabled = isActionEnabled, onClick = onClick)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -560,7 +651,7 @@ private fun SelectionAction(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -569,7 +660,7 @@ private fun SelectionAction(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
