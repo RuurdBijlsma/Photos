@@ -38,4 +38,6 @@ enum class GridScaleViewer(
     TIMELINE("grid_scale", TimelineGridScale.NORMAL_SQUARES),
     ALBUM("grid_scale_album", TimelineGridScale.JUSTIFIED_BIG),
     DEVICE_FOLDER("grid_scale_device_folder", TimelineGridScale.NORMAL_SQUARES),
+    BIN("grid_scale_bin", TimelineGridScale.NORMAL_SQUARES),
+    CAMERA("grid_scale_camera", TimelineGridScale.NORMAL_SQUARES),
 }
