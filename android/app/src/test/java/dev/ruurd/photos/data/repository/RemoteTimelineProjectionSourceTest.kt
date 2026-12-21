@@ -405,6 +405,46 @@ class RemoteTimelineProjectionSourceTest {
         assertEquals("content://media/a", unlinkedItem.localContentUri)
     }
 
+    @Test
+    fun `refreshCloudIdsFromRoom skips getByIds when getAllByCloudIds resolves all affected items`() = testScope.runTest {
+        val backing = FakeMediaRepository()
+        var getByIdsCalls = 0
+        val spyRepo = object : MediaRepository by backing {
+            override suspend fun getByIds(ids: List<String>): List<MediaEntity> {
+                getByIdsCalls++
+                return backing.getByIds(ids)
+            }
+        }
+        backing.upsert(
+            MediaEntity(
+                id = "local_1",
+                cloudId = "c1",
+                localContentUri = "content://media/1",
+                yearMonth = 202611,
+                sortTimestamp = 1_000L,
+                hasThumbnails = true,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val source = RemoteTimelineProjectionSource(
+            mediaRepository = spyRepo,
+            mediaRefreshCoordinator = coordinator,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        source.setItems(persistentListOf(cloudProj("c1", hasThumbnails = false)))
+        coordinator.onCloudItemsChanged(upserted = listOf("c1"), deleted = emptyList())
+        runCurrent()
+
+        val updated = (source.state.value as TimelineProjectionState.Loaded).items.single()
+        assertEquals("local_1", updated.id)
+        assertTrue(updated.hasThumbnails)
+        assertEquals(0, getByIdsCalls)
+    }
+
     private fun cloudProj(
         cloudId: String,
         ratio: Float = 1.5f,

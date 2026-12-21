@@ -209,6 +209,12 @@ class CamerasViewModelTest {
         runCurrent()
         assertEquals(2, callIndex)
 
+        // Start a background refresh via cloud invalidation and hold it open.
+        coordinator.onCloudItemsChanged(upserted = listOf("c1"), deleted = emptyList())
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(2, callIndex)
+
         // Manual refresh queues behind the in-flight background refresh.
         viewModel.refresh()
         runCurrent()
@@ -221,7 +227,7 @@ class CamerasViewModelTest {
     }
 
     @Test
-    fun `debounces cloud and local invalidations into a single refresh`() = testScope.runTest {
+    fun `debounces cloud invalidations and ignores localCopiesRemoved`() = testScope.runTest {
         val repo = FakeCameraRepository(
             listResults = mutableListOf(
                 Result.success(listOf(CameraSummary("Canon", "R6", 8, "c1"))),
@@ -234,9 +240,15 @@ class CamerasViewModelTest {
         runCurrent()
         assertEquals(1, repo.getCamerasCalls)
 
+        // DEVICE_ONLY local copy removals do not change server counts or cover IDs.
+        coordinator.onLocalCopiesRemoved(listOf("c2"))
+        advanceTimeBy(400L)
+        runCurrent()
+        assertEquals(1, repo.getCamerasCalls)
+
         coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = listOf("c1"))
         advanceTimeBy(100L)
-        coordinator.onLocalCopiesRemoved(listOf("c2"))
+        coordinator.onCloudItemsChanged(upserted = listOf("c2"), deleted = emptyList())
         advanceTimeBy(100L)
         runCurrent()
         assertEquals(1, repo.getCamerasCalls)
@@ -245,6 +257,32 @@ class CamerasViewModelTest {
         runCurrent()
         assertEquals(2, repo.getCamerasCalls)
         assertEquals(7, viewModel.uiState.value.cameras.single().photoCount)
+    }
+
+    @Test
+    fun `defers cloud invalidation refresh while off-screen until subscriber reattaches`() = testScope.runTest {
+        val repo = FakeCameraRepository(
+            listResults = mutableListOf(
+                Result.success(listOf(CameraSummary("Canon", "R6", 8, "c1"))),
+                Result.success(listOf(CameraSummary("Canon", "R6", 6, "c1"))),
+            ),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val viewModel = createViewModel(repo, coordinator = coordinator)
+        runCurrent()
+        assertEquals(1, repo.getCamerasCalls)
+
+        // No collector attached (route buried in back stack): refresh is deferred.
+        coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = listOf("c1"))
+        advanceTimeBy(400L)
+        runCurrent()
+        assertEquals(1, repo.getCamerasCalls)
+
+        // Returning to CamerasRoute attaches a collector and triggers the deferred refresh once.
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+        assertEquals(2, repo.getCamerasCalls)
+        assertEquals(6, viewModel.uiState.value.cameras.single().photoCount)
     }
 
     private fun createViewModel(

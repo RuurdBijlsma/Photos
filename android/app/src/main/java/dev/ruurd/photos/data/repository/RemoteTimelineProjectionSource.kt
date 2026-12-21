@@ -195,22 +195,27 @@ class RemoteTimelineProjectionSource(
         val affected = existingItems.filter { item -> item.cloudId in targetCloudIds }
         if (affected.isEmpty()) return null
         val cloudIdsToFetch = affected.mapNotNullTo(LinkedHashSet()) { it.cloudId }.toList()
-        val idsToFetch = affected.mapTo(LinkedHashSet()) { it.id }.toList()
-        val (rowsByCloud, rowsById) = withContext(dispatchers.io) {
-            val cloudRows = if (cloudIdsToFetch.isNotEmpty()) {
+        val rowsByCloud = if (cloudIdsToFetch.isNotEmpty()) {
+            withContext(dispatchers.io) {
                 mediaRepository.getAllByCloudIds(cloudIdsToFetch)
-            } else {
-                emptyList()
             }
-            val idRows = if (idsToFetch.isNotEmpty()) {
-                mediaRepository.getByIds(idsToFetch)
-            } else {
-                emptyList()
-            }
-            cloudRows to idRows
+        } else {
+            emptyList()
         }
         val preferredByCloudId = hydrator.indexPreferredByCloudId(rowsByCloud)
-        val byIdMap = rowsById.associateBy { it.id }
+
+        // Only fall back to ID lookup for rows whose cloudId changed in Room (e.g. in-place
+        // SYNCED rotation) instead of issuing a second full-batch SQLite query on every sync.
+        val missingIds = affected.mapNotNullTo(LinkedHashSet()) { item ->
+            if (item.cloudId?.let(preferredByCloudId::get) == null) item.id else null
+        }.toList()
+        val byIdMap = if (missingIds.isNotEmpty()) {
+            withContext(dispatchers.io) {
+                mediaRepository.getByIds(missingIds)
+            }.associateBy { it.id }
+        } else {
+            emptyMap()
+        }
 
         var anyUpsertApplied = false
         val refreshed = existingItems.map { item ->

@@ -1,12 +1,14 @@
 package dev.ruurd.photos.features.cameras
 
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.network.proto.CameraInfo
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.CameraSummary
 import dev.ruurd.photos.domain.repository.CameraRepository
+import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
@@ -30,6 +32,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -202,31 +205,115 @@ class CameraDetailViewModelTest {
         assertEquals(1, viewModel.uiState.value.itemCount)
     }
 
+    @Test
+    fun `skips rehydration and preserves layout instance when refreshed server list is unchanged`() = testScope.runTest {
+        val backing = FakeMediaRepository()
+        var cloudLookupCalls = 0
+        val spyMediaRepo = object : MediaRepository by backing {
+            override suspend fun getAllByCloudIds(cloudIds: List<String>): List<MediaEntity> {
+                cloudLookupCalls++
+                return backing.getAllByCloudIds(cloudIds)
+            }
+        }
+        val response = photosResponse("Google", "Pixel 8 Pro", listOf("c1", "c2"))
+        val repo = FakeCameraRepository(
+            photosResults = mutableListOf(Result.success(response), Result.success(response)),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val viewModel = createViewModel(
+            repository = repo,
+            coordinator = coordinator,
+            mediaRepo = spyMediaRepo,
+        )
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        val initialLayout = viewModel.uiState.value.layout
+        val initialLookups = cloudLookupCalls
+        assertEquals(1, repo.getCameraPhotosCalls)
+        assertEquals(1, initialLookups)
+
+        // Unrelated upsert triggers GET /api/camera, but unchanged items skip hydration & layout.
+        coordinator.invalidateCloudItems(listOf("other_camera_photo"))
+        advanceTimeBy(300L)
+        runCurrent()
+
+        assertEquals(2, repo.getCameraPhotosCalls)
+        assertEquals(initialLookups, cloudLookupCalls)
+        assertSame(initialLayout, viewModel.uiState.value.layout)
+    }
+
+    @Test
+    fun `clears remote fingerprint on delete so undo returning identical list restores item`() = testScope.runTest {
+        val response = photosResponse("Google", "Pixel 8 Pro", listOf("c1", "c2"))
+        val repo = FakeCameraRepository(
+            photosResults = mutableListOf(Result.success(response), Result.success(response)),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val viewModel = createViewModel(repo, coordinator = coordinator)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+        assertEquals(2, viewModel.uiState.value.itemCount)
+
+        // Local delete drops c1; Undo emits upserted and server returns the same [c1, c2] list.
+        coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = listOf("c1"))
+        runCurrent()
+        assertEquals(1, viewModel.uiState.value.itemCount)
+
+        coordinator.invalidateCloudItems(listOf("c1"))
+        advanceTimeBy(300L)
+        runCurrent()
+        assertEquals(2, repo.getCameraPhotosCalls)
+        assertEquals(2, viewModel.uiState.value.itemCount)
+    }
+
+    @Test
+    fun `defers background upserted refresh while off-screen until subscriber attaches`() = testScope.runTest {
+        val repo = FakeCameraRepository(
+            photosResults = mutableListOf(
+                Result.success(photosResponse("Google", "Pixel 8 Pro", listOf("c1"))),
+                Result.success(photosResponse("Google", "Pixel 8 Pro", listOf("c1", "c2"))),
+            ),
+        )
+        val coordinator = FakeMediaRefreshCoordinator()
+        val viewModel = createViewModel(repo, coordinator = coordinator)
+        runCurrent()
+        assertEquals(1, repo.getCameraPhotosCalls)
+
+        coordinator.invalidateCloudItems(listOf("c2"))
+        advanceTimeBy(400L)
+        runCurrent()
+        assertEquals(1, repo.getCameraPhotosCalls)
+
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+        assertEquals(2, repo.getCameraPhotosCalls)
+        assertEquals(2, viewModel.uiState.value.itemCount)
+    }
+
     private fun createViewModel(
         repository: CameraRepository,
         make: String = "Google",
         model: String = "Pixel 8 Pro",
         isOnlineFlow: MutableStateFlow<Boolean> = MutableStateFlow(true),
         coordinator: FakeMediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
-    ): CameraDetailViewModel {
-        val mediaRepo = FakeMediaRepository()
-        return CameraDetailViewModel(
-            make = make,
-            model = model,
-            cameraRepository = repository,
-            mediaRepository = mediaRepo,
-            mediaRefreshCoordinator = coordinator,
-            remoteMediaHydrator = RemoteMediaHydrator(mediaRepo, dispatchers),
-            calculateTimelineLayoutUseCase = CalculateTimelineLayoutUseCase(),
-            uploadQueueStore = FakeUploadQueueStore(),
-            dispatchers = dispatchers,
-            isOnlineFlow = isOnlineFlow,
-            serverUrlFlow = MutableStateFlow("http://example.test"),
-            initialWidthPx = 1080,
-            initialDensity = 3f,
-            upsertRefreshDebounceMs = 250L,
-        ).also { createdViewModels += it }
-    }
+        mediaRepo: MediaRepository = FakeMediaRepository(),
+    ): CameraDetailViewModel = CameraDetailViewModel(
+        make = make,
+        model = model,
+        cameraRepository = repository,
+        mediaRepository = mediaRepo,
+        mediaRefreshCoordinator = coordinator,
+        remoteMediaHydrator = RemoteMediaHydrator(mediaRepo, dispatchers),
+        calculateTimelineLayoutUseCase = CalculateTimelineLayoutUseCase(),
+        uploadQueueStore = FakeUploadQueueStore(),
+        dispatchers = dispatchers,
+        isOnlineFlow = isOnlineFlow,
+        serverUrlFlow = MutableStateFlow("http://example.test"),
+        initialWidthPx = 1080,
+        initialDensity = 3f,
+        upsertRefreshDebounceMs = 250L,
+    ).also { createdViewModels += it }
 
     private fun photosResponse(
         make: String,

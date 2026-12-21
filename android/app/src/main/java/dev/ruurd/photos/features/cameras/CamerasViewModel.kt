@@ -12,17 +12,17 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -64,9 +64,29 @@ class CamerasViewModel(
     private var hasLoadedOnce = false
     private var refreshPending = false
     private var pendingUserTriggered = false
+    private var refreshDirty = false
+    private val isUiActive = MutableStateFlow(false)
+
+    private val uiSharingStarted = SharingStarted { subscriptionCount ->
+        channelFlow {
+            launch {
+                subscriptionCount.collect { count -> isUiActive.value = count > 0 }
+            }
+            SharingStarted.WhileSubscribed(5_000)
+                .command(subscriptionCount)
+                .collect(::send)
+        }
+    }
+
+    private val sortedCameras: Flow<ImmutableList<CameraSummary>> = combine(
+        rawCameras,
+        sortState,
+    ) { cameras, (field, direction) ->
+        sortCameras(cameras, field, direction)
+    }
 
     val uiState: StateFlow<CamerasUiState> = combine(
-        rawCameras,
+        sortedCameras,
         sortState,
         loadStatus,
         isOnlineFlow,
@@ -75,19 +95,25 @@ class CamerasViewModel(
         CamerasUiState(
             isLoading = status.isLoading,
             isRefreshing = status.isRefreshing,
-            cameras = sortCameras(cameras, field, direction),
+            cameras = cameras,
             sortField = field,
             sortDirection = direction,
             errorMessage = status.errorMessage,
             isOnline = isOnline,
             serverUrl = serverUrl,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CamerasUiState())
+    }.stateIn(viewModelScope, uiSharingStarted, CamerasUiState())
 
     init {
         viewModelScope.launch {
             isOnlineFlow.collect { online ->
-                if (online && (!hasLoadedOnce || loadStatus.value.errorMessage != null)) {
+                if (online &&
+                    (
+                        !hasLoadedOnce ||
+                            loadStatus.value.errorMessage != null ||
+                            (refreshDirty && isUiActive.value)
+                        )
+                ) {
                     refreshInternal(userTriggered = false)
                 } else if (!online && !hasLoadedOnce) {
                     loadStatus.value = LoadStatus(
@@ -100,19 +126,27 @@ class CamerasViewModel(
         }
 
         if (mediaRefreshCoordinator != null) {
+            // Defer refreshes while CamerasRoute is buried in the back stack and skip
+            // localCopiesRemoved (DEVICE_ONLY deletes never change server camera counts/covers).
             viewModelScope.launch {
-                merge(
-                    mediaRefreshCoordinator.cloudItemsChanges
-                        .filter { !it.isEmpty }
-                        .map { },
-                    mediaRefreshCoordinator.localCopiesRemoved
-                        .filter { it.isNotEmpty() }
-                        .map { },
-                )
+                var wasActive = false
+                isUiActive.collect { isActive ->
+                    if (isActive && !wasActive && refreshDirty && hasLoadedOnce && isOnlineFlow.value) {
+                        refreshInternal(userTriggered = false)
+                    }
+                    wasActive = isActive
+                }
+            }
+            viewModelScope.launch {
+                mediaRefreshCoordinator.cloudItemsChanges
+                    .filter { !it.isEmpty }
                     .debounce(refreshDebounceMs)
                     .collect {
-                        if (isOnlineFlow.value && hasLoadedOnce) {
+                        if (!hasLoadedOnce) return@collect
+                        if (isUiActive.value && isOnlineFlow.value) {
                             refreshInternal(userTriggered = false)
+                        } else {
+                            refreshDirty = true
                         }
                     }
             }
@@ -176,6 +210,7 @@ class CamerasViewModel(
                 cameraRepository.getCameras().fold(
                     onSuccess = { list ->
                         hasLoadedOnce = true
+                        refreshDirty = false
                         rawCameras.value = list
                         loadStatus.value = LoadStatus(
                             isLoading = false,
