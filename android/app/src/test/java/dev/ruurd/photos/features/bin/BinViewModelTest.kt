@@ -1,8 +1,11 @@
 package dev.ruurd.photos.features.bin
 
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
+import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.testing.FakeBinRepository
@@ -267,11 +270,32 @@ class BinViewModelTest {
         assertEquals(listOf("cloud_c2"), afterRemoved.items.map { it.id })
     }
 
+    @Test
+    fun `grid scale defaults to normal squares and preview and commit update the bin scale`() = testScope.runTest {
+        val repo = FakeBinRepository()
+        repo.trashResults += Result.success(listOf(trashItem("c1", 1_000L)))
+        val prefs = InMemoryGridScalePreferencesSource()
+        val viewModel = createViewModel(repo, gridScalePreferencesSource = prefs)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, viewModel.uiState.value.layout.gridScale)
+
+        viewModel.previewGridScale(TimelineGridScale.SMALL_SQUARES)
+        runCurrent()
+        assertEquals(TimelineGridScale.SMALL_SQUARES, viewModel.uiState.value.layout.gridScale)
+
+        viewModel.commitGridScale(TimelineGridScale.JUSTIFIED_BIG)
+        runCurrent()
+        assertEquals(TimelineGridScale.JUSTIFIED_BIG, prefs.preferences.value.gridScale(GridScaleViewer.BIN))
+    }
+
     private fun createViewModel(
         repo: FakeBinRepository,
         isOnlineFlow: MutableStateFlow<Boolean> = MutableStateFlow(true),
         coordinator: FakeMediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
         mediaRepo: FakeMediaRepository = FakeMediaRepository(),
+        gridScalePreferencesSource: InMemoryGridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
     ): BinViewModel = BinViewModel(
         binRepository = repo,
         mediaRepository = mediaRepo,
@@ -283,6 +307,7 @@ class BinViewModelTest {
         serverUrlFlow = MutableStateFlow("http://example.test"),
         initialWidthPx = 1080,
         initialDensity = 3f,
+        gridScalePreferencesSource = gridScalePreferencesSource,
     ).also {
         createdViewModels += it
         it.onViewportChanged(1080, 3f)

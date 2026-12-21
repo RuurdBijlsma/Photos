@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaSelectionController
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RemoteTimelineProjectionSource
+import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
@@ -35,7 +38,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -69,6 +74,7 @@ class BinViewModel(
     serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     val projectionSource = RemoteTimelineProjectionSource(
@@ -91,6 +97,16 @@ class BinViewModel(
             Viewport()
         },
     )
+
+    private val viewportWithGridScale = combine(
+        viewport,
+        gridScalePreferencesSource.preferences
+            .map { it.gridScale(GridScaleViewer.BIN) }
+            .distinctUntilChanged(),
+    ) { currentViewport, gridScale ->
+        currentViewport to gridScale
+    }
+
     private val isRefreshingState = MutableStateFlow(false)
     private val isMutatingState = MutableStateFlow(false)
     private val errorMessageState = MutableStateFlow<String?>(null)
@@ -105,9 +121,10 @@ class BinViewModel(
 
     private val layoutState: Flow<LayoutResult> = combine(
         projectionSource.state,
-        viewport,
-    ) { projectionState, currentViewport -> projectionState to currentViewport }
-        .mapLatest { (projectionState, currentViewport) ->
+        viewportWithGridScale,
+    ) { projectionState, viewportWithScale -> projectionState to viewportWithScale }
+        .mapLatest { (projectionState, viewportWithScale) ->
+            val (currentViewport, gridScale) = viewportWithScale
             currentCoroutineContext().ensureActive()
             val loaded = projectionState as? TimelineProjectionState.Loaded
             val items = loaded?.items ?: persistentListOf()
@@ -125,10 +142,10 @@ class BinViewModel(
                         density = currentViewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                             currentViewport.widthPx / currentViewport.density,
-                            TimelineGridScale.JUSTIFIED_SMALL,
+                            gridScale,
                         ),
                         groupingMode = TimelineGroupingMode.FLAT,
-                        gridScale = TimelineGridScale.JUSTIFIED_SMALL,
+                        gridScale = gridScale,
                     ),
                 )
                 currentCoroutineContext().ensureActive()
@@ -212,6 +229,20 @@ class BinViewModel(
         val current = viewport.value
         if (current.widthPx != widthPx || current.density != density) {
             viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.BIN) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.BIN, gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.BIN, gridScale)
         }
     }
 
