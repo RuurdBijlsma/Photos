@@ -796,6 +796,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 cameraRepository = cameraRepository,
                 isOnlineFlow = networkMonitor.isOnline,
                 serverUrlFlow = authRepository.serverUrl,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
             )
         }
     }

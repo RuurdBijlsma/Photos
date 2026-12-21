@@ -3,6 +3,7 @@ package dev.ruurd.photos.features.cameras
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.CameraSummary
 import dev.ruurd.photos.domain.repository.CameraRepository
@@ -10,6 +11,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -17,6 +19,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -39,10 +45,13 @@ data class CamerasUiState(
     val serverUrl: String = "",
 )
 
+@OptIn(FlowPreview::class)
 class CamerasViewModel(
     private val cameraRepository: CameraRepository,
     private val isOnlineFlow: StateFlow<Boolean> = MutableStateFlow(true),
     serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
+    mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
+    private val refreshDebounceMs: Long = REFRESH_DEBOUNCE_MS,
 ) : ViewModel() {
 
     private val rawCameras = MutableStateFlow<List<CameraSummary>>(emptyList())
@@ -53,6 +62,8 @@ class CamerasViewModel(
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     private var hasLoadedOnce = false
+    private var refreshPending = false
+    private var pendingUserTriggered = false
 
     val uiState: StateFlow<CamerasUiState> = combine(
         rawCameras,
@@ -87,6 +98,25 @@ class CamerasViewModel(
                 }
             }
         }
+
+        if (mediaRefreshCoordinator != null) {
+            viewModelScope.launch {
+                merge(
+                    mediaRefreshCoordinator.cloudItemsChanges
+                        .filter { !it.isEmpty }
+                        .map { },
+                    mediaRefreshCoordinator.localCopiesRemoved
+                        .filter { it.isNotEmpty() }
+                        .map { },
+                )
+                    .debounce(refreshDebounceMs)
+                    .collect {
+                        if (isOnlineFlow.value && hasLoadedOnce) {
+                            refreshInternal(userTriggered = false)
+                        }
+                    }
+            }
+        }
     }
 
     fun refresh() {
@@ -113,7 +143,11 @@ class CamerasViewModel(
     }
 
     private suspend fun refreshInternal(userTriggered: Boolean) {
-        if (loadStatus.value.isRefreshing) return
+        if (loadStatus.value.isRefreshing || (loadStatus.value.isLoading && hasLoadedOnce)) {
+            refreshPending = true
+            if (userTriggered) pendingUserTriggered = true
+            return
+        }
         if (!isOnlineFlow.value) {
             val message = "You're offline. Connect to load cameras."
             if (rawCameras.value.isEmpty()) {
@@ -128,6 +162,7 @@ class CamerasViewModel(
             return
         }
 
+        var currentUserTriggered = userTriggered
         val showFullLoader = !hasLoadedOnce && rawCameras.value.isEmpty()
         loadStatus.value = LoadStatus(
             isLoading = showFullLoader,
@@ -135,42 +170,60 @@ class CamerasViewModel(
             errorMessage = null,
         )
         try {
-            cameraRepository.getCameras().fold(
-                onSuccess = { list ->
-                    hasLoadedOnce = true
-                    rawCameras.value = list
-                    loadStatus.value = LoadStatus(
-                        isLoading = false,
-                        isRefreshing = false,
-                        errorMessage = null,
-                    )
-                },
-                onFailure = { error ->
-                    val message = if (error is IOException) {
-                        "Couldn't reach server. Check your connection and try again."
-                    } else {
-                        "Couldn't load cameras."
-                    }
-                    if (rawCameras.value.isEmpty()) {
-                        loadStatus.value = LoadStatus(
-                            isLoading = false,
-                            isRefreshing = false,
-                            errorMessage = message,
-                        )
-                    } else {
+            do {
+                refreshPending = false
+                pendingUserTriggered = false
+                cameraRepository.getCameras().fold(
+                    onSuccess = { list ->
+                        hasLoadedOnce = true
+                        rawCameras.value = list
                         loadStatus.value = LoadStatus(
                             isLoading = false,
                             isRefreshing = false,
                             errorMessage = null,
                         )
-                        if (userTriggered) {
-                            _messages.tryEmit(message)
+                    },
+                    onFailure = { error ->
+                        val message = if (error is IOException) {
+                            "Couldn't reach server. Check your connection and try again."
+                        } else {
+                            "Couldn't load cameras."
                         }
-                    }
-                },
-            )
+                        if (rawCameras.value.isEmpty()) {
+                            loadStatus.value = LoadStatus(
+                                isLoading = false,
+                                isRefreshing = false,
+                                errorMessage = message,
+                            )
+                        } else {
+                            loadStatus.value = LoadStatus(
+                                isLoading = false,
+                                isRefreshing = false,
+                                errorMessage = null,
+                            )
+                            if (currentUserTriggered) {
+                                _messages.tryEmit(message)
+                            }
+                        }
+                    },
+                )
+                currentUserTriggered = pendingUserTriggered
+                if (refreshPending && isOnlineFlow.value) {
+                    loadStatus.value = LoadStatus(
+                        isLoading = false,
+                        isRefreshing = true,
+                        errorMessage = null,
+                    )
+                }
+            } while (refreshPending && isOnlineFlow.value)
         } catch (e: CancellationException) {
             throw e
+        } finally {
+            refreshPending = false
+            pendingUserTriggered = false
+            if (loadStatus.value.isRefreshing) {
+                loadStatus.value = loadStatus.value.copy(isRefreshing = false)
+            }
         }
     }
 
@@ -179,6 +232,10 @@ class CamerasViewModel(
         val isRefreshing: Boolean = false,
         val errorMessage: String? = null,
     )
+
+    companion object {
+        const val REFRESH_DEBOUNCE_MS = 250L
+    }
 }
 
 internal fun sortCameras(

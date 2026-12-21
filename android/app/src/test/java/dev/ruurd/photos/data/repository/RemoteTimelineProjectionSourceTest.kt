@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -288,6 +289,120 @@ class RemoteTimelineProjectionSourceTest {
 
         val loaded = source.state.value as TimelineProjectionState.Loaded
         assertEquals(listOf("cloud_new_1"), loaded.items.map { it.id })
+    }
+
+    @Test
+    fun `rehydrates item as CLOUD_ONLY on localCopiesRemoved without emitting cloud changes`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        val coordinator = FakeMediaRefreshCoordinator()
+        val source = RemoteTimelineProjectionSource(
+            mediaRepository = repo,
+            mediaRefreshCoordinator = coordinator,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        val synced = MediaEntity(
+            id = "local_7",
+            cloudId = "c7",
+            localContentUri = "content://media/7",
+            yearMonth = 202611,
+            sortTimestamp = 1_000L,
+            ratio = 1.5f,
+            hasThumbnails = true,
+            syncStatus = SyncStatus.SYNCED,
+        )
+        repo.upsert(synced)
+        source.setItems(
+            persistentListOf(
+                TimelineMediaProjection(
+                    id = "local_7",
+                    cloudId = "c7",
+                    localContentUri = "content://media/7",
+                    yearMonth = 202611,
+                    ratio = 1.5f,
+                    isVideo = false,
+                    durationMs = null,
+                    hasThumbnails = true,
+                    syncStatus = SyncStatus.SYNCED,
+                    sortTimestamp = 1_000L,
+                ),
+            ),
+        )
+
+        // DEVICE_ONLY removal of the last local copy transitions the row to CLOUD_ONLY in Room.
+        repo.upsert(synced.copy(localContentUri = null, syncStatus = SyncStatus.CLOUD_ONLY))
+        coordinator.onLocalCopiesRemoved(listOf("c7"))
+        runCurrent()
+
+        val updated = (source.state.value as TimelineProjectionState.Loaded).items.single()
+        assertEquals("local_7", updated.id)
+        assertEquals("c7", updated.cloudId)
+        assertEquals(SyncStatus.CLOUD_ONLY, updated.syncStatus)
+        assertNull(updated.localContentUri)
+        assertTrue(coordinator.cloudChanges.isEmpty())
+    }
+
+    @Test
+    fun `promotes surviving SYNCED sibling on localCopiesRemoved and ignores when linkLocalCopies is false`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        val coordinator = FakeMediaRefreshCoordinator()
+        val librarySource = RemoteTimelineProjectionSource(
+            mediaRepository = repo,
+            mediaRefreshCoordinator = coordinator,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            linkLocalCopies = true,
+        )
+        val unlinkedSource = RemoteTimelineProjectionSource(
+            mediaRepository = repo,
+            mediaRefreshCoordinator = coordinator,
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            linkLocalCopies = false,
+        )
+        runCurrent()
+
+        val initial = TimelineMediaProjection(
+            id = "local_a",
+            cloudId = "c1",
+            localContentUri = "content://media/a",
+            yearMonth = 202611,
+            ratio = 1.5f,
+            isVideo = false,
+            durationMs = null,
+            hasThumbnails = true,
+            syncStatus = SyncStatus.SYNCED,
+            sortTimestamp = 1_000L,
+        )
+        librarySource.setItems(persistentListOf(initial))
+        unlinkedSource.setItems(persistentListOf(initial))
+
+        // Duplicate sibling local_a deleted; local_b remains SYNCED.
+        repo.upsert(
+            MediaEntity(
+                id = "local_b",
+                cloudId = "c1",
+                localContentUri = "content://media/b",
+                yearMonth = 202611,
+                sortTimestamp = 1_000L,
+                ratio = 1.5f,
+                hasThumbnails = true,
+                syncStatus = SyncStatus.SYNCED,
+            ),
+        )
+        coordinator.onLocalCopiesRemoved(listOf("c1"))
+        runCurrent()
+
+        val libraryItem = (librarySource.state.value as TimelineProjectionState.Loaded).items.single()
+        assertEquals("local_b", libraryItem.id)
+        assertEquals("content://media/b", libraryItem.localContentUri)
+        assertEquals(SyncStatus.SYNCED, libraryItem.syncStatus)
+
+        val unlinkedItem = (unlinkedSource.state.value as TimelineProjectionState.Loaded).items.single()
+        assertEquals("local_a", unlinkedItem.id)
+        assertEquals("content://media/a", unlinkedItem.localContentUri)
     }
 
     private fun cloudProj(

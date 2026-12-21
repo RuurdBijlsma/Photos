@@ -89,6 +89,38 @@ class MediaInfoUiModelTest {
     }
 
     @Test
+    fun `cameraRouteTarget is normalized when routable and null for excluded placeholders`() {
+        val routable = mediaInfoUiModel(
+            details = MediaDetails(
+                cloudId = "c1",
+                camera = CameraDetails(make = "Google", model = "Pixel 8 Pro (USA)"),
+            ),
+            localInfo = null,
+            item = null,
+        )
+        assertEquals("Google" to "Pixel 8 Pro", routable.cameraRouteTarget)
+
+        val unknownMake = mediaInfoUiModel(
+            details = MediaDetails(
+                cloudId = "c2",
+                camera = CameraDetails(make = "unknown", model = "Pixel 8 Pro"),
+            ),
+            localInfo = null,
+            item = null,
+        )
+        assertNull(unknownMake.cameraRouteTarget)
+
+        val dashedModel = mediaInfoUiModel(
+            details = null,
+            localInfo = LocalMediaInfo(
+                camera = CameraDetails(make = "Canon", model = "--"),
+            ),
+            item = null,
+        )
+        assertNull(dashedModel.cameraRouteTarget)
+    }
+
+    @Test
     fun `a cloud item with no metadata still shows its sync status`() {
         val item = TimelineMediaProjection(
             id = "cloud_c1",

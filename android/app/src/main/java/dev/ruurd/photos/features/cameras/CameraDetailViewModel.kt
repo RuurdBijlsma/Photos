@@ -116,6 +116,7 @@ class CameraDetailViewModel(
 
     private var hasLoadedOnce = false
     private var refreshPending = false
+    private var pendingUserTriggered = false
 
     val uiState: StateFlow<CameraDetailUiState> = combine(
         projectionSource.state,
@@ -281,6 +282,7 @@ class CameraDetailViewModel(
     private suspend fun refreshInternal(userTriggered: Boolean) {
         if (isRefreshingState.value) {
             refreshPending = true
+            if (userTriggered) pendingUserTriggered = true
             return
         }
         if (!isOnlineFlow.value) {
@@ -294,10 +296,12 @@ class CameraDetailViewModel(
             return
         }
 
+        var currentUserTriggered = userTriggered
         isRefreshingState.value = true
         try {
             do {
                 refreshPending = false
+                pendingUserTriggered = false
                 cameraRepository.getCameraPhotos(make, model).fold(
                     onSuccess = { response ->
                         hasLoadedOnce = true
@@ -319,15 +323,18 @@ class CameraDetailViewModel(
                             // leaving it stuck in Loading forever.
                             errorMessageState.value = message
                             projectionSource.setItems(persistentListOf())
-                        } else if (userTriggered) {
+                        } else if (currentUserTriggered) {
                             _messages.tryEmit(message)
                         }
                     },
                 )
+                currentUserTriggered = pendingUserTriggered
             } while (refreshPending && isOnlineFlow.value)
         } catch (e: CancellationException) {
             throw e
         } finally {
+            refreshPending = false
+            pendingUserTriggered = false
             isRefreshingState.value = false
         }
     }

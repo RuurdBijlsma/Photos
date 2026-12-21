@@ -105,6 +105,7 @@ class DeleteMediaUseCaseTest {
         assertEquals(1, pendingAlbumStore.pruneCalls)
         assertTrue(coordinator.staleLocalOverwriteIds.value.isEmpty())
         assertTrue(coordinator.mutatingMediaIds.value.isEmpty())
+        assertTrue(coordinator.localCopiesRemovedBatches.isEmpty())
         assertEquals(listOf(listOf("content://local_1")), deleter.requests)
     }
 
@@ -125,6 +126,7 @@ class DeleteMediaUseCaseTest {
         assertTrue(details.evictedCloudIds.isEmpty())
         assertTrue(fullRes.evictedCloudIds.isEmpty())
         assertTrue(mutations.softDeleted.isEmpty())
+        assertEquals(listOf(setOf("abc")), coordinator.localCopiesRemovedBatches)
     }
 
     @Test
@@ -151,6 +153,7 @@ class DeleteMediaUseCaseTest {
         assertNull(repository.getById("cloud_abc"))
         assertEquals(SyncStatus.SYNCED, repository.getById("local_b")?.syncStatus)
         assertEquals(listOf("local_b"), pendingAlbumStore.getByAlbumId("alb1").map { it.mediaId })
+        assertEquals(listOf(setOf("abc")), coordinator.localCopiesRemovedBatches)
     }
 
     @Test
