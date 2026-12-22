@@ -531,7 +531,7 @@ internal fun AuthenticatedSession(
                             onUndoAvailable = ::offerUndo,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
-                            people = peopleUiState.people,
+                            people = peopleUiState.carouselPeople,
                             peopleLoading = peopleUiState.isLoading || peopleUiState.isRefreshing,
                             peopleError = peopleUiState.errorMessage != null,
                             onPersonClick = { personId ->

@@ -482,6 +482,67 @@ class PeopleEditControllerTest {
         assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
     }
 
+    @Test
+    fun `both-unnamed merge populates and filters existing name suggestions`() =
+        runTest(testDispatcher) {
+            val repo = loadedRepo(
+                listOf(
+                    person("u1", null, 4),
+                    person("u2", null, 2),
+                    person("alice", "Alice", 10),
+                    person("bob", "Bob", 3),
+                ),
+            )
+            val controller = PeopleEditController(repo, backgroundScope)
+            runCurrent()
+
+            controller.requestMerge(
+                source = repo.people.value.first { it.id == "u1" },
+                target = repo.people.value.first { it.id == "u2" },
+            )
+            runCurrent()
+
+            val initial = controller.state.value
+            assertTrue(initial.dialog is PeopleEditDialog.NameMerge)
+            assertTrue(initial.isPeopleLoaded)
+            assertEquals(listOf("alice", "bob"), initial.suggestions.map { it.id })
+
+            controller.onDraftChanged("ali")
+            assertEquals(listOf("alice"), controller.state.value.suggestions.map { it.id })
+        }
+
+    @Test
+    fun `both-unnamed merge retries loading suggestions after failure`() =
+        runTest(testDispatcher) {
+            val repo = FakePeopleRepository().apply {
+                people.value = listOf(
+                    person("u1", null, 4),
+                    person("u2", null, 2),
+                    person("alice", "Alice", 10),
+                ).toImmutableList()
+                ensureResult = Result.failure(IOException("offline"))
+            }
+            val controller = PeopleEditController(repo, backgroundScope)
+            runCurrent()
+
+            controller.requestMerge(
+                source = repo.people.value.first { it.id == "u1" },
+                target = repo.people.value.first { it.id == "u2" },
+            )
+            runCurrent()
+
+            assertTrue(controller.state.value.peopleLoadFailed)
+            assertFalse(controller.state.value.isLoadingPeople)
+
+            repo.ensureResult = Result.success(Unit)
+            controller.retryPeopleLoad()
+            runCurrent()
+
+            assertTrue(controller.state.value.isPeopleLoaded)
+            assertFalse(controller.state.value.peopleLoadFailed)
+            assertEquals(listOf("alice"), controller.state.value.suggestions.map { it.id })
+        }
+
     private fun loadedRepo(people: List<Person>): FakePeopleRepository = FakePeopleRepository().apply {
         this.people.value = people.toImmutableList()
         peopleLoadState.value = PeopleLoadState.Loaded

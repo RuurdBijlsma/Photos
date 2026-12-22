@@ -5,8 +5,6 @@ import dev.ruurd.photos.domain.model.Person
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 
-const val PERSON_CARD_TONE_COUNT = 6
-
 @Immutable
 data class PeopleSection(
     val isUnnamed: Boolean,
@@ -52,6 +50,9 @@ fun buildPeopleGridEntries(sections: List<PeopleSection>): ImmutableList<PeopleG
         }
     }.toImmutableList()
 
+fun flattenPeopleSections(sections: List<PeopleSection>): ImmutableList<Person> =
+    sections.flatMap { it.people }.toImmutableList()
+
 fun peopleGridColumns(widthDp: Float): Int = when {
     widthDp < 340f -> 2
     widthDp < 600f -> 3
@@ -59,4 +60,7 @@ fun peopleGridColumns(widthDp: Float): Int = when {
     else -> 6
 }
 
-fun personCardToneIndex(personId: String): Int = Math.floorMod(personId.hashCode(), PERSON_CARD_TONE_COUNT)
+fun personGridAvatarSizeDp(widthDp: Float, columns: Int): Float {
+    val cellWidthDp = (widthDp - 32f - 10f * (columns - 1)) / columns
+    return (cellWidthDp - 16f).coerceIn(84f, 112f)
+}

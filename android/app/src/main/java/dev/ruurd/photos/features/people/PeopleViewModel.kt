@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 @Immutable
 data class PeopleUiState(
     val people: ImmutableList<Person> = persistentListOf(),
+    val carouselPeople: ImmutableList<Person> = persistentListOf(),
     val sections: ImmutableList<PeopleSection> = persistentListOf(),
     val gridEntries: ImmutableList<PeopleGridEntry> = persistentListOf(),
     val loadState: PeopleLoadState = PeopleLoadState.Idle,
@@ -56,6 +57,7 @@ class PeopleViewModel(
         val sections = buildPeopleSections(people)
         PeopleUiState(
             people = people,
+            carouselPeople = flattenPeopleSections(sections),
             sections = sections,
             gridEntries = buildPeopleGridEntries(sections),
             loadState = loadState,

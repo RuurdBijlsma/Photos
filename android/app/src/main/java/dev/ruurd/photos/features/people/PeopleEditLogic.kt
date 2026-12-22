@@ -28,9 +28,14 @@ fun isUnchangedPersonName(draft: String, currentName: String?): Boolean =
 fun buildNameSuggestionIndex(
     people: List<Person>,
     excludePersonId: String,
+): ImmutableList<NameSuggestion> = buildNameSuggestionIndex(people, setOf(excludePersonId))
+
+fun buildNameSuggestionIndex(
+    people: List<Person>,
+    excludePersonIds: Set<String>,
 ): ImmutableList<NameSuggestion> = people
     .mapNotNull { person ->
-        if (person.id == excludePersonId) return@mapNotNull null
+        if (person.id in excludePersonIds) return@mapNotNull null
         val displayName = person.displayName ?: return@mapNotNull null
         NameSuggestion(person = person, lowercaseName = displayName.lowercase(Locale.ROOT))
     }

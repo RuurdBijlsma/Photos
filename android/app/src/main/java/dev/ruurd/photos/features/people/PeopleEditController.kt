@@ -50,7 +50,9 @@ data class PeopleEditState(
     val error: String? = null,
 ) {
     val isListDialog: Boolean
-        get() = dialog is PeopleEditDialog.Name || dialog is PeopleEditDialog.Picker
+        get() = dialog is PeopleEditDialog.Name ||
+            dialog is PeopleEditDialog.NameMerge ||
+            dialog is PeopleEditDialog.Picker
 
     val isOpen: Boolean
         get() = dialog != PeopleEditDialog.None
@@ -102,24 +104,18 @@ class PeopleEditController(
 
     fun requestRename(person: Person) {
         if (_state.value.isSaving) return
-        val people = peopleRepository.people.value
-        val loaded = peopleRepository.peopleLoadState.value is PeopleLoadState.Loaded
-        suggestionIndex = buildNameSuggestionIndex(people, person.id)
-        val draft = person.name.orEmpty()
-        _state.value = PeopleEditState(
+        openSuggestionDialog(
             dialog = PeopleEditDialog.Name(person),
-            draft = draft,
-            suggestions = if (loaded) filterNameSuggestions(suggestionIndex, draft) else persistentListOf(),
-            isPeopleLoaded = loaded,
-            isLoadingPeople = !loaded,
+            excludePersonIds = setOf(person.id),
+            initialDraft = person.name.orEmpty(),
         )
-        scope.launch { ensurePeopleLoadedForDialog() }
     }
 
     fun requestMergePicker(current: Person) {
         if (_state.value.isSaving) return
         val people = peopleRepository.people.value
         val loaded = peopleRepository.peopleLoadState.value is PeopleLoadState.Loaded
+        suggestionIndex = persistentListOf()
         _state.value = PeopleEditState(
             dialog = PeopleEditDialog.Picker(current),
             pickerOptions = if (loaded) buildMergePickerOptions(people, current.id) else persistentListOf(),
@@ -131,13 +127,36 @@ class PeopleEditController(
 
     fun requestMerge(source: Person, target: Person) {
         if (_state.value.isSaving || source.id == target.id) return
-        suggestionIndex = persistentListOf()
-        val dialog = if (source.isUnnamed && target.isUnnamed) {
-            PeopleEditDialog.NameMerge(source = source, target = target)
+        if (source.isUnnamed && target.isUnnamed) {
+            openSuggestionDialog(
+                dialog = PeopleEditDialog.NameMerge(source = source, target = target),
+                excludePersonIds = setOf(source.id, target.id),
+                initialDraft = "",
+            )
         } else {
-            PeopleEditDialog.Merge(source = source, target = target)
+            suggestionIndex = persistentListOf()
+            _state.value = PeopleEditState(
+                dialog = PeopleEditDialog.Merge(source = source, target = target),
+            )
         }
-        _state.value = PeopleEditState(dialog = dialog)
+    }
+
+    private fun openSuggestionDialog(
+        dialog: PeopleEditDialog,
+        excludePersonIds: Set<String>,
+        initialDraft: String,
+    ) {
+        val people = peopleRepository.people.value
+        val loaded = peopleRepository.peopleLoadState.value is PeopleLoadState.Loaded
+        suggestionIndex = buildNameSuggestionIndex(people, excludePersonIds)
+        _state.value = PeopleEditState(
+            dialog = dialog,
+            draft = initialDraft,
+            suggestions = if (loaded) filterNameSuggestions(suggestionIndex, initialDraft) else persistentListOf(),
+            isPeopleLoaded = loaded,
+            isLoadingPeople = !loaded,
+        )
+        scope.launch { ensurePeopleLoadedForDialog() }
     }
 
     fun onPickerSelected(selected: Person) {
@@ -172,6 +191,11 @@ class PeopleEditController(
                 _state.value = currentState.copy(
                     dialog = updatedDialog,
                     draft = value,
+                    suggestions = if (currentState.isPeopleLoaded) {
+                        filterNameSuggestions(suggestionIndex, value)
+                    } else {
+                        persistentListOf()
+                    },
                     error = null,
                 )
             }
@@ -384,13 +408,15 @@ class PeopleEditController(
     }
 
     private fun refreshDerivedState(people: ImmutableList<Person>) {
-        when (val dialog = _state.value.dialog) {
-            is PeopleEditDialog.Name -> {
-                suggestionIndex = buildNameSuggestionIndex(people, dialog.person.id)
+        val dialog = _state.value.dialog
+        val excludeIds = suggestionExcludedIds(dialog)
+        when {
+            excludeIds != null -> {
+                suggestionIndex = buildNameSuggestionIndex(people, excludeIds)
                 _state.update { state ->
                     if (state.dialog == dialog) {
                         state.copy(
-                            suggestions = if (state.isPeopleLoaded && state.dialog is PeopleEditDialog.Name) {
+                            suggestions = if (state.isPeopleLoaded) {
                                 filterNameSuggestions(suggestionIndex, state.draft)
                             } else {
                                 persistentListOf()
@@ -402,7 +428,7 @@ class PeopleEditController(
                 }
             }
 
-            is PeopleEditDialog.Picker -> {
+            dialog is PeopleEditDialog.Picker -> {
                 _state.update { state ->
                     if (state.dialog == dialog) {
                         state.copy(
@@ -417,16 +443,15 @@ class PeopleEditController(
                     }
                 }
             }
-
-            else -> Unit
         }
     }
 
     private fun applyPeopleLoaded(people: ImmutableList<Person>) {
-        val currentState = _state.value
-        when (val dialog = currentState.dialog) {
-            is PeopleEditDialog.Name -> {
-                suggestionIndex = buildNameSuggestionIndex(people, dialog.person.id)
+        val dialog = _state.value.dialog
+        val excludeIds = suggestionExcludedIds(dialog)
+        when {
+            excludeIds != null -> {
+                suggestionIndex = buildNameSuggestionIndex(people, excludeIds)
                 _state.update { state ->
                     if (state.dialog == dialog) {
                         state.copy(
@@ -441,7 +466,7 @@ class PeopleEditController(
                 }
             }
 
-            is PeopleEditDialog.Picker -> {
+            dialog is PeopleEditDialog.Picker -> {
                 _state.update { state ->
                     if (state.dialog == dialog) {
                         state.copy(
@@ -455,9 +480,13 @@ class PeopleEditController(
                     }
                 }
             }
-
-            else -> Unit
         }
+    }
+
+    private fun suggestionExcludedIds(dialog: PeopleEditDialog): Set<String>? = when (dialog) {
+        is PeopleEditDialog.Name -> setOf(dialog.person.id)
+        is PeopleEditDialog.NameMerge -> setOf(dialog.source.id, dialog.target.id)
+        else -> null
     }
 
     private fun isSameNameMergeDialog(

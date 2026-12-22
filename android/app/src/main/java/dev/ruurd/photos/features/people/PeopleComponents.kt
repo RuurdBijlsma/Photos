@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,69 +49,7 @@ import java.text.NumberFormat
 
 val PersonCarouselCardWidth = 106.dp
 val PersonCarouselCardHeight = 146.dp
-
-@Immutable
-data class PersonCardTone(
-    val container: Color,
-    val content: Color,
-    val secondaryContent: Color,
-    val halo: Color,
-    val decoration: Color,
-)
-
-@Composable
-fun personCardTone(index: Int): PersonCardTone {
-    val scheme = MaterialTheme.colorScheme
-    return when (Math.floorMod(index, PERSON_CARD_TONE_COUNT)) {
-        0 -> PersonCardTone(
-            container = scheme.primaryContainer,
-            content = scheme.onPrimaryContainer,
-            secondaryContent = scheme.onPrimaryContainer.copy(alpha = 0.75f),
-            halo = scheme.surface.copy(alpha = 0.55f),
-            decoration = scheme.onPrimaryContainer.copy(alpha = 0.08f),
-        )
-
-        1 -> PersonCardTone(
-            container = scheme.secondaryContainer,
-            content = scheme.onSecondaryContainer,
-            secondaryContent = scheme.onSecondaryContainer.copy(alpha = 0.75f),
-            halo = scheme.surface.copy(alpha = 0.55f),
-            decoration = scheme.onSecondaryContainer.copy(alpha = 0.08f),
-        )
-
-        2 -> PersonCardTone(
-            container = scheme.tertiaryContainer,
-            content = scheme.onTertiaryContainer,
-            secondaryContent = scheme.onTertiaryContainer.copy(alpha = 0.75f),
-            halo = scheme.surface.copy(alpha = 0.55f),
-            decoration = scheme.onTertiaryContainer.copy(alpha = 0.08f),
-        )
-
-        3 -> PersonCardTone(
-            container = scheme.primaryFixedDim,
-            content = scheme.onPrimaryFixed,
-            secondaryContent = scheme.onPrimaryFixedVariant,
-            halo = scheme.surface.copy(alpha = 0.50f),
-            decoration = scheme.onPrimaryFixed.copy(alpha = 0.08f),
-        )
-
-        4 -> PersonCardTone(
-            container = scheme.secondaryFixedDim,
-            content = scheme.onSecondaryFixed,
-            secondaryContent = scheme.onSecondaryFixedVariant,
-            halo = scheme.surface.copy(alpha = 0.50f),
-            decoration = scheme.onSecondaryFixed.copy(alpha = 0.08f),
-        )
-
-        else -> PersonCardTone(
-            container = scheme.tertiaryFixedDim,
-            content = scheme.onTertiaryFixed,
-            secondaryContent = scheme.onTertiaryFixedVariant,
-            halo = scheme.surface.copy(alpha = 0.50f),
-            decoration = scheme.onTertiaryFixed.copy(alpha = 0.08f),
-        )
-    }
-}
+private val PersonCarouselAvatarSize = 84.dp
 
 @Composable
 fun PersonAvatar(
@@ -223,11 +160,9 @@ fun PersonCollectionCard(
             PersonAvatar(
                 person = person,
                 baseUrl = baseUrl,
-                size = 64.dp,
-                halo = true,
-                haloColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                size = PersonCarouselAvatarSize,
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
@@ -241,15 +176,6 @@ fun PersonCollectionCard(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = photoCountText(person.photoCount),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -273,29 +199,21 @@ fun PersonCollectionSkeletonCard(modifier: Modifier = Modifier) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(PersonCarouselAvatarSize)
                     .clip(CircleShape)
                     .background(placeholderColor),
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Box(
                 modifier = Modifier
                     .width(64.dp)
                     .height(12.dp)
-                    .clip(CircleShape)
-                    .background(placeholderColor),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .width(46.dp)
-                    .height(10.dp)
                     .clip(CircleShape)
                     .background(placeholderColor),
             )

@@ -75,15 +75,28 @@ class PeopleOverviewLogicTest {
     }
 
     @Test
-    fun `tone index is deterministic and stays in the six role pairs`() {
-        val ids = listOf("person-1", "", "a", "b", "c", "d", "e", "f", "g")
-        for (id in ids) {
-            val first = personCardToneIndex(id)
-            val second = personCardToneIndex(id)
-            assertEquals(first, second)
-            assertTrue(first in 0 until PERSON_CARD_TONE_COUNT)
-        }
-        assertEquals(personCardToneIndex("person-1"), personCardToneIndex("person-1"))
+    fun `carousel order keeps named people ahead of unnamed people`() {
+        val sections = buildPeopleSections(
+            listOf(
+                person("u1", null, 50),
+                person("b", "Bob", 2),
+                person("u2", "  ", 20),
+                person("a", "Alice", 5),
+            ),
+        )
+
+        val ordered = flattenPeopleSections(sections)
+
+        assertEquals(listOf("a", "b", "u1", "u2"), ordered.map { it.id })
+    }
+
+    @Test
+    fun `avatar size scales with cell width and clamps to readable bounds`() {
+        assertEquals(84f, personGridAvatarSizeDp(widthDp = 340f, columns = 3), 0.1f)
+        assertEquals(86.7f, personGridAvatarSizeDp(widthDp = 360f, columns = 3), 0.1f)
+        assertEquals(104f, personGridAvatarSizeDp(widthDp = 412f, columns = 3), 0.1f)
+        assertEquals(112f, personGridAvatarSizeDp(widthDp = 448f, columns = 3), 0.1f)
+        assertEquals(112f, personGridAvatarSizeDp(widthDp = 1200f, columns = 6), 0.1f)
     }
 
     private fun person(id: String, name: String?, count: Int): Person = Person(

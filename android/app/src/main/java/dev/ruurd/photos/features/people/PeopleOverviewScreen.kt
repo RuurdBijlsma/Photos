@@ -64,7 +64,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -87,6 +86,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.domain.model.Person
@@ -293,6 +293,8 @@ fun PeopleOverviewScreen(
                 ) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val columns = peopleGridColumns(maxWidth.value)
+                        val avatarSize = personGridAvatarSizeDp(maxWidth.value, columns).dp
+                        val cardHeight = avatarSize + PERSON_GRID_CARD_EXTRA_HEIGHT
 
                         LazyVerticalGrid(
                             state = gridState,
@@ -329,6 +331,8 @@ fun PeopleOverviewScreen(
                                     is PeopleGridEntry.PersonCard -> PersonGridCard(
                                         person = entry.person,
                                         baseUrl = baseUrl,
+                                        avatarSize = avatarSize,
+                                        cardHeight = cardHeight,
                                         boundsRegistry = boundsRegistry,
                                         isDragged = dragState.draggedPerson?.id == entry.person.id,
                                         isDropTarget = dragState.hoveredTargetId == entry.person.id,
@@ -348,6 +352,7 @@ fun PeopleOverviewScreen(
         if (draggedPerson != null) {
             val ghostWidthDp = with(density) { dragState.cardSizePx.width.toDp() }
             val ghostHeightDp = with(density) { dragState.cardSizePx.height.toDp() }
+            val ghostAvatarSize = (ghostWidthDp - 16.dp).coerceIn(84.dp, 112.dp)
             val showDropHint = dragState.hoveredTargetId != null
 
             Box(
@@ -368,6 +373,7 @@ fun PeopleOverviewScreen(
                 PersonGridCardContent(
                     person = draggedPerson,
                     baseUrl = baseUrl,
+                    avatarSize = ghostAvatarSize,
                     showDropHint = showDropHint,
                     onOpenPerson = {},
                     onRenameClick = {},
@@ -497,6 +503,8 @@ private fun UnnamedSectionHeader(
 private fun PersonGridCard(
     person: Person,
     baseUrl: String,
+    avatarSize: Dp,
+    cardHeight: Dp,
     boundsRegistry: PeopleBoundsRegistry,
     isDragged: Boolean,
     isDropTarget: Boolean,
@@ -524,7 +532,7 @@ private fun PersonGridCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(PERSON_GRID_CARD_HEIGHT)
+            .height(cardHeight)
             .onGloballyPositioned { coords ->
                 cardCoords = coords
                 boundsRegistry.register(person.id, coords)
@@ -553,6 +561,7 @@ private fun PersonGridCard(
         PersonGridCardContent(
             person = person,
             baseUrl = baseUrl,
+            avatarSize = avatarSize,
             showDropHint = isDropTarget,
             onOpenPerson = onOpenPerson,
             onRenameClick = onRenameClick,
@@ -583,32 +592,20 @@ private fun PersonGridCard(
 private fun PersonGridCardContent(
     person: Person,
     baseUrl: String,
+    avatarSize: Dp,
     showDropHint: Boolean,
     onOpenPerson: () -> Unit,
     onRenameClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tone = personCardTone(personCardToneIndex(person.id))
     val cardShape = RoundedCornerShape(PhotosRadii.Card)
 
     Surface(
         shape = cardShape,
-        color = tone.container,
-        modifier = modifier
-            .fillMaxSize()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), cardShape),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier.fillMaxSize(),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    drawCircle(
-                        color = tone.decoration,
-                        radius = size.maxDimension * 0.58f,
-                        center = Offset(size.width * 0.85f, size.height * 0.14f),
-                    )
-                },
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             // Separate hit layer behind content so the Unnamed pill handles rename without
             // nested clickable semantics.
             Box(
@@ -620,17 +617,14 @@ private fun PersonGridCardContent(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 PersonAvatar(
                     person = person,
                     baseUrl = baseUrl,
-                    size = 72.dp,
-                    halo = true,
-                    haloColor = tone.halo,
-                    borderColor = tone.content.copy(alpha = 0.16f),
+                    size = avatarSize,
                 )
 
                 Column(
@@ -650,7 +644,7 @@ private fun PersonGridCardContent(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -680,7 +674,7 @@ private fun PersonGridCardContent(
                             style = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
-                            color = tone.content,
+                            color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -691,7 +685,7 @@ private fun PersonGridCardContent(
                     Text(
                         text = photoCountText(person.photoCount),
                         style = MaterialTheme.typography.bodySmall,
-                        color = tone.secondaryContent,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -825,5 +819,5 @@ private class PeopleDragState {
     }
 }
 
-private val PERSON_GRID_CARD_HEIGHT = 176.dp
+private val PERSON_GRID_CARD_EXTRA_HEIGHT = 82.dp
 private const val LOADING_FLICKER_DELAY_MS = 150L

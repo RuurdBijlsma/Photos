@@ -115,12 +115,17 @@ fun PeopleEditDialogHost(
 
         is PeopleEditDialog.NameMerge -> NameMergedPersonDialog(
             draft = state.draft,
+            suggestions = state.suggestions,
+            isLoadingPeople = state.isLoadingPeople,
+            peopleLoadFailed = state.peopleLoadFailed,
             isSaving = state.isSaving,
             error = state.error,
+            baseUrl = baseUrl,
             isOnline = isOnline,
             onDraftChanged = actions.onDraftChanged,
             onConfirm = actions.onConfirm,
             onDismiss = actions.onDismiss,
+            onRetryPeopleLoad = actions.onRetryPeopleLoad,
             modifier = modifier,
         )
 
@@ -196,134 +201,29 @@ fun PersonNameDialog(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
 
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = onDraftChanged,
-                    label = { Text("Name") },
-                    placeholder = { Text("Unnamed") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Person,
-                            contentDescription = null,
-                        )
+                PersonNameTextField(
+                    draft = draft,
+                    supportingText = if (!isOnline) {
+                        "Connect to save changes."
+                    } else {
+                        "Leave blank to mark as unnamed."
                     },
-                    trailingIcon = {
-                        if (draft.isNotEmpty() && !isSaving) {
-                            IconButton(onClick = { onDraftChanged("") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear name",
-                                )
-                            }
-                        }
-                    },
-                    supportingText = {
-                        Text(
-                            text = if (!isOnline) {
-                                "Connect to save changes."
-                            } else {
-                                "Leave blank to mark as unnamed."
-                            },
-                        )
-                    },
-                    singleLine = true,
                     enabled = !isSaving,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (canSave) onConfirm() },
-                    ),
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
+                    canSubmit = canSave,
+                    focusRequester = focusRequester,
+                    onDraftChanged = onDraftChanged,
+                    onSubmit = onConfirm,
                 )
 
-                when {
-                    isLoadingPeople -> Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Loading existing names…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    peopleLoadFailed -> Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "Couldn't load existing names",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = onRetryPeopleLoad) {
-                            Text("Retry")
-                        }
-                    }
-
-                    suggestions.isNotEmpty() -> LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        items(
-                            items = suggestions,
-                            key = { it.id },
-                            contentType = { "name_suggestion" },
-                        ) { suggestion ->
-                            val suggestionName = suggestion.displayName ?: return@items
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(enabled = !isSaving) {
-                                        onDraftChanged(suggestionName)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                PersonAvatar(
-                                    person = suggestion,
-                                    baseUrl = baseUrl,
-                                    size = 36.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = suggestionName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = FontWeight.Medium,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = photoCountText(suggestion.photoCount),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                PersonNameSuggestionsSection(
+                    suggestions = suggestions,
+                    isLoadingPeople = isLoadingPeople,
+                    peopleLoadFailed = peopleLoadFailed,
+                    isSaving = isSaving,
+                    baseUrl = baseUrl,
+                    onSelectSuggestion = onDraftChanged,
+                    onRetryPeopleLoad = onRetryPeopleLoad,
+                )
 
                 error?.let { message ->
                     DialogErrorBanner(message = message)
@@ -573,12 +473,17 @@ fun MergePersonDialog(
 @Composable
 fun NameMergedPersonDialog(
     draft: String,
+    suggestions: ImmutableList<Person>,
+    isLoadingPeople: Boolean,
+    peopleLoadFailed: Boolean,
     isSaving: Boolean,
     error: String?,
+    baseUrl: String,
     isOnline: Boolean,
     onDraftChanged: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    onRetryPeopleLoad: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val canConfirm = draft.trim().isNotEmpty() && isOnline && !isSaving
@@ -605,7 +510,7 @@ fun NameMergedPersonDialog(
             tonalElevation = 6.dp,
             modifier = modifier
                 .padding(horizontal = 20.dp)
-                .widthIn(max = 440.dp)
+                .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .imePadding(),
         ) {
@@ -623,26 +528,24 @@ fun NameMergedPersonDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = onDraftChanged,
-                    label = { Text("Name") },
-                    placeholder = { Text("Unnamed") },
-                    supportingText = if (!isOnline) {
-                        { Text("Connect to merge people.") }
-                    } else {
-                        null
-                    },
-                    singleLine = true,
+                PersonNameTextField(
+                    draft = draft,
+                    supportingText = if (!isOnline) "Connect to merge people." else null,
                     enabled = !isSaving,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (canConfirm) onConfirm() },
-                    ),
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
+                    canSubmit = canConfirm,
+                    focusRequester = focusRequester,
+                    onDraftChanged = onDraftChanged,
+                    onSubmit = onConfirm,
+                )
+
+                PersonNameSuggestionsSection(
+                    suggestions = suggestions,
+                    isLoadingPeople = isLoadingPeople,
+                    peopleLoadFailed = peopleLoadFailed,
+                    isSaving = isSaving,
+                    baseUrl = baseUrl,
+                    onSelectSuggestion = onDraftChanged,
+                    onRetryPeopleLoad = onRetryPeopleLoad,
                 )
 
                 error?.let { message ->
@@ -843,6 +746,151 @@ fun MergePersonPickerDialog(
                 ) {
                     TextButton(onClick = onDismiss) {
                         Text("Cancel")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonNameTextField(
+    draft: String,
+    supportingText: String?,
+    enabled: Boolean,
+    canSubmit: Boolean,
+    focusRequester: FocusRequester,
+    onDraftChanged: (String) -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = draft,
+        onValueChange = onDraftChanged,
+        label = { Text("Name") },
+        placeholder = { Text("Unnamed") },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Outlined.Person,
+                contentDescription = null,
+            )
+        },
+        trailingIcon = {
+            if (draft.isNotEmpty() && enabled) {
+                IconButton(onClick = { onDraftChanged("") }) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear name",
+                    )
+                }
+            }
+        },
+        supportingText = supportingText?.let { text -> { Text(text) } },
+        singleLine = true,
+        enabled = enabled,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(
+            onDone = { if (canSubmit) onSubmit() },
+        ),
+        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester),
+    )
+}
+
+@Composable
+private fun PersonNameSuggestionsSection(
+    suggestions: ImmutableList<Person>,
+    isLoadingPeople: Boolean,
+    peopleLoadFailed: Boolean,
+    isSaving: Boolean,
+    baseUrl: String,
+    onSelectSuggestion: (String) -> Unit,
+    onRetryPeopleLoad: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        isLoadingPeople -> Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "Loading existing names…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        peopleLoadFailed -> Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Couldn't load existing names",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetryPeopleLoad) {
+                Text("Retry")
+            }
+        }
+
+        suggestions.isNotEmpty() -> LazyColumn(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(max = 220.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(
+                items = suggestions,
+                key = { it.id },
+                contentType = { "name_suggestion" },
+            ) { suggestion ->
+                val suggestionName = suggestion.displayName ?: return@items
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !isSaving) {
+                            onSelectSuggestion(suggestionName)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PersonAvatar(
+                        person = suggestion,
+                        baseUrl = baseUrl,
+                        size = 36.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = suggestionName,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = photoCountText(suggestion.photoCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

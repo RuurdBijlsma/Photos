@@ -68,6 +68,7 @@ class PeopleViewModelTest {
             val current = viewModel.uiState.value
             assertEquals(2, current.totalCount)
             assertEquals(2, current.sections.size)
+            assertEquals(listOf("a", "u1"), current.carouselPeople.map { it.id })
             assertEquals(listOf("person:a", "unnamed_header", "person:u1"), current.gridEntries.map { it.key })
         }
 
