@@ -94,7 +94,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.coroutines.delay
@@ -328,14 +327,6 @@ fun PeopleOverviewScreen(
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val columns = peopleGridColumns(maxWidth.value)
                         val avatarSize = personGridAvatarSizeDp(maxWidth.value, columns).dp
-                        val textAreaHeight = with(density) {
-                            maxOf(
-                                48.dp + 24.dp,
-                                50.sp.toDp() + 24.sp.toDp() + 8.dp,
-                            )
-                        }
-                        val cardHeight = avatarSize + 20.dp + textAreaHeight
-
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(columns),
@@ -382,7 +373,6 @@ fun PeopleOverviewScreen(
                                         baseUrl = baseUrl,
                                         isOnline = isOnline,
                                         avatarSize = avatarSize,
-                                        cardHeight = cardHeight,
                                         boundsRegistry = boundsRegistry,
                                         isDragged = dragState.draggedPerson?.id == entry.person.id,
                                         isDropTarget = dragState.hoveredTargetId == entry.person.id,
@@ -571,7 +561,6 @@ private fun PersonGridCard(
     baseUrl: String,
     isOnline: Boolean,
     avatarSize: Dp,
-    cardHeight: Dp,
     boundsRegistry: PeopleBoundsRegistry,
     isDragged: Boolean,
     isDropTarget: Boolean,
@@ -599,7 +588,6 @@ private fun PersonGridCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = cardHeight)
             .onGloballyPositioned { coords ->
                 cardCoords = coords
                 boundsRegistry.register(person.id, coords)
@@ -628,7 +616,6 @@ private fun PersonGridCard(
             onAccessibilityMerge = onAccessibilityMerge,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = cardHeight)
                 .alpha(if (isDragged) 0.35f else 1f),
         )
 
