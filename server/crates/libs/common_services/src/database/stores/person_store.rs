@@ -1,3 +1,4 @@
+use crate::api::album::interfaces::MediaItemPersonRef;
 use crate::api::people::interfaces::{PersonSummary, UpdatePersonRequest};
 use crate::database::DbError;
 use crate::utils::nice_id;
@@ -16,24 +17,37 @@ impl PersonStore {
         let people = sqlx::query_as!(
             PersonSummary,
             r#"
+            WITH cluster_ids AS (
+                SELECT fc.person_id, array_agg(fc.id ORDER BY fc.id) AS face_cluster_ids
+                FROM face_cluster fc
+                WHERE fc.user_id = $1
+                GROUP BY fc.person_id
+            ),
+            photo_counts AS (
+                SELECT fc.person_id, COUNT(DISTINCT va.media_item_id)::INT AS photo_count
+                FROM face_cluster fc
+                JOIN face f ON f.face_cluster_id = fc.id
+                JOIN visual_analysis va ON f.visual_analysis_id = va.id
+                    AND va.deleted = false AND va.user_id = $1
+                WHERE fc.user_id = $1
+                GROUP BY fc.person_id
+            )
             SELECT
                 p.id,
                 p.name,
                 p.face_thumb_id,
-                COUNT(DISTINCT va.media_item_id)::INT as "photo_count!",
-                COALESCE(array_agg(DISTINCT fc.id) FILTER (WHERE fc.id IS NOT NULL), '{}') as "face_cluster_ids!"
+                COALESCE(pc.photo_count, 0) AS "photo_count!",
+                COALESCE(ci.face_cluster_ids, '{}') AS "face_cluster_ids!"
             FROM person p
-            LEFT JOIN face_cluster fc ON fc.person_id = p.id
-            LEFT JOIN face f ON f.face_cluster_id = fc.id
-            LEFT JOIN visual_analysis va ON f.visual_analysis_id = va.id
+            LEFT JOIN cluster_ids ci ON ci.person_id = p.id
+            LEFT JOIN photo_counts pc ON pc.person_id = p.id
             WHERE p.user_id = $1
-            GROUP BY p.id
             ORDER BY "photo_count!" DESC, p.id ASC
             "#,
             user_id
         )
-            .fetch_all(executor)
-            .await?;
+        .fetch_all(executor)
+        .await?;
 
         Ok(people)
     }
@@ -47,26 +61,77 @@ impl PersonStore {
         let person = sqlx::query_as!(
             PersonSummary,
             r#"
+            WITH cluster_ids AS (
+                SELECT fc.person_id, array_agg(fc.id ORDER BY fc.id) AS face_cluster_ids
+                FROM face_cluster fc
+                WHERE fc.person_id = $1 AND fc.user_id = $2
+                GROUP BY fc.person_id
+            ),
+            photo_counts AS (
+                SELECT fc.person_id, COUNT(DISTINCT va.media_item_id)::INT AS photo_count
+                FROM face_cluster fc
+                JOIN face f ON f.face_cluster_id = fc.id
+                JOIN visual_analysis va ON f.visual_analysis_id = va.id
+                    AND va.deleted = false AND va.user_id = $2
+                WHERE fc.person_id = $1 AND fc.user_id = $2
+                GROUP BY fc.person_id
+            )
             SELECT
                 p.id,
                 p.name,
                 p.face_thumb_id,
-                COUNT(DISTINCT va.media_item_id)::INT as "photo_count!",
-                COALESCE(array_agg(DISTINCT fc.id) FILTER (WHERE fc.id IS NOT NULL), '{}') as "face_cluster_ids!"
+                COALESCE(pc.photo_count, 0) AS "photo_count!",
+                COALESCE(ci.face_cluster_ids, '{}') AS "face_cluster_ids!"
             FROM person p
-            LEFT JOIN face_cluster fc ON fc.person_id = p.id
-            LEFT JOIN face f ON f.face_cluster_id = fc.id
-            LEFT JOIN visual_analysis va ON f.visual_analysis_id = va.id
+            LEFT JOIN cluster_ids ci ON ci.person_id = p.id
+            LEFT JOIN photo_counts pc ON pc.person_id = p.id
             WHERE p.id = $1 AND p.user_id = $2
-            GROUP BY p.id
             "#,
             person_id,
             user_id
         )
-            .fetch_optional(executor)
-            .await?;
+        .fetch_optional(executor)
+        .await?;
 
         Ok(person)
+    }
+
+    #[instrument(skip(executor))]
+    pub async fn list_for_media_item(
+        executor: impl PgExecutor<'_>,
+        user_id: i32,
+        media_item_id: &str,
+    ) -> Result<Vec<MediaItemPersonRef>, DbError> {
+        let people = sqlx::query_as!(
+            MediaItemPersonRef,
+            r#"
+            SELECT
+                p.id,
+                p.name,
+                p.face_thumb_id
+            FROM person p
+            JOIN face_cluster fc ON fc.person_id = p.id AND fc.user_id = $1
+            JOIN face f ON f.face_cluster_id = fc.id
+            JOIN visual_analysis va ON f.visual_analysis_id = va.id
+            JOIN media_item mi ON mi.id = va.media_item_id
+                AND mi.user_id = $1 AND mi.deleted = false
+            WHERE p.user_id = $1
+                AND va.media_item_id = $2
+                AND va.deleted = false
+                AND va.user_id = $1
+            GROUP BY p.id
+            ORDER BY
+                (p.name IS NULL OR btrim(p.name) = '') ASC,
+                lower(btrim(p.name)) ASC,
+                p.id ASC
+            "#,
+            user_id,
+            media_item_id
+        )
+        .fetch_all(executor)
+        .await?;
+
+        Ok(people)
     }
 
     #[instrument(skip(executor))]

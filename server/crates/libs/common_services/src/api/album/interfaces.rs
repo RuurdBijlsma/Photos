@@ -171,11 +171,20 @@ pub struct MediaItemAlbumRef {
     pub media_count: i32,
 }
 
-/// Full media item detail with albums that contain it.
+/// Recognized person reference for a media item detail response (info panel).
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct MediaItemPersonRef {
+    pub id: String,
+    pub name: Option<String>,
+    pub face_thumb_id: Option<String>,
+}
+
+/// Full media item detail with albums that contain it and recognized people.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MediaItemWithAlbums {
     pub media_item: FullMediaItem,
     pub albums: Vec<MediaItemAlbumRef>,
+    pub people: Vec<MediaItemPersonRef>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -23,6 +23,7 @@ use common_services::api::app_error::AppError;
 use common_services::api::photos::interfaces::PhotoThumbnailParams;
 use common_services::database::cached_store::cached_store;
 use common_services::database::media_item_store::MediaItemStore;
+use common_services::database::person_store::PersonStore;
 use common_types::pb::api::MapPhotosResponse;
 use sqlx::PgPool;
 use tracing::instrument;
@@ -46,9 +47,15 @@ pub async fn get_full_item_handler(
     if item.user_id != user.id && albums.is_empty() {
         return Err(AppError::NotFound(media_item_id));
     }
+    let people = if item.user_id == user.id && !item.deleted {
+        PersonStore::list_for_media_item(&pool, user.id, &media_item_id).await?
+    } else {
+        Vec::new()
+    };
     Ok(Json(MediaItemWithAlbums {
         media_item: item,
         albums,
+        people,
     }))
 }
 
