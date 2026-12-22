@@ -1,5 +1,4 @@
-use crate::api::album::interfaces::MediaItemPersonRef;
-use crate::api::people::interfaces::{PersonSummary, UpdatePersonRequest};
+use crate::api::people::interfaces::{PersonClusters, PersonSummary, UpdatePersonRequest};
 use crate::database::DbError;
 use crate::utils::nice_id;
 use common_types::pb::api::SimpleTimelineItem;
@@ -96,42 +95,56 @@ impl PersonStore {
         Ok(person)
     }
 
+    /// Returns whichever of `first_id` and `second_id` exist and belong to `user_id`, without
+    /// scanning faces or media items.
     #[instrument(skip(executor))]
-    pub async fn list_for_media_item(
+    pub async fn find_existing_pair_for_user(
         executor: impl PgExecutor<'_>,
         user_id: i32,
-        media_item_id: &str,
-    ) -> Result<Vec<MediaItemPersonRef>, DbError> {
-        let people = sqlx::query_as!(
-            MediaItemPersonRef,
-            r#"
-            SELECT
-                p.id,
-                p.name,
-                p.face_thumb_id
-            FROM person p
-            JOIN face_cluster fc ON fc.person_id = p.id AND fc.user_id = $1
-            JOIN face f ON f.face_cluster_id = fc.id
-            JOIN visual_analysis va ON f.visual_analysis_id = va.id
-            JOIN media_item mi ON mi.id = va.media_item_id
-                AND mi.user_id = $1 AND mi.deleted = false
-            WHERE p.user_id = $1
-                AND va.media_item_id = $2
-                AND va.deleted = false
-                AND va.user_id = $1
-            GROUP BY p.id
-            ORDER BY
-                (p.name IS NULL OR btrim(p.name) = '') ASC,
-                lower(btrim(p.name)) ASC,
-                p.id ASC
-            "#,
+        first_id: &str,
+        second_id: &str,
+    ) -> Result<Vec<String>, DbError> {
+        let ids = sqlx::query_scalar!(
+            "SELECT id FROM person WHERE user_id = $1 AND id IN ($2, $3)",
             user_id,
-            media_item_id
+            first_id,
+            second_id
         )
         .fetch_all(executor)
         .await?;
 
-        Ok(people)
+        Ok(ids)
+    }
+
+    /// Loads only the cover and cluster IDs needed to unmerge a person, skipping photo counts.
+    #[instrument(skip(executor))]
+    pub async fn find_clusters_by_id(
+        executor: impl PgExecutor<'_>,
+        person_id: &str,
+        user_id: i32,
+    ) -> Result<Option<PersonClusters>, DbError> {
+        let person = sqlx::query_as!(
+            PersonClusters,
+            r#"
+            SELECT
+                p.id,
+                p.face_thumb_id,
+                COALESCE(
+                    array_agg(fc.id ORDER BY fc.id) FILTER (WHERE fc.id IS NOT NULL),
+                    '{}'
+                ) AS "face_cluster_ids!"
+            FROM person p
+            LEFT JOIN face_cluster fc ON fc.person_id = p.id AND fc.user_id = $2
+            WHERE p.id = $1 AND p.user_id = $2
+            GROUP BY p.id
+            "#,
+            person_id,
+            user_id
+        )
+        .fetch_optional(executor)
+        .await?;
+
+        Ok(person)
     }
 
     #[instrument(skip(executor))]
@@ -224,7 +237,25 @@ impl PersonStore {
         person: &PersonSummary,
         user_id: i32,
     ) -> Result<(), DbError> {
-        let cluster_ids = Self::ordered_cluster_ids(person);
+        Self::unmerge_clusters(
+            pool,
+            &person.id,
+            person.face_thumb_id.as_deref(),
+            &person.face_cluster_ids,
+            user_id,
+        )
+        .await
+    }
+
+    #[instrument(skip(pool))]
+    pub async fn unmerge_clusters(
+        pool: &PgPool,
+        person_id: &str,
+        face_thumb_id: Option<&str>,
+        face_cluster_ids: &[String],
+        user_id: i32,
+    ) -> Result<(), DbError> {
+        let cluster_ids = Self::ordered_cluster_ids(face_thumb_id, face_cluster_ids);
         if cluster_ids.len() <= 1 {
             return Ok(());
         }
@@ -239,7 +270,7 @@ impl PersonStore {
             WHERE id = $2
             "#,
             kept_cluster_id,
-            person.id
+            person_id
         )
         .execute(&mut *tx)
         .await?;
@@ -253,11 +284,14 @@ impl PersonStore {
         Ok(())
     }
 
-    fn ordered_cluster_ids(person: &PersonSummary) -> Vec<String> {
-        let mut cluster_ids = person.face_cluster_ids.clone();
+    fn ordered_cluster_ids(
+        face_thumb_id: Option<&str>,
+        face_cluster_ids: &[String],
+    ) -> Vec<String> {
+        let mut cluster_ids = face_cluster_ids.to_vec();
         cluster_ids.sort_unstable();
 
-        if let Some(thumb_id) = &person.face_thumb_id
+        if let Some(thumb_id) = face_thumb_id
             && let Some(thumb_index) = cluster_ids.iter().position(|id| id == thumb_id)
         {
             cluster_ids.swap(0, thumb_index);
@@ -331,7 +365,10 @@ impl PersonStore {
                 JOIN face f ON f.face_cluster_id = fc.id
                 JOIN visual_analysis va ON f.visual_analysis_id = va.id
                 JOIN media_item mi ON va.media_item_id = mi.id
-                WHERE p.id = $1 AND mi.user_id = $2 AND mi.deleted = false
+                WHERE p.id = $1
+                  AND mi.user_id = $2
+                  AND mi.deleted = false
+                  AND va.deleted = false
                 ORDER BY mi.id
             ) sub
             ORDER BY sub.sort_timestamp DESC

@@ -43,19 +43,22 @@ pub async fn merge_person(
     user_id: i32,
     payload: &MergePersonRequest,
 ) -> Result<(), AppError> {
+    let existing = PersonStore::find_existing_pair_for_user(
+        pool,
+        user_id,
+        person_id,
+        &payload.target_person_id,
+    )
+    .await?;
+    if !existing.iter().any(|id| id == person_id) {
+        return Err(AppError::NotFound(person_id.to_string()));
+    }
     if person_id == payload.target_person_id {
-        PersonStore::find_by_id(pool, person_id, user_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound(person_id.to_string()))?;
         return Ok(());
     }
-
-    PersonStore::find_by_id(pool, person_id, user_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound(person_id.to_string()))?;
-    PersonStore::find_by_id(pool, &payload.target_person_id, user_id)
-        .await?
-        .ok_or_else(|| AppError::NotFound(payload.target_person_id.clone()))?;
+    if !existing.contains(&payload.target_person_id) {
+        return Err(AppError::NotFound(payload.target_person_id.clone()));
+    }
 
     PersonStore::merge(pool, person_id, &payload.target_person_id).await?;
     Ok(())
@@ -63,11 +66,18 @@ pub async fn merge_person(
 
 #[instrument(skip(pool))]
 pub async fn unmerge_person(pool: &PgPool, person_id: &str, user_id: i32) -> Result<(), AppError> {
-    let person = PersonStore::find_by_id(pool, person_id, user_id)
+    let person = PersonStore::find_clusters_by_id(pool, person_id, user_id)
         .await?
         .ok_or_else(|| AppError::NotFound(person_id.to_string()))?;
 
-    PersonStore::unmerge(pool, &person, user_id).await?;
+    PersonStore::unmerge_clusters(
+        pool,
+        &person.id,
+        person.face_thumb_id.as_deref(),
+        &person.face_cluster_ids,
+        user_id,
+    )
+    .await?;
     Ok(())
 }
 

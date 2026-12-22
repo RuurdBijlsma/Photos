@@ -24,3 +24,10 @@ pub struct PersonSummary {
     pub face_cluster_ids: Vec<String>,
     pub photo_count: i32,
 }
+
+#[derive(Debug, Clone)]
+pub struct PersonClusters {
+    pub id: String,
+    pub face_thumb_id: Option<String>,
+    pub face_cluster_ids: Vec<String>,
+}

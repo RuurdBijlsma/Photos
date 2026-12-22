@@ -1,3 +1,4 @@
+use crate::api::album::interfaces::MediaItemPersonRef;
 use crate::database::media_item::camera_settings::CameraSettings;
 use crate::database::media_item::gps::Gps;
 use crate::database::media_item::media_features::{CreateMediaFeatures, ReadMediaFeatures};
@@ -136,6 +137,7 @@ pub struct FullMediaItemRow {
     pub has_thumbnails: bool,
     pub deleted: bool,
     pub visual_analyses: Json<Vec<ReadVisualAnalysis>>,
+    pub people: Json<Vec<MediaItemPersonRef>>,
     pub gps: Option<Json<Gps>>,
     pub time: Json<TimeDetails>,
     pub weather: Option<Json<Weather>>,
@@ -145,37 +147,45 @@ pub struct FullMediaItemRow {
     pub panorama_config: Option<Json<serde_json::Value>>,
 }
 
+impl FullMediaItemRow {
+    #[must_use]
+    pub fn into_item_and_people(self) -> (FullMediaItem, Vec<MediaItemPersonRef>) {
+        let item = FullMediaItem {
+            id: self.id,
+            user_id: self.user_id,
+            hash: self.hash,
+            filename: self.filename,
+            relative_path: self.relative_path,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            missing_since: self.missing_since,
+            width: self.width,
+            height: self.height,
+            orientation: self.orientation,
+            is_video: self.is_video,
+            duration_ms: self.duration_ms,
+            taken_at_local: self.taken_at_local,
+            taken_at_utc: self.taken_at_utc,
+            timezone_name: self.timezone_name,
+            timezone_offset_seconds: self.timezone_offset_seconds,
+            use_panorama_viewer: self.use_panorama_viewer,
+            has_thumbnails: self.has_thumbnails,
+            deleted: self.deleted,
+            visual_analyses: self.visual_analyses.0,
+            gps: self.gps.map(|g| g.0),
+            time: self.time.0,
+            weather: self.weather.map(|w| w.0),
+            media_features: self.media_features.0,
+            camera_settings: self.camera_settings.0,
+            user_caption: self.user_caption,
+            panorama_config: self.panorama_config.map(|p| p.0),
+        };
+        (item, self.people.0)
+    }
+}
+
 impl From<FullMediaItemRow> for FullMediaItem {
     fn from(r: FullMediaItemRow) -> Self {
-        Self {
-            id: r.id,
-            user_id: r.user_id,
-            hash: r.hash,
-            filename: r.filename,
-            relative_path: r.relative_path,
-            created_at: r.created_at,
-            updated_at: r.updated_at,
-            missing_since: r.missing_since,
-            width: r.width,
-            height: r.height,
-            orientation: r.orientation,
-            is_video: r.is_video,
-            duration_ms: r.duration_ms,
-            taken_at_local: r.taken_at_local,
-            taken_at_utc: r.taken_at_utc,
-            timezone_name: r.timezone_name,
-            timezone_offset_seconds: r.timezone_offset_seconds,
-            use_panorama_viewer: r.use_panorama_viewer,
-            has_thumbnails: r.has_thumbnails,
-            deleted: r.deleted,
-            visual_analyses: r.visual_analyses.0,
-            gps: r.gps.map(|g| g.0),
-            time: r.time.0,
-            weather: r.weather.map(|w| w.0),
-            media_features: r.media_features.0,
-            camera_settings: r.camera_settings.0,
-            user_caption: r.user_caption,
-            panorama_config: r.panorama_config.map(|p| p.0),
-        }
+        r.into_item_and_people().0
     }
 }
