@@ -117,6 +117,7 @@ class BinViewModel(
     private var hasLoadedOnce = false
     private var refreshPending = false
     private var pendingUserTriggered = false
+    private var removedEventGeneration = 0L
     private var lastRemoteItems: List<SimpleTimelineItem>? = null
 
     private val layoutState: Flow<LayoutResult> = combine(
@@ -207,17 +208,16 @@ class BinViewModel(
         viewModelScope.launch {
             binRepository.removedBinCloudIds.collect { removedCloudIds ->
                 if (removedCloudIds.isEmpty()) return@collect
+                removedEventGeneration++
+                lastRemoteItems = null
                 val loaded = projectionSource.state.value as? TimelineProjectionState.Loaded
                     ?: return@collect
                 val remaining = loaded.items.filterNot { it.cloudId in removedCloudIds }
                 if (remaining.size != loaded.items.size) {
-                    lastRemoteItems = null
                     projectionSource.setItems(remaining.toImmutableList())
                 }
             }
         }
-
-        viewModelScope.launch { binRepository.refreshSystemStats() }
     }
 
     fun refresh() {
@@ -356,26 +356,36 @@ class BinViewModel(
 
         var currentUserTriggered = userTriggered
         isRefreshingState.value = true
+        viewModelScope.launch { binRepository.refreshSystemStats() }
         try {
             do {
                 refreshPending = false
                 pendingUserTriggered = false
+                val requestGeneration = removedEventGeneration
                 binRepository.getTrashItems().fold(
                     onSuccess = { items ->
-                        hasLoadedOnce = true
-                        errorMessageState.value = null
-                        val previousRemoteItems = lastRemoteItems
-                        val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
-                        val snapshot = withContext(dispatchers.default) {
-                            if (isLoaded && previousRemoteItems == items) {
-                                null
-                            } else {
-                                items.toList()
+                        if (requestGeneration != removedEventGeneration) {
+                            refreshPending = true
+                            if (currentUserTriggered) pendingUserTriggered = true
+                        } else {
+                            hasLoadedOnce = true
+                            errorMessageState.value = null
+                            val previousRemoteItems = lastRemoteItems
+                            val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
+                            val snapshot = withContext(dispatchers.default) {
+                                if (isLoaded && previousRemoteItems == items) {
+                                    null
+                                } else {
+                                    items.toList()
+                                }
                             }
-                        }
-                        if (snapshot != null) {
-                            lastRemoteItems = snapshot
-                            projectionSource.hydrateAndSet(items)
+                            if (requestGeneration != removedEventGeneration) {
+                                refreshPending = true
+                                if (currentUserTriggered) pendingUserTriggered = true
+                            } else if (snapshot != null) {
+                                lastRemoteItems = snapshot
+                                projectionSource.hydrateAndSet(items)
+                            }
                         }
                     },
                     onFailure = { error ->

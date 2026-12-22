@@ -133,6 +133,7 @@ class CameraDetailViewModel(
     private var refreshPending = false
     private var pendingUserTriggered = false
     private var refreshDirty = false
+    private var fingerprintEpoch = 0L
     private var lastRemoteItems: List<SimpleTimelineItem>? = null
     private val isUiActive = MutableStateFlow(false)
 
@@ -236,7 +237,7 @@ class CameraDetailViewModel(
                 } else if (!online && !hasLoadedOnce) {
                     errorMessageState.value = "You're offline. Connect to load this camera."
                     if (projectionSource.state.value !is TimelineProjectionState.Loaded) {
-                        lastRemoteItems = null
+                        clearRemoteFingerprint()
                         projectionSource.setItems(persistentListOf())
                     }
                 }
@@ -248,12 +249,12 @@ class CameraDetailViewModel(
         viewModelScope.launch {
             mediaRefreshCoordinator.cloudItemsChanges
                 .filter { it.deleted.isNotEmpty() }
-                .collect { lastRemoteItems = null }
+                .collect { clearRemoteFingerprint() }
         }
         viewModelScope.launch {
             mediaRefreshCoordinator.localCopiesRemoved
                 .filter { it.isNotEmpty() }
-                .collect { lastRemoteItems = null }
+                .collect { clearRemoteFingerprint() }
         }
 
         viewModelScope.launch {
@@ -360,7 +361,7 @@ class CameraDetailViewModel(
             val message = "You're offline. Connect to refresh this camera."
             if (projectionSource.state.value !is TimelineProjectionState.Loaded) {
                 errorMessageState.value = message
-                lastRemoteItems = null
+                clearRemoteFingerprint()
                 projectionSource.setItems(persistentListOf())
             } else if (userTriggered) {
                 _messages.tryEmit(message)
@@ -385,6 +386,7 @@ class CameraDetailViewModel(
                         cameraMeta.value = nextMake to nextModel
                         val nextItems = response.itemsList
                         val previousRemoteItems = lastRemoteItems
+                        val compareEpoch = fingerprintEpoch
                         val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
                         val snapshot = withContext(dispatchers.default) {
                             if (isLoaded && previousRemoteItems == nextItems) {
@@ -393,8 +395,16 @@ class CameraDetailViewModel(
                                 nextItems.toList()
                             }
                         }
-                        if (snapshot != null) {
-                            lastRemoteItems = snapshot
+                        val invalidatedDuringCompare = fingerprintEpoch != compareEpoch
+                        val nextSnapshot = snapshot ?: if (invalidatedDuringCompare) {
+                            withContext(dispatchers.default) { nextItems.toList() }
+                        } else {
+                            null
+                        }
+                        if (nextSnapshot != null) {
+                            if (fingerprintEpoch == compareEpoch) {
+                                lastRemoteItems = nextSnapshot
+                            }
                             projectionSource.hydrateAndSet(nextItems)
                         }
                     },
@@ -408,7 +418,7 @@ class CameraDetailViewModel(
                             // Unblock a process-death-restored ViewerSource.Camera instead of
                             // leaving it stuck in Loading forever.
                             errorMessageState.value = message
-                            lastRemoteItems = null
+                            clearRemoteFingerprint()
                             projectionSource.setItems(persistentListOf())
                         } else if (currentUserTriggered) {
                             _messages.tryEmit(message)
@@ -424,6 +434,11 @@ class CameraDetailViewModel(
             pendingUserTriggered = false
             isRefreshingState.value = false
         }
+    }
+
+    private fun clearRemoteFingerprint() {
+        lastRemoteItems = null
+        fingerprintEpoch++
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
