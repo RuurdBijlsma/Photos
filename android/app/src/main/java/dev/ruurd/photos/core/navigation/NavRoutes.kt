@@ -47,6 +47,12 @@ data class CameraDetailRoute(
 @Serializable
 data object BinRoute
 
+@Serializable
+data object PeopleRoute
+
+@Serializable
+data class PersonDetailRoute(val personId: String)
+
 /**
  * Generic source contract for the media viewer across local, album, and remote collection screens.
  * Route-reconstructible sources persist across process death; ephemeral session-only sources

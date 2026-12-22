@@ -70,6 +70,7 @@ import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
+import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
@@ -92,6 +93,7 @@ import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHei
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -130,6 +132,12 @@ fun MainScreen(
     onOpenCameras: () -> Unit = {},
     onOpenBin: () -> Unit = {},
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
+    people: ImmutableList<Person> = persistentListOf(),
+    peopleLoading: Boolean = false,
+    peopleError: Boolean = false,
+    onPersonClick: (personId: String) -> Unit = {},
+    onViewAllPeopleClick: () -> Unit = {},
+    onRefreshPeople: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -183,6 +191,12 @@ fun MainScreen(
             isPhotosDestination = uiState.destination == MainDestination.PHOTOS,
             pendingScrollSignal = pendingScrollSignal,
         )
+    }
+
+    LaunchedEffect(uiState.destination) {
+        if (uiState.destination == MainDestination.COLLECTIONS) {
+            onRefreshPeople()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -315,6 +329,12 @@ fun MainScreen(
                     },
                     onCamerasClick = onOpenCameras,
                     onBinClick = onOpenBin,
+                    people = people,
+                    peopleLoading = peopleLoading,
+                    peopleError = peopleError,
+                    onPersonClick = onPersonClick,
+                    onViewAllPeopleClick = onViewAllPeopleClick,
+                    onRefreshPeople = onRefreshPeople,
                 )
             }
 

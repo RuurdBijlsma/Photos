@@ -105,6 +105,7 @@ import dev.ruurd.photos.features.cameras.CamerasViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
+import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
@@ -202,6 +203,7 @@ interface AppContainer {
     fun camerasViewModelFactory(): ViewModelProvider.Factory
     fun cameraDetailViewModelFactory(make: String, model: String): ViewModelProvider.Factory
     fun binViewModelFactory(): ViewModelProvider.Factory
+    fun peopleViewModelFactory(): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -871,6 +873,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialDensity = metrics.density,
                 gridScalePreferencesSource = gridScalePreferencesSource,
             )
+        }
+    }
+
+    override fun peopleViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            PeopleViewModel(peopleRepository = peopleRepository)
         }
     }
 

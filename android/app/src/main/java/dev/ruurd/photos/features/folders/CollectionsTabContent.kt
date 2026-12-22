@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,11 +62,16 @@ import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
+import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.features.albums.AlbumCoverImage
+import dev.ruurd.photos.features.people.PersonCollectionCard
+import dev.ruurd.photos.features.people.PersonCollectionSkeletonCard
 import dev.ruurd.photos.ui.components.COLLECTION_GRID_THUMB_HEIGHT_PX
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -93,9 +99,25 @@ fun CollectionsTabContent(
     onCreateAlbumError: (String) -> Unit = {},
     onCamerasClick: () -> Unit = {},
     onBinClick: () -> Unit = {},
+    people: ImmutableList<Person> = persistentListOf(),
+    peopleLoading: Boolean = false,
+    peopleError: Boolean = false,
+    onPersonClick: (personId: String) -> Unit = {},
+    onViewAllPeopleClick: () -> Unit = {},
+    onRefreshPeople: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var isCreatingAlbum by remember { mutableStateOf(false) }
+    var showPeopleSkeleton by remember { mutableStateOf(false) }
+
+    LaunchedEffect(peopleLoading, people.isEmpty()) {
+        if (peopleLoading && people.isEmpty()) {
+            delay(PEOPLE_SKELETON_DELAY_MS)
+            showPeopleSkeleton = true
+        } else {
+            showPeopleSkeleton = false
+        }
+    }
 
     fun createInstantAlbum() {
         if (!isOnline || isCreatingAlbum) return
@@ -269,11 +291,61 @@ fun CollectionsTabContent(
         }
         item(key = "people_section") {
             Spacer(modifier = Modifier.height(12.dp))
-            SectionHeader(title = "People and pets")
-            PlaceholderSectionCard(
-                icon = Icons.Outlined.Face,
-                text = "People and pets will appear here in a later update.",
+            SectionHeader(
+                title = "People",
+                actionLabel = if (people.isNotEmpty()) "View all" else null,
+                onActionClick = onViewAllPeopleClick,
             )
+            when {
+                people.isNotEmpty() -> LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = people,
+                        key = { it.id },
+                        contentType = { "person_card" },
+                    ) { person ->
+                        PersonCollectionCard(
+                            person = person,
+                            baseUrl = baseUrl,
+                            onClick = { onPersonClick(person.id) },
+                        )
+                    }
+                }
+
+                showPeopleSkeleton -> LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(count = PEOPLE_SKELETON_COUNT, key = { "person_skeleton_$it" }) {
+                        PersonCollectionSkeletonCard()
+                    }
+                }
+
+                peopleLoading -> Spacer(modifier = Modifier.height(CarouselCardHeight))
+
+                peopleError -> PlaceholderSectionCard(
+                    icon = Icons.Outlined.CloudOff,
+                    text = if (isOnline) {
+                        "Couldn't load people. Tap to retry."
+                    } else {
+                        "Connect to load people."
+                    },
+                    onClick = onRefreshPeople,
+                )
+
+                !isOnline -> PlaceholderSectionCard(
+                    icon = Icons.Outlined.CloudOff,
+                    text = "Connect to load people.",
+                    onClick = onRefreshPeople,
+                )
+
+                else -> PlaceholderSectionCard(
+                    icon = Icons.Outlined.Face,
+                    text = "People will appear here after faces are detected and clustered on the server.",
+                )
+            }
         }
         item(key = "library_section") {
             Spacer(modifier = Modifier.height(12.dp))
@@ -495,13 +567,23 @@ private fun PlaceholderSectionCard(
     icon: ImageVector,
     text: String,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
+    val shape = RoundedCornerShape(PhotosRadii.NestedCard)
     Surface(
-        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .clip(shape)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
@@ -634,3 +716,5 @@ private fun DeviceFolderCard(
 }
 
 private const val FOLDER_CARD_THUMB_HEIGHT_PX = COLLECTION_GRID_THUMB_HEIGHT_PX
+private const val PEOPLE_SKELETON_DELAY_MS = 150L
+private const val PEOPLE_SKELETON_COUNT = 4

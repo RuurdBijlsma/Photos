@@ -9,13 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +77,8 @@ import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.FreeUpSpaceRoute
 import dev.ruurd.photos.core.navigation.MainRoute
+import dev.ruurd.photos.core.navigation.PeopleRoute
+import dev.ruurd.photos.core.navigation.PersonDetailRoute
 import dev.ruurd.photos.core.navigation.UploadActivityRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
@@ -115,6 +113,9 @@ import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.components.MainNavTab
+import dev.ruurd.photos.features.people.PeopleEditActions
+import dev.ruurd.photos.features.people.PeopleOverviewScreen
+import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
@@ -195,6 +196,19 @@ internal fun AuthenticatedSession(
             key = "${userKey}_album_picker",
             factory = container.albumPickerViewModelFactory(),
         )
+        val peopleViewModel: PeopleViewModel = viewModel(
+            key = "${userKey}_people",
+            factory = container.peopleViewModelFactory(),
+        )
+        val peopleEditActions = remember(peopleViewModel) {
+            PeopleEditActions(
+                onDraftChanged = peopleViewModel::onDraftChanged,
+                onConfirm = peopleViewModel::onConfirmEdit,
+                onDismiss = peopleViewModel::onDismissEdit,
+                onPickerSelected = peopleViewModel::onPickerSelected,
+                onRetryPeopleLoad = peopleViewModel::onRetryPeopleLoad,
+            )
+        }
 
         val navController = rememberNavController()
         val timelineListState = rememberTimelineLazyListState()
@@ -432,6 +446,7 @@ internal fun AuthenticatedSession(
                     val deviceFoldersUiState by deviceFoldersViewModel.uiState.collectAsState()
                     val albumsUiState by albumsViewModel.uiState.collectAsState()
                     val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val peopleUiState by peopleViewModel.uiState.collectAsState()
                     ViewerHost(
                         entryId = entryId,
                         isTopEntry = entryId == currentTopEntryId,
@@ -516,6 +531,14 @@ internal fun AuthenticatedSession(
                             onUndoAvailable = ::offerUndo,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
+                            people = peopleUiState.people,
+                            peopleLoading = peopleUiState.isLoading || peopleUiState.isRefreshing,
+                            peopleError = peopleUiState.errorMessage != null,
+                            onPersonClick = { personId ->
+                                navController.navigate(PersonDetailRoute(personId))
+                            },
+                            onViewAllPeopleClick = { navController.navigate(PeopleRoute) },
+                            onRefreshPeople = peopleViewModel::refreshPeople,
                         )
                     }
                 }
@@ -932,6 +955,33 @@ internal fun AuthenticatedSession(
                         onBack = { navController.popBackStack() },
                     )
                 }
+                composable<PeopleRoute> {
+                    val mainUiState by mainViewModel.uiState.collectAsState()
+                    val peopleUiState by peopleViewModel.uiState.collectAsState()
+                    PeopleOverviewScreen(
+                        uiState = peopleUiState,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        editActions = peopleEditActions,
+                        messages = peopleViewModel.messages,
+                        onBack = { navController.popBackStack() },
+                        onPersonClick = { personId ->
+                            navController.navigate(PersonDetailRoute(personId))
+                        },
+                        onRenameClick = peopleViewModel::onRequestRename,
+                        onAccessibilityMerge = { personId ->
+                            peopleViewModel.onAccessibilityMerge(personId, mainUiState.isOnline)
+                        },
+                        onRefresh = peopleViewModel::refreshPeople,
+                        onEnsureLoaded = peopleViewModel::ensureLoaded,
+                        canStartDrag = { peopleViewModel.canStartDrag(mainUiState.isOnline) },
+                        onDragBlocked = { peopleViewModel.notifyDragBlocked(mainUiState.isOnline) },
+                        onPersonDropped = peopleViewModel::onPersonDropped,
+                    )
+                }
+                composable<PersonDetailRoute> {
+                    PersonDetailPlaceholderScreen(onBack = { navController.popBackStack() })
+                }
                 composable<FreeUpSpaceRoute> { backStackEntry ->
                     val freeUpSpaceViewModel: FreeUpSpaceViewModel = viewModel(
                         viewModelStoreOwner = backStackEntry,
@@ -950,6 +1000,43 @@ internal fun AuthenticatedSession(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 140.dp, start = 16.dp, end = 16.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PersonDetailPlaceholderScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        TopAppBar(
+            title = { Text("Person") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                    )
+                }
+            },
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Person details will appear here in the next update.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
