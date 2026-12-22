@@ -60,6 +60,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -99,6 +100,7 @@ import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -127,6 +129,22 @@ fun PeopleOverviewScreen(
     val dragState = remember { PeopleDragState() }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+
+    val refreshScope = rememberCoroutineScope()
+    var holdRefreshIndicator by remember { mutableStateOf(false) }
+    val currentOnRefresh = rememberUpdatedState(onRefresh)
+    // A fast response can finish in under a frame; hold the indicator so the refresh is visible.
+    val onRefreshWithFeedback: () -> Unit = remember(refreshScope) {
+        {
+            refreshScope.launch {
+                holdRefreshIndicator = true
+                currentOnRefresh.value()
+                delay(REFRESH_MIN_VISIBLE_MS)
+                holdRefreshIndicator = false
+            }
+        }
+    }
+    val showRefreshIndicator = uiState.isRefreshing || holdRefreshIndicator
 
     var containerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var gridBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
@@ -293,8 +311,8 @@ fun PeopleOverviewScreen(
                 )
 
                 !uiState.isLoading && uiState.people.isEmpty() -> PullToRefreshBox(
-                    isRefreshing = uiState.isRefreshing,
-                    onRefresh = onRefresh,
+                    isRefreshing = showRefreshIndicator,
+                    onRefresh = onRefreshWithFeedback,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     PeopleEmptyState(
@@ -303,8 +321,8 @@ fun PeopleOverviewScreen(
                 }
 
                 else -> PullToRefreshBox(
-                    isRefreshing = uiState.isRefreshing,
-                    onRefresh = onRefresh,
+                    isRefreshing = showRefreshIndicator,
+                    onRefresh = onRefreshWithFeedback,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -888,3 +906,4 @@ private class PeopleDragState {
 }
 
 private const val LOADING_FLICKER_DELAY_MS = 150L
+private const val REFRESH_MIN_VISIBLE_MS = 600L
