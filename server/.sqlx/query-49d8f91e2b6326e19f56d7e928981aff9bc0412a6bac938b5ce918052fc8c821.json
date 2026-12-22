@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH cluster_ids AS (\n                SELECT fc.person_id, array_agg(fc.id ORDER BY fc.id) AS face_cluster_ids\n                FROM face_cluster fc\n                WHERE fc.user_id = $1\n                GROUP BY fc.person_id\n            ),\n            photo_counts AS (\n                SELECT fc.person_id, COUNT(DISTINCT va.media_item_id)::INT AS photo_count\n                FROM face_cluster fc\n                JOIN face f ON f.face_cluster_id = fc.id\n                JOIN visual_analysis va ON f.visual_analysis_id = va.id\n                    AND va.deleted = false AND va.user_id = $1\n                WHERE fc.user_id = $1\n                GROUP BY fc.person_id\n            )\n            SELECT\n                p.id,\n                p.name,\n                p.face_thumb_id,\n                COALESCE(pc.photo_count, 0) AS \"photo_count!\",\n                COALESCE(ci.face_cluster_ids, '{}') AS \"face_cluster_ids!\"\n            FROM person p\n            LEFT JOIN cluster_ids ci ON ci.person_id = p.id\n            LEFT JOIN photo_counts pc ON pc.person_id = p.id\n            WHERE p.user_id = $1\n            ORDER BY \"photo_count!\" DESC, p.id ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "face_thumb_id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "face_thumb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "photo_count!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "face_cluster_ids!",
+        "type_info": "VarcharArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "49d8f91e2b6326e19f56d7e928981aff9bc0412a6bac938b5ce918052fc8c821"
+}

@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                p.id,\n                p.face_thumb_id,\n                COALESCE(\n                    array_agg(fc.id ORDER BY fc.id) FILTER (WHERE fc.id IS NOT NULL),\n                    '{}'\n                ) AS \"face_cluster_ids!\"\n            FROM person p\n            LEFT JOIN face_cluster fc ON fc.person_id = p.id AND fc.user_id = $2\n            WHERE p.id = $1 AND p.user_id = $2\n            GROUP BY p.id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "face_thumb_id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "face_thumb_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "face_cluster_ids!",
+        "type_info": "VarcharArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "292af686964da8199eb86ad92a722272076e367035a983b8a70b3003eba52165"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM face_cluster WHERE person_id = $1",
+  "query": "SELECT id FROM face_cluster WHERE person_id = $1 ORDER BY id LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "c18a4c8b5fd8c14db286bca0e9415ce919bc944a113484be152bff1eaea7160d"
+  "hash": "cf66554a1352a72e2610d56665e62f3faadf43ec4c66f7cba31e5994ab33b749"
 }
