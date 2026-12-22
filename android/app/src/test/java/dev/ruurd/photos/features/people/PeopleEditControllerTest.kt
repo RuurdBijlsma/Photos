@@ -607,6 +607,8 @@ class PeopleEditControllerTest {
         override suspend fun refreshPeople(force: Boolean): Result<Unit> = ensurePeopleLoaded()
 
         override suspend fun ensurePeopleLoaded(): Result<Unit> {
+            // Mirror PeopleRepositoryImpl: this is a no-op once people are already loaded.
+            if (hasLoadedPeople) return Result.success(Unit)
             ensureCalls++
             events?.add("ensure")
             val result = ensureResult
