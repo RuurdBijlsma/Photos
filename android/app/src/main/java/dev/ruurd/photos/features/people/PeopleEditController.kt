@@ -86,6 +86,7 @@ class PeopleEditController(
             peopleRepository.peopleLoadState.collect { loadState ->
                 when (loadState) {
                     PeopleLoadState.Loaded -> applyPeopleLoaded(peopleRepository.people.value)
+
                     is PeopleLoadState.Error -> {
                         _state.update { state ->
                             if (state.isListDialog && !state.isPeopleLoaded && !state.isLoadingPeople) {

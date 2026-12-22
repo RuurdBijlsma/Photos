@@ -22,8 +22,7 @@ data class PersonMergePair(
 
 fun normalizePersonName(raw: String): String? = raw.trim().takeIf { it.isNotEmpty() }
 
-fun isUnchangedPersonName(draft: String, currentName: String?): Boolean =
-    normalizePersonName(draft).orEmpty() == currentName?.trim().orEmpty()
+fun isUnchangedPersonName(draft: String, currentName: String?): Boolean = normalizePersonName(draft).orEmpty() == currentName?.trim().orEmpty()
 
 fun buildNameSuggestionIndex(
     people: List<Person>,
@@ -81,12 +80,11 @@ fun findNameCollision(
 }
 
 /** Strict `>` keeps the existing person when counts tie, matching web. */
-fun selectCollisionMergePair(current: Person, existing: Person): PersonMergePair =
-    if (current.photoCount > existing.photoCount) {
-        PersonMergePair(source = current, target = existing)
-    } else {
-        PersonMergePair(source = existing, target = current)
-    }
+fun selectCollisionMergePair(current: Person, existing: Person): PersonMergePair = if (current.photoCount > existing.photoCount) {
+    PersonMergePair(source = current, target = existing)
+} else {
+    PersonMergePair(source = existing, target = current)
+}
 
 fun buildMergePickerOptions(
     people: List<Person>,
@@ -101,5 +99,4 @@ fun buildMergePickerOptions(
     )
     .toImmutableList()
 
-fun mergeResultName(source: Person, target: Person): String? =
-    source.displayName ?: target.displayName
+fun mergeResultName(source: Person, target: Person): String? = source.displayName ?: target.displayName

@@ -152,129 +152,125 @@ class PeopleEditControllerTest {
     }
 
     @Test
-    fun `collision patches current name first then opens merge with strict greater-than survivor`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("current", null, 5),
-                    person("existing", "alice", 3),
-                ),
-            )
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
+    fun `collision patches current name first then opens merge with strict greater-than survivor`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("current", null, 5),
+                person("existing", "alice", 3),
+            ),
+        )
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
 
-            controller.requestRename(repo.people.value.first())
-            runCurrent()
-            controller.onDraftChanged(" ALICE ")
-            controller.confirm()
-            runCurrent()
+        controller.requestRename(repo.people.value.first())
+        runCurrent()
+        controller.onDraftChanged(" ALICE ")
+        controller.confirm()
+        runCurrent()
 
-            assertEquals(listOf("current" to "ALICE"), repo.updateCalls)
-            assertTrue(repo.mergeCalls.isEmpty())
-            val merge = controller.state.value.dialog as PeopleEditDialog.Merge
-            assertEquals("current", merge.source.id)
-            assertEquals("ALICE", merge.source.name)
-            assertEquals("existing", merge.target.id)
+        assertEquals(listOf("current" to "ALICE"), repo.updateCalls)
+        assertTrue(repo.mergeCalls.isEmpty())
+        val merge = controller.state.value.dialog as PeopleEditDialog.Merge
+        assertEquals("current", merge.source.id)
+        assertEquals("ALICE", merge.source.name)
+        assertEquals("existing", merge.target.id)
 
-            controller.confirm()
-            runCurrent()
-            assertEquals(listOf("current" to "existing"), repo.mergeCalls)
-            assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
-        }
-
-    @Test
-    fun `collision tie keeps the existing person as survivor and cancel leaves both people`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("current", null, 3),
-                    person("existing", "Alice", 3),
-                ),
-            )
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
-
-            controller.requestRename(repo.people.value.first())
-            runCurrent()
-            controller.onDraftChanged("alice")
-            controller.confirm()
-            runCurrent()
-
-            val merge = controller.state.value.dialog as PeopleEditDialog.Merge
-            assertEquals("existing", merge.source.id)
-            assertEquals("current", merge.target.id)
-
-            controller.dismiss()
-            assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
-            assertTrue(repo.mergeCalls.isEmpty())
-            assertEquals(listOf("current", "existing"), repo.people.value.map { it.id })
-        }
+        controller.confirm()
+        runCurrent()
+        assertEquals(listOf("current" to "existing"), repo.mergeCalls)
+        assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
+    }
 
     @Test
-    fun `collision PATCH failure stays in the name dialog and never opens merge`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("current", null, 5),
-                    person("existing", "Alice", 3),
-                ),
-            ).apply {
-                updateHandler = { _, _ -> Result.failure(IOException("offline")) }
-            }
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
+    fun `collision tie keeps the existing person as survivor and cancel leaves both people`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("current", null, 3),
+                person("existing", "Alice", 3),
+            ),
+        )
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
 
-            controller.requestRename(repo.people.value.first())
-            runCurrent()
-            controller.onDraftChanged("alice")
-            controller.confirm()
-            runCurrent()
+        controller.requestRename(repo.people.value.first())
+        runCurrent()
+        controller.onDraftChanged("alice")
+        controller.confirm()
+        runCurrent()
 
-            val state = controller.state.value
-            assertTrue(state.dialog is PeopleEditDialog.Name)
-            assertEquals("Couldn't update person", state.error)
-            assertFalse(state.isSaving)
-            assertTrue(repo.mergeCalls.isEmpty())
-        }
+        val merge = controller.state.value.dialog as PeopleEditDialog.Merge
+        assertEquals("existing", merge.source.id)
+        assertEquals("current", merge.target.id)
+
+        controller.dismiss()
+        assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
+        assertTrue(repo.mergeCalls.isEmpty())
+        assertEquals(listOf("current", "existing"), repo.people.value.map { it.id })
+    }
 
     @Test
-    fun `both-unnamed confirms PATCH then merge in order and emits confirmation`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("source", null, 4),
-                    person("target", null, 2),
-                ),
-            ).apply { events = mutableListOf() }
-            val controller = PeopleEditController(repo, backgroundScope)
-            val events = mutableListOf<PeopleEditEvent>()
-            backgroundScope.launch { controller.events.collect { events += it } }
-            runCurrent()
-
-            controller.requestMerge(
-                source = repo.people.value.first { it.id == "source" },
-                target = repo.people.value.first { it.id == "target" },
-            )
-            assertTrue(controller.state.value.dialog is PeopleEditDialog.NameMerge)
-            controller.onDraftChanged("  Alice  ")
-            controller.confirm()
-            runCurrent()
-
-            assertEquals(listOf("update:source", "merge:source>target"), repo.events)
-            assertEquals(listOf("source" to "Alice"), repo.updateCalls)
-            assertEquals(listOf("source" to "target"), repo.mergeCalls)
-            assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
-            assertEquals(
-                listOf(
-                    PeopleEditEvent.PersonMerged(
-                        sourceId = "source",
-                        targetId = "target",
-                        confirmationMessage = "Merged into Alice",
-                    ),
-                ),
-                events,
-            )
+    fun `collision PATCH failure stays in the name dialog and never opens merge`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("current", null, 5),
+                person("existing", "Alice", 3),
+            ),
+        ).apply {
+            updateHandler = { _, _ -> Result.failure(IOException("offline")) }
         }
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
+
+        controller.requestRename(repo.people.value.first())
+        runCurrent()
+        controller.onDraftChanged("alice")
+        controller.confirm()
+        runCurrent()
+
+        val state = controller.state.value
+        assertTrue(state.dialog is PeopleEditDialog.Name)
+        assertEquals("Couldn't update person", state.error)
+        assertFalse(state.isSaving)
+        assertTrue(repo.mergeCalls.isEmpty())
+    }
+
+    @Test
+    fun `both-unnamed confirms PATCH then merge in order and emits confirmation`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("source", null, 4),
+                person("target", null, 2),
+            ),
+        ).apply { events = mutableListOf() }
+        val controller = PeopleEditController(repo, backgroundScope)
+        val events = mutableListOf<PeopleEditEvent>()
+        backgroundScope.launch { controller.events.collect { events += it } }
+        runCurrent()
+
+        controller.requestMerge(
+            source = repo.people.value.first { it.id == "source" },
+            target = repo.people.value.first { it.id == "target" },
+        )
+        assertTrue(controller.state.value.dialog is PeopleEditDialog.NameMerge)
+        controller.onDraftChanged("  Alice  ")
+        controller.confirm()
+        runCurrent()
+
+        assertEquals(listOf("update:source", "merge:source>target"), repo.events)
+        assertEquals(listOf("source" to "Alice"), repo.updateCalls)
+        assertEquals(listOf("source" to "target"), repo.mergeCalls)
+        assertEquals(PeopleEditDialog.None, controller.state.value.dialog)
+        assertEquals(
+            listOf(
+                PeopleEditEvent.PersonMerged(
+                    sourceId = "source",
+                    targetId = "target",
+                    confirmationMessage = "Merged into Alice",
+                ),
+            ),
+            events,
+        )
+    }
 
     @Test
     fun `both-unnamed PATCH failure short-circuits before merge`() = runTest(testDispatcher) {
@@ -398,34 +394,33 @@ class PeopleEditControllerTest {
     }
 
     @Test
-    fun `picker selection treats the picked person as source and the action owner as target`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("owner", "Owner", 2),
-                    person("picked", "Picked", 5),
-                    person("other", "Other", 1),
-                ),
-            )
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
+    fun `picker selection treats the picked person as source and the action owner as target`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("owner", "Owner", 2),
+                person("picked", "Picked", 5),
+                person("other", "Other", 1),
+            ),
+        )
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
 
-            controller.requestMergePicker(repo.people.value.first { it.id == "owner" })
-            runCurrent()
-            assertEquals(
-                listOf("other", "picked"),
-                controller.state.value.pickerOptions.map { it.id },
-            )
+        controller.requestMergePicker(repo.people.value.first { it.id == "owner" })
+        runCurrent()
+        assertEquals(
+            listOf("other", "picked"),
+            controller.state.value.pickerOptions.map { it.id },
+        )
 
-            controller.onPickerSelected(repo.people.value.first { it.id == "picked" })
-            val merge = controller.state.value.dialog as PeopleEditDialog.Merge
-            assertEquals("picked", merge.source.id)
-            assertEquals("owner", merge.target.id)
+        controller.onPickerSelected(repo.people.value.first { it.id == "picked" })
+        val merge = controller.state.value.dialog as PeopleEditDialog.Merge
+        assertEquals("picked", merge.source.id)
+        assertEquals("owner", merge.target.id)
 
-            controller.confirm()
-            runCurrent()
-            assertEquals(listOf("picked" to "owner"), repo.mergeCalls)
-        }
+        controller.confirm()
+        runCurrent()
+        assertEquals(listOf("picked" to "owner"), repo.mergeCalls)
+    }
 
     @Test
     fun `people load failure disables save and retry recovers suggestions`() = runTest(testDispatcher) {
@@ -493,95 +488,92 @@ class PeopleEditControllerTest {
     }
 
     @Test
-    fun `both-unnamed merge populates and filters existing name suggestions`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("u1", null, 4),
-                    person("u2", null, 2),
-                    person("alice", "Alice", 10),
-                    person("bob", "Bob", 3),
-                ),
-            )
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
+    fun `both-unnamed merge populates and filters existing name suggestions`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("u1", null, 4),
+                person("u2", null, 2),
+                person("alice", "Alice", 10),
+                person("bob", "Bob", 3),
+            ),
+        )
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
 
-            controller.requestMerge(
-                source = repo.people.value.first { it.id == "u1" },
-                target = repo.people.value.first { it.id == "u2" },
-            )
-            runCurrent()
+        controller.requestMerge(
+            source = repo.people.value.first { it.id == "u1" },
+            target = repo.people.value.first { it.id == "u2" },
+        )
+        runCurrent()
 
-            val initial = controller.state.value
-            assertTrue(initial.dialog is PeopleEditDialog.NameMerge)
-            assertTrue(initial.isPeopleLoaded)
-            assertEquals(listOf("alice", "bob"), initial.suggestions.map { it.id })
+        val initial = controller.state.value
+        assertTrue(initial.dialog is PeopleEditDialog.NameMerge)
+        assertTrue(initial.isPeopleLoaded)
+        assertEquals(listOf("alice", "bob"), initial.suggestions.map { it.id })
 
-            controller.onDraftChanged("ali")
-            assertEquals(listOf("alice"), controller.state.value.suggestions.map { it.id })
-        }
-
-    @Test
-    fun `both-unnamed merge into an existing name opens the collision merge dialog`() =
-        runTest(testDispatcher) {
-            val repo = loadedRepo(
-                listOf(
-                    person("u1", null, 4),
-                    person("u2", null, 2),
-                    person("existing", "Alice", 5),
-                ),
-            )
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
-
-            controller.requestMerge(
-                source = repo.people.value.first { it.id == "u1" },
-                target = repo.people.value.first { it.id == "u2" },
-            )
-            runCurrent()
-            controller.onDraftChanged("alice")
-            controller.confirm()
-            runCurrent()
-
-            assertEquals(listOf("u1" to "alice"), repo.updateCalls)
-            assertEquals(listOf("u1" to "u2"), repo.mergeCalls)
-            val merge = controller.state.value.dialog as PeopleEditDialog.Merge
-            // Combined count (4 + 2 = 6) beats existing (5), so u1 survives.
-            assertEquals("u1", merge.source.id)
-            assertEquals("existing", merge.target.id)
-        }
+        controller.onDraftChanged("ali")
+        assertEquals(listOf("alice"), controller.state.value.suggestions.map { it.id })
+    }
 
     @Test
-    fun `both-unnamed merge retries loading suggestions after failure`() =
-        runTest(testDispatcher) {
-            val repo = FakePeopleRepository().apply {
-                people.value = listOf(
-                    person("u1", null, 4),
-                    person("u2", null, 2),
-                    person("alice", "Alice", 10),
-                ).toImmutableList()
-                ensureResult = Result.failure(IOException("offline"))
-            }
-            val controller = PeopleEditController(repo, backgroundScope)
-            runCurrent()
+    fun `both-unnamed merge into an existing name opens the collision merge dialog`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("u1", null, 4),
+                person("u2", null, 2),
+                person("existing", "Alice", 5),
+            ),
+        )
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
 
-            controller.requestMerge(
-                source = repo.people.value.first { it.id == "u1" },
-                target = repo.people.value.first { it.id == "u2" },
-            )
-            runCurrent()
+        controller.requestMerge(
+            source = repo.people.value.first { it.id == "u1" },
+            target = repo.people.value.first { it.id == "u2" },
+        )
+        runCurrent()
+        controller.onDraftChanged("alice")
+        controller.confirm()
+        runCurrent()
 
-            assertTrue(controller.state.value.peopleLoadFailed)
-            assertFalse(controller.state.value.isLoadingPeople)
+        assertEquals(listOf("u1" to "alice"), repo.updateCalls)
+        assertEquals(listOf("u1" to "u2"), repo.mergeCalls)
+        val merge = controller.state.value.dialog as PeopleEditDialog.Merge
+        // Combined count (4 + 2 = 6) beats existing (5), so u1 survives.
+        assertEquals("u1", merge.source.id)
+        assertEquals("existing", merge.target.id)
+    }
 
-            repo.ensureResult = Result.success(Unit)
-            controller.retryPeopleLoad()
-            runCurrent()
-
-            assertTrue(controller.state.value.isPeopleLoaded)
-            assertFalse(controller.state.value.peopleLoadFailed)
-            assertEquals(listOf("alice"), controller.state.value.suggestions.map { it.id })
+    @Test
+    fun `both-unnamed merge retries loading suggestions after failure`() = runTest(testDispatcher) {
+        val repo = FakePeopleRepository().apply {
+            people.value = listOf(
+                person("u1", null, 4),
+                person("u2", null, 2),
+                person("alice", "Alice", 10),
+            ).toImmutableList()
+            ensureResult = Result.failure(IOException("offline"))
         }
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
+
+        controller.requestMerge(
+            source = repo.people.value.first { it.id == "u1" },
+            target = repo.people.value.first { it.id == "u2" },
+        )
+        runCurrent()
+
+        assertTrue(controller.state.value.peopleLoadFailed)
+        assertFalse(controller.state.value.isLoadingPeople)
+
+        repo.ensureResult = Result.success(Unit)
+        controller.retryPeopleLoad()
+        runCurrent()
+
+        assertTrue(controller.state.value.isPeopleLoaded)
+        assertFalse(controller.state.value.peopleLoadFailed)
+        assertEquals(listOf("alice"), controller.state.value.suggestions.map { it.id })
+    }
 
     private fun loadedRepo(people: List<Person>): FakePeopleRepository = FakePeopleRepository().apply {
         this.people.value = people.toImmutableList()
@@ -626,8 +618,7 @@ class PeopleEditControllerTest {
             return result
         }
 
-        override suspend fun refreshPersonMedia(personId: String, force: Boolean): Result<PersonMedia> =
-            Result.failure(UnsupportedOperationException("not used"))
+        override suspend fun refreshPersonMedia(personId: String, force: Boolean): Result<PersonMedia> = Result.failure(UnsupportedOperationException("not used"))
 
         override fun observePersonMedia(personId: String): Flow<PersonMedia?> = flowOf(null)
 
@@ -637,8 +628,7 @@ class PeopleEditControllerTest {
             return updateHandler(personId, name)
         }
 
-        override suspend fun updatePersonCover(personId: String, clusterId: String): Result<Unit> =
-            Result.success(Unit)
+        override suspend fun updatePersonCover(personId: String, clusterId: String): Result<Unit> = Result.success(Unit)
 
         override suspend fun mergePeople(sourcePersonId: String, targetPersonId: String): Result<Unit> {
             events?.add("merge:$sourcePersonId>$targetPersonId")

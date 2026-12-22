@@ -41,17 +41,15 @@ fun buildPeopleSections(people: List<Person>): ImmutableList<PeopleSection> {
     }.toImmutableList()
 }
 
-fun buildPeopleGridEntries(sections: List<PeopleSection>): ImmutableList<PeopleGridEntry> =
-    buildList {
-        for (section in sections) {
-            if (section.people.isEmpty()) continue
-            if (section.isUnnamed) add(PeopleGridEntry.UnnamedHeader(section.people.size))
-            section.people.forEach { person -> add(PeopleGridEntry.PersonCard(person)) }
-        }
-    }.toImmutableList()
+fun buildPeopleGridEntries(sections: List<PeopleSection>): ImmutableList<PeopleGridEntry> = buildList {
+    for (section in sections) {
+        if (section.people.isEmpty()) continue
+        if (section.isUnnamed) add(PeopleGridEntry.UnnamedHeader(section.people.size))
+        section.people.forEach { person -> add(PeopleGridEntry.PersonCard(person)) }
+    }
+}.toImmutableList()
 
-fun flattenPeopleSections(sections: List<PeopleSection>): ImmutableList<Person> =
-    sections.flatMap { it.people }.toImmutableList()
+fun flattenPeopleSections(sections: List<PeopleSection>): ImmutableList<Person> = sections.flatMap { it.people }.toImmutableList()
 
 fun peopleGridColumns(widthDp: Float): Int = when {
     widthDp < 340f -> 2
