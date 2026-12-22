@@ -83,7 +83,10 @@ class PeopleViewModel(
 
     fun refreshPeople() {
         viewModelScope.launch {
-            peopleRepository.refreshPeople(force = true)
+            val result = peopleRepository.refreshPeople(force = true)
+            if (result.isFailure && peopleRepository.people.value.isNotEmpty()) {
+                _messages.emit(REFRESH_ERROR_MESSAGE)
+            }
         }
     }
 
@@ -113,8 +116,9 @@ class PeopleViewModel(
             return
         }
         val drop = mergeDropDirection(dragged = dragged, droppedOn = droppedOn)
-        val source = if (drop.sourceId == droppedOn.id) droppedOn else dragged
-        val target = if (drop.targetId == dragged.id) dragged else droppedOn
+        val peopleById = mapOf(dragged.id to dragged, droppedOn.id to droppedOn)
+        val source = peopleById.getValue(drop.sourceId)
+        val target = peopleById.getValue(drop.targetId)
         editController.requestMerge(source = source, target = target)
     }
 
@@ -158,5 +162,6 @@ class PeopleViewModel(
     private companion object {
         const val OFFLINE_MERGE_MESSAGE = "Connect to merge people."
         const val PERSON_MISSING_MESSAGE = "That person is no longer available."
+        const val REFRESH_ERROR_MESSAGE = "Couldn't refresh people."
     }
 }

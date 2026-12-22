@@ -19,6 +19,9 @@ interface PeopleRepository {
 
     val peopleLoadState: StateFlow<PeopleLoadState>
 
+    /** True once a `GET /api/people` response succeeded since launch or the last [clearAll]. */
+    val hasLoadedPeople: Boolean get() = peopleLoadState.value is PeopleLoadState.Loaded
+
     val personMedia: StateFlow<Map<String, PersonMedia>>
 
     val invalidations: SharedFlow<PeopleInvalidation>

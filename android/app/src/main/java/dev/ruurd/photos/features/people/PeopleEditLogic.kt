@@ -40,7 +40,8 @@ fun buildNameSuggestionIndex(
         NameSuggestion(person = person, lowercaseName = displayName.lowercase(Locale.ROOT))
     }
     .sortedWith(
-        compareBy<NameSuggestion> { it.lowercaseName }
+        compareByDescending<NameSuggestion> { it.person.photoCount }
+            .thenBy { it.lowercaseName }
             .thenBy { it.person.displayName.orEmpty() }
             .thenBy { it.person.id },
     )
@@ -65,10 +66,16 @@ fun findNameCollision(
     people: List<Person>,
     currentPersonId: String,
     name: String,
+): Person? = findNameCollision(people, setOf(currentPersonId), name)
+
+fun findNameCollision(
+    people: List<Person>,
+    excludePersonIds: Set<String>,
+    name: String,
 ): Person? {
     val normalized = normalizePersonName(name)?.lowercase(Locale.ROOT) ?: return null
     return people.firstOrNull { person ->
-        person.id != currentPersonId &&
+        person.id !in excludePersonIds &&
             person.displayName?.lowercase(Locale.ROOT) == normalized
     }
 }

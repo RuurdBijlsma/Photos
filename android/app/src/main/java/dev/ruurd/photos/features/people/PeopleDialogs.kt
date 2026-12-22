@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,6 +128,7 @@ fun PeopleEditDialogHost(
             onDismiss = actions.onDismiss,
             onRetryPeopleLoad = actions.onRetryPeopleLoad,
             modifier = modifier,
+            isPeopleLoaded = state.isPeopleLoaded,
         )
 
         is PeopleEditDialog.Picker -> MergePersonPickerDialog(
@@ -485,8 +487,9 @@ fun NameMergedPersonDialog(
     onDismiss: () -> Unit,
     onRetryPeopleLoad: () -> Unit,
     modifier: Modifier = Modifier,
+    isPeopleLoaded: Boolean = true,
 ) {
-    val canConfirm = draft.trim().isNotEmpty() && isOnline && !isSaving
+    val canConfirm = draft.trim().isNotEmpty() && isPeopleLoaded && isOnline && !isSaving
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -788,7 +791,10 @@ private fun PersonNameTextField(
         supportingText = supportingText?.let { text -> { Text(text) } },
         singleLine = true,
         enabled = enabled,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Words,
+            imeAction = ImeAction.Done,
+        ),
         keyboardActions = KeyboardActions(
             onDone = { if (canSubmit) onSubmit() },
         ),

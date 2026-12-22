@@ -539,6 +539,7 @@ internal fun AuthenticatedSession(
                             },
                             onViewAllPeopleClick = { navController.navigate(PeopleRoute) },
                             onRefreshPeople = peopleViewModel::refreshPeople,
+                            onEnsurePeopleLoaded = peopleViewModel::ensureLoaded,
                         )
                     }
                 }

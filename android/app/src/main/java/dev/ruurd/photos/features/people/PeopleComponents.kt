@@ -21,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,11 +63,20 @@ fun PersonAvatar(
     halo: Boolean = false,
     haloColor: Color = MaterialTheme.colorScheme.surface,
     borderColor: Color? = null,
+    isOnline: Boolean = true,
 ) {
     val context = LocalContext.current
     val avatarSize = PersonAvatarSize.forAvatarDp(size.value)
     val imageUrl = PersonImageRequests.avatarUrl(baseUrl, person.id, person.mainClusterId)
     var hasLoadError by remember(imageUrl) { mutableStateOf(false) }
+    var retryVersion by remember(imageUrl) { mutableIntStateOf(0) }
+
+    LaunchedEffect(isOnline, imageUrl) {
+        if (isOnline && hasLoadError) {
+            hasLoadError = false
+            retryVersion++
+        }
+    }
 
     val avatarModifier = Modifier
         .size(size)
@@ -92,7 +103,7 @@ fun PersonAvatar(
             )
             if (!hasLoadError) {
                 AsyncImage(
-                    model = remember(context, imageUrl, avatarSize) {
+                    model = remember(context, imageUrl, avatarSize, retryVersion) {
                         PersonImageRequests.avatarRequest(
                             context = context,
                             baseUrl = baseUrl,
@@ -137,6 +148,7 @@ fun PersonCollectionCard(
     baseUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isOnline: Boolean = true,
 ) {
     val shape = RoundedCornerShape(PhotosRadii.NestedCard)
     val label = person.displayName ?: "Unnamed"
@@ -161,6 +173,7 @@ fun PersonCollectionCard(
                 person = person,
                 baseUrl = baseUrl,
                 size = PersonCarouselAvatarSize,
+                isOnline = isOnline,
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(

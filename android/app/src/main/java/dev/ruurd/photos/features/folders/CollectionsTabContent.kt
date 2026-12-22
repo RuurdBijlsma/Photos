@@ -79,7 +79,7 @@ private val CarouselCardWidth = 106.dp
 private val CarouselCardHeight = 146.dp
 
 /**
- * Collections tab: device folders and albums, with People left as a future section.
+ * Collections tab: device folders, albums, people, and library links.
  */
 @Composable
 fun CollectionsTabContent(
@@ -309,6 +309,7 @@ fun CollectionsTabContent(
                         PersonCollectionCard(
                             person = person,
                             baseUrl = baseUrl,
+                            isOnline = isOnline,
                             onClick = { onPersonClick(person.id) },
                         )
                     }

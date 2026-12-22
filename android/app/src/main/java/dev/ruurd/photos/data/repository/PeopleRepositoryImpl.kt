@@ -63,6 +63,9 @@ class PeopleRepositoryImpl(
     @Volatile
     private var hasLoaded = false
 
+    override val hasLoadedPeople: Boolean get() = hasLoaded
+
+    private val listGeneration = AtomicLong(0L)
     private val invalidationRevision = AtomicLong(0L)
 
     private val personMediaLock = Any()
@@ -141,6 +144,7 @@ class PeopleRepositoryImpl(
     }
 
     override fun clearAll() {
+        listGeneration.incrementAndGet()
         listFetches.clear()
         detailFetches.clear()
         detailGenerations.clear()
@@ -164,15 +168,22 @@ class PeopleRepositoryImpl(
                 MutationException("HTTP ${response.code()}", httpCode = response.code()),
             )
         }
-        beforeClear()
-        mediaDetailsRepository.clear()
-        emitInvalidation(personId)
-        coroutineScope {
-            val detail = async { refreshPersonMedia(personId, force = true) }
-            val list = async { refreshPeople(force = true) }
-            detail.await()
-            list.await()
-        }
+        // Run post-mutation cache clearing and refreshes on the repository scope so a caller
+        // leaving the screen right after the HTTP commit cannot cancel them mid-flight.
+        scope.async(dispatchers.io) {
+            beforeClear()
+            mediaDetailsRepository.clear()
+            emitInvalidation(personId)
+            // Fence any pre-mutation GET /api/people so it cannot be joined or overwrite state.
+            listGeneration.incrementAndGet()
+            listFetches.cancel(Unit)
+            coroutineScope {
+                val detail = async { refreshPersonMedia(personId, force = true) }
+                val list = async { refreshPeople(force = true) }
+                detail.await()
+                list.await()
+            }
+        }.await()
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
@@ -190,7 +201,9 @@ class PeopleRepositoryImpl(
     }
 
     private suspend fun fetchPeople(isCurrent: () -> Boolean): Result<Unit> {
-        if (isCurrent()) {
+        val generation = listGeneration.get()
+        fun stillCurrent(): Boolean = isCurrent() && listGeneration.get() == generation
+        if (stillCurrent()) {
             _peopleLoadState.value =
                 if (_people.value.isEmpty()) PeopleLoadState.Loading else PeopleLoadState.Refreshing
         }
@@ -203,12 +216,12 @@ class PeopleRepositoryImpl(
                 } else {
                     MutationException("Empty response")
                 }
-                if (isCurrent()) _peopleLoadState.value = PeopleLoadState.Error(error.message.orEmpty())
+                if (stillCurrent()) _peopleLoadState.value = PeopleLoadState.Error(error.message.orEmpty())
                 return Result.failure(error)
             }
             val mapped = body.peopleList.map { it.toDomain() }.toImmutableList()
             currentCoroutineContext().ensureActive()
-            if (isCurrent()) {
+            if (stillCurrent()) {
                 _people.value = mapped
                 hasLoaded = true
                 _peopleLoadState.value = PeopleLoadState.Loaded
@@ -217,7 +230,7 @@ class PeopleRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (isCurrent()) _peopleLoadState.value = PeopleLoadState.Error(errorMessage(e))
+            if (stillCurrent()) _peopleLoadState.value = PeopleLoadState.Error(errorMessage(e))
             Result.failure(e)
         }
     }

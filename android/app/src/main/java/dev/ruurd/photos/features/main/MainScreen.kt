@@ -138,6 +138,7 @@ fun MainScreen(
     onPersonClick: (personId: String) -> Unit = {},
     onViewAllPeopleClick: () -> Unit = {},
     onRefreshPeople: () -> Unit = {},
+    onEnsurePeopleLoaded: () -> Unit = onRefreshPeople,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -195,7 +196,7 @@ fun MainScreen(
 
     LaunchedEffect(uiState.destination) {
         if (uiState.destination == MainDestination.COLLECTIONS) {
-            onRefreshPeople()
+            onEnsurePeopleLoaded()
         }
     }
 

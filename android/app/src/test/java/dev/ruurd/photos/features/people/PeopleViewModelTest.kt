@@ -215,6 +215,8 @@ class PeopleViewModelTest {
     private class FakePeopleRepository : PeopleRepository {
         override val people = MutableStateFlow<ImmutableList<Person>>(persistentListOf())
         override val peopleLoadState = MutableStateFlow<PeopleLoadState>(PeopleLoadState.Idle)
+        override val hasLoadedPeople: Boolean
+            get() = peopleLoadState.value is PeopleLoadState.Loaded
         override val personMedia = MutableStateFlow<Map<String, PersonMedia>>(emptyMap())
         override val invalidations = MutableSharedFlow<PeopleInvalidation>()
 

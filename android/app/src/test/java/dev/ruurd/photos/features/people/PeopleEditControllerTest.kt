@@ -80,6 +80,16 @@ class PeopleEditControllerTest {
             filterNameSuggestions(index, " match ").take(3).map { it.displayName },
         )
         assertTrue(filterNameSuggestions(index, "zzz").isEmpty())
+
+        val ranked = buildNameSuggestionIndex(
+            listOf(
+                person("c", "Cara", 2),
+                person("a", "Alice", 10),
+                person("b", "Bob", 10),
+            ),
+            excludePersonId = "none",
+        )
+        assertEquals(listOf("Alice", "Bob", "Cara"), ranked.map { it.person.displayName })
     }
 
     @Test
@@ -512,6 +522,36 @@ class PeopleEditControllerTest {
         }
 
     @Test
+    fun `both-unnamed merge into an existing name opens the collision merge dialog`() =
+        runTest(testDispatcher) {
+            val repo = loadedRepo(
+                listOf(
+                    person("u1", null, 4),
+                    person("u2", null, 2),
+                    person("existing", "Alice", 5),
+                ),
+            )
+            val controller = PeopleEditController(repo, backgroundScope)
+            runCurrent()
+
+            controller.requestMerge(
+                source = repo.people.value.first { it.id == "u1" },
+                target = repo.people.value.first { it.id == "u2" },
+            )
+            runCurrent()
+            controller.onDraftChanged("alice")
+            controller.confirm()
+            runCurrent()
+
+            assertEquals(listOf("u1" to "alice"), repo.updateCalls)
+            assertEquals(listOf("u1" to "u2"), repo.mergeCalls)
+            val merge = controller.state.value.dialog as PeopleEditDialog.Merge
+            // Combined count (4 + 2 = 6) beats existing (5), so u1 survives.
+            assertEquals("u1", merge.source.id)
+            assertEquals("existing", merge.target.id)
+        }
+
+    @Test
     fun `both-unnamed merge retries loading suggestions after failure`() =
         runTest(testDispatcher) {
             val repo = FakePeopleRepository().apply {
@@ -559,6 +599,8 @@ class PeopleEditControllerTest {
     private class FakePeopleRepository : PeopleRepository {
         override val people = MutableStateFlow<ImmutableList<Person>>(persistentListOf())
         override val peopleLoadState = MutableStateFlow<PeopleLoadState>(PeopleLoadState.Idle)
+        override val hasLoadedPeople: Boolean
+            get() = peopleLoadState.value is PeopleLoadState.Loaded
         override val personMedia = MutableStateFlow<Map<String, PersonMedia>>(emptyMap())
         override val invalidations = MutableSharedFlow<PeopleInvalidation>()
 

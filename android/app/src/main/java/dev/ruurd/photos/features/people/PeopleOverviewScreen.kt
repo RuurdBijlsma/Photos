@@ -32,13 +32,16 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -79,6 +82,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.coroutines.delay
@@ -211,17 +216,20 @@ fun PeopleOverviewScreen(
                 detectDragGesturesAfterLongPress(
                     onDragStart = { localOffset ->
                         val pointerInRoot = containerOriginInRoot + localOffset
+                        if (gridBoundsInRoot?.contains(pointerInRoot) != true) {
+                            return@detectDragGesturesAfterLongPress
+                        }
                         val boundsMap = boundsRegistry.snapshotBoundsInRoot()
                         val hitEntry = boundsMap.entries.firstOrNull { (_, rect) ->
                             rect.contains(pointerInRoot)
                         } ?: return@detectDragGesturesAfterLongPress
                         val person = currentPeople.firstOrNull { it.id == hitEntry.key }
                             ?: return@detectDragGesturesAfterLongPress
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (!currentCanStartDrag()) {
                             currentOnDragBlocked()
                             return@detectDragGesturesAfterLongPress
                         }
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         dragState.start(
                             person = person,
                             pointerInRoot = pointerInRoot,
@@ -284,7 +292,15 @@ fun PeopleOverviewScreen(
                     onRetry = onRefresh,
                 )
 
-                !uiState.isLoading && uiState.people.isEmpty() -> PeopleEmptyState()
+                !uiState.isLoading && uiState.people.isEmpty() -> PullToRefreshBox(
+                    isRefreshing = uiState.isRefreshing,
+                    onRefresh = onRefresh,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    PeopleEmptyState(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                    )
+                }
 
                 else -> PullToRefreshBox(
                     isRefreshing = uiState.isRefreshing,
@@ -294,7 +310,13 @@ fun PeopleOverviewScreen(
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val columns = peopleGridColumns(maxWidth.value)
                         val avatarSize = personGridAvatarSizeDp(maxWidth.value, columns).dp
-                        val cardHeight = avatarSize + PERSON_GRID_CARD_EXTRA_HEIGHT
+                        val textAreaHeight = with(density) {
+                            maxOf(
+                                48.dp + 24.dp,
+                                50.sp.toDp() + 24.sp.toDp() + 8.dp,
+                            )
+                        }
+                        val cardHeight = avatarSize + 20.dp + textAreaHeight
 
                         LazyVerticalGrid(
                             state = gridState,
@@ -312,6 +334,15 @@ fun PeopleOverviewScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            if (uiState.people.size > 1) {
+                                item(
+                                    key = "drag_hint",
+                                    contentType = "drag_hint",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    PeopleDragHintBanner()
+                                }
+                            }
                             items(
                                 items = uiState.gridEntries,
                                 key = { it.key },
@@ -331,6 +362,7 @@ fun PeopleOverviewScreen(
                                     is PeopleGridEntry.PersonCard -> PersonGridCard(
                                         person = entry.person,
                                         baseUrl = baseUrl,
+                                        isOnline = isOnline,
                                         avatarSize = avatarSize,
                                         cardHeight = cardHeight,
                                         boundsRegistry = boundsRegistry,
@@ -373,10 +405,13 @@ fun PeopleOverviewScreen(
                 PersonGridCardContent(
                     person = draggedPerson,
                     baseUrl = baseUrl,
+                    isOnline = isOnline,
                     avatarSize = ghostAvatarSize,
                     showDropHint = showDropHint,
                     onOpenPerson = {},
                     onRenameClick = {},
+                    accessibilityLabel = null,
+                    onAccessibilityMerge = null,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -442,19 +477,32 @@ private fun PeopleOverviewTopBar(
                 }
             }
         }
-        if (hasPeople) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
-            ) {
-                Text(
-                    text = "Press and hold a person, then drop onto another to merge.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
+    }
+}
+
+@Composable
+private fun PeopleDragHintBanner(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = "Press and hold a person, then drop onto another to merge.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -503,6 +551,7 @@ private fun UnnamedSectionHeader(
 private fun PersonGridCard(
     person: Person,
     baseUrl: String,
+    isOnline: Boolean,
     avatarSize: Dp,
     cardHeight: Dp,
     boundsRegistry: PeopleBoundsRegistry,
@@ -532,7 +581,7 @@ private fun PersonGridCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(cardHeight)
+            .heightIn(min = cardHeight)
             .onGloballyPositioned { coords ->
                 cardCoords = coords
                 boundsRegistry.register(person.id, coords)
@@ -547,31 +596,26 @@ private fun PersonGridCard(
                 } else {
                     Modifier
                 },
-            )
-            .semantics {
-                contentDescription = accessibilityLabel
-                customActions = listOf(
-                    CustomAccessibilityAction("Merge with another person") {
-                        onAccessibilityMerge()
-                        true
-                    },
-                )
-            },
+            ),
     ) {
         PersonGridCardContent(
             person = person,
             baseUrl = baseUrl,
+            isOnline = isOnline,
             avatarSize = avatarSize,
             showDropHint = isDropTarget,
             onOpenPerson = onOpenPerson,
             onRenameClick = onRenameClick,
+            accessibilityLabel = accessibilityLabel,
+            onAccessibilityMerge = onAccessibilityMerge,
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = cardHeight)
                 .alpha(if (isDragged) 0.35f else 1f),
         )
 
         if (isDragged) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.matchParentSize()) {
                 val strokePx = 2.dp.toPx()
                 val dashPx = 8.dp.toPx()
                 val gapPx = 6.dp.toPx()
@@ -592,10 +636,13 @@ private fun PersonGridCard(
 private fun PersonGridCardContent(
     person: Person,
     baseUrl: String,
+    isOnline: Boolean,
     avatarSize: Dp,
     showDropHint: Boolean,
     onOpenPerson: () -> Unit,
     onRenameClick: () -> Unit,
+    accessibilityLabel: String?,
+    onAccessibilityMerge: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(PhotosRadii.Card)
@@ -603,20 +650,37 @@ private fun PersonGridCardContent(
     Surface(
         shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Separate hit layer behind content so the Unnamed pill handles rename without
-            // nested clickable semantics.
+            // nested clickable semantics; TalkBack description & merge action attach directly here.
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
+                    .then(
+                        if (accessibilityLabel != null || onAccessibilityMerge != null) {
+                            Modifier.semantics {
+                                accessibilityLabel?.let { contentDescription = it }
+                                onAccessibilityMerge?.let { merge ->
+                                    customActions = listOf(
+                                        CustomAccessibilityAction("Merge with another person") {
+                                            merge()
+                                            true
+                                        },
+                                    )
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable(onClickLabel = "Open person", onClick = onOpenPerson),
             )
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .padding(horizontal = 6.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -625,6 +689,7 @@ private fun PersonGridCardContent(
                     person = person,
                     baseUrl = baseUrl,
                     size = avatarSize,
+                    isOnline = isOnline,
                 )
 
                 Column(
@@ -678,7 +743,9 @@ private fun PersonGridCardContent(
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                            modifier = Modifier
+                                .padding(top = 4.dp, bottom = 2.dp)
+                                .clearAndSetSemantics {},
                         )
                     }
 
@@ -689,6 +756,7 @@ private fun PersonGridCardContent(
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
             }
@@ -819,5 +887,4 @@ private class PeopleDragState {
     }
 }
 
-private val PERSON_GRID_CARD_EXTRA_HEIGHT = 82.dp
 private const val LOADING_FLICKER_DELAY_MS = 150L

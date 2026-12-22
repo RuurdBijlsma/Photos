@@ -114,7 +114,7 @@ class PeopleEditController(
     fun requestMergePicker(current: Person) {
         if (_state.value.isSaving) return
         val people = peopleRepository.people.value
-        val loaded = peopleRepository.peopleLoadState.value is PeopleLoadState.Loaded
+        val loaded = peopleRepository.hasLoadedPeople
         suggestionIndex = persistentListOf()
         _state.value = PeopleEditState(
             dialog = PeopleEditDialog.Picker(current),
@@ -147,7 +147,7 @@ class PeopleEditController(
         initialDraft: String,
     ) {
         val people = peopleRepository.people.value
-        val loaded = peopleRepository.peopleLoadState.value is PeopleLoadState.Loaded
+        val loaded = peopleRepository.hasLoadedPeople
         suggestionIndex = buildNameSuggestionIndex(people, excludePersonIds)
         _state.value = PeopleEditState(
             dialog = dialog,
@@ -211,7 +211,7 @@ class PeopleEditController(
             PeopleEditDialog.None -> Unit
             is PeopleEditDialog.Name -> confirmName(currentState, dialog)
             is PeopleEditDialog.Merge -> confirmMerge(dialog)
-            is PeopleEditDialog.NameMerge -> confirmNameMerge(dialog)
+            is PeopleEditDialog.NameMerge -> confirmNameMerge(currentState, dialog)
             is PeopleEditDialog.Picker -> Unit
         }
     }
@@ -320,9 +320,15 @@ class PeopleEditController(
         }
     }
 
-    private fun confirmNameMerge(dialog: PeopleEditDialog.NameMerge) {
-        val trimmed = normalizePersonName(_state.value.draft) ?: return
+    private fun confirmNameMerge(state: PeopleEditState, dialog: PeopleEditDialog.NameMerge) {
+        if (!state.isPeopleLoaded) return
+        val trimmed = normalizePersonName(state.draft) ?: return
         if (_state.value.dialog != dialog) return
+        val collision = findNameCollision(
+            people = peopleRepository.people.value,
+            excludePersonIds = setOf(dialog.source.id, dialog.target.id),
+            name = trimmed,
+        )
         _state.update { it.copy(isSaving = true, error = null) }
         scope.launch {
             var activeDialog = dialog
@@ -359,14 +365,32 @@ class PeopleEditController(
             }
             mergeResult.fold(
                 onSuccess = {
-                    clearDialog()
-                    _events.emit(
-                        PeopleEditEvent.PersonMerged(
-                            sourceId = dialog.source.id,
-                            targetId = dialog.target.id,
-                            confirmationMessage = "Merged into $trimmed",
-                        ),
-                    )
+                    if (collision == null) {
+                        clearDialog()
+                        _events.emit(
+                            PeopleEditEvent.PersonMerged(
+                                sourceId = dialog.source.id,
+                                targetId = dialog.target.id,
+                                confirmationMessage = "Merged into $trimmed",
+                            ),
+                        )
+                    } else {
+                        val people = peopleRepository.people.value
+                        val mergedSource = people.firstOrNull { it.id == dialog.source.id }
+                            ?: dialog.source.copy(
+                                name = trimmed,
+                                photoCount = dialog.source.photoCount + dialog.target.photoCount,
+                            )
+                        val existing = people.firstOrNull { it.id == collision.id } ?: collision
+                        val pair = selectCollisionMergePair(mergedSource, existing)
+                        suggestionIndex = persistentListOf()
+                        _state.value = PeopleEditState(
+                            dialog = PeopleEditDialog.Merge(
+                                source = pair.source,
+                                target = pair.target,
+                            ),
+                        )
+                    }
                 },
                 onFailure = {
                     _state.update { current ->
