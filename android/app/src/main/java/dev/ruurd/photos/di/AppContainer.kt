@@ -56,6 +56,7 @@ import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
+import dev.ruurd.photos.data.repository.PeopleRepositoryImpl
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
@@ -73,6 +74,7 @@ import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PendingAlbumStore
+import dev.ruurd.photos.domain.repository.PeopleRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
@@ -161,6 +163,7 @@ interface AppContainer {
     val remoteMediaHydrator: RemoteMediaHydrator
     val bootstrapState: BootstrapState
     val mediaDetailsRepository: MediaDetailsRepository
+    val peopleRepository: PeopleRepository
     val fullResFileCache: FullResFileStore
     val shareCache: ShareCache
     val motionPhotoCache: MotionPhotoCacheStore
@@ -477,6 +480,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    private val peopleRepositoryLazy = lazy {
+        PeopleRepositoryImpl(
+            apiService = photosApiService,
+            mediaDetailsRepository = mediaDetailsRepository,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val peopleRepository: PeopleRepository by peopleRepositoryLazy
+
     override val mediaFileSharer: MediaFileSharer by lazy {
         DefaultMediaFileSharer(
             context = context,
@@ -654,6 +667,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             imageLoader.diskCache?.clear()
             memoryCacheKeyRegistry.clear()
             mediaDetailsRepository.clear()
+            if (peopleRepositoryLazy.isInitialized()) {
+                peopleRepository.clearAll()
+            }
             fullResFileCache.clear()
             shareCache.clear()
             motionPhotoCache.clear()

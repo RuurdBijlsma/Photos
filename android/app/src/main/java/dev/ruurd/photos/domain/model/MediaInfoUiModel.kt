@@ -22,6 +22,7 @@ data class MediaInfoUiModel(
     val timezone: String?,
     val caption: String?,
     val albums: List<AlbumRef>,
+    val people: List<MediaPersonUi>,
     val latitude: Double?,
     val longitude: Double?,
     val placeLabel: String?,
@@ -50,6 +51,14 @@ data class MediaInfoUiModel(
             weather != null ||
             windSummary != null
 }
+
+@Immutable
+data class MediaPersonUi(
+    val id: String,
+    val displayName: String,
+    val isUnnamed: Boolean,
+    val faceThumbId: String? = null,
+)
 
 fun mediaInfoUiModel(
     details: MediaDetails?,
@@ -123,6 +132,15 @@ fun mediaInfoUiModel(
         timezone = MediaInfoFormat.timezoneLabel(offsetSeconds, details?.timezoneName),
         caption = details?.userCaption,
         albums = if (isBinMode) emptyList() else details?.albums.orEmpty(),
+        people = details?.people.orEmpty().map { ref ->
+            val displayName = ref.name?.trim()?.takeIf { it.isNotEmpty() }
+            MediaPersonUi(
+                id = ref.id,
+                displayName = displayName ?: "Unnamed",
+                isUnnamed = displayName == null,
+                faceThumbId = ref.faceThumbId,
+            )
+        },
         latitude = latitude,
         longitude = longitude,
         placeLabel = MediaInfoFormat.locationLabel(place),

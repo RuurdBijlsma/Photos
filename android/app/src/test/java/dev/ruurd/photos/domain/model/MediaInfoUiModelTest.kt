@@ -121,6 +121,39 @@ class MediaInfoUiModelTest {
     }
 
     @Test
+    fun `people are projected from details in server order with Unnamed fallback`() {
+        val model = mediaInfoUiModel(
+            details = MediaDetails(
+                cloudId = "c1",
+                people = listOf(
+                    PersonRef(id = "p1", name = " Ada ", faceThumbId = "cluster-1"),
+                    PersonRef(id = "p2", name = " ", faceThumbId = null),
+                    PersonRef(id = "p3", name = null, faceThumbId = "cluster-3"),
+                ),
+            ),
+            localInfo = null,
+            item = null,
+        )
+
+        assertEquals(listOf("p1", "p2", "p3"), model.people.map { it.id })
+        assertEquals("Ada", model.people[0].displayName)
+        assertFalse(model.people[0].isUnnamed)
+        assertEquals("cluster-1", model.people[0].faceThumbId)
+        assertEquals("Unnamed", model.people[1].displayName)
+        assertTrue(model.people[1].isUnnamed)
+        assertNull(model.people[1].faceThumbId)
+        assertEquals("Unnamed", model.people[2].displayName)
+        assertTrue(model.people[2].isUnnamed)
+    }
+
+    @Test
+    fun `people are empty without server details`() {
+        val model = mediaInfoUiModel(details = null, localInfo = null, item = null)
+
+        assertTrue(model.people.isEmpty())
+    }
+
+    @Test
     fun `a cloud item with no metadata still shows its sync status`() {
         val item = TimelineMediaProjection(
             id = "cloud_c1",

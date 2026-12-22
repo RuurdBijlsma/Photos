@@ -27,6 +27,7 @@ data class MediaDetails(
     val weather: WeatherDetails? = null,
     val place: PlaceDetails? = null,
     val albums: List<AlbumRef> = emptyList(),
+    val people: List<PersonRef> = emptyList(),
     val isMotionPhoto: Boolean = false,
     val motionPhotoPresentationTimestampUs: Long? = null,
 ) {

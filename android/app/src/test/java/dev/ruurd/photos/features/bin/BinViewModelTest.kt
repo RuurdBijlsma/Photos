@@ -2,6 +2,7 @@ package dev.ruurd.photos.features.bin
 
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.core.network.dto.SystemStatsDto
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.GridScaleViewer
@@ -11,7 +12,6 @@ import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.testing.FakeBinRepository
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
-import dev.ruurd.photos.core.network.dto.SystemStatsDto
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -266,10 +266,12 @@ class BinViewModelTest {
                 calls++
                 return when (calls) {
                     1 -> Result.success(listOf(trashItem("c1", 2_000L), trashItem("c2", 1_000L)))
+
                     2 -> {
                         gate.await()
                         Result.success(listOf(trashItem("c1", 2_000L), trashItem("c2", 1_000L)))
                     }
+
                     else -> Result.success(listOf(trashItem("c2", 1_000L)))
                 }
             }

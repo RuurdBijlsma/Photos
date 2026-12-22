@@ -6,6 +6,7 @@ import dev.ruurd.photos.core.network.dto.GpsDto
 import dev.ruurd.photos.core.network.dto.LocationDto
 import dev.ruurd.photos.core.network.dto.MediaFeaturesDto
 import dev.ruurd.photos.core.network.dto.MediaItemAlbumRefDto
+import dev.ruurd.photos.core.network.dto.MediaItemPersonRefDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.WeatherDto
 import org.junit.Assert.assertEquals
@@ -88,6 +89,29 @@ class MediaDetailsMappingTest {
             assertEquals(false, details.isMotionPhoto)
             assertNull(details.motionPhotoPresentationTimestampUs)
         }
+    }
+
+    @Test
+    fun `maps people preserving order, trimming blank names, and deduping by id`() {
+        val dto = MediaItemWithAlbumsDto(
+            mediaItem = FullMediaItemDto(id = "c1"),
+            people = listOf(
+                MediaItemPersonRefDto(id = "p1", name = "Ada", faceThumbId = "cluster-1"),
+                MediaItemPersonRefDto(id = "p2", name = "  ", faceThumbId = null),
+                MediaItemPersonRefDto(id = "p1", name = "Duplicate", faceThumbId = "cluster-9"),
+                MediaItemPersonRefDto(id = "p3", name = " Grace ", faceThumbId = " "),
+            ),
+        )
+
+        val details = dto.toDomain("c1")
+
+        assertEquals(listOf("p1", "p2", "p3"), details.people.map { it.id })
+        assertEquals("Ada", details.people[0].name)
+        assertEquals("cluster-1", details.people[0].faceThumbId)
+        assertNull(details.people[1].name)
+        assertNull(details.people[1].faceThumbId)
+        assertEquals("Grace", details.people[2].name)
+        assertNull(details.people[2].faceThumbId)
     }
 
     @Test
