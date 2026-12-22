@@ -2,11 +2,14 @@ package dev.ruurd.photos.features.cameras
 
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.database.entity.MediaEntity
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.proto.CameraInfo
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.CameraSummary
+import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.repository.CameraRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
@@ -293,6 +296,34 @@ class CameraDetailViewModelTest {
         assertEquals(2, viewModel.uiState.value.itemCount)
     }
 
+    @Test
+    fun `grid scale defaults to normal squares and preview and commit update the camera scale`() = testScope.runTest {
+        val repo = FakeCameraRepository(
+            photosResults = mutableListOf(
+                Result.success(photosResponse("Google", "Pixel 8 Pro", listOf("c1"))),
+            ),
+        )
+        val prefs = InMemoryGridScalePreferencesSource()
+        val viewModel = createViewModel(
+            repo,
+            make = "Google",
+            model = "Pixel 8 Pro",
+            gridScalePreferencesSource = prefs,
+        )
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, viewModel.uiState.value.layout.gridScale)
+
+        viewModel.previewGridScale(TimelineGridScale.SMALL_SQUARES)
+        runCurrent()
+        assertEquals(TimelineGridScale.SMALL_SQUARES, viewModel.uiState.value.layout.gridScale)
+
+        viewModel.commitGridScale(TimelineGridScale.JUSTIFIED_BIG)
+        runCurrent()
+        assertEquals(TimelineGridScale.JUSTIFIED_BIG, prefs.preferences.value.gridScale(GridScaleViewer.CAMERA))
+    }
+
     private fun createViewModel(
         repository: CameraRepository,
         make: String = "Google",
@@ -300,6 +331,7 @@ class CameraDetailViewModelTest {
         isOnlineFlow: MutableStateFlow<Boolean> = MutableStateFlow(true),
         coordinator: FakeMediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
         mediaRepo: MediaRepository = FakeMediaRepository(),
+        gridScalePreferencesSource: InMemoryGridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
     ): CameraDetailViewModel = CameraDetailViewModel(
         make = make,
         model = model,
@@ -315,6 +347,7 @@ class CameraDetailViewModelTest {
         initialWidthPx = 1080,
         initialDensity = 3f,
         upsertRefreshDebounceMs = 250L,
+        gridScalePreferencesSource = gridScalePreferencesSource,
     ).also { createdViewModels += it }
 
     private fun photosResponse(

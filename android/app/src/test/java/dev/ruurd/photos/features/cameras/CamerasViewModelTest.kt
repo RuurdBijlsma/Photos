@@ -1,6 +1,9 @@
 package dev.ruurd.photos.features.cameras
 
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewScreen
+import dev.ruurd.photos.core.network.InMemoryCollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.domain.model.CameraSummary
@@ -340,16 +343,38 @@ class CamerasViewModelTest {
         assertFalse(viewModel.uiState.value.isListView)
     }
 
+    @Test
+    fun `view mode is restored from preferences and toggle persists it`() = testScope.runTest {
+        val source = InMemoryCollectionViewModePreferencesSource()
+        source.setListView(CollectionViewScreen.CAMERAS, true)
+        val viewModel = createViewModel(
+            FakeCameraRepository(),
+            collectionViewModePreferencesSource = source,
+        )
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isListView)
+
+        viewModel.toggleViewMode()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isListView)
+        assertFalse(source.preferences.value.isListView(CollectionViewScreen.CAMERAS))
+    }
+
     private fun createViewModel(
         repository: CameraRepository,
         isOnlineFlow: MutableStateFlow<Boolean> = MutableStateFlow(true),
         coordinator: FakeMediaRefreshCoordinator? = null,
+        collectionViewModePreferencesSource: CollectionViewModePreferencesSource =
+            InMemoryCollectionViewModePreferencesSource(),
     ): CamerasViewModel = CamerasViewModel(
         cameraRepository = repository,
         isOnlineFlow = isOnlineFlow,
         serverUrlFlow = MutableStateFlow("http://example.test"),
         mediaRefreshCoordinator = coordinator,
         refreshDebounceMs = 250L,
+        collectionViewModePreferencesSource = collectionViewModePreferencesSource,
     ).also { createdViewModels += it }
 
     private class FakeCameraRepository(

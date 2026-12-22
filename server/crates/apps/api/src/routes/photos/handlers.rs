@@ -33,11 +33,11 @@ pub async fn get_full_item_handler(
     Extension(user): Extension<ApiUser>,
     Path(media_item_id): Path<String>,
 ) -> Result<Json<MediaItemWithAlbums>, AppError> {
-    let (item, albums) = tokio::try_join!(
-        MediaItemStore::find_by_id(&pool, &media_item_id),
+    let (item_with_people, albums) = tokio::try_join!(
+        MediaItemStore::find_by_id_with_people(&pool, &media_item_id),
         AlbumStore::list_for_media_item(&pool, user.id, &media_item_id),
     )?;
-    let Some(item) = item else {
+    let Some((item, owner_people)) = item_with_people else {
         return Err(AppError::NotFound(media_item_id));
     };
     if item.deleted && item.user_id != user.id {
@@ -46,9 +46,15 @@ pub async fn get_full_item_handler(
     if item.user_id != user.id && albums.is_empty() {
         return Err(AppError::NotFound(media_item_id));
     }
+    let people = if item.user_id == user.id && !item.deleted {
+        owner_people
+    } else {
+        Vec::new()
+    };
     Ok(Json(MediaItemWithAlbums {
         media_item: item,
         albums,
+        people,
     }))
 }
 

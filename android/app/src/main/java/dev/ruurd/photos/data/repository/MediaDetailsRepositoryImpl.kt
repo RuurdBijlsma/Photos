@@ -10,6 +10,7 @@ import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.domain.model.AlbumRef
 import dev.ruurd.photos.domain.model.CameraDetails
 import dev.ruurd.photos.domain.model.MediaDetails
+import dev.ruurd.photos.domain.model.PersonRef
 import dev.ruurd.photos.domain.model.PlaceDetails
 import dev.ruurd.photos.domain.model.WeatherDetails
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -101,6 +102,19 @@ internal fun MediaItemWithAlbumsDto.toDomain(cloudId: String): MediaDetails {
                     name = it,
                     thumbnailId = ref.thumbnailId,
                     mediaCount = ref.mediaCount,
+                )
+            }
+        },
+        people = buildList {
+            val seenIds = HashSet<String>()
+            for (ref in people) {
+                if (ref.id.isBlank() || !seenIds.add(ref.id)) continue
+                add(
+                    PersonRef(
+                        id = ref.id,
+                        name = ref.name?.trim()?.takeIf { it.isNotEmpty() },
+                        faceThumbId = ref.faceThumbId?.trim()?.takeIf { it.isNotEmpty() },
+                    ),
                 )
             }
         },

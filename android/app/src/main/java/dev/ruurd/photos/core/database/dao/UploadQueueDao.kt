@@ -64,6 +64,12 @@ interface UploadQueueDao {
     @Query("SELECT * FROM upload_queue ORDER BY created_at_ms ASC")
     fun observeAll(): Flow<List<UploadQueueEntity>>
 
+    /**
+     * One active section (everything but QUEUED) in arrival order: per-status buckets made
+     * items cross each other while uploading and the UI animates those moves. FAILED rows
+     * are rendered in their own section by the ViewModel, so their bucket value doesn't
+     * matter. Keep this in sync with FakeUploadQueueStore.
+     */
     @Query(
         """
         SELECT q.media_id,
@@ -84,15 +90,13 @@ interface UploadQueueDao {
         FROM upload_queue q
         LEFT JOIN media_item m ON m.id = q.media_id
         ORDER BY
-            CASE q.status
-                WHEN 'UPLOADING' THEN 0
-                WHEN 'HASHING' THEN 1
-                WHEN 'UPLOADED_PENDING_SYNC' THEN 2
-                WHEN 'FAILED' THEN 3
-                ELSE 4
+            CASE
+                WHEN q.status = 'QUEUED' THEN 1
+                ELSE 0
             END ASC,
             q.is_manual DESC,
-            q.created_at_ms ASC
+            q.created_at_ms ASC,
+            q.media_id ASC
         """,
     )
     fun observeQueueDetails(): Flow<List<UploadQueueItemProjection>>

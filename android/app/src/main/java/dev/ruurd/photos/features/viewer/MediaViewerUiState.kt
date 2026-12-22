@@ -98,6 +98,8 @@ data class MediaViewerUiState(
     val isBinMode: Boolean = false,
     /** `allow_file_deletion`, observed from `BinRepository` while in Bin mode. */
     val allowPermanentDelete: Boolean = false,
+    /** Album the viewer was opened from (`ViewerSource.Album`); its info-panel row stays inert. */
+    val sourceAlbumId: String? = null,
 ) {
     val activeDetails: MediaDetails?
         get() = detailsById[activeMediaId]

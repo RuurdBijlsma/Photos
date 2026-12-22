@@ -39,6 +39,9 @@ mod test_runner {
         test_mobile_sync_soft_delete_and_restore, test_prune_deleted_media_items,
     };
     use crate::tests::test_onboarding::{test_onboarding, test_start_processing};
+    use crate::tests::test_people::{
+        test_get_full_item_people, test_people_api_semantics, test_person_store_soft_delete_counts,
+    };
     use crate::tests::test_photos::{
         test_get_color_theme, test_get_full_item, test_get_full_item_albums, test_get_random_photo,
         test_photo_download, test_update_datetime_edits_exif,
@@ -127,6 +130,10 @@ mod test_runner {
                 // -- Trash --
                 test_soft_deleted_item_access,
                 test_trash_timestamps_and_hard_delete,
+                // -- People --
+                test_get_full_item_people,
+                test_person_store_soft_delete_counts,
+                test_people_api_semantics,
             ]
         );
 

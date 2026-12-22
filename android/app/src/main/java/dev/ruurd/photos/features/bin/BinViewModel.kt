@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaSelectionController
+import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RemoteTimelineProjectionSource
+import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
@@ -35,7 +38,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -69,6 +74,7 @@ class BinViewModel(
     serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
     initialWidthPx: Int = 0,
     initialDensity: Float = 1f,
+    private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
 ) : ViewModel() {
 
     val projectionSource = RemoteTimelineProjectionSource(
@@ -91,6 +97,16 @@ class BinViewModel(
             Viewport()
         },
     )
+
+    private val viewportWithGridScale = combine(
+        viewport,
+        gridScalePreferencesSource.preferences
+            .map { it.gridScale(GridScaleViewer.BIN) }
+            .distinctUntilChanged(),
+    ) { currentViewport, gridScale ->
+        currentViewport to gridScale
+    }
+
     private val isRefreshingState = MutableStateFlow(false)
     private val isMutatingState = MutableStateFlow(false)
     private val errorMessageState = MutableStateFlow<String?>(null)
@@ -101,13 +117,15 @@ class BinViewModel(
     private var hasLoadedOnce = false
     private var refreshPending = false
     private var pendingUserTriggered = false
+    private var removedEventGeneration = 0L
     private var lastRemoteItems: List<SimpleTimelineItem>? = null
 
     private val layoutState: Flow<LayoutResult> = combine(
         projectionSource.state,
-        viewport,
-    ) { projectionState, currentViewport -> projectionState to currentViewport }
-        .mapLatest { (projectionState, currentViewport) ->
+        viewportWithGridScale,
+    ) { projectionState, viewportWithScale -> projectionState to viewportWithScale }
+        .mapLatest { (projectionState, viewportWithScale) ->
+            val (currentViewport, gridScale) = viewportWithScale
             currentCoroutineContext().ensureActive()
             val loaded = projectionState as? TimelineProjectionState.Loaded
             val items = loaded?.items ?: persistentListOf()
@@ -125,10 +143,10 @@ class BinViewModel(
                         density = currentViewport.density,
                         desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
                             currentViewport.widthPx / currentViewport.density,
-                            TimelineGridScale.JUSTIFIED_SMALL,
+                            gridScale,
                         ),
                         groupingMode = TimelineGroupingMode.FLAT,
-                        gridScale = TimelineGridScale.JUSTIFIED_SMALL,
+                        gridScale = gridScale,
                     ),
                 )
                 currentCoroutineContext().ensureActive()
@@ -190,17 +208,16 @@ class BinViewModel(
         viewModelScope.launch {
             binRepository.removedBinCloudIds.collect { removedCloudIds ->
                 if (removedCloudIds.isEmpty()) return@collect
+                removedEventGeneration++
+                lastRemoteItems = null
                 val loaded = projectionSource.state.value as? TimelineProjectionState.Loaded
                     ?: return@collect
                 val remaining = loaded.items.filterNot { it.cloudId in removedCloudIds }
                 if (remaining.size != loaded.items.size) {
-                    lastRemoteItems = null
                     projectionSource.setItems(remaining.toImmutableList())
                 }
             }
         }
-
-        viewModelScope.launch { binRepository.refreshSystemStats() }
     }
 
     fun refresh() {
@@ -212,6 +229,20 @@ class BinViewModel(
         val current = viewport.value
         if (current.widthPx != widthPx || current.density != density) {
             viewport.value = Viewport(widthPx, density)
+        }
+    }
+
+    /** One pinch step: relayouts immediately, but keeps the disk write for [commitGridScale]. */
+    fun previewGridScale(gridScale: TimelineGridScale) {
+        if (gridScalePreferencesSource.preferences.value.gridScale(GridScaleViewer.BIN) != gridScale) {
+            gridScalePreferencesSource.previewGridScale(GridScaleViewer.BIN, gridScale)
+        }
+    }
+
+    /** The pinch settled; persist the scale the user stopped on. */
+    fun commitGridScale(gridScale: TimelineGridScale) {
+        viewModelScope.launch {
+            gridScalePreferencesSource.commitGridScale(GridScaleViewer.BIN, gridScale)
         }
     }
 
@@ -325,26 +356,36 @@ class BinViewModel(
 
         var currentUserTriggered = userTriggered
         isRefreshingState.value = true
+        viewModelScope.launch { binRepository.refreshSystemStats() }
         try {
             do {
                 refreshPending = false
                 pendingUserTriggered = false
+                val requestGeneration = removedEventGeneration
                 binRepository.getTrashItems().fold(
                     onSuccess = { items ->
-                        hasLoadedOnce = true
-                        errorMessageState.value = null
-                        val previousRemoteItems = lastRemoteItems
-                        val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
-                        val snapshot = withContext(dispatchers.default) {
-                            if (isLoaded && previousRemoteItems == items) {
-                                null
-                            } else {
-                                items.toList()
+                        if (requestGeneration != removedEventGeneration) {
+                            refreshPending = true
+                            if (currentUserTriggered) pendingUserTriggered = true
+                        } else {
+                            hasLoadedOnce = true
+                            errorMessageState.value = null
+                            val previousRemoteItems = lastRemoteItems
+                            val isLoaded = projectionSource.state.value is TimelineProjectionState.Loaded
+                            val snapshot = withContext(dispatchers.default) {
+                                if (isLoaded && previousRemoteItems == items) {
+                                    null
+                                } else {
+                                    items.toList()
+                                }
                             }
-                        }
-                        if (snapshot != null) {
-                            lastRemoteItems = snapshot
-                            projectionSource.hydrateAndSet(items)
+                            if (requestGeneration != removedEventGeneration) {
+                                refreshPending = true
+                                if (currentUserTriggered) pendingUserTriggered = true
+                            } else if (snapshot != null) {
+                                lastRemoteItems = snapshot
+                                projectionSource.hydrateAndSet(items)
+                            }
                         }
                     },
                     onFailure = { error ->

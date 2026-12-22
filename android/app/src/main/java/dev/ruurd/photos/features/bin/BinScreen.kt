@@ -64,7 +64,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.image.TileCornerRadii
-import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.features.deletion.PermanentDeleteConfirmDialog
 import dev.ruurd.photos.features.deletion.permanentDeleteMessage
 import dev.ruurd.photos.features.deletion.permanentDeleteTitle
@@ -156,8 +155,9 @@ fun BinScreen(
             uploadStates = persistentMapOf(),
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
-            gridScale = TimelineGridScale.JUSTIFIED_SMALL,
-            onGridScaleChange = null,
+            gridScale = layout.gridScale,
+            onGridScaleChange = viewModel::previewGridScale,
+            onGridScaleCommit = viewModel::commitGridScale,
             contentPadding = PaddingValues(
                 top = statusBarHeight + BinTopBarHeight + 4.dp,
                 bottom = navBarBottom +

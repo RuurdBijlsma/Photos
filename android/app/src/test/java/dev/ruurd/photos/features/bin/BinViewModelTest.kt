@@ -1,14 +1,19 @@
 package dev.ruurd.photos.features.bin
 
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.core.network.dto.SystemStatsDto
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
+import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.testing.FakeBinRepository
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -223,6 +228,96 @@ class BinViewModelTest {
         val loaded = viewModel.projectionSource.state.value as TimelineProjectionState.Loaded
         assertEquals(listOf("cloud_c1"), loaded.items.map { it.id })
         assertNull(viewModel.uiState.value.errorMessage)
+        assertEquals(1, repo.refreshSystemStatsCalls)
+    }
+
+    @Test
+    fun `refresh retries system stats so allowFileDeletion updates on reconnect and manual refresh`() = testScope.runTest {
+        val online = MutableStateFlow(false)
+        val repo = FakeBinRepository(initialAllowFileDeletion = false)
+        repo.trashResults += Result.success(listOf(trashItem("c1", 1_000L)))
+        val viewModel = createViewModel(repo, isOnlineFlow = online)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.allowFileDeletion)
+        assertEquals(0, repo.refreshSystemStatsCalls)
+
+        online.value = true
+        runCurrent()
+        assertEquals(1, repo.refreshSystemStatsCalls)
+
+        repo.setAllowFileDeletion(true)
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(2, repo.refreshSystemStatsCalls)
+        assertTrue(viewModel.uiState.value.allowFileDeletion)
+    }
+
+    @Test
+    fun `in-flight refresh discarded when removedBinCloudIds arrives and refetches fresh list`() = testScope.runTest {
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = object : dev.ruurd.photos.domain.repository.BinRepository {
+            private val backing = FakeBinRepository(initialAllowFileDeletion = true)
+            override val allowFileDeletion = backing.allowFileDeletion
+            override val removedBinCloudIds = backing.removedBinCloudIds
+            override suspend fun getTrashItems(): Result<List<SimpleTimelineItem>> {
+                calls++
+                return when (calls) {
+                    1 -> Result.success(listOf(trashItem("c1", 2_000L), trashItem("c2", 1_000L)))
+
+                    2 -> {
+                        gate.await()
+                        Result.success(listOf(trashItem("c1", 2_000L), trashItem("c2", 1_000L)))
+                    }
+
+                    else -> Result.success(listOf(trashItem("c2", 1_000L)))
+                }
+            }
+            override suspend fun refreshSystemStats(): Result<SystemStatsDto> = backing.refreshSystemStats()
+            override suspend fun restore(cloudIds: List<String>) = backing.restore(cloudIds)
+            override suspend fun hardDelete(cloudIds: List<String>) = backing.hardDelete(cloudIds)
+            override fun clearSessionState() = backing.clearSessionState()
+            fun emitRemoved(ids: Set<String>) = backing.emitRemoved(ids)
+        }
+        val viewModel = BinViewModel(
+            binRepository = repo,
+            mediaRepository = FakeMediaRepository(),
+            mediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
+            remoteMediaHydrator = RemoteMediaHydrator(FakeMediaRepository(), dispatchers),
+            calculateTimelineLayoutUseCase = CalculateTimelineLayoutUseCase(),
+            dispatchers = dispatchers,
+            isOnlineFlow = MutableStateFlow(true),
+            serverUrlFlow = MutableStateFlow("http://example.test"),
+            initialWidthPx = 1080,
+            initialDensity = 3f,
+        ).also { createdViewModels += it }
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+        assertEquals(1, calls)
+
+        // Start a refresh that will return stale [c1, c2].
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(2, calls)
+
+        // While it is in flight, c1 is removed from Bin.
+        repo.emitRemoved(setOf("c1"))
+        runCurrent()
+        assertEquals(
+            listOf("cloud_c2"),
+            (viewModel.projectionSource.state.value as TimelineProjectionState.Loaded).items.map { it.id },
+        )
+
+        // Completing the stale response must not resurrect c1; it refetches [c2].
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(3, calls)
+        assertEquals(
+            listOf("cloud_c2"),
+            (viewModel.projectionSource.state.value as TimelineProjectionState.Loaded).items.map { it.id },
+        )
     }
 
     @Test
@@ -267,11 +362,32 @@ class BinViewModelTest {
         assertEquals(listOf("cloud_c2"), afterRemoved.items.map { it.id })
     }
 
+    @Test
+    fun `grid scale defaults to normal squares and preview and commit update the bin scale`() = testScope.runTest {
+        val repo = FakeBinRepository()
+        repo.trashResults += Result.success(listOf(trashItem("c1", 1_000L)))
+        val prefs = InMemoryGridScalePreferencesSource()
+        val viewModel = createViewModel(repo, gridScalePreferencesSource = prefs)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, viewModel.uiState.value.layout.gridScale)
+
+        viewModel.previewGridScale(TimelineGridScale.SMALL_SQUARES)
+        runCurrent()
+        assertEquals(TimelineGridScale.SMALL_SQUARES, viewModel.uiState.value.layout.gridScale)
+
+        viewModel.commitGridScale(TimelineGridScale.JUSTIFIED_BIG)
+        runCurrent()
+        assertEquals(TimelineGridScale.JUSTIFIED_BIG, prefs.preferences.value.gridScale(GridScaleViewer.BIN))
+    }
+
     private fun createViewModel(
         repo: FakeBinRepository,
         isOnlineFlow: MutableStateFlow<Boolean> = MutableStateFlow(true),
         coordinator: FakeMediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
         mediaRepo: FakeMediaRepository = FakeMediaRepository(),
+        gridScalePreferencesSource: InMemoryGridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
     ): BinViewModel = BinViewModel(
         binRepository = repo,
         mediaRepository = mediaRepo,
@@ -283,6 +399,7 @@ class BinViewModelTest {
         serverUrlFlow = MutableStateFlow("http://example.test"),
         initialWidthPx = 1080,
         initialDensity = 3f,
+        gridScalePreferencesSource = gridScalePreferencesSource,
     ).also {
         createdViewModels += it
         it.onViewportChanged(1080, 3f)

@@ -13,7 +13,10 @@ import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewScreen
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.InMemoryCollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.GridScaleViewer
@@ -82,12 +85,16 @@ data class DeviceFoldersUiState(
 class DeviceFoldersViewModel(
     deviceFolderRepository: DeviceFolderRepository,
     backupPreferencesSource: BackupPreferencesSource,
+    private val collectionViewModePreferencesSource: CollectionViewModePreferencesSource =
+        InMemoryCollectionViewModePreferencesSource(),
 ) : ViewModel() {
 
     private val sortState = MutableStateFlow(DeviceFolderSortField.ITEM_COUNT to SortDirection.Desc)
     private val searchQuery = MutableStateFlow("")
     private val isSearchActive = MutableStateFlow(false)
-    private val isListView = MutableStateFlow(false)
+    private val isListView: Flow<Boolean> = collectionViewModePreferencesSource.preferences
+        .map { it.isListView(CollectionViewScreen.DEVICE_FOLDERS) }
+        .distinctUntilChanged()
 
     private val controlsFlow = combine(
         sortState,
@@ -152,7 +159,9 @@ class DeviceFoldersViewModel(
     }
 
     fun toggleViewMode() {
-        isListView.value = !isListView.value
+        val screen = CollectionViewScreen.DEVICE_FOLDERS
+        val next = !collectionViewModePreferencesSource.preferences.value.isListView(screen)
+        viewModelScope.launch { collectionViewModePreferencesSource.setListView(screen, next) }
     }
 
     private data class OverviewControls(

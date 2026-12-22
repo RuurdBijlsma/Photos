@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT\n                id,\n                is_video,\n                has_thumbnails AS \"has_thumbnails!\",\n                duration_ms::INT as duration_ms,\n                ratio as \"ratio!\",\n                ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT as \"sort_timestamp?\",\n                ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT\n                    as \"timezone_offset_minutes?\"\n            FROM (\n                SELECT DISTINCT ON (mi.id)\n                    mi.id,\n                    mi.is_video,\n                    mi.has_thumbnails,\n                    mi.duration_ms,\n                    (mi.width::real / mi.height::real) as ratio,\n                    mi.sort_timestamp,\n                    mi.taken_at_local\n                FROM person p\n                JOIN face_cluster fc ON fc.person_id = p.id\n                JOIN face f ON f.face_cluster_id = fc.id\n                JOIN visual_analysis va ON f.visual_analysis_id = va.id\n                JOIN media_item mi ON va.media_item_id = mi.id\n                WHERE p.id = $1 AND mi.user_id = $2 AND mi.deleted = false\n                ORDER BY mi.id\n            ) sub\n            ORDER BY sub.sort_timestamp DESC\n            ",
+  "query": "\n            SELECT\n                id,\n                is_video,\n                has_thumbnails AS \"has_thumbnails!\",\n                duration_ms::INT as duration_ms,\n                ratio as \"ratio!\",\n                ROUND(EXTRACT(EPOCH FROM sort_timestamp) * 1000)::BIGINT as \"sort_timestamp?\",\n                ROUND(EXTRACT(EPOCH FROM (taken_at_local - (sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT\n                    as \"timezone_offset_minutes?\"\n            FROM (\n                SELECT DISTINCT ON (mi.id)\n                    mi.id,\n                    mi.is_video,\n                    mi.has_thumbnails,\n                    mi.duration_ms,\n                    (mi.width::real / mi.height::real) as ratio,\n                    mi.sort_timestamp,\n                    mi.taken_at_local\n                FROM person p\n                JOIN face_cluster fc ON fc.person_id = p.id\n                JOIN face f ON f.face_cluster_id = fc.id\n                JOIN visual_analysis va ON f.visual_analysis_id = va.id\n                JOIN media_item mi ON va.media_item_id = mi.id\n                WHERE p.id = $1\n                  AND mi.user_id = $2\n                  AND mi.deleted = false\n                  AND va.deleted = false\n                ORDER BY mi.id\n            ) sub\n            ORDER BY sub.sort_timestamp DESC\n            ",
   "describe": {
     "columns": [
       {
@@ -77,5 +77,5 @@
       null
     ]
   },
-  "hash": "f26095998b73901772ad8eff799b9e02ce202e699760f5b0b81dd731020becca"
+  "hash": "5ba5226ca98a7947e31c8ae67cd7e558ef991c51836b33e1ce5ca67a7243a840"
 }

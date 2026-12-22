@@ -4,6 +4,9 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.database.entity.AlbumRole
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewScreen
+import dev.ruurd.photos.core.network.InMemoryCollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
@@ -14,6 +17,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -21,7 +25,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -56,13 +62,17 @@ class AlbumsViewModel(
     serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
     private val isOnlineFlow: StateFlow<Boolean> = MutableStateFlow(true),
     currentUserIdFlow: StateFlow<Int?> = MutableStateFlow(null),
+    private val collectionViewModePreferencesSource: CollectionViewModePreferencesSource =
+        InMemoryCollectionViewModePreferencesSource(),
 ) : ViewModel() {
 
     private val sortSpec = MutableStateFlow(AlbumSortField.UpdatedAt to SortDirection.Desc)
     private val selectedFilter = MutableStateFlow(AlbumFilter.ALL)
     private val searchQuery = MutableStateFlow("")
     private val isSearchActive = MutableStateFlow(false)
-    private val isListView = MutableStateFlow(false)
+    private val isListView: Flow<Boolean> = collectionViewModePreferencesSource.preferences
+        .map { it.isListView(CollectionViewScreen.ALBUMS) }
+        .distinctUntilChanged()
     private val isRefreshing = MutableStateFlow(false)
     private val isOfflineNotice = MutableStateFlow(false)
 
@@ -184,7 +194,9 @@ class AlbumsViewModel(
     }
 
     fun toggleViewMode() {
-        isListView.value = !isListView.value
+        val screen = CollectionViewScreen.ALBUMS
+        val next = !collectionViewModePreferencesSource.preferences.value.isListView(screen)
+        viewModelScope.launch { collectionViewModePreferencesSource.setListView(screen, next) }
     }
 
     suspend fun createInstantAlbum(): Result<CreateAlbumOutcome> = createAlbum(

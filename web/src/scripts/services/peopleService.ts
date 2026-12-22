@@ -1,5 +1,5 @@
 import apiClient, { SERVER_BASE_URL } from './api.ts'
-import { FullPersonMediaResponse, ListPeopleResponse } from '@/scripts/types/generated/web.ts'
+import { FullPersonMediaResponse, ListPeopleResponse } from '@/scripts/types/generated/common.ts'
 import type { AxiosResponse } from 'axios'
 import type { MergePersonRequest, UpdatePersonRequest } from '@/scripts/types/api/people.ts'
 

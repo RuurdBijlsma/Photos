@@ -11,6 +11,14 @@ import kotlinx.serialization.Serializable
 data class MediaItemWithAlbumsDto(
     @SerialName("media_item") val mediaItem: FullMediaItemDto = FullMediaItemDto(),
     val albums: List<MediaItemAlbumRefDto> = emptyList(),
+    val people: List<MediaItemPersonRefDto> = emptyList(),
+)
+
+@Serializable
+data class MediaItemPersonRefDto(
+    val id: String = "",
+    val name: String? = null,
+    @SerialName("face_thumb_id") val faceThumbId: String? = null,
 )
 
 @Serializable

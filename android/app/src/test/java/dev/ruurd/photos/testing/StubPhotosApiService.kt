@@ -11,6 +11,7 @@ import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
@@ -19,10 +20,13 @@ import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
+import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
+import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
+import dev.ruurd.photos.core.network.proto.ListPeopleResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
@@ -54,6 +58,22 @@ open class StubPhotosApiService : PhotosApiService {
     override suspend fun hardDeleteMedia(request: TrashBatchRequestDto): Response<Unit> = Response.success(Unit)
 
     override suspend fun getTrash(): Response<OrderedMediaResponse> = Response.success(OrderedMediaResponse.getDefaultInstance())
+
+    override suspend fun listPeople(): Response<ListPeopleResponse> = Response.success(ListPeopleResponse.getDefaultInstance())
+
+    override suspend fun getPersonMedia(personId: String): Response<FullPersonMediaResponse> = Response.success(FullPersonMediaResponse.getDefaultInstance())
+
+    override suspend fun updatePerson(
+        personId: String,
+        request: UpdatePersonRequestDto,
+    ): Response<Unit> = Response.success(Unit)
+
+    override suspend fun mergePerson(
+        personId: String,
+        request: MergePersonRequestDto,
+    ): Response<Unit> = Response.success(Unit)
+
+    override suspend fun unmergePerson(personId: String): Response<Unit> = Response.success(Unit)
 
     override suspend fun listCameras(): Response<ListCameraResponse> = Response.success(ListCameraResponse.getDefaultInstance())
 

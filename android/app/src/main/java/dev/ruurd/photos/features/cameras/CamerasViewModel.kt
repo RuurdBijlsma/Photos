@@ -4,6 +4,9 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewScreen
+import dev.ruurd.photos.core.network.InMemoryCollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.CameraSummary
 import dev.ruurd.photos.domain.repository.CameraRepository
@@ -22,7 +25,9 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -59,13 +64,17 @@ class CamerasViewModel(
     serverUrlFlow: StateFlow<String> = MutableStateFlow(""),
     mediaRefreshCoordinator: MediaRefreshCoordinator? = null,
     private val refreshDebounceMs: Long = REFRESH_DEBOUNCE_MS,
+    private val collectionViewModePreferencesSource: CollectionViewModePreferencesSource =
+        InMemoryCollectionViewModePreferencesSource(),
 ) : ViewModel() {
 
     private val rawCameras = MutableStateFlow<List<CameraSummary>>(emptyList())
     private val sortState = MutableStateFlow(CameraSortField.PHOTO_COUNT to SortDirection.Desc)
     private val searchQuery = MutableStateFlow("")
     private val isSearchActive = MutableStateFlow(false)
-    private val isListView = MutableStateFlow(false)
+    private val isListView: Flow<Boolean> = collectionViewModePreferencesSource.preferences
+        .map { it.isListView(CollectionViewScreen.CAMERAS) }
+        .distinctUntilChanged()
     private val loadStatus = MutableStateFlow(LoadStatus())
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -229,7 +238,9 @@ class CamerasViewModel(
     }
 
     fun toggleViewMode() {
-        isListView.value = !isListView.value
+        val screen = CollectionViewScreen.CAMERAS
+        val next = !collectionViewModePreferencesSource.preferences.value.isListView(screen)
+        viewModelScope.launch { collectionViewModePreferencesSource.setListView(screen, next) }
     }
 
     private suspend fun refreshInternal(userTriggered: Boolean) {

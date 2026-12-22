@@ -69,19 +69,24 @@ pub async fn get_person_thumbnail_redirect_handler(
     State(pool): State<PgPool>,
     Path(person_id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    let cluster_id = if let Some(db_face) =
+    let Some(face_thumb_id) =
         sqlx::query_scalar!("SELECT face_thumb_id FROM person WHERE id = $1", person_id)
-            .fetch_one(&pool)
+            .fetch_optional(&pool)
             .await?
-    {
+    else {
+        return Err(AppError::NotFound(person_id));
+    };
+
+    let cluster_id = if let Some(db_face) = face_thumb_id {
         db_face
     } else {
         sqlx::query_scalar!(
-            "SELECT id FROM face_cluster WHERE person_id = $1",
+            "SELECT id FROM face_cluster WHERE person_id = $1 ORDER BY id LIMIT 1",
             person_id
         )
-        .fetch_one(&pool)
+        .fetch_optional(&pool)
         .await?
+        .ok_or_else(|| AppError::NotFound(person_id.clone()))?
     };
     let target_url = format!("/{FACE_CLUSTERS_FOLDER}/{cluster_id}.webp");
     let headers = [(CACHE_CONTROL, "public, max-age=300")];

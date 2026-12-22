@@ -71,6 +71,7 @@ internal fun MediaAlbumPreviewRow(
     thumbnailId: String? = null,
     baseUrl: String = "",
     onClick: (() -> Unit)? = null,
+    isCurrentAlbum: Boolean = false,
 ) {
     val model = remember(thumbnailId, baseUrl) {
         thumbnailId?.let { id ->
@@ -90,9 +91,23 @@ internal fun MediaAlbumPreviewRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(if (isCurrentAlbum) 16.dp else 14.dp))
+            .then(
+                // The album the viewer was opened from reads as a status card, not a link.
+                if (isCurrentAlbum) {
+                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                } else {
+                    Modifier
+                },
+            )
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(vertical = 4.dp),
+            .then(
+                if (isCurrentAlbum) {
+                    Modifier.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
+                } else {
+                    Modifier.padding(vertical = 4.dp)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

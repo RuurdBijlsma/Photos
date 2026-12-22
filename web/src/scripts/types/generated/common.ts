@@ -41,6 +41,24 @@ export interface FullCameraPhotosResponse {
   items: SimpleTimelineItem[]
 }
 
+/** --- Person --- */
+export interface PersonInfo {
+  id: string
+  name?: string | undefined
+  photoCount: number
+  faceThumbId?: string | undefined
+  faceClusterIds: string[]
+}
+
+export interface ListPeopleResponse {
+  people: PersonInfo[]
+}
+
+export interface FullPersonMediaResponse {
+  person: PersonInfo | undefined
+  items: SimpleTimelineItem[]
+}
+
 /** --- Album Specific --- */
 export interface FullAlbumMediaResponse {
   album: AlbumInfo | undefined
@@ -517,6 +535,292 @@ export const FullCameraPhotosResponse: MessageFns<FullCameraPhotosResponse> = {
     message.camera =
       object.camera !== undefined && object.camera !== null
         ? CameraInfo.fromPartial(object.camera)
+        : undefined
+    message.items = object.items?.map((e) => SimpleTimelineItem.fromPartial(e)) || []
+    return message
+  },
+}
+
+function createBasePersonInfo(): PersonInfo {
+  return { id: '', name: undefined, photoCount: 0, faceThumbId: undefined, faceClusterIds: [] }
+}
+
+export const PersonInfo: MessageFns<PersonInfo> = {
+  encode(message: PersonInfo, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== '') {
+      writer.uint32(10).string(message.id)
+    }
+    if (message.name !== undefined) {
+      writer.uint32(18).string(message.name)
+    }
+    if (message.photoCount !== 0) {
+      writer.uint32(24).int32(message.photoCount)
+    }
+    if (message.faceThumbId !== undefined) {
+      writer.uint32(34).string(message.faceThumbId)
+    }
+    for (const v of message.faceClusterIds) {
+      writer.uint32(42).string(v!)
+    }
+    return writer
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PersonInfo {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input)
+    const end = length === undefined ? reader.len : reader.pos + length
+    const message = createBasePersonInfo()
+    while (reader.pos < end) {
+      const tag = reader.uint32()
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break
+          }
+
+          message.id = reader.string()
+          continue
+        }
+        case 2: {
+          if (tag !== 18) {
+            break
+          }
+
+          message.name = reader.string()
+          continue
+        }
+        case 3: {
+          if (tag !== 24) {
+            break
+          }
+
+          message.photoCount = reader.int32()
+          continue
+        }
+        case 4: {
+          if (tag !== 34) {
+            break
+          }
+
+          message.faceThumbId = reader.string()
+          continue
+        }
+        case 5: {
+          if (tag !== 42) {
+            break
+          }
+
+          message.faceClusterIds.push(reader.string())
+          continue
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break
+      }
+      reader.skip(tag & 7)
+    }
+    return message
+  },
+
+  fromJSON(object: any): PersonInfo {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : '',
+      name: isSet(object.name) ? globalThis.String(object.name) : undefined,
+      photoCount: isSet(object.photoCount)
+        ? globalThis.Number(object.photoCount)
+        : isSet(object.photo_count)
+          ? globalThis.Number(object.photo_count)
+          : 0,
+      faceThumbId: isSet(object.faceThumbId)
+        ? globalThis.String(object.faceThumbId)
+        : isSet(object.face_thumb_id)
+          ? globalThis.String(object.face_thumb_id)
+          : undefined,
+      faceClusterIds: globalThis.Array.isArray(object?.faceClusterIds)
+        ? object.faceClusterIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.face_cluster_ids)
+          ? object.face_cluster_ids.map((e: any) => globalThis.String(e))
+          : [],
+    }
+  },
+
+  toJSON(message: PersonInfo): unknown {
+    const obj: any = {}
+    if (message.id !== '') {
+      obj.id = message.id
+    }
+    if (message.name !== undefined) {
+      obj.name = message.name
+    }
+    if (message.photoCount !== 0) {
+      obj.photoCount = Math.round(message.photoCount)
+    }
+    if (message.faceThumbId !== undefined) {
+      obj.faceThumbId = message.faceThumbId
+    }
+    if (message.faceClusterIds?.length) {
+      obj.faceClusterIds = message.faceClusterIds
+    }
+    return obj
+  },
+
+  create<I extends Exact<DeepPartial<PersonInfo>, I>>(base?: I): PersonInfo {
+    return PersonInfo.fromPartial(base ?? ({} as any))
+  },
+  fromPartial<I extends Exact<DeepPartial<PersonInfo>, I>>(object: I): PersonInfo {
+    const message = createBasePersonInfo()
+    message.id = object.id ?? ''
+    message.name = object.name ?? undefined
+    message.photoCount = object.photoCount ?? 0
+    message.faceThumbId = object.faceThumbId ?? undefined
+    message.faceClusterIds = object.faceClusterIds?.map((e) => e) || []
+    return message
+  },
+}
+
+function createBaseListPeopleResponse(): ListPeopleResponse {
+  return { people: [] }
+}
+
+export const ListPeopleResponse: MessageFns<ListPeopleResponse> = {
+  encode(message: ListPeopleResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.people) {
+      PersonInfo.encode(v!, writer.uint32(10).fork()).join()
+    }
+    return writer
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListPeopleResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input)
+    const end = length === undefined ? reader.len : reader.pos + length
+    const message = createBaseListPeopleResponse()
+    while (reader.pos < end) {
+      const tag = reader.uint32()
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break
+          }
+
+          message.people.push(PersonInfo.decode(reader, reader.uint32()))
+          continue
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break
+      }
+      reader.skip(tag & 7)
+    }
+    return message
+  },
+
+  fromJSON(object: any): ListPeopleResponse {
+    return {
+      people: globalThis.Array.isArray(object?.people)
+        ? object.people.map((e: any) => PersonInfo.fromJSON(e))
+        : [],
+    }
+  },
+
+  toJSON(message: ListPeopleResponse): unknown {
+    const obj: any = {}
+    if (message.people?.length) {
+      obj.people = message.people.map((e) => PersonInfo.toJSON(e))
+    }
+    return obj
+  },
+
+  create<I extends Exact<DeepPartial<ListPeopleResponse>, I>>(base?: I): ListPeopleResponse {
+    return ListPeopleResponse.fromPartial(base ?? ({} as any))
+  },
+  fromPartial<I extends Exact<DeepPartial<ListPeopleResponse>, I>>(object: I): ListPeopleResponse {
+    const message = createBaseListPeopleResponse()
+    message.people = object.people?.map((e) => PersonInfo.fromPartial(e)) || []
+    return message
+  },
+}
+
+function createBaseFullPersonMediaResponse(): FullPersonMediaResponse {
+  return { person: undefined, items: [] }
+}
+
+export const FullPersonMediaResponse: MessageFns<FullPersonMediaResponse> = {
+  encode(
+    message: FullPersonMediaResponse,
+    writer: BinaryWriter = new BinaryWriter(),
+  ): BinaryWriter {
+    if (message.person !== undefined) {
+      PersonInfo.encode(message.person, writer.uint32(10).fork()).join()
+    }
+    for (const v of message.items) {
+      SimpleTimelineItem.encode(v!, writer.uint32(18).fork()).join()
+    }
+    return writer
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): FullPersonMediaResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input)
+    const end = length === undefined ? reader.len : reader.pos + length
+    const message = createBaseFullPersonMediaResponse()
+    while (reader.pos < end) {
+      const tag = reader.uint32()
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break
+          }
+
+          message.person = PersonInfo.decode(reader, reader.uint32())
+          continue
+        }
+        case 2: {
+          if (tag !== 18) {
+            break
+          }
+
+          message.items.push(SimpleTimelineItem.decode(reader, reader.uint32()))
+          continue
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break
+      }
+      reader.skip(tag & 7)
+    }
+    return message
+  },
+
+  fromJSON(object: any): FullPersonMediaResponse {
+    return {
+      person: isSet(object.person) ? PersonInfo.fromJSON(object.person) : undefined,
+      items: globalThis.Array.isArray(object?.items)
+        ? object.items.map((e: any) => SimpleTimelineItem.fromJSON(e))
+        : [],
+    }
+  },
+
+  toJSON(message: FullPersonMediaResponse): unknown {
+    const obj: any = {}
+    if (message.person !== undefined) {
+      obj.person = PersonInfo.toJSON(message.person)
+    }
+    if (message.items?.length) {
+      obj.items = message.items.map((e) => SimpleTimelineItem.toJSON(e))
+    }
+    return obj
+  },
+
+  create<I extends Exact<DeepPartial<FullPersonMediaResponse>, I>>(
+    base?: I,
+  ): FullPersonMediaResponse {
+    return FullPersonMediaResponse.fromPartial(base ?? ({} as any))
+  },
+  fromPartial<I extends Exact<DeepPartial<FullPersonMediaResponse>, I>>(
+    object: I,
+  ): FullPersonMediaResponse {
+    const message = createBaseFullPersonMediaResponse()
+    message.person =
+      object.person !== undefined && object.person !== null
+        ? PersonInfo.fromPartial(object.person)
         : undefined
     message.items = object.items?.map((e) => SimpleTimelineItem.fromPartial(e)) || []
     return message

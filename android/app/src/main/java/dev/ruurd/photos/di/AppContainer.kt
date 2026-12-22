@@ -29,6 +29,7 @@ import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
 import dev.ruurd.photos.core.image.ShareCache
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SessionManager
@@ -55,6 +56,7 @@ import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
+import dev.ruurd.photos.data.repository.PeopleRepositoryImpl
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
@@ -72,6 +74,7 @@ import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PendingAlbumStore
+import dev.ruurd.photos.domain.repository.PeopleRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
@@ -102,6 +105,7 @@ import dev.ruurd.photos.features.cameras.CamerasViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
+import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
@@ -160,6 +164,7 @@ interface AppContainer {
     val remoteMediaHydrator: RemoteMediaHydrator
     val bootstrapState: BootstrapState
     val mediaDetailsRepository: MediaDetailsRepository
+    val peopleRepository: PeopleRepository
     val fullResFileCache: FullResFileStore
     val shareCache: ShareCache
     val motionPhotoCache: MotionPhotoCacheStore
@@ -170,6 +175,7 @@ interface AppContainer {
     val binRepository: BinRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
+    val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
     val uploadHistoryStore: UploadHistoryStore
@@ -197,6 +203,7 @@ interface AppContainer {
     fun camerasViewModelFactory(): ViewModelProvider.Factory
     fun cameraDetailViewModelFactory(make: String, model: String): ViewModelProvider.Factory
     fun binViewModelFactory(): ViewModelProvider.Factory
+    fun peopleViewModelFactory(): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -271,6 +278,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
     override val gridScalePreferencesSource: GridScalePreferencesSource
         get() = storage.gridScalePreferencesSource
+    override val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
+        get() = storage.collectionViewModePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
     override val blake3Hasher: Blake3Hasher get() = storage.blake3Hasher
     override val uploadFiles: MediaStoreUploadFiles get() = storage.uploadFiles
@@ -473,6 +482,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    private val peopleRepositoryLazy = lazy {
+        PeopleRepositoryImpl(
+            apiService = photosApiService,
+            mediaDetailsRepository = mediaDetailsRepository,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val peopleRepository: PeopleRepository by peopleRepositoryLazy
+
     override val mediaFileSharer: MediaFileSharer by lazy {
         DefaultMediaFileSharer(
             context = context,
@@ -650,6 +669,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             imageLoader.diskCache?.clear()
             memoryCacheKeyRegistry.clear()
             mediaDetailsRepository.clear()
+            if (peopleRepositoryLazy.isInitialized()) {
+                peopleRepository.clearAll()
+            }
             fullResFileCache.clear()
             shareCache.clear()
             motionPhotoCache.clear()
@@ -720,6 +742,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             DeviceFoldersViewModel(
                 deviceFolderRepository = deviceFolderRepository,
                 backupPreferencesSource = backupPreferencesStore,
+                collectionViewModePreferencesSource = collectionViewModePreferencesSource,
             )
         }
     }
@@ -752,6 +775,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 isOnlineFlow = networkMonitor.isOnline,
                 currentUserIdFlow = currentUserIdFlow,
+                collectionViewModePreferencesSource = collectionViewModePreferencesSource,
             )
         }
     }
@@ -800,6 +824,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 isOnlineFlow = networkMonitor.isOnline,
                 serverUrlFlow = authRepository.serverUrl,
                 mediaRefreshCoordinator = mediaRefreshCoordinator,
+                collectionViewModePreferencesSource = collectionViewModePreferencesSource,
             )
         }
     }
@@ -826,6 +851,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
             )
         }
     }
@@ -845,7 +871,14 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 serverUrlFlow = authRepository.serverUrl,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
             )
+        }
+    }
+
+    override fun peopleViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            PeopleViewModel(peopleRepository = peopleRepository)
         }
     }
 
@@ -901,6 +934,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         val effectiveAllowJump =
             allowJumpToTimeline && source != ViewerSource.Timeline && source != ViewerSource.Bin
         val isBinMode = source == ViewerSource.Bin
+        val sourceAlbumId = (source as? ViewerSource.Album)?.albumId
         initializer {
             MediaViewerViewModel(
                 initialMediaId = initialMediaId,
@@ -931,6 +965,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 allowJumpToTimeline = effectiveAllowJump,
                 binRepository = binRepository.takeIf { isBinMode },
                 isBinMode = isBinMode,
+                sourceAlbumId = sourceAlbumId,
             )
         }
     }

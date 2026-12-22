@@ -2,6 +2,9 @@ package dev.ruurd.photos.features.albums
 
 import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.database.entity.AlbumRole
+import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
+import dev.ruurd.photos.core.network.CollectionViewScreen
+import dev.ruurd.photos.core.network.InMemoryCollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.domain.model.AlbumSummary
@@ -187,6 +190,28 @@ class AlbumsViewModelTest {
         viewModel.toggleViewMode()
         runCurrent()
         assertFalse(viewModel.uiState.value.isListView)
+
+        viewModel.clearForTest()
+    }
+
+    @Test
+    fun `view mode is restored from preferences and toggle persists it`() = testScope.runTest {
+        val source = InMemoryCollectionViewModePreferencesSource()
+        source.setListView(CollectionViewScreen.ALBUMS, true)
+        val viewModel = AlbumsViewModel(
+            AlbumViewModelTestRepository(),
+            isOnlineFlow = MutableStateFlow(false),
+            collectionViewModePreferencesSource = source,
+        )
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value.isListView)
+
+        viewModel.toggleViewMode()
+        runCurrent()
+        assertFalse(viewModel.uiState.value.isListView)
+        assertFalse(source.preferences.value.isListView(CollectionViewScreen.ALBUMS))
 
         viewModel.clearForTest()
     }

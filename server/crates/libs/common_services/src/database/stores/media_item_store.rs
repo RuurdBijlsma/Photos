@@ -1,3 +1,4 @@
+use crate::api::album::interfaces::MediaItemPersonRef;
 use crate::database::media_item::camera_settings::CameraSettings;
 use crate::database::media_item::gps::Gps;
 use crate::database::media_item::location::Location;
@@ -114,11 +115,29 @@ impl MediaItemStore {
     }
 
     /// Fetches a full media item with all related analyses and metadata.
-    #[allow(clippy::too_many_lines)]
     pub async fn find_by_id(
         executor: impl Executor<'_, Database = Postgres>,
         id: &str,
     ) -> Result<Option<FullMediaItem>, DbError> {
+        Ok(Self::find_by_id_inner(executor, id, false)
+            .await?
+            .map(|(item, _)| item))
+    }
+
+    /// Fetches a full media item along with recognized people for its owner (empty when deleted).
+    pub async fn find_by_id_with_people(
+        executor: impl Executor<'_, Database = Postgres>,
+        id: &str,
+    ) -> Result<Option<(FullMediaItem, Vec<MediaItemPersonRef>)>, DbError> {
+        Self::find_by_id_inner(executor, id, true).await
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn find_by_id_inner(
+        executor: impl Executor<'_, Database = Postgres>,
+        id: &str,
+        include_people: bool,
+    ) -> Result<Option<(FullMediaItem, Vec<MediaItemPersonRef>)>, DbError> {
         let row_result = sqlx::query_as!(
             FullMediaItemRow,
             r#"
@@ -142,7 +161,17 @@ impl MediaItemStore {
                         ),
                         'faces', (
                             SELECT COALESCE(
-                                jsonb_agg(to_jsonb(f)),
+                                jsonb_agg(
+                                    jsonb_build_object(
+                                        'position_x', f.position_x,
+                                        'position_y', f.position_y,
+                                        'width', f.width,
+                                        'height', f.height,
+                                        'confidence', f.confidence,
+                                        'age', f.age,
+                                        'sex', f.sex
+                                    )
+                                ),
                                 '[]'::jsonb
                             ) FROM face f WHERE f.visual_analysis_id = va.id
                         ),
@@ -185,6 +214,40 @@ impl MediaItemStore {
 
             COALESCE(va.data, '[]'::jsonb) AS "visual_analyses!: Json<Vec<ReadVisualAnalysis>>",
 
+            COALESCE(
+                (
+                    SELECT jsonb_agg(
+                        jsonb_build_object(
+                            'id', sub.id,
+                            'name', sub.name,
+                            'face_thumb_id', sub.face_thumb_id
+                        )
+                        ORDER BY
+                            (sub.name IS NULL OR btrim(sub.name) = '') ASC,
+                            CASE
+                                WHEN sub.name IS NULL OR btrim(sub.name) = '' THEN NULL
+                                ELSE lower(btrim(sub.name))
+                            END ASC,
+                            sub.id ASC
+                    )
+                    FROM (
+                        SELECT p.id, p.name, p.face_thumb_id
+                        FROM visual_analysis va_p
+                        JOIN face f_p ON f_p.visual_analysis_id = va_p.id
+                        JOIN face_cluster fc_p
+                            ON fc_p.id = f_p.face_cluster_id AND fc_p.user_id = mi.user_id
+                        JOIN person p ON p.id = fc_p.person_id AND p.user_id = mi.user_id
+                        WHERE $2::boolean
+                          AND mi.deleted = false
+                          AND va_p.media_item_id = mi.id
+                          AND va_p.deleted = false
+                          AND va_p.user_id = mi.user_id
+                        GROUP BY p.id
+                    ) sub
+                ),
+                '[]'::jsonb
+            ) AS "people!: Json<Vec<MediaItemPersonRef>>",
+
             (SELECT to_jsonb(g)
                     || jsonb_build_object('location',
                         (SELECT to_jsonb(l.*) FROM location l WHERE l.id = g.location_id))
@@ -211,11 +274,12 @@ impl MediaItemStore {
         WHERE mi.id = $1;
         "#,
             id,
+            include_people,
         )
         .fetch_optional(executor)
         .await?;
 
-        Ok(row_result.map(FullMediaItem::from))
+        Ok(row_result.map(FullMediaItemRow::into_item_and_people))
     }
 
     /// Inserts a full media item and all its associated metadata into the database.

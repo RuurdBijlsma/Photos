@@ -110,9 +110,16 @@ export interface MediaItemAlbumRef {
   media_count: number
 }
 
+export interface MediaItemPersonRef {
+  id: string
+  name: string | null
+  face_thumb_id: string | null
+}
+
 export interface MediaItemWithAlbums {
   media_item: FullMediaItem
   albums: MediaItemAlbumRef[]
+  people: MediaItemPersonRef[]
 }
 
 export interface FullMediaItem {

@@ -10,6 +10,7 @@ import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
+import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
@@ -18,10 +19,13 @@ import dev.ruurd.photos.core.network.dto.TrashBatchRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
+import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
+import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
+import dev.ruurd.photos.core.network.proto.ListPeopleResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
@@ -32,6 +36,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.HTTP
 import retrofit2.http.Headers
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -98,6 +103,33 @@ interface PhotosApiService {
 
     @GET("api/trash")
     suspend fun getTrash(): Response<OrderedMediaResponse>
+
+    @GET("api/people")
+    suspend fun listPeople(): Response<ListPeopleResponse>
+
+    @GET("api/people/{personId}")
+    suspend fun getPersonMedia(
+        @Path("personId") personId: String,
+    ): Response<FullPersonMediaResponse>
+
+    @Headers("Content-Type: application/json")
+    @PATCH("api/people/{personId}")
+    suspend fun updatePerson(
+        @Path("personId") personId: String,
+        @Body request: UpdatePersonRequestDto,
+    ): Response<Unit>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/people/{personId}/merge")
+    suspend fun mergePerson(
+        @Path("personId") personId: String,
+        @Body request: MergePersonRequestDto,
+    ): Response<Unit>
+
+    @POST("api/people/{personId}/unmerge")
+    suspend fun unmergePerson(
+        @Path("personId") personId: String,
+    ): Response<Unit>
 
     @GET("api/camera")
     suspend fun listCameras(): Response<ListCameraResponse>

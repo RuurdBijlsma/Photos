@@ -31,7 +31,8 @@ class FakeUploadQueueStore(
         list.sortedWith(
             compareBy<UploadQueueEntity> { statusSortOrder(it.status) }
                 .thenByDescending { it.isManual }
-                .thenBy { it.createdAtMs },
+                .thenBy { it.createdAtMs }
+                .thenBy { it.mediaId },
         ).map { entry ->
             val media = mediaLookup(entry.mediaId)
             UploadQueueItemProjection(
@@ -126,11 +127,6 @@ class FakeUploadQueueStore(
         flow.value = rows.values.toList()
     }
 
-    private fun statusSortOrder(status: UploadStatus): Int = when (status) {
-        UploadStatus.UPLOADING -> 0
-        UploadStatus.HASHING -> 1
-        UploadStatus.UPLOADED_PENDING_SYNC -> 2
-        UploadStatus.FAILED -> 3
-        UploadStatus.QUEUED -> 4
-    }
+    /** Active statuses share one section so items don't move while uploading; mirrors the DAO. */
+    private fun statusSortOrder(status: UploadStatus): Int = if (status == UploadStatus.QUEUED) 1 else 0
 }

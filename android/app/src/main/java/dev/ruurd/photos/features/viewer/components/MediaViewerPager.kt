@@ -275,6 +275,7 @@ private fun MediaViewerPageContent(
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
                 isBinMode = uiState.isBinMode,
+                sourceAlbumId = uiState.sourceAlbumId,
             )
         }
     }
@@ -369,6 +370,7 @@ private fun InlineMediaInfoPanelLayout(
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
     isBinMode: Boolean,
+    sourceAlbumId: String?,
 ) {
     Layout(
         content = {
@@ -391,6 +393,7 @@ private fun InlineMediaInfoPanelLayout(
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },
                 isBinMode = isBinMode,
+                sourceAlbumId = sourceAlbumId,
             )
         },
     ) { measurables, constraints ->
