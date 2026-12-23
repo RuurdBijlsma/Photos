@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -1274,17 +1275,17 @@ internal fun AuthenticatedSession(
                         projectionSourceOverride = similarSearchViewModel.projectionSource,
                         allowJumpToTimeline = true,
                     ) { _, entryHiddenMediaId, pendingScrollSignal ->
-                        val pendingScrollId by pendingScrollSignal.mediaId.collectAsState()
                         val similarUiState by similarSearchViewModel.uiState.collectAsState()
-                        LaunchedEffect(pendingScrollId, similarUiState.layout) {
-                            val targetId = pendingScrollId ?: return@LaunchedEffect
-                            if (similarUiState.layout.itemOffsets.isEmpty()) return@LaunchedEffect
-                            scrollToMediaIfNeeded(
-                                listState = similarListState,
-                                layout = similarUiState.layout,
-                                mediaId = targetId,
-                            )
-                            pendingScrollSignal.consume(targetId)
+                        val similarLayout by rememberUpdatedState(similarUiState.layout)
+                        LaunchedEffect(pendingScrollSignal, similarUiState.isLoading) {
+                            if (similarUiState.isLoading) return@LaunchedEffect
+                            pendingScrollSignal.requests.collect { mediaId ->
+                                similarListState.scrollToMediaIfNeeded(
+                                    mediaId = mediaId,
+                                    layout = similarLayout,
+                                )
+                                pendingScrollSignal.clear()
+                            }
                         }
                         SearchScreen(
                             viewModel = similarSearchViewModel,

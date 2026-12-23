@@ -111,7 +111,7 @@ class MediaSelectionControllerTest {
             selectionSummaryOf(layout, setOf("m1")),
         )
         assertEquals(
-            SelectionSummary(hasLocal = false, hasLocalOnly = false, hasCloud = true),
+            SelectionSummary(hasLocal = false, hasLocalOnly = false, hasCloud = true, hasAnalyzedCloud = true),
             selectionSummaryOf(layout, setOf("m3")),
         )
         assertEquals(
@@ -125,7 +125,7 @@ class MediaSelectionControllerTest {
             selectionSummaryOf(layout, setOf("m3"), unownedIds = setOf("m3")),
         )
         assertEquals(
-            SelectionSummary(hasLocal = true, hasLocalOnly = false, hasCloud = true),
+            SelectionSummary(hasLocal = true, hasLocalOnly = false, hasCloud = true, hasAnalyzedCloud = true),
             selectionSummaryOf(layout, setOf("m2")),
         )
         assertEquals(
@@ -135,6 +135,7 @@ class MediaSelectionControllerTest {
                 hasCloud = true,
                 hasOwnedCloud = true,
                 hasUnownedCloud = true,
+                hasAnalyzedCloud = true,
             ),
             selectionSummaryOf(layout, setOf("m1", "m2", "m3"), unownedIds = setOf("m3")),
         )
