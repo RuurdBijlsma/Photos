@@ -110,6 +110,23 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `similar search surfaces friendly AnalysisNotReady message on 404`() = testScope.runTest {
+        val repo = FakeSearchRepository(
+            searchHandler = { _, _, _, _ -> Result.failure(SearchException.AnalysisNotReady()) },
+        )
+        val vm = createViewModel(searchRepository = repo, initialSimilarIds = listOf("seed1"))
+        // uiState is stateIn(..., WhileSubscribed): without a collector the upstream never runs.
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onSearchTabOpened()
+        runCurrent()
+        assertEquals("Analysis isn't ready for this item yet.", vm.uiState.value.errorMessage)
+        assertEquals(SearchContentState.ERROR, vm.uiState.value.contentState)
+        stateJob.cancel()
+    }
+
+    @Test
     fun `1-char query uses local history only and 2-char query calls remote suggestions with debounce`() = testScope.runTest {
         val prefs = InMemorySearchPreferencesSource(
             initialHistory = persistentListOf("beach day", "boat", "mountain"),
