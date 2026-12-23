@@ -53,6 +53,9 @@ data object PeopleRoute
 @Serializable
 data class PersonDetailRoute(val personId: String)
 
+@Serializable
+data class SimilarSearchRoute(val mediaItemIds: String)
+
 /**
  * Generic source contract for the media viewer across local, album, and remote collection screens.
  * Route-reconstructible sources persist across process death; ephemeral session-only sources

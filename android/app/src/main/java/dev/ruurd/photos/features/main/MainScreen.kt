@@ -143,6 +143,7 @@ fun MainScreen(
     onOpenFreeUpSpace: () -> Unit = {},
     onOpenCameras: () -> Unit = {},
     onOpenBin: () -> Unit = {},
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     people: ImmutableList<Person> = persistentListOf(),
     peopleLoading: Boolean = false,
@@ -398,6 +399,7 @@ fun MainScreen(
                     onOpenPerson = onPersonClick,
                     onAlbumCreated = onAlbumCreated,
                     onUndoAvailable = onUndoAvailable,
+                    onFindSimilar = onFindSimilar,
                 )
             }
         }
@@ -491,6 +493,15 @@ fun MainScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = timelineViewModel::selectAll,
                 onClear = timelineViewModel::clearSelection,
+                onFindSimilar = onFindSimilar?.let { callback ->
+                    {
+                        val cloudIds = timelineViewModel.selectedAnalyzedCloudIds()
+                        if (cloudIds.isNotEmpty()) {
+                            timelineViewModel.clearSelection()
+                            callback(cloudIds)
+                        }
+                    }
+                },
                 onOpenAlbum = onAlbumClick,
                 onAlbumCreated = onAlbumCreated,
             )

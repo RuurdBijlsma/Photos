@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -113,6 +114,7 @@ fun SelectionChrome(
     modifier: Modifier = Modifier,
     onRemoveFromAlbum: (() -> Unit)? = null,
     isRemovingFromAlbum: Boolean = false,
+    onFindSimilar: (() -> Unit)? = null,
     onOpenAlbum: ((albumId: String) -> Unit)? = null,
     onAlbumCreated: (albumId: String) -> Unit = {},
 ) {
@@ -227,6 +229,7 @@ fun SelectionChrome(
         )
         SelectionActionSheet(
             summary = selectionSummary,
+            isOnline = isOnline,
             isPreparingShare = isPreparingShare,
             isRemovingFromAlbum = isRemovingFromAlbum,
             albumPickerState = albumPickerState,
@@ -235,6 +238,7 @@ fun SelectionChrome(
             onViewAlbums = { showAlbumPicker = true },
             onAlbumClick = ::addToAlbum,
             onRemoveFromAlbum = onRemoveFromAlbum,
+            onFindSimilar = onFindSimilar,
             onBackUp = {
                 onBackUp()
                 snackbarScope.launch { snackbarHostState.showSnackbar("Backup queued.") }
@@ -478,6 +482,7 @@ internal fun SelectionTopChrome(
 @Composable
 private fun SelectionActionSheet(
     summary: SelectionSummary,
+    isOnline: Boolean,
     isPreparingShare: Boolean,
     isRemovingFromAlbum: Boolean,
     albumPickerState: AlbumPickerUiState,
@@ -486,6 +491,7 @@ private fun SelectionActionSheet(
     onViewAlbums: () -> Unit,
     onAlbumClick: (AlbumSummary) -> Unit,
     onRemoveFromAlbum: (() -> Unit)?,
+    onFindSimilar: (() -> Unit)?,
     onBackUp: () -> Unit,
     onBin: () -> Unit,
     onDeleteFromDevice: () -> Unit,
@@ -574,6 +580,14 @@ private fun SelectionActionSheet(
                         label = "Remove from album",
                         isBusy = isRemovingFromAlbum,
                         onClick = onRemoveFromAlbum,
+                    )
+                }
+                if (onFindSimilar != null && summary.hasAnalyzedCloud) {
+                    SelectionAction(
+                        icon = Icons.Outlined.ImageSearch,
+                        label = "Find similar",
+                        enabled = isOnline,
+                        onClick = onFindSimilar,
                     )
                 }
                 if (summary.hasOwnedCloud) {

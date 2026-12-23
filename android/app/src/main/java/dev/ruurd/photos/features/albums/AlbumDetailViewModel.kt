@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectedAnalyzedCloudIdsOf
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.entity.AlbumRole
 import dev.ruurd.photos.core.database.entity.AlbumSort
@@ -446,6 +447,12 @@ class AlbumDetailViewModel(
     fun clearSelection() = selection.clear()
 
     fun selectionSummary(): SelectionSummary = selectionSummaryOf(
+        layout = uiState.value.layout,
+        selectedIds = selection.state.value.selectedIds,
+        unownedIds = latestHydratedState.value.unownedMediaIds,
+    )
+
+    fun selectedAnalyzedCloudIds(): List<String> = selectedAnalyzedCloudIdsOf(
         layout = uiState.value.layout,
         selectedIds = selection.state.value.selectedIds,
         unownedIds = latestHydratedState.value.unownedMediaIds,

@@ -79,6 +79,7 @@ fun SearchScreen(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     modifier: Modifier = Modifier,
     hiddenMediaId: String? = null,
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
@@ -281,6 +282,15 @@ fun SearchScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = viewModel::selectAll,
                 onClear = viewModel::clearSelection,
+                onFindSimilar = onFindSimilar?.let { callback ->
+                    {
+                        val cloudIds = viewModel.selectedAnalyzedCloudIds()
+                        if (cloudIds.isNotEmpty()) {
+                            viewModel.clearSelection()
+                            callback(cloudIds)
+                        }
+                    }
+                },
                 onOpenAlbum = onOpenAlbum,
                 onAlbumCreated = onAlbumCreated,
             )

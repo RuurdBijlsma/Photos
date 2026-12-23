@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectedAnalyzedCloudIdsOf
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
@@ -143,6 +144,11 @@ class TimelineViewModel(
 
     /** Snapshot for the selection sheet; cheap enough to recompute whenever its chrome composes. */
     fun selectionSummary(): SelectionSummary = selectionSummaryOf(uiState.value.layout, selection.state.value.selectedIds)
+
+    fun selectedAnalyzedCloudIds(): List<String> = selectedAnalyzedCloudIdsOf(
+        layout = uiState.value.layout,
+        selectedIds = selection.state.value.selectedIds,
+    )
 
     fun backUpSelection() {
         val ids = selection.state.value.selectedIds.toList()

@@ -114,6 +114,7 @@ fun MediaViewerScreen(
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
     onJumpToTimeline: (mediaId: String) -> Unit = {},
@@ -563,6 +564,12 @@ fun MediaViewerScreen(
                     activeDetails,
                     isOwned = isActiveOwned,
                 )
+            val isFindSimilarVisible = !uiState.isBinMode &&
+                onFindSimilar != null &&
+                isActiveOwned &&
+                activeItem?.cloudId != null &&
+                activeItem.hasThumbnails
+            val isFindSimilarEnabled = isOnline && activeDetails?.isMissing != true
             val isBackUpVisible = activeItem != null &&
                 MediaMutationPolicy.isBackUpVisible(
                     activeItem,
@@ -645,6 +652,14 @@ fun MediaViewerScreen(
                         isOnline,
                         isOwned = isActiveOwned,
                     ),
+                isFindSimilarVisible = isFindSimilarVisible,
+                isFindSimilarEnabled = isFindSimilarEnabled,
+                onFindSimilar = {
+                    val cloudId = activeItem?.cloudId ?: return@ViewerChromeOverlay
+                    if (isFindSimilarVisible && isFindSimilarEnabled) {
+                        onFindSimilar?.invoke(listOf(cloudId))
+                    }
+                },
                 isLocalOverwriteFailed = activeItem != null &&
                     activeItem.id in uiState.localOverwriteFailedIds,
                 isRetryingLocalOverwrite = isMutating,

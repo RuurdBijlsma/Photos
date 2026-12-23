@@ -356,6 +356,7 @@ fun DeviceFolderDetailScreen(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
     onAlbumCreated: (albumId: String) -> Unit = {},
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
@@ -476,6 +477,15 @@ fun DeviceFolderDetailScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = viewModel::selectAll,
                 onClear = viewModel::clearSelection,
+                onFindSimilar = onFindSimilar?.let { callback ->
+                    {
+                        val cloudIds = viewModel.selectedAnalyzedCloudIds()
+                        if (cloudIds.isNotEmpty()) {
+                            viewModel.clearSelection()
+                            callback(cloudIds)
+                        }
+                    }
+                },
                 onOpenAlbum = onOpenAlbum,
                 onAlbumCreated = onAlbumCreated,
             )

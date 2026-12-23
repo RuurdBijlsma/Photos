@@ -8,6 +8,7 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectedAnalyzedCloudIdsOf
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
@@ -220,6 +221,7 @@ class SearchViewModel(
     private var loadingIndicatorJob: Job? = null
     private var suggestionsJob: Job? = null
     private var placeholderRefreshAttempted = false
+    private var initialSimilarSearchExecuted = false
     private var requestGeneration = 0L
     private var suggestionGeneration = 0L
     private var nextOffset = 0
@@ -449,7 +451,17 @@ class SearchViewModel(
      */
     fun onSearchTabOpened() {
         ensureFilterRangesLoaded(force = false)
-        if (normalizedInitialSimilarIds.isNotEmpty()) return
+        if (normalizedInitialSimilarIds.isNotEmpty()) {
+            if (!initialSimilarSearchExecuted) {
+                initialSimilarSearchExecuted = true
+                executeSearch(
+                    request = buildRequest(""),
+                    useCache = true,
+                    isUserRefresh = false,
+                )
+            }
+            return
+        }
         if (placeholderRefreshAttempted) return
         placeholderRefreshAttempted = true
         viewModelScope.launch {
@@ -770,6 +782,11 @@ class SearchViewModel(
     fun clearSelection() = selection.clear()
 
     fun selectionSummary(): SelectionSummary = selectionSummaryOf(
+        layout = uiState.value.layout,
+        selectedIds = selection.state.value.selectedIds,
+    )
+
+    fun selectedAnalyzedCloudIds(): List<String> = selectedAnalyzedCloudIdsOf(
         layout = uiState.value.layout,
         selectedIds = selection.state.value.selectedIds,
     )
