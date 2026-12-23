@@ -566,10 +566,8 @@ fun MediaViewerScreen(
                 )
             val isFindSimilarVisible = !uiState.isBinMode &&
                 onFindSimilar != null &&
-                isActiveOwned &&
-                activeItem?.cloudId != null &&
-                activeItem.hasThumbnails
-            val isFindSimilarEnabled = isOnline && activeDetails?.isMissing != true
+                MediaMutationPolicy.isFindSimilarVisible(activeItem, isActiveOwned)
+            val isFindSimilarEnabled = MediaMutationPolicy.isFindSimilarEnabled(isOnline, activeDetails)
             val isBackUpVisible = activeItem != null &&
                 MediaMutationPolicy.isBackUpVisible(
                     activeItem,
