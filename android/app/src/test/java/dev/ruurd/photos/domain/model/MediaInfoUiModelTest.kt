@@ -194,6 +194,7 @@ class MediaInfoUiModelTest {
             fileName = "trashed.jpg",
             camera = CameraDetails(make = "Canon", model = "R5"),
             albums = listOf(AlbumRef(id = "a1", name = "Trip")),
+            people = listOf(PersonRef(id = "p1", name = "Ada", faceThumbId = "cluster-1")),
         )
 
         val model = mediaInfoUiModel(
@@ -205,6 +206,7 @@ class MediaInfoUiModelTest {
 
         assertNull(model.syncStatus)
         assertTrue(model.albums.isEmpty())
+        assertTrue(model.people.isEmpty())
         assertEquals("Canon R5", model.cameraName)
         assertEquals("trashed.jpg", model.fileName)
         assertTrue(model.detailCardTypes.contains(DetailGroupCard.FILE_SPECS))
