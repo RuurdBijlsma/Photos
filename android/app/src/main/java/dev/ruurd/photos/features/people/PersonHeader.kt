@@ -103,13 +103,8 @@ fun PersonHeader(
     ) {
         val isWide = maxWidth >= PERSON_DETAIL_COMPACT_BREAKPOINT_DP.dp
         val avatarSize = if (isWide) 124.dp else 104.dp
-        val titleStyle = (
-            if (isWide) {
-                MaterialTheme.typography.headlineMedium
-            } else {
-                MaterialTheme.typography.titleLarge
-            }
-            ).copy(fontWeight = FontWeight.SemiBold)
+        val titleStyle = MaterialTheme.typography.headlineLarge
+            .copy(fontWeight = FontWeight.SemiBold)
 
         Column(
             modifier = Modifier
@@ -128,10 +123,7 @@ fun PersonHeader(
                     isOnline = isOnline,
                 )
                 Spacer(modifier = Modifier.width(if (isWide) 16.dp else 12.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (person.isUnnamed) {
                             Box(

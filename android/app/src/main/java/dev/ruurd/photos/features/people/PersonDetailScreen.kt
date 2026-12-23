@@ -2,8 +2,10 @@ package dev.ruurd.photos.features.people
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -41,14 +43,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -182,6 +189,18 @@ fun PersonDetailScreen(
     val topBarTitle = uiState.person?.let { it.displayName ?: "Unnamed" } ?: "Person"
     val isInitialLoading = uiState.isLoading && uiState.person == null
 
+    var headerBottomInWindowPx by remember { mutableStateOf(Int.MIN_VALUE) }
+    val topBarBottomPx = with(LocalDensity.current) {
+        (statusBarHeight + PERSON_DETAIL_TOP_BAR_HEIGHT).toPx().toInt()
+    }
+    // The name lives in the scrolling header; the top bar only repeats it once the
+    // header has scrolled past the bar, so it never shows twice at once.
+    val showTopBarTitle by remember(topBarBottomPx) {
+        derivedStateOf {
+            headerBottomInWindowPx != Int.MIN_VALUE && headerBottomInWindowPx <= topBarBottomPx
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -223,7 +242,11 @@ fun PersonDetailScreen(
                     onUnmerge = viewModel::unmerge,
                     unmergeError = uiState.unmergeError,
                     onClearUnmergeError = viewModel::clearUnmergeError,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    modifier = Modifier
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                        .onGloballyPositioned {
+                            headerBottomInWindowPx = it.boundsInWindow().bottom.toInt()
+                        },
                 )
             },
             emptyContent = {
@@ -250,6 +273,7 @@ fun PersonDetailScreen(
         ) {
             PersonDetailTopBar(
                 title = topBarTitle,
+                showTitle = showTopBarTitle,
                 onBack = onBack,
             )
         }
@@ -329,6 +353,7 @@ private fun PersonMissingState(
     ) {
         PersonDetailTopBar(
             title = "Person",
+            showTitle = true,
             onBack = onBackToPeople,
         )
         Box(
@@ -375,6 +400,7 @@ private fun PersonInitialErrorState(
     ) {
         PersonDetailTopBar(
             title = "Person",
+            showTitle = true,
             onBack = onBack,
         )
         Box(
@@ -432,17 +458,24 @@ private fun PersonStatusBarScrim(
 @Composable
 private fun PersonDetailTopBar(
     title: String,
+    showTitle: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     TopAppBar(
         title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedVisibility(
+                visible = showTitle,
+                enter = fadeIn(tween(200)) + slideInHorizontally(tween(200)) { -it / 6 },
+                exit = fadeOut(tween(150)),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         },
         navigationIcon = {
             IconButton(onClick = onBack) {
