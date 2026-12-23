@@ -979,8 +979,10 @@ internal fun AuthenticatedSession(
                 composable<PeopleRoute> {
                     val mainUiState by mainViewModel.uiState.collectAsState()
                     val peopleUiState by peopleViewModel.uiState.collectAsState()
+                    val peopleEditState by peopleViewModel.editState.collectAsState()
                     PeopleOverviewScreen(
                         uiState = peopleUiState,
+                        editState = peopleEditState,
                         baseUrl = mainUiState.serverUrl,
                         isOnline = mainUiState.isOnline,
                         editActions = peopleEditActions,

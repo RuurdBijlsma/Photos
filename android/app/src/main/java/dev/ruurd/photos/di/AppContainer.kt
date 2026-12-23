@@ -881,7 +881,10 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
 
     override fun peopleViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
-            PeopleViewModel(peopleRepository = peopleRepository)
+            PeopleViewModel(
+                peopleRepository = peopleRepository,
+                dispatchers = dispatchers,
+            )
         }
     }
 

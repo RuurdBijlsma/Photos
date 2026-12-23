@@ -30,17 +30,22 @@ class PeopleBoundsRegistry {
         return coordinates.boundsInRoot()
     }
 
-    fun snapshotBoundsInRoot(): Map<String, Rect> {
-        val snapshot = HashMap<String, Rect>(coordinatesById.size)
+    fun fillBoundsInRoot(target: MutableMap<String, Rect>) {
+        target.clear()
         val iterator = coordinatesById.entries.iterator()
         while (iterator.hasNext()) {
             val (id, coordinates) = iterator.next()
             if (coordinates.isAttached) {
-                snapshot[id] = coordinates.boundsInRoot()
+                target[id] = coordinates.boundsInRoot()
             } else {
                 iterator.remove()
             }
         }
+    }
+
+    fun snapshotBoundsInRoot(): Map<String, Rect> {
+        val snapshot = HashMap<String, Rect>(coordinatesById.size)
+        fillBoundsInRoot(snapshot)
         return snapshot
     }
 }

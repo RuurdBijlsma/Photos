@@ -47,6 +47,7 @@ import dev.ruurd.photos.core.image.PersonImageRequests
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import java.text.NumberFormat
+import java.util.Locale
 
 val PersonCarouselCardWidth = 106.dp
 val PersonCarouselCardHeight = 146.dp
@@ -101,11 +102,9 @@ fun PersonAvatar(
             if (!hasLoadError) {
                 AsyncImage(
                     model = remember(context, imageUrl, imageSize) {
-                        PersonImageRequests.avatarRequest(
+                        PersonImageRequests.avatarRequestFromUrl(
                             context = context,
-                            baseUrl = baseUrl,
-                            personId = person.id,
-                            clusterId = person.mainClusterId,
+                            imageUrl = imageUrl,
                             size = imageSize,
                             crossfade = false,
                         )
@@ -232,7 +231,27 @@ fun PersonCollectionSkeletonCard(modifier: Modifier = Modifier) {
     }
 }
 
+private class CachedIntegerFormatter(
+    val locale: Locale,
+    val format: NumberFormat,
+)
+
+private val integerFormatterCache = ThreadLocal<CachedIntegerFormatter>()
+
+internal fun formatInteger(value: Int): String {
+    val locale = Locale.getDefault()
+    val cached = integerFormatterCache.get()
+    val formatter = if (cached != null && cached.locale == locale) {
+        cached.format
+    } else {
+        NumberFormat.getIntegerInstance(locale).also { created ->
+            integerFormatterCache.set(CachedIntegerFormatter(locale, created))
+        }
+    }
+    return formatter.format(value)
+}
+
 fun photoCountText(count: Int): String {
-    val formatted = NumberFormat.getIntegerInstance().format(count)
+    val formatted = formatInteger(count)
     return "$formatted ${if (count == 1) "photo" else "photos"}"
 }

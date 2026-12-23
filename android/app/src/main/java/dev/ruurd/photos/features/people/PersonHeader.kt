@@ -218,7 +218,11 @@ fun PersonHeader(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
-                    items(person.faceClusterIds, key = { it }) { clusterId ->
+                    items(
+                        items = person.faceClusterIds,
+                        key = { it },
+                        contentType = { "cluster_avatar" },
+                    ) { clusterId ->
                         val isCurrent = clusterId == currentClusterId
                         val description = clusterAvatarContentDescription(isCurrent)
                         Box(
@@ -379,11 +383,9 @@ private fun ClusterAvatar(
         if (!hasLoadError) {
             AsyncImage(
                 model = remember(context, imageUrl) {
-                    PersonImageRequests.avatarRequest(
+                    PersonImageRequests.avatarRequestFromUrl(
                         context = context,
-                        baseUrl = baseUrl,
-                        personId = personId,
-                        clusterId = clusterId,
+                        imageUrl = imageUrl,
                         size = PersonAvatarSize.Compact,
                         crossfade = false,
                     )

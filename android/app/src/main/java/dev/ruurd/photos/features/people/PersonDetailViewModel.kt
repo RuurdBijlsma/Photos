@@ -517,8 +517,10 @@ class PersonDetailViewModel(
         applyMutex.withLock {
             if (generation != null && generation != refreshGeneration) return
             val previous = lastAppliedMedia
-            if (previous == media) return
-            val itemsChanged = previous == null || previous.items != media.items
+            val personChanged = previous == null || previous.person != media.person
+            val itemsChanged = previous == null ||
+                (previous.items !== media.items && previous.items != media.items)
+            if (!personChanged && !itemsChanged) return
             lastAppliedMedia = media
             personState.value = media.person
             personMissingState.value = false

@@ -32,8 +32,20 @@ object PersonImageRequests {
         clusterId: String?,
         size: PersonAvatarSize,
         crossfade: Boolean = false,
+    ): ImageRequest = avatarRequestFromUrl(
+        context = context,
+        imageUrl = avatarUrl(baseUrl, personId, clusterId),
+        size = size,
+        crossfade = crossfade,
+    )
+
+    fun avatarRequestFromUrl(
+        context: Context,
+        imageUrl: String,
+        size: PersonAvatarSize,
+        crossfade: Boolean = false,
     ): ImageRequest = ImageRequest.Builder(context)
-        .data(avatarUrl(baseUrl, personId, clusterId))
+        .data(imageUrl)
         .size(size.pixels, size.pixels)
         .crossfade(crossfade)
         .build()
