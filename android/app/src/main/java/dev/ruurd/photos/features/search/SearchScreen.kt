@@ -127,8 +127,10 @@ fun SearchScreen(
 
     val showFilterChipsRow = !uiState.isSuggestionsFocused &&
         (uiState.filters.hasActiveFilters || uiState.hasSearched)
+    val showSeedStrip = uiState.isSimilarMode
     val chromeBarHeight = SearchBarContentHeight +
-        if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp
+        (if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp) +
+        (if (showSeedStrip) SimilarSeedStripHeight else 0.dp)
     val topContentPadding = statusBarHeight + chromeBarHeight
 
     val openFilters = {
@@ -233,6 +235,14 @@ fun SearchScreen(
                 activeFilterCount = uiState.filters.activeFilterCount,
                 onOpenFilters = openFilters,
             )
+
+            if (showSeedStrip) {
+                SimilarSeedStrip(
+                    seedIds = uiState.similarIds,
+                    baseUrl = uiState.serverUrl,
+                    onClear = onBack,
+                )
+            }
 
             if (showFilterChipsRow) {
                 SearchFilterChipsRow(
