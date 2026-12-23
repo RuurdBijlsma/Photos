@@ -177,7 +177,7 @@ class MediaInfoUiModelTest {
     }
 
     @Test
-    fun `bin mode hides album chips and sync status while keeping read-only details`() {
+    fun `bin mode hides album chips, sync status, and people while keeping read-only details`() {
         val item = TimelineMediaProjection(
             id = "cloud_c1",
             cloudId = "c1",

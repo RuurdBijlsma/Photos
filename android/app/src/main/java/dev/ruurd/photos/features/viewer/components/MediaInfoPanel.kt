@@ -202,6 +202,7 @@ fun MediaInfoPanel(
                 MediaPeopleSection(
                     people = model.people,
                     baseUrl = baseUrl,
+                    isOnline = isOnline,
                     onOpenPerson = onOpenPerson,
                 )
             }

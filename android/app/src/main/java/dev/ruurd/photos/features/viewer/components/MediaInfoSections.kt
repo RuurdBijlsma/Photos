@@ -75,6 +75,7 @@ internal fun MediaInfoSectionTitle(text: String) {
 internal fun MediaPeopleSection(
     people: List<MediaPersonUi>,
     baseUrl: String,
+    isOnline: Boolean,
     onOpenPerson: (personId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,6 +93,7 @@ internal fun MediaPeopleSection(
                 MediaPersonPreview(
                     person = person,
                     baseUrl = baseUrl,
+                    isOnline = isOnline,
                     onOpenPerson = onOpenPerson,
                 )
             }
@@ -103,6 +105,7 @@ internal fun MediaPeopleSection(
 private fun MediaPersonPreview(
     person: MediaPersonUi,
     baseUrl: String,
+    isOnline: Boolean,
     onOpenPerson: (personId: String) -> Unit,
 ) {
     val description = if (person.isUnnamed) {
@@ -114,7 +117,7 @@ private fun MediaPersonPreview(
         modifier = Modifier
             .width(88.dp)
             .clickable { onOpenPerson(person.id) }
-            .semantics { contentDescription = description },
+            .semantics(mergeDescendants = true) { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -122,7 +125,9 @@ private fun MediaPersonPreview(
             person = person.toAvatarPerson(),
             baseUrl = baseUrl,
             size = 64.dp,
-            contentDescription = description,
+            isOnline = isOnline,
+            // The merged parent node carries the single TalkBack announcement.
+            contentDescription = null,
         )
         if (!person.isUnnamed) {
             Text(
