@@ -26,14 +26,15 @@ data class MonthTimelineBucket(
 )
 
 object DateRangeFilterHelpers {
-    private val monthYearFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
-    private val monthOnlyFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("MMM", Locale.getDefault())
-    private val dayMonthFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
-    private val dayMonthYearFormatter: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+    // Built per call on purpose: caching a locale-derived formatter in a static field would freeze
+    // the device locale (lint ConstantLocale). Callers memoize the formatted label with remember.
+    private fun monthYearFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
+
+    private fun monthOnlyFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("MMM", Locale.getDefault())
+
+    private fun dayMonthFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+
+    private fun dayMonthYearFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
 
     /**
      * Builds a contiguous list of months from the earliest to latest entry in [availableMonths],
@@ -100,10 +101,10 @@ object DateRangeFilterHelpers {
             endGranularity == DateFilterGranularity.DAY
 
         if (bothMonth && YearMonth.from(start) == YearMonth.from(end)) {
-            return start.format(monthYearFormatter)
+            return start.format(monthYearFormatter())
         }
         if (bothDay && start == end) {
-            return start.format(dayMonthYearFormatter)
+            return start.format(dayMonthYearFormatter())
         }
 
         val sameYear = start.year == end.year
@@ -112,11 +113,9 @@ object DateRangeFilterHelpers {
         return "$startStr – $endStr"
     }
 
-    fun epochMillisToUtcLocalDate(epochMillis: Long): LocalDate =
-        Instant.ofEpochMilli(epochMillis).atZone(ZoneOffset.UTC).toLocalDate()
+    fun epochMillisToUtcLocalDate(epochMillis: Long): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(ZoneOffset.UTC).toLocalDate()
 
-    fun localDateToUtcEpochMillis(date: LocalDate): Long =
-        date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    fun localDateToUtcEpochMillis(date: LocalDate): Long = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 
     private fun formatSingleDate(
         date: LocalDate,
@@ -124,11 +123,11 @@ object DateRangeFilterHelpers {
         includeYear: Boolean,
     ): String = when (granularity) {
         DateFilterGranularity.MONTH -> {
-            if (includeYear) date.format(monthYearFormatter) else date.format(monthOnlyFormatter)
+            if (includeYear) date.format(monthYearFormatter()) else date.format(monthOnlyFormatter())
         }
 
         DateFilterGranularity.DAY -> {
-            if (includeYear) date.format(dayMonthYearFormatter) else date.format(dayMonthFormatter)
+            if (includeYear) date.format(dayMonthYearFormatter()) else date.format(dayMonthFormatter())
         }
     }
 }

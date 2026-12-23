@@ -89,6 +89,7 @@ fun SearchFilterSheet(
     onRetryLoadRanges: () -> Unit,
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember(initialFilters) { mutableStateOf(initialFilters) }
@@ -137,6 +138,7 @@ fun SearchFilterSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = PhotosRadii.Sheet, topEnd = PhotosRadii.Sheet),
+        modifier = modifier,
     ) {
         Column(
             modifier = Modifier

@@ -18,8 +18,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,9 +53,9 @@ fun SearchBarHeader(
     onSearchSubmit: () -> Unit,
     onClearQuery: () -> Unit,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     activeFilterCount: Int = 0,
     onOpenFilters: () -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
 

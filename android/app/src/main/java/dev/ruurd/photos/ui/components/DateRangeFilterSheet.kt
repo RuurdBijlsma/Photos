@@ -49,10 +49,11 @@ import kotlin.math.roundToInt
 fun DateRangeFilterSheet(
     initialSelection: DateRangeSelection,
     availableMonths: ImmutableList<YearMonth>,
-    isRangesLoading: Boolean = false,
-    onRetryLoadRanges: (() -> Unit)? = null,
     onApply: (DateRangeSelection) -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    isRangesLoading: Boolean = false,
+    onRetryLoadRanges: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeGranularity by remember {
@@ -98,6 +99,7 @@ fun DateRangeFilterSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = PhotosRadii.Sheet, topEnd = PhotosRadii.Sheet),
+        modifier = modifier,
     ) {
         Column(
             modifier = Modifier
