@@ -24,6 +24,8 @@ import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.CollectionViewModePreferencesStore
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesStore
+import dev.ruurd.photos.core.network.SearchPreferencesSource
+import dev.ruurd.photos.core.network.SearchPreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
 import dev.ruurd.photos.core.network.VideoPreferencesStore
 import dev.ruurd.photos.core.permissions.MediaDeleteConsent
@@ -118,6 +120,10 @@ internal class StorageModule(
 
     val gridScalePreferencesSource: GridScalePreferencesSource by lazy {
         GridScalePreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val searchPreferencesSource: SearchPreferencesSource by lazy {
+        SearchPreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val collectionViewModePreferencesSource: CollectionViewModePreferencesSource by lazy {

@@ -7,6 +7,11 @@ import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
 import dev.ruurd.photos.core.network.proto.PersonInfo
+import dev.ruurd.photos.core.network.proto.SearchResponse
+import dev.ruurd.photos.core.network.proto.SearchSuggestion
+import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
+import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
+import dev.ruurd.photos.core.network.proto.SuggestionType
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -130,6 +135,60 @@ class PhotosApiConvertersTest {
             ),
             bodies,
         )
+    }
+
+    @Test
+    fun `search endpoints route through scalars, proto, and json converters`() = runBlocking {
+        val searchPayload = SearchResponse.newBuilder()
+            .addItems(SimpleTimelineItem.newBuilder().setId("img1").setRatio(1.5f).build())
+            .setSessionId("sess-1")
+            .build()
+            .toByteArray()
+        val suggestionsPayload = SearchSuggestionsResponse.newBuilder()
+            .addSuggestions(
+                SearchSuggestion.newBuilder()
+                    .setText("Ada")
+                    .setSuggestionType(SuggestionType.PERSON)
+                    .setId("p1")
+                    .build(),
+            )
+            .build()
+            .toByteArray()
+        val paramsJson = """{"availableMonths":["2024-05-01"],"people":[["Ada","p1"]],"countries":[["NL","Netherlands"]]}"""
+        val randomPlain = "beach sunset"
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val (contentType, bytes) = when (chain.request().url.encodedPath) {
+                    "/api/search" -> "application/x-protobuf" to searchPayload
+                    "/api/search/suggestions" -> "application/x-protobuf" to suggestionsPayload
+                    "/api/search/params" -> "application/json" to paramsJson.toByteArray()
+                    "/api/search/suggestions/random" -> "text/plain" to randomPlain.toByteArray()
+                    else -> error("unexpected path ${chain.request().url.encodedPath}")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(bytes.toResponseBody(contentType.toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = createService(client)
+
+        val searchBody = service.search(query = "sunset").body()
+        val suggestionsBody = service.getSearchSuggestions(query = "ad").body()
+        val paramsBody = service.getSearchFilterRanges().body()
+        val randomBody = service.getRandomSearchSuggestion().body()
+
+        assertEquals(listOf("img1"), searchBody?.itemsList?.map { it.id })
+        assertEquals("sess-1", searchBody?.sessionId)
+        assertEquals("Ada", suggestionsBody?.suggestionsList?.single()?.text)
+        assertEquals(listOf("2024-05-01"), paramsBody?.availableMonths)
+        assertEquals(listOf(listOf("Ada", "p1")), paramsBody?.people)
+        assertEquals(listOf(listOf("NL", "Netherlands")), paramsBody?.countries)
+        assertEquals("beach sunset", randomBody)
     }
 
     private fun createService(client: OkHttpClient): PhotosApiService = Retrofit.Builder()

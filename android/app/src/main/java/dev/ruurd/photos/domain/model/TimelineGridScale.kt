@@ -41,4 +41,5 @@ enum class GridScaleViewer(
     BIN("grid_scale_bin", TimelineGridScale.NORMAL_SQUARES),
     CAMERA("grid_scale_camera", TimelineGridScale.NORMAL_SQUARES),
     PERSON("grid_scale_person", TimelineGridScale.JUSTIFIED_SMALL),
+    SEARCH("grid_scale_search", TimelineGridScale.NORMAL_SQUARES),
 }

@@ -32,6 +32,7 @@ import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
+import dev.ruurd.photos.core.network.SearchPreferencesSource
 import dev.ruurd.photos.core.network.SessionManager
 import dev.ruurd.photos.core.network.UploadTicketProvider
 import dev.ruurd.photos.core.network.VideoPreferencesSource
@@ -60,6 +61,7 @@ import dev.ruurd.photos.data.repository.PeopleRepositoryImpl
 import dev.ruurd.photos.data.repository.PersonProjectionSource
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
+import dev.ruurd.photos.data.repository.SearchRepositoryImpl
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
 import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
@@ -76,6 +78,7 @@ import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PendingAlbumStore
 import dev.ruurd.photos.domain.repository.PeopleRepository
+import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.repository.UploadHistoryStore
@@ -175,8 +178,10 @@ interface AppContainer {
     val mediaFileSharer: MediaFileSharer
     val cameraRepository: CameraRepository
     val binRepository: BinRepository
+    val searchRepository: SearchRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
+    val searchPreferencesSource: SearchPreferencesSource
     val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
@@ -281,6 +286,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val videoPreferencesStore: VideoPreferencesSource get() = storage.videoPreferencesStore
     override val gridScalePreferencesSource: GridScalePreferencesSource
         get() = storage.gridScalePreferencesSource
+    override val searchPreferencesSource: SearchPreferencesSource
+        get() = storage.searchPreferencesSource
     override val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
         get() = storage.collectionViewModePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
@@ -631,6 +638,18 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
     override val binRepository: BinRepository by binRepositoryLazy
 
+    private val searchRepositoryLazy = lazy {
+        SearchRepositoryImpl(
+            apiService = photosApiService,
+            searchPreferencesSource = searchPreferencesSource,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            isOnline = { networkMonitor.isOnline.value },
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val searchRepository: SearchRepository by searchRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -650,6 +669,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
         if (binRepositoryLazy.isInitialized()) {
             binRepository.clearSessionState()
+        }
+        if (searchRepositoryLazy.isInitialized()) {
+            searchRepository.clearInMemoryState()
         }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
@@ -675,6 +697,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             if (peopleRepositoryLazy.isInitialized()) {
                 peopleRepository.clearAll()
             }
+            searchPreferencesSource.clearAll()
             fullResFileCache.clear()
             shareCache.clear()
             motionPhotoCache.clear()

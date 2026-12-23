@@ -13,6 +13,7 @@ import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
+import dev.ruurd.photos.core.network.dto.SearchFilterRangesDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.core.network.dto.SystemStatsDto
@@ -28,6 +29,8 @@ import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
+import dev.ruurd.photos.core.network.proto.SearchResponse
+import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -135,4 +138,42 @@ open class StubPhotosApiService : PhotosApiService {
         albumId: String,
         collaboratorId: Long,
     ): Response<Unit> = Response.success(Unit)
+
+    override suspend fun search(
+        query: String?,
+        limit: Int?,
+        offset: Int?,
+        startDate: String?,
+        endDate: String?,
+        mediaType: String?,
+        sortBy: String?,
+        negativeQuery: String?,
+        countryCodes: String?,
+        personIds: String?,
+        allFacesRequired: Boolean?,
+    ): Response<SearchResponse> = Response.success(SearchResponse.getDefaultInstance())
+
+    override suspend fun searchByMediaItems(
+        mediaItemIds: String,
+        query: String?,
+        limit: Int?,
+        offset: Int?,
+        startDate: String?,
+        endDate: String?,
+        mediaType: String?,
+        sortBy: String?,
+        negativeQuery: String?,
+        countryCodes: String?,
+        personIds: String?,
+        allFacesRequired: Boolean?,
+    ): Response<SearchResponse> = Response.success(SearchResponse.getDefaultInstance())
+
+    override suspend fun getSearchFilterRanges(): Response<SearchFilterRangesDto> = Response.success(SearchFilterRangesDto())
+
+    override suspend fun getSearchSuggestions(
+        query: String,
+        limit: Int,
+    ): Response<SearchSuggestionsResponse> = Response.success(SearchSuggestionsResponse.getDefaultInstance())
+
+    override suspend fun getRandomSearchSuggestion(): Response<String> = Response.success("")
 }

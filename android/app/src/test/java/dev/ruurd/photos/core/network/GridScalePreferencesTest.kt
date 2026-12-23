@@ -17,6 +17,7 @@ class GridScalePreferencesTest {
         assertEquals(TimelineGridScale.NORMAL_SQUARES, prefs.gridScale(GridScaleViewer.BIN))
         assertEquals(TimelineGridScale.NORMAL_SQUARES, prefs.gridScale(GridScaleViewer.CAMERA))
         assertEquals(TimelineGridScale.JUSTIFIED_SMALL, prefs.gridScale(GridScaleViewer.PERSON))
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, prefs.gridScale(GridScaleViewer.SEARCH))
     }
 
     @Test
@@ -33,6 +34,11 @@ class GridScalePreferencesTest {
         assertEquals(TimelineGridScale.NORMAL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.BIN))
         assertEquals(TimelineGridScale.NORMAL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.CAMERA))
         assertEquals(TimelineGridScale.JUSTIFIED_SMALL, source.preferences.value.gridScale(GridScaleViewer.PERSON))
+        assertEquals(TimelineGridScale.NORMAL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.SEARCH))
+
+        source.previewGridScale(GridScaleViewer.SEARCH, TimelineGridScale.JUSTIFIED_BIG)
+        assertEquals(TimelineGridScale.JUSTIFIED_BIG, source.preferences.value.gridScale(GridScaleViewer.SEARCH))
+        assertEquals(TimelineGridScale.SMALL_SQUARES, source.preferences.value.gridScale(GridScaleViewer.TIMELINE))
 
         source.previewGridScale(GridScaleViewer.PERSON, TimelineGridScale.JUSTIFIED_BIG)
         assertEquals(TimelineGridScale.JUSTIFIED_BIG, source.preferences.value.gridScale(GridScaleViewer.PERSON))
