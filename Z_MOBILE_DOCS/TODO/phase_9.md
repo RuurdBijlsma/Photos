@@ -32,7 +32,10 @@
     * **Filter soft-deleted visual analysis in suggestions (`service.rs`):**
         * In `get_search_suggestions`, add `AND va.deleted = false` to both the `PERSON` CTE and the `SEARCH` (`object`) CTE so binned photos cannot inflate suggestion counts or suggest tags/people that only existed on soft-deleted media.
         * In `get_random_search_suggestion`, add `AND va.deleted = false` to both the `PERSON` and `object` CTEs for the same reason.
-        * Also add `AND va.deleted = false` defensively to the `person_ids` `COUNT(DISTINCT p.id)` subqueries in `search_by_image` (both pathways), `advanced_search_media`, and `filter_only_search_media` (consistent with `va.deleted` sync triggers).
+        * Also add `AND va.deleted = false` defensively to the `person_ids` `COUNT(DISTINCT p.id)` subqueries in `search_by_image` (both pathways), `advanced_search_media`, and `filter_only_search_media` (consistent with `va.deleted` sync triggers). While editing those subqueries, add `AND va.user_id = $user_id` (so Postgres can use `idx_visual_analysis_search_filters`) and drop the redundant `JOIN person p` (`fc.person_id` already holds the ID) — or optionally rewrite as a set-based `mi.id IN (...)` semi-join.
+    * **Avoid unnecessary ONNX model loading in `get_search_by_media_items` (`handlers.rs`, `service.rs`):**
+        * `handlers.rs:178-179` unconditionally loads both `TextEmbedder` and `VisionEmbedder` on every Find Similar request, even though `search_by_media_items` computes `AVG(embedding)` purely in SQL (`VisionQuery::Embedding`) and never calls `vision_embedder`, and only needs `text_embedder` when `query` or `negative_query` is present.
+        * Stop loading `vision_embedder` for `search_by_media_items`, and only call `get_or_load_text_embedder()` when normalized `query` or `negative_query` is `Some`. (Actual inference in `cache.rs` is already wrapped in `spawn_blocking` and backed by a 10k Moka cache + DB embedding cache.)
     * **Normalize blank `query` and `negative_query` to `None` (`handler_utils.rs`, `service.rs`):**
         * In `search_by_image` (`service.rs:188`), `if let Some(q) = query` does not trim or check `is_empty()`, so `query=""` enters Pathway A, embeds `""`, runs an empty FTS query, and averages the empty text embedding into the image embedding. The same trap applies to `negative_query = Some("")`.
         * Normalize blank/whitespace-only `query` and `negative_query` to `None` in `to_search_config` / `search_by_media_items` (and in `search_by_image` before branching on `query`).
@@ -110,8 +113,11 @@
         * `recordHistory(query)`, `removeHistoryItem(query)`, `clearHistory()`, `setPlaceholder(text)`, `clearAll()`.
 * **Repository (`domain/repository/SearchRepository.kt`, `data/repository/SearchRepositoryImpl.kt`):**
     * Application-scoped lazy dependency in `AppContainer` (NOT added to `warmUp()` so cold-start TTID is unaffected).
-    * In-memory `filterRanges: StateFlow<SearchFilterRanges?>` with `SingleFlightGroup` deduplication (`ensureFilterRangesLoaded(force = false)`). Keep cached ranges on refresh failure.
+    * In-memory `filterRanges: StateFlow<SearchFilterRanges?>` with `SingleFlightGroup` deduplication (`ensureFilterRangesLoaded(force = false)`). Keep cached ranges on refresh failure or when `SingleFlightGroup.load(...)` returns `null` (last waiter left/cancelled) so the next open retries cleanly.
     * In-memory bounded LRU result cache (e.g. `12–16` entries keyed by `SearchQueryRequest` + `offset = 0`) for instant back/filter-toggle switching; bypassed on pull-to-refresh (`force = true`).
+        * Cache raw `SearchPage` (`SimpleTimelineItem` list) only — never `TimelineMediaProjection` or `TimelineLayoutIndex`.
+        * Prune deleted cloud IDs from cached entries on `MediaRefreshCoordinator.cloudItemsChanges` deletions (or use a short TTL) so re-running a recent search doesn't briefly resurrect a just-binned item.
+        * Normalize `similarIds` (sorted + distinct) if caching similar-search results, or skip caching them.
     * `suspend fun search(request: SearchQueryRequest, limit: Int = 500, offset: Int = 0, useCache: Boolean = true): Result<SearchPage>` returning `items: ImmutableList<SimpleTimelineItem>` (always omitting blank `query` and `negativeQuery` as `null`) and `hasMore: Boolean = items.size >= limit`.
         * Note: chunk/cap `similarIds` safely (e.g., trim/distinct/non-blank, cap at `50` items — ~1,850 chars comma-separated, well under nginx's default 8 KB header buffer — with a user-facing note or documented cap).
     * `suspend fun getSuggestions(query: String, limit: Int = 10): Result<ImmutableList<SearchSuggestionItem>>` — returns empty for blank query; combines local history matches (up to `3`, case-insensitive substring match) before API suggestions, suppressing `SEARCH`-type API duplicates that match a history entry case-insensitively while always keeping `ALBUM`, `PERSON`, and `LOCATION` entities (matching `SearchBar.vue`), capped at `10` total.
@@ -132,35 +138,37 @@
 * **Reusable date-range picker (`ui/components/DateRangePickerSheet.kt` or `features/search/components/DateRangeFilterSheet.kt`):**
     * Designed to be reused directly by Phase 10's `MapRoute`.
     * Supports both **month** granularity (presence/gap month bars or clean month/year range selectors derived from `SearchFilterRanges.availableMonths` — note `/api/search/params` returns distinct month dates with **no photo counts**, so true count-height histogram bars would require extending that endpoint) and **day** granularity (Material 3 `DateRangePicker`), with clear/reset action and UTC boundary formatting.
-    * Keep pure range-bucketing and label-formatting logic in a JVM-testable helper.
+    * Keep pure range-bucketing and label-formatting logic in a JVM-testable helper, and memoize month bar models (`remember(availableMonths)`) so dragging range sliders never allocates per frame.
 * **Search ViewModel (`features/search/SearchViewModel.kt`):**
     * Reusable for both `MainDestination.SEARCH` (session-scoped in `AuthenticatedSession`) and `SimilarSearchRoute` (entry-scoped in 9D).
     * Owns a screen-owned `RemoteTimelineProjectionSource(groupingMode = currentGroupingMode, linkLocalCopies = true, removeOnCloudDelete = true)` — **note:** `groupingMode` is currently an immutable `private val` in `RemoteTimelineProjectionSource.kt`. When toggling between `SearchSortBy.Relevancy` (`FLAT`) and `SearchSortBy.Date` (`BY_MONTH`), either rebuild the projection source or add a `setGroupingMode(mode)` method synchronized under `mutationMutex`/`stateLock` (since `handleCloudItemsChange`, `handleRedirect`, and `handleLocalCopiesRemoved` run on `dispatchers.default` and call `finalizeItems()`).
     * **Result lifecycle & cancellation:**
         * Cancel any superseded search job (`searchJob?.cancel()`) and gate writes with a monotonic `requestGeneration` counter so slower earlier queries never overwrite newer results.
         * Advance `nextOffset += rawPage.items.size` using the **raw server page count before client-side `cloudId` dedupe** (matching `SearchView.vue:183`), so duplicate tie-breaker rows never shift the offset backwards.
+        * On `loadMore()`, hydrate **only the newly fetched page** via `hydrator.hydrate(newPage, groupingMode = TimelineGroupingMode.FLAT, linkLocalCopies = true)`, merge/dedupe by `cloudId` with the existing `List<TimelineMediaProjection>`, and re-sort in memory only when `groupingMode == BY_MONTH` (avoids O(P²) SQLite `getAllByCloudIds` re-hydration of previous pages).
         * Re-sort accumulated paginated results client-side:
             * `DATE` (`TimelineGroupingMode.BY_MONTH`): sort **all** accumulated items via `RemoteMediaHydrator` `(yearMonth, sortTimestamp, id) DESC` (and deduplicate by `cloudId`) so page boundaries and cross-timezone timestamps never split a month header or emit duplicate `header_$yearMonth` keys.
             * `RELEVANCY` (`TimelineGroupingMode.FLAT`): preserve server order and deduplicate by `cloudId`.
-        * Support infinite scroll pagination (`loadMore()` when near the end of `LazyColumn`, guarded by `!isLoading && !isLoadingMore && hasMore && isOnline`), matching web's `SEARCH_LIMIT = 500`.
+        * Support infinite scroll pagination (`loadMore()` when near the end of `LazyColumn`, guarded by `!isLoading && !isLoadingMore && hasMore && isOnline`), matching web's `SEARCH_LIMIT = 500`. Do **not** eagerly prefetch page 2 (each server page re-runs the full HNSW scan and `MATERIALIZED` CTE).
     * **Suggestions lifecycle:**
-        * Debounce typing by `~150–200ms` (`distinctUntilChanged`) before calling `getSuggestions`.
+        * Debounce typing by `~150–200ms` (`distinctUntilChanged`), cancel superseded suggestion requests (`suggestionsJob?.cancel()` / `collectLatest`), and gate writes with a monotonic generation counter so slow earlier responses never overwrite newer ones.
+        * Because Postgres `pg_trgm` GIN indexes cannot accelerate 1–2 char `ILIKE '%q%'` queries (causing seq scans across `object`, `location`, `person`, and `album`), consider serving **local-history-only** suggestions for 1-char input and only calling `/api/search/suggestions` once `query.trim().length >= 2`.
         * When input is focused and blank, show top `6` recent history items (with optional per-item delete `×` and `"Clear history"`).
         * Keep an optional `peopleRepository.people` lookup (in-memory only, no forced network call) to enrich `PERSON` suggestion avatars and filter-sheet people rows with `faceThumbId`/`mainClusterId` so `PersonImageRequests.avatarRequest(..., PersonAvatarSize.Compact)` avoids `/api/people/{id}/thumbnail` redirects when cached.
     * **Layout & selection:**
         * Mirror `CameraDetailViewModel` / `PersonDetailViewModel`: combine `viewport` with `gridScalePreferencesSource` (`GridScaleViewer.SEARCH`) and compute `TimelineLayoutIndex` via `CalculateTimelineLayoutUseCase` inside `.mapLatest { ... }` with `debounceAfterFirst`.
         * Expose `selection = MediaSelectionController()`, `selectionSummary` (`hasOwnedCloud = summary.hasCloud`), `shareSelection()` (via `MediaSelectionUseCase.shareProjections`), `backUpSelection()`, `deleteSelection(mode)`, and `findSimilarSelection()` (9D).
-    * **No eager startup work:** Keep `SearchViewModel.init` free of network calls! Fetch `filterRanges` and refresh the random placeholder suggestion lazily the first time `MainDestination.SEARCH` is opened (or `SimilarSearchRoute` mounts).
+    * **No eager startup work:** Keep `SearchViewModel.init` free of network calls! Fetch `filterRanges` lazily the first time `MainDestination.SEARCH` opens (or `SimilarSearchRoute` mounts). Refresh the random placeholder suggestion lazily on `MainDestination.SEARCH` open **only** (at most once per session) — **skip it on `SimilarSearchRoute`**, which doesn't show the placeholder hint (`GET /api/search/suggestions/random` random-sorts all distinct object tags plus three location aggregations).
 * **Search UI (`features/search/SearchScreen.kt`, `SearchBarHeader.kt`, `SearchFilterSheet.kt`, `SearchSuggestionsPanel.kt`):**
     * **Top search bar (replaces `PhotosTopBar` when `destination == MainDestination.SEARCH`):**
         * Back arrow (returns to `lastNonSearchTab` via `onBackFromSearch`, or pops `SimilarSearchRoute`), rounded pill text input (`CircleShape`, `surfaceContainerHigh`, `ImeAction.Search`, clear `×` button, dynamic placeholder `"Search “${placeholder}”"` or `"Search photos"`), and trailing `Filters` icon/pill button with active-count dot/badge.
-        * In `SimilarSearchRoute` (9D), show a compact horizontal strip of seed item thumbnails (up to `8` + `"+N"` avatar, matching `SearchView.vue`) with a clear `×` button when exiting/clearing similarity seeds.
+        * In `SimilarSearchRoute` (9D), show a compact horizontal strip of seed item thumbnails (up to `8` + `"+N"` avatar, matching `SearchView.vue`) with a clear `×` button when exiting/clearing similarity seeds. Pass a ladder-snapped `heightPx = 240` to `MediaImageRequests.previewRequest()` (not its `1440`/`720` defaults) so tiny `65.dp` tiles hit `240p.avif`.
     * **Active filter chips & sort row (scrollable horizontal row below search bar):**
         * Filter chips for active date range, media type, people (formatted `"A and B"` / `"A or B"`), countries (ISO code + name), and exclude query (`Exclude: "…"`), each individually removable, plus `"Clear all"` when >1 filter is active.
         * Sort toggle pill: **`Relevancy`** vs **`Date`**. Locked to `Date` (disabled / read-only indicator) when `isFilterOnlyBrowse == true`, matching `SearchFilterMenu.vue`.
     * **Suggestions overlay (shown when search field is focused):**
         * List of suggestions with distinct icons: `History` (`HISTORY`), `Search` (`SEARCH`), `PhotoAlbum` (`ALBUM`), `LocationOn` (`LOCATION`), and circular avatar via `PersonImageRequests.avatarRequest(..., Compact)` (`PERSON`).
-        * Bold/highlight matched substring cleanly (pure Kotlin span builder, escaping no regex — use `indexOf(ignoreCase = true)`).
+        * Bold/highlight matched substring cleanly (pure Kotlin span builder, escaping no regex — use `indexOf(ignoreCase = true)`), memoized via `remember(suggestion.text, query)` so cursor blink and IME animation frames don't reallocate `AnnotatedString`s.
         * **Navigation rule (strictly matching web):**
             * `ALBUM` → navigate to `AlbumDetailRoute(suggestion.id)` (if non-null).
             * `PERSON` → navigate to `PersonDetailRoute(suggestion.id)` (if non-null).
@@ -169,11 +177,12 @@
     * **Filter bottom sheet (`SearchFilterSheet`, `ModalBottomSheet`, `PhotosRadii.Sheet = 30.dp`):**
         * **Date range** row/card opening `DateRangeFilterSheet` (month histogram + day range picker).
         * **Media type** segmented/chip group: `All`, `Photos`, `Videos`, `360 Photos`.
-        * **People** searchable multi-select list (from `filterRanges.people`, circular avatars via `PersonImageRequests`) + `"Must include all selected people"` checkbox/switch shown when `selectedPeople.size >= 2`.
-        * **Countries** searchable multi-select list (from `filterRanges.countries`).
+        * **People** searchable multi-select list (from `filterRanges.people`, circular avatars via `PersonImageRequests`) inside a keyed `LazyColumn` (so hundreds of named people don't compose or fire hundreds of simultaneous `256px` avatar requests at once) + `"Must include all selected people"` checkbox/switch shown when `selectedPeople.size >= 2`.
+        * **Countries** searchable multi-select list (from `filterRanges.countries`) inside a keyed `LazyColumn`.
         * **Exclude** text input (`"E.g. orange"` — helper explaining semantic + text exclusion).
-        * Apply immediately or via explicit `"Show results"` / `"Reset"` footer (prefer draft + `"Apply"` so users don't fire 5 intermediate network searches while picking filters; single chip removals on the results screen apply immediately).
+        * Keep draft filter state local to `SearchFilterSheet` (typing in **Exclude** or toggling checkboxes never recomposes the grid behind the scrim) and apply via explicit `"Show results"` / `"Reset"` footer so users don't fire intermediate network searches while picking filters; single chip removals on the results screen apply immediately.
     * **Results grid (`JustifiedMediaGrid`):**
+        * Observe `selection` as `State<MediaSelectionState>` (matching `MainScreen.kt:138`) so toggling checkboxes only recomposes the affected tile and `SelectionChrome`, never `JustifiedMediaGrid` or `SearchBarHeader`.
         * Reuse `JustifiedMediaGrid` with `rememberTimelineLazyListState()`, `TimelineGroupingMode.BY_MONTH` (`Date` sort, showing month headers + year/month scrubber + date pill) or `TimelineGroupingMode.FLAT` (`Relevancy` sort, thumb-only scrubber), `gridScale = layout.gridScale`, `onGridScaleChange`/`onGridScaleCommit`, a dedicated `rememberPullToRefreshState` wired to `searchViewModel.refresh()` (bypassing the LRU cache, not `MainScreen`'s timeline-sync one), `SelectionChrome` (`Share`, `Add to album`, `Bin`, `Back up`, `Delete from device`, and `Find similar` in 9D).
         * `JustifiedMediaGrid` currently has no footer slot or near-end callback: add an optional `trailingContent: (@Composable () -> Unit)? = null` item after `itemsIndexed(layout.rows)` (leaves `leadingItemCount`, scrubber, date pill, and `scrollToMediaIfNeeded` indices unaffected) for the `isLoadingMore` spinner, and trigger `loadMore()` via `snapshotFlow` observing `listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index`.
         * Clean states:
@@ -221,7 +230,7 @@
     * Wire `onFindSimilar` across `TimelineScreen`/`MainScreen`, `DeviceFolderDetailScreen`, `AlbumDetailScreen`, `CameraDetailScreen`, `PersonDetailScreen`, and `SearchScreen`.
 * **Verification (9D):**
     * **JVM unit tests:**
-        * `SearchViewModelTest`: initial empty/loading/error/offline states, debounced suggestions, history vs `SEARCH`/`ALBUM`/`PERSON`/`LOCATION` dispatch, `requestGeneration` race cancellation, `isFilterOnlyBrowse` locking sort to `Date`, `BY_MONTH` cross-timezone sort across paginated pages (`offset = 0`, `offset = 500`), `hasMore` pagination, `Search` `GridScaleViewer.SEARCH` persistence, `SimilarSearch` missing-embedding `4xx` handling, and `clearSelection`/back precedence.
+        * `SearchViewModelTest`: initial empty/loading/error/offline states, debounced suggestions (including cancellation/generation guard and 1-char history-only gating if used), history vs `SEARCH`/`ALBUM`/`PERSON`/`LOCATION` dispatch, `requestGeneration` race cancellation, `isFilterOnlyBrowse` locking sort to `Date`, incremental page hydration on `loadMore()` (only new page hits Room), `BY_MONTH` cross-timezone sort across paginated pages (`offset = 0`, `offset = 500`), `hasMore` pagination, `Search` `GridScaleViewer.SEARCH` persistence, `SimilarSearch` skipping `refreshPlaceholderSuggestion()` and handling missing-embedding `404`, and `clearSelection`/back precedence.
         * `MediaViewerViewModelTest` / capability checks: `isFindSimilarVisible` hidden in Bin, hidden for `LOCAL_ONLY`, and hidden when `!hasThumbnails`; `isFindSimilarEnabled` disabled when offline/missing and enabled for analyzed cloud/synced items.
         * `ViewerStackState` test confirming `ViewerSource.Search` stays dropped on process-death restore while `SimilarSearchRoute` remains reconstructible.
     * **Quality gate (`android/`):** `./gradlew qualityCheck` (Spotless, Android Lint + `compose-lint-checks`, JVM unit tests, debug/release/benchmark builds).
