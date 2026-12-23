@@ -100,6 +100,8 @@ data class MediaViewerUiState(
     val allowPermanentDelete: Boolean = false,
     /** Album the viewer was opened from (`ViewerSource.Album`); its info-panel row stays inert. */
     val sourceAlbumId: String? = null,
+    /** Person the viewer was opened from (`ViewerSource.Person`); their info-panel tile stays inert. */
+    val sourcePersonId: String? = null,
 ) {
     val activeDetails: MediaDetails?
         get() = detailsById[activeMediaId]

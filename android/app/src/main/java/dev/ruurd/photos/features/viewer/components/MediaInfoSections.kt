@@ -76,6 +76,7 @@ internal fun MediaPeopleSection(
     people: List<MediaPersonUi>,
     baseUrl: String,
     isOnline: Boolean,
+    sourcePersonId: String?,
     onOpenPerson: (personId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -90,11 +91,15 @@ internal fun MediaPeopleSection(
                 key = { it.id },
                 contentType = { "viewer_person" },
             ) { person ->
+                val isCurrentPerson = person.id == sourcePersonId
+                val openPerson = { onOpenPerson(person.id) }
                 MediaPersonPreview(
                     person = person,
                     baseUrl = baseUrl,
                     isOnline = isOnline,
-                    onOpenPerson = onOpenPerson,
+                    // The person the viewer was opened from stays inert; others still navigate.
+                    isCurrentPerson = isCurrentPerson,
+                    onClick = if (isCurrentPerson) null else openPerson,
                 )
             }
         }
@@ -106,18 +111,28 @@ private fun MediaPersonPreview(
     person: MediaPersonUi,
     baseUrl: String,
     isOnline: Boolean,
-    onOpenPerson: (personId: String) -> Unit,
+    isCurrentPerson: Boolean,
+    onClick: (() -> Unit)?,
 ) {
     val description = if (person.isUnnamed) {
-        "Open Unnamed person"
+        if (isCurrentPerson) "Unnamed person" else "Open Unnamed person"
     } else {
-        "Open ${person.displayName}"
+        if (isCurrentPerson) person.displayName else "Open ${person.displayName}"
     }
     Column(
         modifier = Modifier
             .width(88.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable { onOpenPerson(person.id) }
+            .then(
+                // The person the viewer was opened from reads as a status card, not a link.
+                if (isCurrentPerson) {
+                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                } else {
+                    Modifier
+                },
+            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp, horizontal = 6.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),

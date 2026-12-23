@@ -280,6 +280,7 @@ private fun MediaViewerPageContent(
                 transition = transition,
                 isBinMode = uiState.isBinMode,
                 sourceAlbumId = uiState.sourceAlbumId,
+                sourcePersonId = uiState.sourcePersonId,
             )
         }
     }
@@ -376,6 +377,7 @@ private fun InlineMediaInfoPanelLayout(
     transition: MediaViewerTransitionState,
     isBinMode: Boolean,
     sourceAlbumId: String?,
+    sourcePersonId: String?,
 ) {
     Layout(
         content = {
@@ -400,6 +402,7 @@ private fun InlineMediaInfoPanelLayout(
                     .graphicsLayer { alpha = infoPanelAlpha },
                 isBinMode = isBinMode,
                 sourceAlbumId = sourceAlbumId,
+                sourcePersonId = sourcePersonId,
             )
         },
     ) { measurables, constraints ->

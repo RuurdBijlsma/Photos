@@ -59,6 +59,7 @@ fun MediaInfoPanel(
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     isBinMode: Boolean = false,
     sourceAlbumId: String? = null,
+    sourcePersonId: String? = null,
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed, isBinMode) {
         mediaInfoUiModel(
@@ -203,6 +204,7 @@ fun MediaInfoPanel(
                     people = model.people,
                     baseUrl = baseUrl,
                     isOnline = isOnline,
+                    sourcePersonId = sourcePersonId,
                     onOpenPerson = onOpenPerson,
                 )
             }

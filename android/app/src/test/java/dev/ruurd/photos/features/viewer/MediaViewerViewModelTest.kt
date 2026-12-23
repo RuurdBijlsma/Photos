@@ -2653,6 +2653,29 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `sourcePersonId surfaces in ui state so the panel can inert the current person tile`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        source.emit("cloud_c1")
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            sourcePersonId = "person-1",
+        )
+        runCurrent()
+
+        assertEquals("person-1", viewModel.uiState.value.sourcePersonId)
+
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
     fun `restoreActiveItem guards duplicate submits while mutation is in flight`() = testScope.runTest {
         val source = FakeProjectionSource()
         source.emit("cloud_c1", "cloud_c2")
