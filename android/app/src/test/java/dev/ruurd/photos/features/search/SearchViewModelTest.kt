@@ -392,50 +392,49 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `clearing individual filter chips updates state and returns to IDLE when last filter removed`() =
-        testScope.runTest {
-            val repo = FakeSearchRepository()
-            val vm = createViewModel(searchRepository = repo)
-            val stateJob = launch { vm.uiState.collect {} }
-            runCurrent()
+    fun `clearing individual filter chips updates state and returns to IDLE when last filter removed`() = testScope.runTest {
+        val repo = FakeSearchRepository()
+        val vm = createViewModel(searchRepository = repo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
 
-            vm.applyFilters(
-                SearchFilters(
-                    mediaType = SearchMediaType.Photo,
-                    personIds = persistentListOf("p1", "p2"),
-                    allFacesRequired = true,
-                    countryCodes = persistentListOf("NL"),
-                    negativeQuery = "blur",
-                    startDate = LocalDate.of(2024, 1, 1),
-                    endDate = LocalDate.of(2024, 1, 31),
-                ),
-            )
-            runCurrent()
+        vm.applyFilters(
+            SearchFilters(
+                mediaType = SearchMediaType.Photo,
+                personIds = persistentListOf("p1", "p2"),
+                allFacesRequired = true,
+                countryCodes = persistentListOf("NL"),
+                negativeQuery = "blur",
+                startDate = LocalDate.of(2024, 1, 1),
+                endDate = LocalDate.of(2024, 1, 31),
+            ),
+        )
+        runCurrent()
 
-            vm.clearDateFilter()
-            runCurrent()
-            assertNull(vm.uiState.value.filters.startDate)
-            assertNull(vm.uiState.value.filters.endDate)
+        vm.clearDateFilter()
+        runCurrent()
+        assertNull(vm.uiState.value.filters.startDate)
+        assertNull(vm.uiState.value.filters.endDate)
 
-            vm.clearMediaTypeFilter()
-            runCurrent()
-            assertEquals(SearchMediaType.All, vm.uiState.value.filters.mediaType)
+        vm.clearMediaTypeFilter()
+        runCurrent()
+        assertEquals(SearchMediaType.All, vm.uiState.value.filters.mediaType)
 
-            vm.clearPeopleFilter()
-            runCurrent()
-            assertTrue(vm.uiState.value.filters.personIds.isEmpty())
-            assertFalse(vm.uiState.value.filters.allFacesRequired)
+        vm.clearPeopleFilter()
+        runCurrent()
+        assertTrue(vm.uiState.value.filters.personIds.isEmpty())
+        assertFalse(vm.uiState.value.filters.allFacesRequired)
 
-            vm.clearCountriesFilter()
-            runCurrent()
-            assertTrue(vm.uiState.value.filters.countryCodes.isEmpty())
+        vm.clearCountriesFilter()
+        runCurrent()
+        assertTrue(vm.uiState.value.filters.countryCodes.isEmpty())
 
-            vm.clearNegativeQueryFilter()
-            runCurrent()
-            assertEquals("", vm.uiState.value.filters.negativeQuery)
-            assertEquals(SearchContentState.IDLE, vm.uiState.value.contentState)
-            stateJob.cancel()
-        }
+        vm.clearNegativeQueryFilter()
+        runCurrent()
+        assertEquals("", vm.uiState.value.filters.negativeQuery)
+        assertEquals(SearchContentState.IDLE, vm.uiState.value.contentState)
+        stateJob.cancel()
+    }
 
     @Test
     fun `applyFilters resets allFacesRequired when fewer than two people selected`() = testScope.runTest {
@@ -570,8 +569,7 @@ class SearchViewModelTest {
         val suggestionCalls = mutableListOf<String>()
         var placeholderRefreshCount = 0
 
-        override suspend fun ensureFilterRangesLoaded(force: Boolean): Result<SearchFilterRanges> =
-            filterRangesHandler(force)
+        override suspend fun ensureFilterRangesLoaded(force: Boolean): Result<SearchFilterRanges> = filterRangesHandler(force)
 
         override suspend fun search(
             request: SearchQueryRequest,

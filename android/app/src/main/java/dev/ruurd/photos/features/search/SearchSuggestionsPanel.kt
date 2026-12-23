@@ -291,8 +291,11 @@ private fun SuggestionLeadingIcon(
 
 private fun suggestionSubtitle(type: SearchSuggestionKind): String? = when (type) {
     SearchSuggestionKind.ALBUM -> "Album"
+
     SearchSuggestionKind.PERSON -> "Person"
+
     SearchSuggestionKind.LOCATION -> "Place"
+
     SearchSuggestionKind.HISTORY,
     SearchSuggestionKind.SEARCH,
     -> null
