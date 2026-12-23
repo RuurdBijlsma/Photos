@@ -57,6 +57,7 @@ import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
 import dev.ruurd.photos.data.repository.PeopleRepositoryImpl
+import dev.ruurd.photos.data.repository.PersonProjectionSource
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RoomPendingAlbumStore
 import dev.ruurd.photos.data.repository.TimelineProjectionStore
@@ -106,6 +107,7 @@ import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.people.PeopleViewModel
+import dev.ruurd.photos.features.people.PersonDetailViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
@@ -204,6 +206,7 @@ interface AppContainer {
     fun cameraDetailViewModelFactory(make: String, model: String): ViewModelProvider.Factory
     fun binViewModelFactory(): ViewModelProvider.Factory
     fun peopleViewModelFactory(): ViewModelProvider.Factory
+    fun personDetailViewModelFactory(personId: String): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -882,6 +885,29 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
+    override fun personDetailViewModelFactory(personId: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            PersonDetailViewModel(
+                personId = personId,
+                peopleRepository = peopleRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
+            )
+        }
+    }
+
     override fun backupSettingsViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             BackupSettingsViewModel(
@@ -988,9 +1014,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             dispatchers = dispatchers,
         )
 
+        is ViewerSource.Person -> PersonProjectionSource(
+            personId = source.personId,
+            peopleRepository = peopleRepository,
+            hydrator = remoteMediaHydrator,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+
         is ViewerSource.Camera,
         ViewerSource.Bin,
-        is ViewerSource.Person,
         is ViewerSource.Location,
         ViewerSource.Search,
         ViewerSource.Map,

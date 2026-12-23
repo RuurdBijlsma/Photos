@@ -35,6 +35,7 @@ class ViewerStackStateTest {
         assertNull(decodeViewerSource(ViewerSource.Explore.encode()))
         assertNull(decodeViewerSource("camera:bad"))
         assertNull(decodeViewerSource("camera:5:short"))
+        assertNull(decodeViewerSource("person:"))
         assertNull(decodeViewerSource("unknown"))
     }
 
@@ -62,6 +63,14 @@ class ViewerStackStateTest {
             sourceCorners = TileCornerRadii.Zero,
             source = ViewerSource.Bin,
         )
+        state.open(
+            entryId = "e4",
+            mediaId = "m4",
+            sourceRect = null,
+            sourceCorners = TileCornerRadii.Zero,
+            source = ViewerSource.Person(personId = "person-4"),
+        )
+        state.updateActiveMediaId("e4", "m4-latest")
 
         val saved = with(ViewerStackState.Saver) { SaverScope { true }.save(state) }
         val restored = requireNotNull(ViewerStackState.Saver.restore(requireNotNull(saved)))
@@ -69,8 +78,12 @@ class ViewerStackStateTest {
         assertTrue("e1" in restored)
         assertFalse("e2" in restored)
         assertTrue("e3" in restored)
+        assertTrue("e4" in restored)
         assertEquals(ViewerSource.Camera(make = "Make", model = "Model"), restored["e1"]?.source)
         assertFalse(restored["e1"]?.animateOnAppear ?: true)
         assertEquals(ViewerSource.Bin, restored["e3"]?.source)
+        assertEquals(ViewerSource.Person(personId = "person-4"), restored["e4"]?.source)
+        assertEquals("m4-latest", restored["e4"]?.mediaId)
+        assertFalse(restored["e4"]?.animateOnAppear ?: true)
     }
 }

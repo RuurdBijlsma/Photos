@@ -6,24 +6,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -116,6 +106,8 @@ import dev.ruurd.photos.features.main.components.MainNavTab
 import dev.ruurd.photos.features.people.PeopleEditActions
 import dev.ruurd.photos.features.people.PeopleOverviewScreen
 import dev.ruurd.photos.features.people.PeopleViewModel
+import dev.ruurd.photos.features.people.PersonDetailScreen
+import dev.ruurd.photos.features.people.PersonDetailViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
@@ -255,6 +247,13 @@ internal fun AuthenticatedSession(
         var pendingTimelineScrollMediaId by rememberSaveable { mutableStateOf<String?>(null) }
 
         fun pendingScrollSignalFor(entryId: String): PendingScrollSignal = pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
+
+        fun clearEntryViewerState(entryId: String) {
+            hiddenMediaByEntry.remove(entryId)
+            pendingScrollSignals.remove(entryId)?.clear()
+            viewerStack.remove(entryId)
+            sessionHolder.clearViewerStore(entryId)
+        }
 
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentTopEntryId = currentBackStackEntry?.id
@@ -980,8 +979,102 @@ internal fun AuthenticatedSession(
                         onPersonDropped = peopleViewModel::onPersonDropped,
                     )
                 }
-                composable<PersonDetailRoute> {
-                    PersonDetailPlaceholderScreen(onBack = { navController.popBackStack() })
+                composable<PersonDetailRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val personId = backStackEntry.toRoute<PersonDetailRoute>().personId
+                    val mainUiState by mainViewModel.uiState.collectAsState()
+                    val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val personDetailViewModel: PersonDetailViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_person_$personId",
+                        factory = container.personDetailViewModelFactory(personId),
+                    )
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            if (mediaId != null) {
+                                hiddenMediaByEntry[entryId] = mediaId
+                            } else {
+                                hiddenMediaByEntry.remove(entryId)
+                            }
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack.updateActiveMediaId(entryId, activeId)
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry.remove(entryId)
+                            viewerStack.remove(entryId)
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenNewAlbum = { targetAlbumId ->
+                            openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
+                        },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
+                        },
+                        onAlbumAdded = { targetAlbumId, message ->
+                            offerAlbumAdded(entryId, targetAlbumId, message)
+                        },
+                        onJumpToTimeline = ::jumpToTimeline,
+                        projectionSourceOverride = personDetailViewModel.projectionSource,
+                        allowJumpToTimeline = true,
+                    ) { _, entryHiddenMediaId, pendingScrollSignal ->
+                        PersonDetailScreen(
+                            viewModel = personDetailViewModel,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
+                            hiddenMediaId = entryHiddenMediaId,
+                            pendingScrollSignal = pendingScrollSignal,
+                            onUndoAvailable = ::offerUndo,
+                            onOpenAlbum = { targetAlbumId ->
+                                navController.navigate(AlbumDetailRoute(targetAlbumId))
+                            },
+                            onAlbumCreated = ::openNewAlbum,
+                            onBack = { navController.popBackStack() },
+                            onRedirectToPerson = { survivorId ->
+                                clearEntryViewerState(entryId)
+                                navController.navigate(PersonDetailRoute(survivorId)) {
+                                    popUpTo(backStackEntry.destination.id) { inclusive = true }
+                                }
+                            },
+                            onNavigateToPeople = {
+                                clearEntryViewerState(entryId)
+                                val previous = navController.previousBackStackEntry
+                                if (previous?.destination?.hasRoute<PeopleRoute>() == true) {
+                                    navController.popBackStack()
+                                } else {
+                                    navController.navigate(PeopleRoute) {
+                                        popUpTo(backStackEntry.destination.id) { inclusive = true }
+                                    }
+                                }
+                            },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Person(personId),
+                                )
+                            },
+                        )
+                    }
                 }
                 composable<FreeUpSpaceRoute> { backStackEntry ->
                     val freeUpSpaceViewModel: FreeUpSpaceViewModel = viewModel(
@@ -1001,43 +1094,6 @@ internal fun AuthenticatedSession(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 140.dp, start = 16.dp, end = 16.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PersonDetailPlaceholderScreen(
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        TopAppBar(
-            title = { Text("Person") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                    )
-                }
-            },
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "Person details will appear here in the next update.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1305,7 +1361,7 @@ internal fun decodeViewerSource(encoded: String): ViewerSource? = when {
     encoded.startsWith("album:") -> ViewerSource.Album(encoded.removePrefix("album:"))
     encoded.startsWith("camera:") -> decodeCameraSource(encoded.removePrefix("camera:"))
     encoded == "bin" -> ViewerSource.Bin
-    encoded.startsWith("person:") -> ViewerSource.Person(encoded.removePrefix("person:"))
+    encoded.startsWith("person:") -> encoded.removePrefix("person:").takeIf { it.isNotBlank() }?.let(ViewerSource::Person)
     encoded.startsWith("location:") -> ViewerSource.Location(encoded.removePrefix("location:"))
     encoded == "search" || encoded == "map" || encoded == "explore" -> null
     else -> null

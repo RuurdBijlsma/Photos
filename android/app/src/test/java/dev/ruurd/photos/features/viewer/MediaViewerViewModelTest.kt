@@ -2768,6 +2768,43 @@ class MediaViewerViewModelTest {
         viewModel.viewModelScope.cancel()
     }
 
+    @Test
+    fun `restored person viewer resolves initial item through Loading to Loaded without transient missing state`() = testScope.runTest {
+        val source = FakeProjectionSource()
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c2",
+            timelineProjectionStore = source,
+            mediaRepository = FakeMediaRepository(),
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+
+        val loading = viewModel.uiState.value
+        assertTrue(loading.isProjectionLoading)
+        assertFalse(loading.isActiveItemMissing)
+        assertEquals("cloud_c2", loading.activeMediaId)
+
+        source.emit("cloud_c3", "cloud_c2", "cloud_c1")
+        runCurrent()
+
+        val loaded = viewModel.uiState.value
+        assertFalse(loaded.isProjectionLoading)
+        assertFalse(loaded.isActiveItemMissing)
+        assertEquals("cloud_c2", loaded.activeMediaId)
+        assertEquals(1, loaded.initialIndex)
+        assertEquals(listOf("cloud_c3", "cloud_c2", "cloud_c1"), loaded.items.map { it.id })
+
+        source.emit()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isActiveItemMissing)
+
+        viewModel.viewModelScope.cancel()
+    }
+
     private suspend fun rotationRepository(): FakeMediaRepository {
         val repo = FakeMediaRepository()
         repo.upsertAll(
