@@ -127,7 +127,7 @@ fun SearchScreen(
 
     val showFilterChipsRow = !uiState.isSuggestionsFocused &&
         (uiState.filters.hasActiveFilters || uiState.hasSearched)
-    val showSeedStrip = uiState.isSimilarMode
+    val showSeedStrip = uiState.isSimilarMode && !uiState.isSuggestionsFocused
     val chromeBarHeight = SearchBarContentHeight +
         (if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp) +
         (if (showSeedStrip) SimilarSeedStripHeight else 0.dp)
