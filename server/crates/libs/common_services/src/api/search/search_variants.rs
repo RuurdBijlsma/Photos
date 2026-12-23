@@ -7,6 +7,7 @@ use pgvector::Vector;
 use sqlx::PgPool;
 use std::sync::Arc;
 
+#[allow(clippy::too_many_lines)]
 pub async fn basic_search_media(
     user_id: i32,
     pool: &PgPool,
