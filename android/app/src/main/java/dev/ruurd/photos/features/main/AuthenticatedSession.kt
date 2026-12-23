@@ -329,6 +329,22 @@ internal fun AuthenticatedSession(
             }
         }
 
+        fun openPersonFromViewer(sourceEntryId: String, personId: String) {
+            val topEntry = navController.currentBackStackEntry
+            if (topEntry == null || topEntry.id != sourceEntryId) return
+            val alreadyOnPerson = topEntry.destination.hasRoute<PersonDetailRoute>() &&
+                topEntry.toRoute<PersonDetailRoute>().personId == personId
+            hiddenMediaByEntry.remove(sourceEntryId)
+            if (alreadyOnPerson) {
+                pendingScrollSignals[sourceEntryId]?.clear()
+                viewerStack.remove(sourceEntryId)
+                sessionHolder.clearViewerStore(sourceEntryId)
+            } else {
+                viewerStack.suspendForPush(sourceEntryId)
+                navController.navigate(PersonDetailRoute(personId))
+            }
+        }
+
         fun openCameraFromViewer(
             sourceEntryId: String,
             make: String,
@@ -479,6 +495,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { albumId ->
                             openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
                         },
@@ -612,6 +629,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { albumId ->
                             openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
                         },
@@ -699,6 +717,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
@@ -804,6 +823,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
@@ -882,6 +902,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
@@ -1022,6 +1043,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
@@ -1136,6 +1158,7 @@ private fun ViewerHost(
     onDismissFinished: () -> Unit,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenPerson: (personId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
@@ -1201,6 +1224,7 @@ private fun ViewerHost(
                         albumPickerState = albumPickerState,
                         albumPickerActions = albumPickerActions,
                         onOpenAlbum = onOpenAlbum,
+                        onOpenPerson = onOpenPerson,
                         onOpenNewAlbum = onOpenNewAlbum,
                         onOpenCamera = onOpenCamera,
                         onAlbumAdded = onAlbumAdded,
@@ -1405,6 +1429,7 @@ private fun SessionMediaViewer(
     albumPickerState: AlbumPickerUiState,
     albumPickerActions: AlbumPickerActions,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenPerson: (personId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
@@ -1453,6 +1478,7 @@ private fun SessionMediaViewer(
         albumPickerState = albumPickerState,
         albumPickerActions = albumPickerActions,
         onOpenAlbum = onOpenAlbum,
+        onOpenPerson = onOpenPerson,
         onOpenNewAlbum = onOpenNewAlbum,
         onOpenCamera = onOpenCamera.takeIf { source != ViewerSource.Bin },
         onAlbumAdded = onAlbumAdded,
