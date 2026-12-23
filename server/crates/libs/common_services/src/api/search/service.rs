@@ -1,5 +1,6 @@
 use crate::api::app_error::AppError;
 use crate::api::search::cache::{get_cached_image_embedding, get_cached_text_embedding};
+use crate::api::search::handler_utils::normalize_optional_query;
 use crate::api::search::interfaces::{
     SearchFilterRanges, SearchMediaConfig, SearchMediaType, SearchSortBy, VisionQuery,
 };
@@ -18,17 +19,22 @@ use std::sync::Arc;
 pub async fn search_media(
     user_id: i32,
     pool: &PgPool,
-    embedder: Arc<TextEmbedder>,
+    embedder: Option<Arc<TextEmbedder>>,
     query: Option<String>,
-    config: SearchMediaConfig,
+    mut config: SearchMediaConfig,
 ) -> Result<Vec<SimpleTimelineItem>, AppError> {
-    let query = query.unwrap_or_default();
-    if query.trim().is_empty() {
+    let query = normalize_optional_query(query);
+    config.negative_query = normalize_optional_query(config.negative_query);
+
+    let Some(query) = query else {
         if has_active_filters(&config) {
             return filter_only_search_media(user_id, pool, config).await;
         }
         return Ok(vec![]);
-    }
+    };
+
+    let embedder = embedder
+        .ok_or_else(|| AppError::Internal(eyre!("Text embedder is required for text search")))?;
 
     if config.media_type == SearchMediaType::All
         && config.sort_by == SearchSortBy::Relevancy
@@ -47,15 +53,18 @@ pub async fn search_media(
 pub async fn search_by_media_items(
     user_id: i32,
     pool: &PgPool,
-    text_embedder: Arc<TextEmbedder>,
-    vision_embedder: Arc<VisionEmbedder>,
+    text_embedder: Option<Arc<TextEmbedder>>,
+    vision_embedder: Option<Arc<VisionEmbedder>>,
     query: Option<String>,
-    config: SearchMediaConfig,
+    mut config: SearchMediaConfig,
     media_item_ids: &[String],
 ) -> Result<Vec<SimpleTimelineItem>, AppError> {
     if media_item_ids.is_empty() {
         return Ok(vec![]);
     }
+
+    let query = normalize_optional_query(query);
+    config.negative_query = normalize_optional_query(config.negative_query);
 
     // Query the database to calculate the average embedding vector of the specified media items
     let row = sqlx::query!(
@@ -73,7 +82,7 @@ pub async fn search_by_media_items(
     let avg_embedding = row
         .embedding
         .ok_or_else(|| {
-            AppError::Internal(eyre!("No embeddings found for the specified media items"))
+            AppError::NotFound("No embeddings found for the specified media items".to_string())
         })?
         .to_vec();
 
@@ -95,20 +104,26 @@ pub async fn search_by_media_items(
 pub async fn search_by_image(
     user_id: i32,
     pool: &PgPool,
-    text_embedder: Arc<TextEmbedder>,
-    vision_embedder: Arc<VisionEmbedder>,
+    text_embedder: Option<Arc<TextEmbedder>>,
+    vision_embedder: Option<Arc<VisionEmbedder>>,
     query: Option<String>,
     img: VisionQuery,
-    config: SearchMediaConfig,
+    mut config: SearchMediaConfig,
     exclude_ids: Vec<String>,
 ) -> Result<Vec<SimpleTimelineItem>, AppError> {
+    let query = normalize_optional_query(query);
+    config.negative_query = normalize_optional_query(config.negative_query);
+
     // 1. Spawn vision embedding (CPU-bound / blocking task)
     let pool_clone = pool.clone();
     let model_id_clone = config.embedder_model_id.clone();
     let image_task = tokio::spawn(async move {
         match img {
             VisionQuery::Raw(img) => {
-                get_cached_image_embedding(img, &model_id_clone, &pool_clone, vision_embedder).await
+                let embedder = vision_embedder.ok_or_else(|| {
+                    AppError::Internal(eyre!("Vision embedder is required for raw image search"))
+                })?;
+                get_cached_image_embedding(img, &model_id_clone, &pool_clone, embedder).await
             }
             VisionQuery::Embedding(vector) => Ok(vector),
         }
@@ -116,13 +131,14 @@ pub async fn search_by_image(
 
     // 2. Spawn optional text query embedding task
     let text_task = if let Some(ref q) = query {
+        let embedder = text_embedder
+            .clone()
+            .ok_or_else(|| AppError::Internal(eyre!("Text embedder is required for text query")))?;
         let q_clone = q.clone();
-        let text_embedder_clone = text_embedder.clone();
         let pool_clone = pool.clone();
         let model_id_clone = config.embedder_model_id.clone();
         Some(tokio::spawn(async move {
-            get_cached_text_embedding(&q_clone, &model_id_clone, &pool_clone, text_embedder_clone)
-                .await
+            get_cached_text_embedding(&q_clone, &model_id_clone, &pool_clone, embedder).await
         }))
     } else {
         None
@@ -130,18 +146,14 @@ pub async fn search_by_image(
 
     // 3. Spawn optional negative query embedding task
     let negative_task = if let Some(ref neg_q) = config.negative_query {
+        let embedder = text_embedder.ok_or_else(|| {
+            AppError::Internal(eyre!("Text embedder is required for negative query"))
+        })?;
         let neg_q_clone = neg_q.clone();
-        let text_embedder_clone = text_embedder.clone();
         let pool_clone = pool.clone();
         let model_id_clone = config.embedder_model_id.clone();
         Some(tokio::spawn(async move {
-            get_cached_text_embedding(
-                &neg_q_clone,
-                &model_id_clone,
-                &pool_clone,
-                text_embedder_clone,
-            )
-            .await
+            get_cached_text_embedding(&neg_q_clone, &model_id_clone, &pool_clone, embedder).await
         }))
     } else {
         None
@@ -228,12 +240,14 @@ pub async fn search_by_image(
                   WHERE g.media_item_id = mi.id AND l.country_code = ANY($12)
               ))
               AND (cardinality($13::text[]) = 0 OR (
-                  SELECT COUNT(DISTINCT p.id)
+                  SELECT COUNT(DISTINCT fc.person_id)
                   FROM visual_analysis va
                   JOIN face f ON f.visual_analysis_id = va.id
                   JOIN face_cluster fc ON f.face_cluster_id = fc.id
-                  JOIN person p ON fc.person_id = p.id
-                  WHERE va.media_item_id = mi.id AND p.id = ANY($13)
+                  WHERE va.user_id = $2
+                    AND va.deleted = false
+                    AND va.media_item_id = mi.id
+                    AND fc.person_id = ANY($13)
               ) >= (CASE WHEN $16 THEN cardinality($13) ELSE 1 END))
               AND (cardinality($19::text[]) = 0 OR NOT (mi.id = ANY($19)))
         ),
@@ -241,16 +255,20 @@ pub async fn search_by_image(
             SELECT
                 fm.id,
                 ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) as score,
-                ROW_NUMBER() OVER (ORDER BY ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) DESC) as rank
+                ROW_NUMBER() OVER (
+                    ORDER BY ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) DESC,
+                             fm.id DESC
+                ) as rank
             FROM filtered_media fm
             WHERE fm.search_vector @@ websearch_to_tsquery('english', $1)
+            ORDER BY ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) DESC, fm.id DESC
             LIMIT $4
         ),
         vec AS (
             SELECT
                 id,
                 1 - distance as score,
-                ROW_NUMBER() OVER (ORDER BY distance) as rank
+                ROW_NUMBER() OVER (ORDER BY distance ASC, id DESC) as rank
             FROM (
                 SELECT DISTINCT ON (media_item_id)
                     media_item_id as id,
@@ -270,7 +288,7 @@ pub async fn search_by_image(
                 ) sub_ordered
                 ORDER BY media_item_id, distance
             ) sub_unique
-            ORDER BY distance
+            ORDER BY distance ASC, id DESC
             LIMIT $4
         ),
         merged AS (
@@ -304,7 +322,8 @@ pub async fn search_by_image(
         JOIN media_item mi ON mi.id = sc.id
         ORDER BY
             (CASE WHEN $14 = 'date' THEN NULL ELSE sc.combined_score END) DESC NULLS LAST,
-            mi.sort_timestamp DESC
+            mi.sort_timestamp DESC,
+            mi.id DESC
         LIMIT $5 OFFSET $17
              "#,
             fts_query,                // $1
@@ -351,33 +370,39 @@ pub async fn search_by_image(
                       WHERE g.media_item_id = mi.id AND l.country_code = ANY($8)
                   ))
                   AND (cardinality($9::text[]) = 0 OR (
-                      SELECT COUNT(DISTINCT p.id)
+                      SELECT COUNT(DISTINCT fc.person_id)
                       FROM visual_analysis va
                       JOIN face f ON f.visual_analysis_id = va.id
                       JOIN face_cluster fc ON f.face_cluster_id = fc.id
-                      JOIN person p ON fc.person_id = p.id
-                      WHERE va.media_item_id = mi.id AND p.id = ANY($9)
+                      WHERE va.user_id = $1
+                        AND va.deleted = false
+                        AND va.media_item_id = mi.id
+                        AND fc.person_id = ANY($9)
                   ) >= (CASE WHEN $12 THEN cardinality($9) ELSE 1 END))
                   AND (cardinality($15::text[]) = 0 OR NOT (mi.id = ANY($15)))
             ),
             vec AS (
-                SELECT DISTINCT ON (media_item_id)
-                    media_item_id as id,
-                    distance
+                SELECT id, distance
                 FROM (
-                    SELECT va.media_item_id, va.embedding <=> $2::vector as distance
-                    FROM visual_analysis va
-                    WHERE va.user_id = $1
-                      AND va.deleted = false
-                      AND (va.embedding <=> $2::vector) < $11
-                      AND EXISTS (
-                          SELECT 1 FROM filtered_media fm
-                          WHERE fm.id = va.media_item_id
-                      )
-                    ORDER BY va.embedding <=> $2::vector
-                    LIMIT $3 * 5
-                ) sub_ordered
-                ORDER BY media_item_id, distance
+                    SELECT DISTINCT ON (media_item_id)
+                        media_item_id as id,
+                        distance
+                    FROM (
+                        SELECT va.media_item_id, va.embedding <=> $2::vector as distance
+                        FROM visual_analysis va
+                        WHERE va.user_id = $1
+                          AND va.deleted = false
+                          AND (va.embedding <=> $2::vector) < $11
+                          AND EXISTS (
+                              SELECT 1 FROM filtered_media fm
+                              WHERE fm.id = va.media_item_id
+                          )
+                        ORDER BY va.embedding <=> $2::vector
+                        LIMIT $3 * 5
+                    ) sub_ordered
+                    ORDER BY media_item_id, distance
+                ) sub_unique
+                ORDER BY distance ASC, id DESC
                 LIMIT $3
             )
             SELECT
@@ -393,7 +418,8 @@ pub async fn search_by_image(
             JOIN media_item mi ON mi.id = v.id
             ORDER BY
                 (CASE WHEN $10 = 'date' THEN NULL ELSE v.distance END) ASC NULLS LAST,
-                mi.sort_timestamp DESC
+                mi.sort_timestamp DESC,
+                mi.id DESC
             LIMIT $4 OFFSET $13
             "#,
             user_id,                   // $1
@@ -448,10 +474,21 @@ pub async fn search_filter_ranges(
     .fetch_all(pool);
     let people_task = sqlx::query!(
         r#"
-        SELECT DISTINCT name, id
-        FROM person
-        WHERE user_id = $1 AND name IS NOT NULL AND name != ''
-        ORDER BY name
+        SELECT DISTINCT p.name, p.id
+        FROM person p
+        WHERE p.user_id = $1
+          AND p.name IS NOT NULL
+          AND p.name != ''
+          AND EXISTS (
+              SELECT 1
+              FROM face_cluster fc
+              JOIN face f ON f.face_cluster_id = fc.id
+              JOIN visual_analysis va ON f.visual_analysis_id = va.id
+              WHERE fc.person_id = p.id
+                AND va.user_id = $1
+                AND va.deleted = false
+          )
+        ORDER BY p.name
         "#,
         user_id
     )
@@ -485,6 +522,13 @@ fn has_active_filters(config: &SearchMediaConfig) -> bool {
         || config.negative_query.is_some()
 }
 
+fn escape_like_pattern(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 #[allow(clippy::too_many_lines)]
 pub async fn get_search_suggestions(
     user_id: i32,
@@ -497,7 +541,7 @@ pub async fn get_search_suggestions(
     }
 
     let limit = limit.unwrap_or(10).min(50);
-    let ilike_query = format!("%{query}%");
+    let ilike_query = format!("%{}%", escape_like_pattern(query));
     let suggestions = sqlx::query!(
         r#"
         WITH matched_terms AS (
@@ -507,7 +551,8 @@ pub async fn get_search_suggestions(
             JOIN face f ON f.face_cluster_id = fc.id
             JOIN visual_analysis va ON f.visual_analysis_id = va.id
             WHERE p.user_id = $1
-              AND p.name ILIKE $2
+              AND va.deleted = false
+              AND p.name ILIKE $2 ESCAPE '\'
               AND p.name != ''
             GROUP BY p.name, p.id
             LIMIT $3 * 2)
@@ -519,7 +564,7 @@ pub async fn get_search_suggestions(
             FROM location l
             JOIN gps g ON g.location_id = l.id
             JOIN media_item mi ON g.media_item_id = mi.id
-            WHERE mi.user_id = $1 AND mi.deleted = false AND l.country_name ILIKE $2 AND l.country_name != ''
+            WHERE mi.user_id = $1 AND mi.deleted = false AND l.country_name ILIKE $2 ESCAPE '\' AND l.country_name != ''
             GROUP BY l.country_name, l.country_code
             LIMIT $3 * 2)
 
@@ -530,7 +575,7 @@ pub async fn get_search_suggestions(
             FROM location l
             JOIN gps g ON g.location_id = l.id
             JOIN media_item mi ON g.media_item_id = mi.id
-            WHERE mi.user_id = $1 AND mi.deleted = false AND l.admin1 ILIKE $2 AND l.admin1 != ''
+            WHERE mi.user_id = $1 AND mi.deleted = false AND l.admin1 ILIKE $2 ESCAPE '\' AND l.admin1 != ''
             GROUP BY l.admin1, l.country_code
             LIMIT $3 * 2)
 
@@ -541,18 +586,19 @@ pub async fn get_search_suggestions(
             FROM location l
             JOIN gps g ON g.location_id = l.id
             JOIN media_item mi ON g.media_item_id = mi.id
-            WHERE mi.user_id = $1 AND mi.deleted = false AND l.name ILIKE $2 AND l.name != ''
+            WHERE mi.user_id = $1 AND mi.deleted = false AND l.name ILIKE $2 ESCAPE '\' AND l.name != ''
             GROUP BY l.name
             LIMIT $3 * 2)
 
             UNION ALL
 
-            (SELECT a.name as suggestion, COUNT(DISTINCT am.media_item_id) as photo_count, 'ALBUM' as "type!", a.id::text as "id"
+            (SELECT a.name as suggestion, COUNT(DISTINCT mi.id) as photo_count, 'ALBUM' as "type!", a.id::text as "id"
             FROM album a
             LEFT JOIN album_media_item am ON a.id = am.album_id
+            LEFT JOIN media_item mi ON am.media_item_id = mi.id AND mi.deleted = false
             LEFT JOIN album_collaborator ac ON a.id = ac.album_id AND ac.user_id = $1
             WHERE (a.owner_id = $1 OR ac.user_id IS NOT NULL)
-              AND a.name ILIKE $2
+              AND a.name ILIKE $2 ESCAPE '\'
               AND a.name != ''
             GROUP BY a.name, a.id
             LIMIT $3 * 2)
@@ -563,7 +609,8 @@ pub async fn get_search_suggestions(
             FROM object o
             JOIN visual_analysis va ON o.visual_analysis_id = va.id
             WHERE va.user_id = $1
-              AND o.tag ILIKE $2
+              AND va.deleted = false
+              AND o.tag ILIKE $2 ESCAPE '\'
               AND o.tag != ''
             GROUP BY o.tag
             LIMIT $3 * 2)
@@ -619,6 +666,7 @@ pub async fn get_random_search_suggestion(
             JOIN face f ON f.face_cluster_id = fc.id
             JOIN visual_analysis va ON f.visual_analysis_id = va.id
             WHERE p.user_id = $1
+              AND va.deleted = false
               AND p.name != ''
             GROUP BY p.name
             ORDER BY COUNT(DISTINCT va.media_item_id) DESC
@@ -661,10 +709,11 @@ pub async fn get_random_search_suggestion(
             FROM album a
             LEFT JOIN album_collaborator ac ON a.id = ac.album_id AND ac.user_id = $1
             JOIN album_media_item am ON a.id = am.album_id
+            JOIN media_item mi ON am.media_item_id = mi.id AND mi.deleted = false
             WHERE (a.owner_id = $1 OR ac.user_id IS NOT NULL)
               AND a.name != ''
             GROUP BY a.name, a.id
-            ORDER BY COUNT(DISTINCT am.media_item_id) DESC
+            ORDER BY COUNT(DISTINCT mi.id) DESC
             LIMIT 100)
 
             UNION ALL
@@ -673,6 +722,7 @@ pub async fn get_random_search_suggestion(
             FROM object o
             JOIN visual_analysis va ON o.visual_analysis_id = va.id
             WHERE va.user_id = $1
+              AND va.deleted = false
               AND o.tag != ''
             GROUP BY o.tag
             ORDER BY RANDOM()
