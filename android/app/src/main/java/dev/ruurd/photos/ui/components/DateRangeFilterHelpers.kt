@@ -1,0 +1,134 @@
+package dev.ruurd.photos.ui.components
+
+import androidx.compose.runtime.Immutable
+import dev.ruurd.photos.domain.model.DateFilterGranularity
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Immutable
+data class DateRangeSelection(
+    val startDate: LocalDate? = null,
+    val endDate: LocalDate? = null,
+    val startGranularity: DateFilterGranularity = DateFilterGranularity.MONTH,
+    val endGranularity: DateFilterGranularity = DateFilterGranularity.MONTH,
+) {
+    val isEmpty: Boolean get() = startDate == null && endDate == null
+}
+
+@Immutable
+data class MonthTimelineBucket(
+    val month: YearMonth,
+    val hasMedia: Boolean,
+)
+
+object DateRangeFilterHelpers {
+    private val monthYearFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
+    private val monthOnlyFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MMM", Locale.getDefault())
+    private val dayMonthFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())
+    private val dayMonthYearFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
+
+    /**
+     * Builds a contiguous list of months from the earliest to latest entry in [availableMonths],
+     * marking months present in [availableMonths] with `hasMedia = true` and gap months with `false`.
+     *
+     * Note: `/api/search/params` only returns distinct month dates (no per-month photo counts),
+     * so these buckets represent month presence/gaps rather than counts.
+     */
+    fun buildMonthTimeline(availableMonths: List<YearMonth>): List<MonthTimelineBucket> {
+        if (availableMonths.isEmpty()) return emptyList()
+        val distinct = availableMonths.toSet()
+        val minMonth = availableMonths.minOrNull() ?: return emptyList()
+        val maxMonth = availableMonths.maxOrNull() ?: return emptyList()
+
+        val result = ArrayList<MonthTimelineBucket>()
+        var cursor = minMonth
+        while (!cursor.isAfter(maxMonth)) {
+            result.add(MonthTimelineBucket(month = cursor, hasMedia = cursor in distinct))
+            cursor = cursor.plusMonths(1)
+        }
+        return result
+    }
+
+    /** Clamps and converts a month index into a [YearMonth], or `null` if [timeline] is empty. */
+    fun indexToYearMonth(timeline: List<MonthTimelineBucket>, index: Int): YearMonth? {
+        if (timeline.isEmpty()) return null
+        return timeline[index.coerceIn(0, timeline.lastIndex)].month
+    }
+
+    /**
+     * Returns the index of [month] in [timeline], clamped to `[0, lastIndex]` when [month] falls
+     * outside or inside a gap. Returns `null` only when [timeline] is empty.
+     */
+    fun yearMonthToIndex(timeline: List<MonthTimelineBucket>, month: YearMonth): Int? {
+        if (timeline.isEmpty()) return null
+        val first = timeline.first().month
+        val last = timeline.last().month
+        if (!month.isAfter(first)) return 0
+        if (!month.isBefore(last)) return timeline.lastIndex
+        val monthsFromStart = (month.year - first.year) * 12 + (month.monthValue - first.monthValue)
+        return monthsFromStart.coerceIn(0, timeline.lastIndex)
+    }
+
+    /** Formats a selected date range as a compact user-facing label, or `null` when empty. */
+    fun formatDateRangeLabel(
+        startDate: LocalDate?,
+        endDate: LocalDate?,
+        startGranularity: DateFilterGranularity = DateFilterGranularity.MONTH,
+        endGranularity: DateFilterGranularity = DateFilterGranularity.MONTH,
+    ): String? {
+        if (startDate == null && endDate == null) return null
+        if (startDate != null && endDate == null) {
+            return "From ${formatSingleDate(startDate, startGranularity, includeYear = true)}"
+        }
+        if (startDate == null && endDate != null) {
+            return "Until ${formatSingleDate(endDate, endGranularity, includeYear = true)}"
+        }
+
+        val start = startDate!!
+        val end = endDate!!
+        val bothMonth = startGranularity == DateFilterGranularity.MONTH &&
+            endGranularity == DateFilterGranularity.MONTH
+        val bothDay = startGranularity == DateFilterGranularity.DAY &&
+            endGranularity == DateFilterGranularity.DAY
+
+        if (bothMonth && YearMonth.from(start) == YearMonth.from(end)) {
+            return start.format(monthYearFormatter)
+        }
+        if (bothDay && start == end) {
+            return start.format(dayMonthYearFormatter)
+        }
+
+        val sameYear = start.year == end.year
+        val startStr = formatSingleDate(start, startGranularity, includeYear = !sameYear)
+        val endStr = formatSingleDate(end, endGranularity, includeYear = true)
+        return "$startStr – $endStr"
+    }
+
+    fun epochMillisToUtcLocalDate(epochMillis: Long): LocalDate =
+        Instant.ofEpochMilli(epochMillis).atZone(ZoneOffset.UTC).toLocalDate()
+
+    fun localDateToUtcEpochMillis(date: LocalDate): Long =
+        date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+    private fun formatSingleDate(
+        date: LocalDate,
+        granularity: DateFilterGranularity,
+        includeYear: Boolean,
+    ): String = when (granularity) {
+        DateFilterGranularity.MONTH -> {
+            if (includeYear) date.format(monthYearFormatter) else date.format(monthOnlyFormatter)
+        }
+
+        DateFilterGranularity.DAY -> {
+            if (includeYear) date.format(dayMonthYearFormatter) else date.format(dayMonthFormatter)
+        }
+    }
+}

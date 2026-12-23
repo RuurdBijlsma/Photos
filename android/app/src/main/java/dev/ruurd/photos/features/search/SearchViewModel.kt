@@ -12,12 +12,14 @@ import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.SearchPreferencesSource
+import dev.ruurd.photos.core.network.dto.SearchMediaType
 import dev.ruurd.photos.core.network.dto.SearchSortBy
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.data.repository.RemoteTimelineProjectionSource
 import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.SearchException
+import dev.ruurd.photos.domain.model.SearchFilterRanges
 import dev.ruurd.photos.domain.model.SearchFilters
 import dev.ruurd.photos.domain.model.SearchQueryRequest
 import dev.ruurd.photos.domain.model.SearchSuggestionItem
@@ -42,6 +44,7 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -108,6 +111,10 @@ data class SearchUiState(
     val layout: TimelineLayoutIndex = TimelineLayoutIndex(),
     val itemCount: Int = 0,
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.FLAT,
+    val filterRanges: SearchFilterRanges? = null,
+    val isFilterRangesLoading: Boolean = false,
+    val filterRangesError: Boolean = false,
+    val personClusterIds: ImmutableMap<String, String> = persistentMapOf(),
 ) {
     val isSimilarMode: Boolean get() = similarIds.isNotEmpty()
     val isFilterOnlyBrowse: Boolean
@@ -182,6 +189,9 @@ class SearchViewModel(
     private val hasSearchedState = MutableStateFlow(false)
     private val errorMessageState = MutableStateFlow<String?>(null)
     private val isOfflineErrorState = MutableStateFlow(false)
+    private val isFilterRangesLoadingState = MutableStateFlow(false)
+    private val filterRangesErrorState = MutableStateFlow(false)
+    private val personClusterIdsState = MutableStateFlow<ImmutableMap<String, String>>(persistentMapOf())
 
     private val _events = Channel<SearchEvent>(Channel.BUFFERED)
     val events: Flow<SearchEvent> = _events.receiveAsFlow()
@@ -258,6 +268,20 @@ class SearchViewModel(
         }
         .flowOn(dispatchers.default)
 
+    private val filterRangesMetaFlow = combine(
+        searchRepository.filterRanges,
+        isFilterRangesLoadingState,
+        filterRangesErrorState,
+        personClusterIdsState,
+    ) { ranges, loading, hasError, clusterIds ->
+        FilterRangesMeta(
+            filterRanges = ranges,
+            isLoading = loading,
+            hasError = hasError,
+            personClusterIds = clusterIds,
+        )
+    }
+
     private val queryMetaFlow = combine(
         queryTextState,
         activeQueryState,
@@ -319,12 +343,10 @@ class SearchViewModel(
     }
 
     val uiState: StateFlow<SearchUiState> = combine(
-        queryMetaFlow,
-        filterAndSortFlow,
-        statusFlow,
-        errorAndNetworkFlow,
-        layoutState,
-    ) { queryMeta, filterAndSort, status, errorAndNetwork, layoutResult ->
+        combine(queryMetaFlow, filterAndSortFlow, ::Pair),
+        combine(statusFlow, errorAndNetworkFlow, ::Pair),
+        combine(layoutState, filterRangesMetaFlow, ::Pair),
+    ) { (queryMeta, filterAndSort), (status, errorAndNetwork), (layoutResult, rangesMeta) ->
         val contentState = resolveContentState(
             hasSearched = status.hasSearched,
             isLoading = status.isLoading,
@@ -354,6 +376,10 @@ class SearchViewModel(
             layout = layoutResult.layout,
             itemCount = layoutResult.itemCount,
             groupingMode = layoutResult.groupingMode,
+            filterRanges = rangesMeta.filterRanges,
+            isFilterRangesLoading = rangesMeta.isLoading,
+            filterRangesError = rangesMeta.hasError,
+            personClusterIds = rangesMeta.personClusterIds,
         )
     }
         .onEach { state ->
@@ -393,11 +419,18 @@ class SearchViewModel(
                 }
         }
 
-        // Re-enrich already-displayed PERSON suggestions if the people cache updates in memory.
+        // Re-enrich already-displayed PERSON suggestions and avatar lookup map if the people cache updates in memory.
         peopleRepository?.people?.let { peopleFlow ->
             viewModelScope.launch {
                 peopleFlow.collect { people ->
                     if (people.isEmpty()) return@collect
+                    val clusterMap = buildMap {
+                        people.forEach { person ->
+                            val clusterId = person.faceThumbId ?: person.mainClusterId
+                            if (clusterId != null) put(person.id, clusterId)
+                        }
+                    }
+                    personClusterIdsState.value = clusterMap.toPersistentMap()
                     val current = suggestionsState.value
                     if (current.none { it.suggestion.type == SearchSuggestionKind.PERSON }) return@collect
                     suggestionsState.value = enrichSuggestions(
@@ -411,14 +444,45 @@ class SearchViewModel(
 
     /**
      * Called when `MainDestination.SEARCH` becomes visible. Lazily refreshes the random
-     * placeholder suggestion at most once per session (skipped for `SimilarSearchRoute`).
+     * placeholder suggestion at most once per session (skipped for `SimilarSearchRoute`)
+     * and loads filter ranges lazily if not yet cached.
      */
     fun onSearchTabOpened() {
+        ensureFilterRangesLoaded(force = false)
         if (normalizedInitialSimilarIds.isNotEmpty()) return
         if (placeholderRefreshAttempted) return
         placeholderRefreshAttempted = true
         viewModelScope.launch {
             searchRepository.refreshPlaceholderSuggestion()
+        }
+    }
+
+    /**
+     * Lazily loads `/api/search/params` filter ranges (people, countries, available months).
+     * Never called from `init`. Errors are surfaced via [SearchUiState.filterRangesError]
+     * without blocking the filter sheet from opening.
+     */
+    fun ensureFilterRangesLoaded(force: Boolean = false) {
+        if (!force && searchRepository.filterRanges.value != null) {
+            filterRangesErrorState.value = false
+            return
+        }
+        if (isFilterRangesLoadingState.value) return
+        isFilterRangesLoadingState.value = true
+        filterRangesErrorState.value = false
+        viewModelScope.launch {
+            try {
+                searchRepository.ensureFilterRangesLoaded(force = force)
+                    .onSuccess {
+                        filterRangesErrorState.value = false
+                    }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                        filterRangesErrorState.value = true
+                    }
+            } finally {
+                isFilterRangesLoadingState.value = false
+            }
         }
     }
 
@@ -622,6 +686,7 @@ class SearchViewModel(
     }
 
     fun setSortBy(sortBy: SearchSortBy) {
+        if (uiState.value.isFilterOnlyBrowse) return
         if (sortByState.value == sortBy) return
         sortByState.value = sortBy
         val currentRequest = lastExecutedRequest ?: buildRequest(text = activeQueryState.value)
@@ -632,6 +697,66 @@ class SearchViewModel(
                 isUserRefresh = false,
             )
         }
+    }
+
+    fun applyFilters(filters: SearchFilters) {
+        val normalized = filters.copy(
+            allFacesRequired = if (filters.personIds.size >= 2) filters.allFacesRequired else false,
+        )
+        filtersState.value = normalized
+        val textToUse = activeQueryState.value.ifBlank { queryTextState.value.trim() }
+        val request = buildRequest(text = textToUse)
+        if (request.isEmpty) {
+            clearResultsToIdle()
+        } else {
+            executeSearch(request = request, useCache = true, isUserRefresh = false)
+        }
+    }
+
+    fun clearAllFilters() {
+        applyFilters(SearchFilters())
+    }
+
+    fun clearDateFilter() {
+        applyFilters(
+            filtersState.value.copy(
+                startDate = null,
+                endDate = null,
+            ),
+        )
+    }
+
+    fun clearMediaTypeFilter() {
+        applyFilters(
+            filtersState.value.copy(
+                mediaType = SearchMediaType.All,
+            ),
+        )
+    }
+
+    fun clearPeopleFilter() {
+        applyFilters(
+            filtersState.value.copy(
+                personIds = persistentListOf(),
+                allFacesRequired = false,
+            ),
+        )
+    }
+
+    fun clearCountriesFilter() {
+        applyFilters(
+            filtersState.value.copy(
+                countryCodes = persistentListOf(),
+            ),
+        )
+    }
+
+    fun clearNegativeQueryFilter() {
+        applyFilters(
+            filtersState.value.copy(
+                negativeQuery = "",
+            ),
+        )
     }
 
     fun startSelection(mediaId: String) = selection.start(mediaId)
@@ -910,6 +1035,13 @@ class SearchViewModel(
         val isOfflineError: Boolean,
         val isOnline: Boolean,
         val serverUrl: String,
+    )
+
+    private data class FilterRangesMeta(
+        val filterRanges: SearchFilterRanges?,
+        val isLoading: Boolean,
+        val hasError: Boolean,
+        val personClusterIds: ImmutableMap<String, String>,
     )
 
     companion object {

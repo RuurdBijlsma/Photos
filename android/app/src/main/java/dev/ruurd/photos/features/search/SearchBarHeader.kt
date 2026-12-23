@@ -17,6 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +53,8 @@ fun SearchBarHeader(
     onSearchSubmit: () -> Unit,
     onClearQuery: () -> Unit,
     onBack: () -> Unit,
+    activeFilterCount: Int = 0,
+    onOpenFilters: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -93,8 +98,7 @@ fun SearchBarHeader(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
-                    .padding(end = 8.dp),
+                    .height(48.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -155,6 +159,35 @@ fun SearchBarHeader(
                             )
                         }
                     }
+                }
+            }
+
+            IconButton(onClick = onOpenFilters) {
+                BadgedBox(
+                    badge = {
+                        if (activeFilterCount > 0) {
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ) {
+                                Text(text = activeFilterCount.toString())
+                            }
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = if (activeFilterCount > 0) {
+                            "Filters ($activeFilterCount active)"
+                        } else {
+                            "Filters"
+                        },
+                        tint = if (activeFilterCount > 0) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
                 }
             }
         }

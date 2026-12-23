@@ -32,8 +32,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -83,6 +85,7 @@ fun SearchScreen(
     val uploadStates by viewModel.uploadStates.collectAsState()
     val focusRequester = remember { FocusRequester() }
     val coroutineScope = rememberCoroutineScope()
+    var showFilterSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.onSearchTabOpened()
@@ -121,7 +124,17 @@ fun SearchScreen(
         },
     )
 
-    val topContentPadding = statusBarHeight + SearchBarContentHeight
+    val showFilterChipsRow = !uiState.isSuggestionsFocused &&
+        (uiState.filters.hasActiveFilters || uiState.hasSearched)
+    val chromeBarHeight = SearchBarContentHeight +
+        if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp
+    val topContentPadding = statusBarHeight + chromeBarHeight
+
+    val openFilters = {
+        viewModel.dismissSuggestions()
+        viewModel.ensureFilterRangesLoaded(force = false)
+        showFilterSheet = true
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         JustifiedMediaGrid(
@@ -134,7 +147,7 @@ fun SearchScreen(
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
             contentPadding = PaddingValues(top = topContentPadding, bottom = bottomInset),
-            topBarHeight = SearchBarContentHeight,
+            topBarHeight = chromeBarHeight,
             topBarVisible = true,
             datePillTopPadding = topContentPadding,
             isOnline = uiState.isOnline,
@@ -168,10 +181,12 @@ fun SearchScreen(
                     contentState = uiState.contentState,
                     activeQuery = uiState.activeQuery,
                     isSimilarMode = uiState.isSimilarMode,
+                    hasActiveFilters = uiState.filters.hasActiveFilters,
                     errorMessage = uiState.errorMessage,
                     recentHistory = uiState.recentHistory,
                     onHistoryClick = viewModel::onHistoryChipClicked,
                     onRetry = viewModel::retry,
+                    onClearFilters = viewModel::clearAllFilters,
                     onAdjustSearch = { focusRequester.requestFocus() },
                 )
             },
@@ -183,7 +198,7 @@ fun SearchScreen(
                 suggestions = uiState.suggestions,
                 recentHistory = uiState.recentHistory,
                 baseUrl = uiState.serverUrl,
-                topPadding = topContentPadding,
+                topPadding = statusBarHeight + SearchBarContentHeight,
                 bottomPadding = bottomInset,
                 onSuggestionClick = viewModel::onSuggestionClicked,
                 onHistoryClick = viewModel::onHistoryChipClicked,
@@ -192,25 +207,64 @@ fun SearchScreen(
             )
         }
 
-        SearchBarHeader(
-            query = uiState.queryText,
-            placeholderSuggestion = uiState.placeholderSuggestion,
-            statusBarHeight = statusBarHeight,
-            isFocused = uiState.isSuggestionsFocused,
-            focusRequester = focusRequester,
-            onQueryChange = viewModel::onQueryChanged,
-            onFocusChange = viewModel::onSuggestionsFocusChanged,
-            onSearchSubmit = viewModel::submitSearch,
-            onClearQuery = viewModel::clearQuery,
-            onBack = {
-                if (uiState.isSuggestionsFocused) {
-                    viewModel.dismissSuggestions()
-                } else {
-                    onBack()
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
+        ) {
+            SearchBarHeader(
+                query = uiState.queryText,
+                placeholderSuggestion = uiState.placeholderSuggestion,
+                statusBarHeight = statusBarHeight,
+                isFocused = uiState.isSuggestionsFocused,
+                focusRequester = focusRequester,
+                onQueryChange = viewModel::onQueryChanged,
+                onFocusChange = viewModel::onSuggestionsFocusChanged,
+                onSearchSubmit = viewModel::submitSearch,
+                onClearQuery = viewModel::clearQuery,
+                onBack = {
+                    if (uiState.isSuggestionsFocused) {
+                        viewModel.dismissSuggestions()
+                    } else {
+                        onBack()
+                    }
+                },
+                activeFilterCount = uiState.filters.activeFilterCount,
+                onOpenFilters = openFilters,
+            )
+
+            if (showFilterChipsRow) {
+                SearchFilterChipsRow(
+                    filters = uiState.filters,
+                    filterRanges = uiState.filterRanges,
+                    effectiveSortBy = uiState.effectiveSortBy,
+                    isFilterOnlyBrowse = uiState.isFilterOnlyBrowse,
+                    showSortToggle = uiState.hasSearched || uiState.filters.hasActiveFilters,
+                    onSortByChange = viewModel::setSortBy,
+                    onClearDateFilter = viewModel::clearDateFilter,
+                    onClearMediaTypeFilter = viewModel::clearMediaTypeFilter,
+                    onClearPeopleFilter = viewModel::clearPeopleFilter,
+                    onClearCountriesFilter = viewModel::clearCountriesFilter,
+                    onClearNegativeQueryFilter = viewModel::clearNegativeQueryFilter,
+                    onClearAllFilters = viewModel::clearAllFilters,
+                    onOpenFilters = openFilters,
+                )
+            }
+        }
+
+        if (showFilterSheet) {
+            SearchFilterSheet(
+                initialFilters = uiState.filters,
+                filterRanges = uiState.filterRanges,
+                isRangesLoading = uiState.isFilterRangesLoading,
+                rangesError = uiState.filterRangesError,
+                personClusterIds = uiState.personClusterIds,
+                baseUrl = uiState.serverUrl,
+                onRetryLoadRanges = { viewModel.ensureFilterRangesLoaded(force = true) },
+                onApply = viewModel::applyFilters,
+                onDismiss = { showFilterSheet = false },
+            )
+        }
 
         if (isSelectionMode) {
             SelectionChrome(
@@ -240,10 +294,12 @@ private fun SearchEmptyOrStatusContent(
     contentState: SearchContentState,
     activeQuery: String,
     isSimilarMode: Boolean,
+    hasActiveFilters: Boolean,
     errorMessage: String?,
     recentHistory: ImmutableList<String>,
     onHistoryClick: (String) -> Unit,
     onRetry: () -> Unit,
+    onClearFilters: () -> Unit,
     onAdjustSearch: () -> Unit,
 ) {
     when (contentState) {
@@ -294,10 +350,14 @@ private fun SearchEmptyOrStatusContent(
                 icon = Icons.Default.SearchOff,
                 title = "No results found",
                 subtitle = if (activeQuery.isNotBlank()) {
-                    "No matches for “$activeQuery”. Try a different search term."
+                    "No matches for “$activeQuery”. Try a different search term or fewer filters."
+                } else if (hasActiveFilters) {
+                    "No photos match the selected filters."
                 } else {
                     "Try adjusting your search."
                 },
+                primaryActionLabel = if (hasActiveFilters) "Clear filters" else null,
+                onPrimaryAction = if (hasActiveFilters) onClearFilters else null,
                 secondaryActionLabel = "Adjust search",
                 onSecondaryAction = onAdjustSearch,
             )

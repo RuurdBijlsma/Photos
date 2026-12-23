@@ -4,13 +4,17 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemorySearchPreferencesSource
+import dev.ruurd.photos.core.network.dto.SearchMediaType
 import dev.ruurd.photos.core.network.dto.SearchSortBy
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.SearchCountryFilter
 import dev.ruurd.photos.domain.model.SearchException
 import dev.ruurd.photos.domain.model.SearchFilterRanges
+import dev.ruurd.photos.domain.model.SearchFilters
 import dev.ruurd.photos.domain.model.SearchPage
+import dev.ruurd.photos.domain.model.SearchPersonFilter
 import dev.ruurd.photos.domain.model.SearchQueryRequest
 import dev.ruurd.photos.domain.model.SearchSuggestionItem
 import dev.ruurd.photos.domain.model.SearchSuggestionKind
@@ -50,6 +54,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModelTest {
@@ -338,6 +343,154 @@ class SearchViewModelTest {
         assertFalse(vm.selection.state.value.isSelectionMode)
     }
 
+    @Test
+    fun `applyFilters triggers filter-only browse locked to Date sort and ignores setSortBy`() = testScope.runTest {
+        val repo = FakeSearchRepository()
+        val vm = createViewModel(searchRepository = repo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        val filters = SearchFilters(
+            mediaType = SearchMediaType.Video,
+            personIds = persistentListOf("p1", "p2"),
+            allFacesRequired = true,
+            countryCodes = persistentListOf("NL"),
+            negativeQuery = "orange",
+            startDate = LocalDate.of(2024, 5, 1),
+            endDate = LocalDate.of(2024, 5, 31),
+        )
+        vm.applyFilters(filters)
+        runCurrent()
+
+        assertTrue(vm.uiState.value.isFilterOnlyBrowse)
+        assertEquals(SearchSortBy.Date, vm.uiState.value.effectiveSortBy)
+        assertEquals(1, repo.searchCalls.size)
+        assertEquals(SearchSortBy.Date, repo.searchCalls.last().request.effectiveSortBy)
+
+        // setSortBy must be ignored while filter-only browse is active.
+        vm.setSortBy(SearchSortBy.Date)
+        runCurrent()
+        assertEquals(1, repo.searchCalls.size)
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `clearing individual filter chips updates state and returns to IDLE when last filter removed`() =
+        testScope.runTest {
+            val repo = FakeSearchRepository()
+            val vm = createViewModel(searchRepository = repo)
+            val stateJob = launch { vm.uiState.collect {} }
+            runCurrent()
+
+            vm.applyFilters(
+                SearchFilters(
+                    mediaType = SearchMediaType.Photo,
+                    personIds = persistentListOf("p1", "p2"),
+                    allFacesRequired = true,
+                    countryCodes = persistentListOf("NL"),
+                    negativeQuery = "blur",
+                    startDate = LocalDate.of(2024, 1, 1),
+                    endDate = LocalDate.of(2024, 1, 31),
+                ),
+            )
+            runCurrent()
+
+            vm.clearDateFilter()
+            runCurrent()
+            assertNull(vm.uiState.value.filters.startDate)
+            assertNull(vm.uiState.value.filters.endDate)
+
+            vm.clearMediaTypeFilter()
+            runCurrent()
+            assertEquals(SearchMediaType.All, vm.uiState.value.filters.mediaType)
+
+            vm.clearPeopleFilter()
+            runCurrent()
+            assertTrue(vm.uiState.value.filters.personIds.isEmpty())
+            assertFalse(vm.uiState.value.filters.allFacesRequired)
+
+            vm.clearCountriesFilter()
+            runCurrent()
+            assertTrue(vm.uiState.value.filters.countryCodes.isEmpty())
+
+            vm.clearNegativeQueryFilter()
+            runCurrent()
+            assertEquals("", vm.uiState.value.filters.negativeQuery)
+            assertEquals(SearchContentState.IDLE, vm.uiState.value.contentState)
+            stateJob.cancel()
+        }
+
+    @Test
+    fun `applyFilters resets allFacesRequired when fewer than two people selected`() = testScope.runTest {
+        val vm = createViewModel()
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.applyFilters(SearchFilters(personIds = persistentListOf("p1"), allFacesRequired = true))
+        runCurrent()
+        assertFalse(vm.uiState.value.filters.allFacesRequired)
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `people and country chip label formatters handle AND OR and multi counts`() {
+        val ranges = SearchFilterRanges(
+            people = persistentListOf(
+                SearchPersonFilter("p1", "Alice"),
+                SearchPersonFilter("p2", "Bob"),
+                SearchPersonFilter("p3", "Carol"),
+            ),
+            countries = persistentListOf(
+                SearchCountryFilter("NL", "Netherlands"),
+                SearchCountryFilter("DE", "Germany"),
+            ),
+        )
+        assertEquals(
+            "Alice and Bob",
+            formatPeopleChipLabel(
+                SearchFilters(personIds = persistentListOf("p1", "p2"), allFacesRequired = true),
+                ranges,
+            ),
+        )
+        assertEquals(
+            "Alice or Bob",
+            formatPeopleChipLabel(
+                SearchFilters(personIds = persistentListOf("p1", "p2"), allFacesRequired = false),
+                ranges,
+            ),
+        )
+        assertEquals(
+            "Alice, Bob and 1 more",
+            formatPeopleChipLabel(
+                SearchFilters(personIds = persistentListOf("p1", "p2", "p3"), allFacesRequired = true),
+                ranges,
+            ),
+        )
+        assertEquals(
+            "NL · Netherlands +1",
+            formatCountriesChipLabel(
+                SearchFilters(countryCodes = persistentListOf("NL", "DE")),
+                ranges,
+            ),
+        )
+    }
+
+    @Test
+    fun `ensureFilterRangesLoaded sets error flag on failure without blocking`() = testScope.runTest {
+        val repo = FakeSearchRepository(
+            filterRangesHandler = { Result.failure(SearchException.Offline()) },
+        )
+        val vm = createViewModel(searchRepository = repo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onSearchTabOpened()
+        runCurrent()
+        assertTrue(vm.uiState.value.filterRangesError)
+        assertFalse(vm.uiState.value.isFilterRangesLoading)
+        stateJob.cancel()
+    }
+
     private fun createViewModel(
         searchRepository: SearchRepository = FakeSearchRepository(),
         prefs: InMemorySearchPreferencesSource = InMemorySearchPreferencesSource(),
@@ -391,6 +544,9 @@ class SearchViewModelTest {
         private val suggestionsHandler: suspend (String, Int) -> Result<ImmutableList<SearchSuggestionItem>> = { _, _ ->
             Result.success(persistentListOf())
         },
+        private val filterRangesHandler: suspend (Boolean) -> Result<SearchFilterRanges> = {
+            Result.success(SearchFilterRanges())
+        },
     ) : SearchRepository {
         override val filterRanges: StateFlow<SearchFilterRanges?> = MutableStateFlow(null)
         val searchCalls = mutableListOf<RecordedSearchCall>()
@@ -398,7 +554,7 @@ class SearchViewModelTest {
         var placeholderRefreshCount = 0
 
         override suspend fun ensureFilterRangesLoaded(force: Boolean): Result<SearchFilterRanges> =
-            Result.success(SearchFilterRanges())
+            filterRangesHandler(force)
 
         override suspend fun search(
             request: SearchQueryRequest,
