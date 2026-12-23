@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +76,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -174,6 +177,8 @@ fun JustifiedMediaGrid(
     listTestTag: String? = null,
     scrubberTestTag: String? = null,
     leadingContent: (@Composable () -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    onNearEnd: (() -> Unit)? = null,
     emptyContent: @Composable () -> Unit = {},
     selection: State<MediaSelectionState>? = null,
     isSelectionMode: Boolean = false,
@@ -217,6 +222,7 @@ fun JustifiedMediaGrid(
     val currentIsScrubbing by rememberUpdatedState(isScrubbing)
     val currentOnSelectionStart by rememberUpdatedState(onSelectionStart)
     val currentOnSelectionExtend by rememberUpdatedState(onSelectionExtend)
+    val currentOnNearEnd by rememberUpdatedState(onNearEnd)
     val topPaddingDp = contentPadding.calculateTopPadding().value
     val bottomPaddingDp = contentPadding.calculateBottomPadding().value + EXTRA_BOTTOM_PADDING_DP
     val currentTopInsetPx by rememberUpdatedState(with(density) { topPaddingDp.dp.toPx() })
@@ -234,6 +240,21 @@ fun JustifiedMediaGrid(
                 (containerWidthPx - horizontalPaddingPx).coerceAtLeast(0),
                 density.density,
             )
+        }
+    }
+
+    if (onNearEnd != null) {
+        LaunchedEffect(listState, leadingItemCount, layout.rows.lastIndex) {
+            val lastRowIndex = layout.rows.lastIndex
+            if (lastRowIndex < 0) return@LaunchedEffect
+            val threshold = (leadingItemCount + lastRowIndex - PREFETCH_ROW_THRESHOLD).coerceAtLeast(0)
+            snapshotFlow {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                lastVisible >= threshold
+            }
+                .distinctUntilChanged()
+                .filter { it }
+                .collect { currentOnNearEnd?.invoke() }
         }
     }
 
@@ -692,6 +713,12 @@ fun JustifiedMediaGrid(
                             )
                         }
                     }
+
+                    if (trailingContent != null) {
+                        item(key = "trailing_content", contentType = "trailing_content") {
+                            trailingContent()
+                        }
+                    }
                 }
             }
 
@@ -763,6 +790,7 @@ private fun Modifier.pullCascadeGraphicsLayer(
 }
 
 private const val EXTRA_BOTTOM_PADDING_DP = 24f
+private const val PREFETCH_ROW_THRESHOLD = 6
 private const val CASCADE_ROW_LIMIT = 8
 private const val CASCADE_STEP_DP = 3f
 

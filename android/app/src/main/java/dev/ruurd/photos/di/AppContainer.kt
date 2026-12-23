@@ -111,6 +111,7 @@ import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.people.PersonDetailViewModel
+import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
@@ -212,6 +213,7 @@ interface AppContainer {
     fun binViewModelFactory(): ViewModelProvider.Factory
     fun peopleViewModelFactory(): ViewModelProvider.Factory
     fun personDetailViewModelFactory(personId: String): ViewModelProvider.Factory
+    fun searchViewModelFactory(initialSimilarIds: List<String> = emptyList()): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -927,6 +929,31 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 imageRevisions = mediaImageRevisions.revisions,
                 isOnlineFlow = networkMonitor.isOnline,
                 serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
+            )
+        }
+    }
+
+    override fun searchViewModelFactory(initialSimilarIds: List<String>): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            SearchViewModel(
+                searchRepository = searchRepository,
+                searchPreferencesSource = searchPreferencesSource,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                peopleRepository = peopleRepository,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialSimilarIds = initialSimilarIds,
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 gridScalePreferencesSource = gridScalePreferencesSource,
