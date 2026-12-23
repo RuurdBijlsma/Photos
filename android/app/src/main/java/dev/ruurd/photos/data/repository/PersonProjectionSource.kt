@@ -5,14 +5,16 @@ import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.repository.PeopleRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -31,21 +33,30 @@ class PersonProjectionSource(
 
     override val state: StateFlow<TimelineProjectionState> = flow {
         coroutineScope {
+            val refreshFailed = MutableStateFlow(false)
             if (peopleRepository.personMedia.value[personId] == null) {
-                launch { peopleRepository.refreshPersonMedia(personId) }
+                launch {
+                    val result = peopleRepository.refreshPersonMedia(personId)
+                    if (result.isFailure) refreshFailed.value = true
+                }
             }
             emitAll(
-                peopleRepository.observePersonMedia(personId).map { media ->
-                    if (media == null) {
-                        TimelineProjectionState.Loading
-                    } else {
-                        TimelineProjectionState.Loaded(
+                combine(
+                    peopleRepository.observePersonMedia(personId),
+                    refreshFailed,
+                ) { media, failed ->
+                    when {
+                        media != null -> TimelineProjectionState.Loaded(
                             hydrator.hydrate(
                                 items = media.items,
                                 groupingMode = TimelineGroupingMode.BY_MONTH,
                                 linkLocalCopies = true,
                             ),
                         )
+
+                        failed -> TimelineProjectionState.Loaded(persistentListOf())
+
+                        else -> TimelineProjectionState.Loading
                     }
                 },
             )

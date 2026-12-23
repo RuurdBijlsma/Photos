@@ -18,6 +18,7 @@ import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
+import dev.ruurd.photos.domain.model.PeopleInvalidation
 import dev.ruurd.photos.domain.model.PeopleLoadState
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.PersonMedia
@@ -493,7 +494,7 @@ class PersonDetailViewModelTest {
     }
 
     @Test
-    fun `unmerge success navigates once and failure keeps person and allows retry`() = testScope.runTest {
+    fun `unmerge success navigates once and failure exposes inline error for retry`() = testScope.runTest {
         var unmergeCalls = 0
         var unmergeResult: Result<Unit> = Result.failure(IOException("boom"))
         val media = PersonMedia(
@@ -518,10 +519,12 @@ class PersonDetailViewModelTest {
         assertEquals(1, unmergeCalls)
         assertFalse(viewModel.uiState.value.isUnmerging)
         assertEquals("Ada", viewModel.uiState.value.person?.displayName)
-        assertEquals(
-            "Couldn't separate people",
-            (events.tryReceive().getOrNull() as PersonDetailEvent.ShowMessage).message,
-        )
+        assertEquals("Couldn't separate people", viewModel.uiState.value.unmergeError)
+        assertNull(events.tryReceive().getOrNull())
+
+        viewModel.clearUnmergeError()
+        runCurrent()
+        assertNull(viewModel.uiState.value.unmergeError)
 
         unmergeResult = Result.success(Unit)
         viewModel.unmerge()
@@ -529,11 +532,103 @@ class PersonDetailViewModelTest {
         assertEquals(2, unmergeCalls)
         assertEquals(PersonDetailEvent.NavigateToPeople, events.tryReceive().getOrNull())
         assertFalse(viewModel.uiState.value.isUnmerging)
+        assertNull(viewModel.uiState.value.unmergeError)
 
         viewModel.unmerge()
         runCurrent()
         assertEquals(2, unmergeCalls)
         assertNull(events.tryReceive().getOrNull())
+    }
+
+    @Test
+    fun `offline unmerge is blocked with inline error`() = testScope.runTest {
+        val online = MutableStateFlow(true)
+        var unmergeCalls = 0
+        val media = PersonMedia(
+            person = person("p1", "Ada", clusters = listOf("cl_a", "cl_b")),
+            items = persistentListOf(item("c1", sortTimestamp = 1_000L)),
+        )
+        val repo = FakePeopleRepository().apply {
+            personMedia.value = mapOf("p1" to media)
+            refreshPersonMediaHandler = { _, _ -> Result.success(media) }
+            unmergeHandler = {
+                unmergeCalls++
+                Result.success(Unit)
+            }
+        }
+        val viewModel = createViewModel(repo, isOnlineFlow = online)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        online.value = false
+        runCurrent()
+        viewModel.unmerge()
+        runCurrent()
+
+        assertEquals(0, unmergeCalls)
+        assertEquals("Connect to separate people.", viewModel.uiState.value.unmergeError)
+    }
+
+    @Test
+    fun `invalidation fences in-flight refresh so stale response cannot overwrite mutation`() = testScope.runTest {
+        val refreshGate = CompletableDeferred<Result<PersonMedia>>()
+        val initial = PersonMedia(
+            person = person("p1", "Old Name", clusters = listOf("cl_a")),
+            items = persistentListOf(item("c1", sortTimestamp = 1_000L)),
+        )
+        val updated = PersonMedia(
+            person = person("p1", "New Name", clusters = listOf("cl_a")),
+            items = persistentListOf(item("c1", sortTimestamp = 1_000L)),
+        )
+        val repo = FakePeopleRepository().apply {
+            personMedia.value = mapOf("p1" to initial)
+            refreshPersonMediaHandler = { _, _ -> refreshGate.await() }
+        }
+        val viewModel = createViewModel(repo)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isRefreshing)
+
+        // Simulate post-mutation invalidation + cache update arriving while initial refresh is pending.
+        repo.invalidations.emit(PeopleInvalidation(personId = "p1", revision = 1L))
+        repo.personMedia.value = mapOf("p1" to updated)
+        runCurrent()
+        assertEquals("New Name", viewModel.uiState.value.person?.displayName)
+
+        // Late pre-mutation response must not revert the header back to "Old Name".
+        refreshGate.complete(Result.success(initial))
+        runCurrent()
+
+        assertEquals("New Name", viewModel.uiState.value.person?.displayName)
+        assertFalse(viewModel.uiState.value.isRefreshing)
+    }
+
+    @Test
+    fun `cross-timezone month-boundary items sort without duplicate month headers`() = testScope.runTest {
+        // 2026-11-30T23:30:00Z = 1796081400000ms
+        // In UTC+2 this is 2026-12-01 (yearMonth 202612); in UTC this is 2026-11-30 (yearMonth 202611).
+        val novUtc = 1_796_081_400_000L
+        val decUtc = novUtc + 3_600_000L // 2026-12-01T00:30:00Z
+        val media = PersonMedia(
+            person = person("p1", "Ada", clusters = listOf("cl_a")),
+            items = persistentListOf(
+                item("utc_nov_plus2", sortTimestamp = novUtc, timezoneOffsetMinutes = 120),
+                item("utc_dec_minus2", sortTimestamp = decUtc, timezoneOffsetMinutes = -120),
+                item("utc_dec", sortTimestamp = decUtc, timezoneOffsetMinutes = 0),
+            ),
+        )
+        val repo = FakePeopleRepository().apply {
+            refreshPersonMediaHandler = { _, _ -> Result.success(media) }
+        }
+        val viewModel = createViewModel(repo)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        val headerKeys = viewModel.uiState.value.layout.rows
+            .map { it.key }
+            .filter { it.startsWith("header_") }
+        assertEquals(headerKeys.distinct(), headerKeys)
+        assertEquals(listOf("header_202612", "header_202611"), headerKeys)
     }
 
     @Test
@@ -839,10 +934,15 @@ class PersonDetailViewModelTest {
         faceClusterIds = clusters.toImmutableList(),
     )
 
-    private fun item(id: String, sortTimestamp: Long): SimpleTimelineItem = SimpleTimelineItem.newBuilder()
+    private fun item(
+        id: String,
+        sortTimestamp: Long,
+        timezoneOffsetMinutes: Int = 0,
+    ): SimpleTimelineItem = SimpleTimelineItem.newBuilder()
         .setId(id)
         .setRatio(1.5f)
         .setSortTimestamp(sortTimestamp)
+        .setTimezoneOffsetMinutes(timezoneOffsetMinutes)
         .setHasThumbnails(true)
         .build()
 

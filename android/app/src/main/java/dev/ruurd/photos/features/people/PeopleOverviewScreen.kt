@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.people
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -94,8 +95,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.ruurd.photos.core.image.PersonAvatarSize
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
@@ -131,11 +134,13 @@ fun PeopleOverviewScreen(
 
     val refreshScope = rememberCoroutineScope()
     var holdRefreshIndicator by remember { mutableStateOf(false) }
+    var refreshHoldJob by remember { mutableStateOf<Job?>(null) }
     val currentOnRefresh = rememberUpdatedState(onRefresh)
     // A fast response can finish in under a frame; hold the indicator so the refresh is visible.
     val onRefreshWithFeedback: () -> Unit = remember(refreshScope) {
         {
-            refreshScope.launch {
+            refreshHoldJob?.cancel()
+            refreshHoldJob = refreshScope.launch {
                 holdRefreshIndicator = true
                 currentOnRefresh.value()
                 delay(REFRESH_MIN_VISIBLE_MS)
@@ -144,6 +149,10 @@ fun PeopleOverviewScreen(
         }
     }
     val showRefreshIndicator = uiState.isRefreshing || holdRefreshIndicator
+
+    BackHandler(enabled = dragState.isDragging) {
+        dragState.clear()
+    }
 
     var containerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var gridBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
@@ -657,7 +666,7 @@ private fun PersonGridCardContent(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             // Separate hit layer behind content so the Unnamed pill handles rename without
             // nested clickable semantics; TalkBack description & merge action attach directly here.
             Box(
@@ -695,6 +704,7 @@ private fun PersonGridCardContent(
                     baseUrl = baseUrl,
                     size = avatarSize,
                     isOnline = isOnline,
+                    imageSize = PersonAvatarSize.Compact,
                 )
 
                 Column(

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +87,8 @@ fun PersonHeader(
     onSelectCover: (String) -> Unit,
     onUnmerge: () -> Unit,
     modifier: Modifier = Modifier,
+    unmergeError: String? = null,
+    onClearUnmergeError: () -> Unit = {},
 ) {
     if (person == null) {
         PersonHeaderSkeleton(modifier = modifier)
@@ -130,24 +134,31 @@ fun PersonHeader(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (person.isUnnamed) {
-                            Text(
-                                text = "Unnamed",
-                                style = titleStyle.copy(
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                     .clickable {
                                         if (personNameTapOpensRename(person)) onEditName()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
+                                    },
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = "Unnamed",
+                                    style = titleStyle.copy(
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
                         } else {
                             Text(
                                 text = person.displayName.orEmpty(),
@@ -237,6 +248,7 @@ fun PersonHeader(
                                 clusterId = clusterId,
                                 baseUrl = baseUrl,
                                 size = 42.dp,
+                                isOnline = isOnline,
                             )
                         }
                     }
@@ -251,7 +263,10 @@ fun PersonHeader(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 FilledTonalButton(
-                    onClick = { showSeparateDialog = true },
+                    onClick = {
+                        onClearUnmergeError()
+                        showSeparateDialog = true
+                    },
                     enabled = !isUnmerging,
                 ) {
                     Icon(
@@ -268,7 +283,12 @@ fun PersonHeader(
 
     if (showSeparateDialog) {
         AlertDialog(
-            onDismissRequest = { if (!isUnmerging) showSeparateDialog = false },
+            onDismissRequest = {
+                if (!isUnmerging) {
+                    onClearUnmergeError()
+                    showSeparateDialog = false
+                }
+            },
             shape = RoundedCornerShape(PhotosRadii.Dialog),
             title = { Text(SEPARATE_DIALOG_TITLE) },
             text = {
@@ -285,6 +305,9 @@ fun PersonHeader(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    unmergeError?.let { message ->
+                        DialogErrorBanner(message = message)
                     }
                 }
             },
@@ -308,7 +331,10 @@ fun PersonHeader(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showSeparateDialog = false },
+                    onClick = {
+                        onClearUnmergeError()
+                        showSeparateDialog = false
+                    },
                     enabled = !isUnmerging,
                 ) {
                     Text("Cancel")
@@ -324,9 +350,19 @@ private fun ClusterAvatar(
     clusterId: String,
     baseUrl: String,
     size: Dp,
+    isOnline: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val imageUrl = PersonImageRequests.avatarUrl(baseUrl, personId, clusterId)
+    var hasLoadError by remember(imageUrl) { mutableStateOf(false) }
+
+    LaunchedEffect(isOnline, imageUrl) {
+        if (isOnline && hasLoadError) {
+            hasLoadError = false
+        }
+    }
+
     Box(
         modifier = modifier
             .size(size)
@@ -340,23 +376,26 @@ private fun ClusterAvatar(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(size * 0.52f),
         )
-        AsyncImage(
-            model = remember(context, baseUrl, personId, clusterId) {
-                PersonImageRequests.avatarRequest(
-                    context = context,
-                    baseUrl = baseUrl,
-                    personId = personId,
-                    clusterId = clusterId,
-                    size = PersonAvatarSize.Compact,
-                    crossfade = false,
-                )
-            },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape),
-        )
+        if (!hasLoadError) {
+            AsyncImage(
+                model = remember(context, imageUrl) {
+                    PersonImageRequests.avatarRequest(
+                        context = context,
+                        baseUrl = baseUrl,
+                        personId = personId,
+                        clusterId = clusterId,
+                        size = PersonAvatarSize.Compact,
+                        crossfade = false,
+                    )
+                },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onError = { hasLoadError = true },
+                modifier = Modifier
+                    .size(size)
+                    .clip(CircleShape),
+            )
+        }
     }
 }
 

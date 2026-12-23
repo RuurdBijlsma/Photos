@@ -114,6 +114,29 @@ class PersonProjectionSourceTest {
     }
 
     @Test
+    fun `failed uncached refresh emits Loaded empty list and still hydrates if cache arrives later`() = runTest(testDispatcher) {
+        val repo = FakePeopleRepository().apply {
+            refreshPersonMediaHandler = { _, _ -> Result.failure(java.io.IOException("offline")) }
+        }
+        val source = source(repo, scope = backgroundScope)
+
+        val job = launch { source.state.collect {} }
+        runCurrent()
+
+        val empty = source.state.value as TimelineProjectionState.Loaded
+        assertTrue(empty.items.isEmpty())
+
+        repo.personMedia.value = mapOf(
+            "p1" to PersonMedia(person = person(), items = persistentListOf(item("c1", 1_000L))),
+        )
+        runCurrent()
+
+        val loaded = source.state.value as TimelineProjectionState.Loaded
+        assertEquals(listOf("cloud_c1"), loaded.items.map { it.id })
+        job.cancel()
+    }
+
+    @Test
     fun `stops observing after subscribers leave`() = runTest(testDispatcher) {
         val repo = FakePeopleRepository()
         val source = source(repo, scope = backgroundScope)

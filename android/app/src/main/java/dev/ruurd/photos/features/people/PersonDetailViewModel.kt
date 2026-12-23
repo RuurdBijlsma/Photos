@@ -88,6 +88,7 @@ data class PersonDetailUiState(
     val isUpdatingCover: Boolean = false,
     val isUpdatingName: Boolean = false,
     val isUnmerging: Boolean = false,
+    val unmergeError: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -156,6 +157,7 @@ class PersonDetailViewModel(
     private val errorMessageState = MutableStateFlow<String?>(null)
     private val updatingCoverState = MutableStateFlow(false)
     private val unmergingState = MutableStateFlow(false)
+    private val unmergeErrorState = MutableStateFlow<String?>(null)
 
     private val applyMutex = Mutex()
     private var lastAppliedMedia: PersonMedia? = null
@@ -217,8 +219,16 @@ class PersonDetailViewModel(
         )
     }
 
-    private val mutationStatus = combine(updatingCoverState, unmergingState) { cover, unmerging ->
-        cover to unmerging
+    private val mutationStatus = combine(
+        updatingCoverState,
+        unmergingState,
+        unmergeErrorState,
+    ) { cover, unmerging, unmergeError ->
+        MutationStatus(
+            isUpdatingCover = cover,
+            isUnmerging = unmerging,
+            unmergeError = unmergeError,
+        )
     }
 
     private val uiInputs = combine(
@@ -227,13 +237,14 @@ class PersonDetailViewModel(
         refreshStatus,
         mutationStatus,
         combine(isOnlineFlow, serverUrlFlow) { online, url -> online to url },
-    ) { layoutResult, person, refresh, (updatingCover, unmerging), (online, url) ->
+    ) { layoutResult, person, refresh, mutation, (online, url) ->
         PersonUiInputs(
             layoutResult = layoutResult,
             person = person,
             refresh = refresh,
-            isUpdatingCover = updatingCover,
-            isUnmerging = unmerging,
+            isUpdatingCover = mutation.isUpdatingCover,
+            isUnmerging = mutation.isUnmerging,
+            unmergeError = mutation.unmergeError,
             isOnline = online,
             serverUrl = url,
         )
@@ -258,6 +269,7 @@ class PersonDetailViewModel(
             isUpdatingName = edit.isSaving &&
                 (edit.dialog is PeopleEditDialog.Name || edit.dialog is PeopleEditDialog.NameMerge),
             isUnmerging = inputs.isUnmerging,
+            unmergeError = inputs.unmergeError,
         )
     }
         .onEach { state ->
@@ -273,6 +285,15 @@ class PersonDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
 
     init {
+        viewModelScope.launch {
+            peopleRepository.invalidations.collect { invalidation ->
+                if (invalidation.personId == personId) {
+                    // Fence any pre-mutation refreshInternal so it cannot overwrite the newer
+                    // cache state delivered by observePersonMedia.
+                    refreshGeneration++
+                }
+            }
+        }
         viewModelScope.launch {
             peopleRepository.observePersonMedia(personId).collect { media ->
                 if (media != null) applyMedia(media)
@@ -419,10 +440,19 @@ class PersonDetailViewModel(
         }
     }
 
+    fun clearUnmergeError() {
+        unmergeErrorState.value = null
+    }
+
     fun unmerge() {
         val person = personState.value ?: return
         if (person.faceClusterIds.size <= 1) return
         if (unmergingState.value || unmergeNavigated) return
+        if (!isOnlineFlow.value) {
+            unmergeErrorState.value = OFFLINE_UNMERGE_MESSAGE
+            return
+        }
+        unmergeErrorState.value = null
         unmergingState.value = true
         viewModelScope.launch {
             peopleRepository.unmergePerson(personId).fold(
@@ -435,7 +465,7 @@ class PersonDetailViewModel(
                 },
                 onFailure = {
                     unmergingState.value = false
-                    emitMessage(UNMERGE_ERROR)
+                    unmergeErrorState.value = UNMERGE_ERROR
                 },
             )
         }
@@ -586,12 +616,19 @@ class PersonDetailViewModel(
         val errorMessage: String?,
     )
 
+    private data class MutationStatus(
+        val isUpdatingCover: Boolean,
+        val isUnmerging: Boolean,
+        val unmergeError: String?,
+    )
+
     private data class PersonUiInputs(
         val layoutResult: LayoutResult,
         val person: Person?,
         val refresh: RefreshStatus,
         val isUpdatingCover: Boolean,
         val isUnmerging: Boolean,
+        val unmergeError: String?,
         val isOnline: Boolean,
         val serverUrl: String,
     )
@@ -599,6 +636,7 @@ class PersonDetailViewModel(
     private companion object {
         const val BACKGROUND_DEBOUNCE_MS = 150L
         const val OFFLINE_COVER_MESSAGE = "Connect to change the main photo."
+        const val OFFLINE_UNMERGE_MESSAGE = "Connect to separate people."
         const val COVER_UPDATE_ERROR = "Couldn't update main photo"
         const val UNMERGE_ERROR = "Couldn't separate people"
     }

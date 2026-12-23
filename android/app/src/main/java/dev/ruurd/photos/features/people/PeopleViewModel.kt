@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -49,17 +50,27 @@ class PeopleViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val derivedPeople = peopleRepository.people
+        .map { people ->
+            val sections = buildPeopleSections(people)
+            DerivedPeople(
+                people = people,
+                carouselPeople = flattenPeopleSections(sections),
+                sections = sections,
+                gridEntries = buildPeopleGridEntries(sections),
+            )
+        }
+
     val uiState: StateFlow<PeopleUiState> = combine(
-        peopleRepository.people,
+        derivedPeople,
         peopleRepository.peopleLoadState,
         editController.state,
-    ) { people, loadState, editState ->
-        val sections = buildPeopleSections(people)
+    ) { derived, loadState, editState ->
         PeopleUiState(
-            people = people,
-            carouselPeople = flattenPeopleSections(sections),
-            sections = sections,
-            gridEntries = buildPeopleGridEntries(sections),
+            people = derived.people,
+            carouselPeople = derived.carouselPeople,
+            sections = derived.sections,
+            gridEntries = derived.gridEntries,
             loadState = loadState,
             editState = editState,
         )
@@ -158,6 +169,13 @@ class PeopleViewModel(
     fun onRetryPeopleLoad() {
         editController.retryPeopleLoad()
     }
+
+    private data class DerivedPeople(
+        val people: ImmutableList<Person>,
+        val carouselPeople: ImmutableList<Person>,
+        val sections: ImmutableList<PeopleSection>,
+        val gridEntries: ImmutableList<PeopleGridEntry>,
+    )
 
     private companion object {
         const val OFFLINE_MERGE_MESSAGE = "Connect to merge people."

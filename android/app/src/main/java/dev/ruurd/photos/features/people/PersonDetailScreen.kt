@@ -221,6 +221,8 @@ fun PersonDetailScreen(
                     onEditName = viewModel::requestRename,
                     onSelectCover = viewModel::updateCover,
                     onUnmerge = viewModel::unmerge,
+                    unmergeError = uiState.unmergeError,
+                    onClearUnmergeError = viewModel::clearUnmergeError,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 )
             },

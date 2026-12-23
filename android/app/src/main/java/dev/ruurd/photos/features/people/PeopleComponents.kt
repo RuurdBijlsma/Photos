@@ -23,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,17 +63,15 @@ fun PersonAvatar(
     haloColor: Color = MaterialTheme.colorScheme.surface,
     borderColor: Color? = null,
     isOnline: Boolean = true,
+    imageSize: PersonAvatarSize = PersonAvatarSize.forAvatarDp(size.value),
 ) {
     val context = LocalContext.current
-    val avatarSize = PersonAvatarSize.forAvatarDp(size.value)
     val imageUrl = PersonImageRequests.avatarUrl(baseUrl, person.id, person.mainClusterId)
     var hasLoadError by remember(imageUrl) { mutableStateOf(false) }
-    var retryVersion by remember(imageUrl) { mutableIntStateOf(0) }
 
     LaunchedEffect(isOnline, imageUrl) {
         if (isOnline && hasLoadError) {
             hasLoadError = false
-            retryVersion++
         }
     }
 
@@ -103,17 +100,17 @@ fun PersonAvatar(
             )
             if (!hasLoadError) {
                 AsyncImage(
-                    model = remember(context, imageUrl, avatarSize, retryVersion) {
+                    model = remember(context, imageUrl, imageSize) {
                         PersonImageRequests.avatarRequest(
                             context = context,
                             baseUrl = baseUrl,
                             personId = person.id,
                             clusterId = person.mainClusterId,
-                            size = avatarSize,
+                            size = imageSize,
                             crossfade = false,
                         )
                     },
-                    contentDescription = contentDescription.takeIf { halo },
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onError = { hasLoadError = true },
                     modifier = Modifier
@@ -174,6 +171,7 @@ fun PersonCollectionCard(
                 baseUrl = baseUrl,
                 size = PersonCarouselAvatarSize,
                 isOnline = isOnline,
+                imageSize = PersonAvatarSize.Compact,
             )
             Spacer(modifier = Modifier.height(10.dp))
             Text(

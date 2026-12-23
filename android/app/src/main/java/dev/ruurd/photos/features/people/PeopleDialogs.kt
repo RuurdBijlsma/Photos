@@ -277,8 +277,8 @@ fun MergePersonDialog(
     val resultName = remember(source, target) { mergeResultName(source, target) }
     val resultPreviewPerson = remember(source, target) {
         when {
-            source.faceThumbId != null -> source
-            target.faceThumbId != null -> target
+            !source.faceThumbId.isNullOrBlank() -> source
+            !target.faceThumbId.isNullOrBlank() -> target
             else -> source
         }
     }
@@ -905,7 +905,7 @@ private fun PersonNameSuggestionsSection(
 }
 
 @Composable
-private fun DialogErrorBanner(
+internal fun DialogErrorBanner(
     message: String,
     modifier: Modifier = Modifier,
 ) {

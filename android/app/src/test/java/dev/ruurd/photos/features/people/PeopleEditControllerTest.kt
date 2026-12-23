@@ -516,14 +516,24 @@ class PeopleEditControllerTest {
     }
 
     @Test
-    fun `both-unnamed merge into an existing name opens the collision merge dialog`() = runTest(testDispatcher) {
+    fun `both-unnamed merge into an existing name uses refreshed server count when available`() = runTest(testDispatcher) {
         val repo = loadedRepo(
             listOf(
                 person("u1", null, 4),
                 person("u2", null, 2),
                 person("existing", "Alice", 5),
             ),
-        )
+        ).apply {
+            // Simulate server returning a deduplicated union count of 4 (both photos overlapped).
+            mergeHandler = { sourceId, targetId ->
+                people.value = people.value
+                    .filterNot { it.id == targetId }
+                    .map { if (it.id == sourceId) it.copy(photoCount = 4) else it }
+                    .toImmutableList()
+                peopleLoadState.value = PeopleLoadState.Loaded
+                Result.success(Unit)
+            }
+        }
         val controller = PeopleEditController(repo, backgroundScope)
         runCurrent()
 
@@ -539,9 +549,43 @@ class PeopleEditControllerTest {
         assertEquals(listOf("u1" to "alice"), repo.updateCalls)
         assertEquals(listOf("u1" to "u2"), repo.mergeCalls)
         val merge = controller.state.value.dialog as PeopleEditDialog.Merge
-        // Combined count (4 + 2 = 6) beats existing (5), so u1 survives.
+        // Server union count (4) loses to existing (5), so existing survives.
+        assertEquals("existing", merge.source.id)
+        assertEquals("u1", merge.target.id)
+        assertEquals(4, merge.target.photoCount)
+    }
+
+    @Test
+    fun `both-unnamed merge collision falls back to combined count when post-merge refresh failed`() = runTest(testDispatcher) {
+        val repo = loadedRepo(
+            listOf(
+                person("u1", null, 4),
+                person("u2", null, 2),
+                person("existing", "Alice", 5),
+            ),
+        ).apply {
+            mergeHandler = { _, _ ->
+                peopleLoadState.value = PeopleLoadState.Error("refresh failed")
+                Result.success(Unit)
+            }
+        }
+        val controller = PeopleEditController(repo, backgroundScope)
+        runCurrent()
+
+        controller.requestMerge(
+            source = repo.people.value.first { it.id == "u1" },
+            target = repo.people.value.first { it.id == "u2" },
+        )
+        runCurrent()
+        controller.onDraftChanged("alice")
+        controller.confirm()
+        runCurrent()
+
+        val merge = controller.state.value.dialog as PeopleEditDialog.Merge
+        // Refresh failed, so fallback combined count (4 + 2 = 6) beats existing (5).
         assertEquals("u1", merge.source.id)
         assertEquals("existing", merge.target.id)
+        assertEquals(6, merge.source.photoCount)
     }
 
     @Test

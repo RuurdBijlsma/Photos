@@ -1043,7 +1043,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
-                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
+                        onOpenPerson = { targetPersonId -> openPersonFromViewer(entryId, targetPersonId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
@@ -1070,20 +1070,29 @@ internal fun AuthenticatedSession(
                             onAlbumCreated = ::openNewAlbum,
                             onBack = { navController.popBackStack() },
                             onRedirectToPerson = { survivorId ->
+                                if (navController.currentBackStackEntry?.id != entryId) {
+                                    return@PersonDetailScreen
+                                }
                                 clearEntryViewerState(entryId)
-                                navController.navigate(PersonDetailRoute(survivorId)) {
-                                    popUpTo(backStackEntry.destination.id) { inclusive = true }
+                                // Pop only this back stack entry; popUpTo(destination.id) would
+                                // drop every stacked PersonDetailRoute underneath.
+                                navController.popBackStack()
+                                val newTop = navController.currentBackStackEntry
+                                val alreadyOnSurvivor =
+                                    newTop?.destination?.hasRoute<PersonDetailRoute>() == true &&
+                                        newTop.toRoute<PersonDetailRoute>().personId == survivorId
+                                if (!alreadyOnSurvivor) {
+                                    navController.navigate(PersonDetailRoute(survivorId))
                                 }
                             },
                             onNavigateToPeople = {
+                                if (navController.currentBackStackEntry?.id != entryId) {
+                                    return@PersonDetailScreen
+                                }
                                 clearEntryViewerState(entryId)
-                                val previous = navController.previousBackStackEntry
-                                if (previous?.destination?.hasRoute<PeopleRoute>() == true) {
-                                    navController.popBackStack()
-                                } else {
-                                    navController.navigate(PeopleRoute) {
-                                        popUpTo(backStackEntry.destination.id) { inclusive = true }
-                                    }
+                                navController.popBackStack()
+                                if (navController.currentBackStackEntry?.destination?.hasRoute<PeopleRoute>() != true) {
+                                    navController.navigate(PeopleRoute)
                                 }
                             },
                             onMediaClick = { mediaId, sourceRect, sourceCorners ->
