@@ -5,8 +5,9 @@
 * **Subphase map:**
     * **9A:** Shared search protos (`common.proto`) & backend search audit/fixes.
     * **9B:** Android search DTOs, API contracts, repository, history/placeholder persistence & filter-ranges cache.
-    * **9C:** Search tab (`MainDestination.SEARCH`), autocomplete suggestions, filter sheet & reusable date-range picker (shared with Phase 10 Map).
-    * **9D:** Find similar images (`SimilarSearchRoute`), viewer & multi-select integration, `ViewerSource.Search` routing & verification.
+    * **9C:** Search tab core & infrastructure (`MainDestination.SEARCH`, `RemoteTimelineProjectionSource`/`JustifiedMediaGrid` updates, `SearchViewModel`, autocomplete suggestions & `MainScreen` chrome).
+    * **9D:** Search filter sheet, active filter chips, sort toggle & reusable date-range picker (shared with Phase 10 Map).
+    * **9E:** Find similar images (`SimilarSearchRoute`), viewer & multi-select integration, `ViewerSource.Search` routing & verification.
 
 ---
 
@@ -133,16 +134,12 @@
 
 ---
 
-### 9C: Search Tab (`MainDestination.SEARCH`), Suggestions, Filter Sheet & Date Range Picker
+### 9C: Search Tab Core & Infrastructure (`MainDestination.SEARCH`)
 
-**Goal:** Replace the `MainDestination.SEARCH` placeholder in `MainScreen` with full text/filter search, live suggestions, pagination, and a reusable histogram date-range picker.
+**Goal:** Replace the `MainDestination.SEARCH` placeholder in `MainScreen` with a working end-to-end text/history/entity Search tab, shared grid/projection infrastructure updates, live suggestions, pagination, and `MainScreen` chrome coordination.
 
-* **Reusable date-range picker (`ui/components/DateRangePickerSheet.kt` or `features/search/components/DateRangeFilterSheet.kt`):**
-    * Designed to be reused directly by Phase 10's `MapRoute`.
-    * Supports both **month** granularity (presence/gap month bars or clean month/year range selectors derived from `SearchFilterRanges.availableMonths` — note `/api/search/params` returns distinct month dates with **no photo counts**, so true count-height histogram bars would require extending that endpoint) and **day** granularity (Material 3 `DateRangePicker`), with clear/reset action and UTC boundary formatting.
-    * Keep pure range-bucketing and label-formatting logic in a JVM-testable helper, and memoize month bar models (`remember(availableMonths)`) so dragging range sliders never allocates per frame.
 * **Search ViewModel (`features/search/SearchViewModel.kt`):**
-    * Reusable for both `MainDestination.SEARCH` (session-scoped in `AuthenticatedSession`, keyed as `"${userKey}_search"` matching `timelineViewModel` so switching accounts discards in-memory state cleanly) and `SimilarSearchRoute` (entry-scoped in 9D).
+    * Reusable for both `MainDestination.SEARCH` (session-scoped in `AuthenticatedSession`, keyed as `"${userKey}_search"` matching `timelineViewModel` so switching accounts discards in-memory state cleanly) and `SimilarSearchRoute` (entry-scoped in 9E).
     * Owns a screen-owned `RemoteTimelineProjectionSource(groupingMode = currentGroupingMode, linkLocalCopies = true, removeOnCloudDelete = true)` — **note:** `groupingMode` is currently an immutable `private val` in `RemoteTimelineProjectionSource.kt`. When toggling between `SearchSortBy.Relevancy` (`FLAT`) and `SearchSortBy.Date` (`BY_MONTH`), either rebuild the projection source or add a `setGroupingMode(mode)` method synchronized under `mutationMutex`/`stateLock` that also re-runs `finalizeItems()` under the lock (since `handleCloudItemsChange`, `handleRedirect`, and `handleLocalCopiesRemoved` run on `dispatchers.default` and call `finalizeItems()`).
     * **Result lifecycle & cancellation:**
         * Cancel any superseded search job (`searchJob?.cancel()`) and gate writes with a monotonic `requestGeneration` counter so slower earlier queries never overwrite newer results.
@@ -159,15 +156,12 @@
         * Keep an optional `peopleRepository.people` lookup (in-memory only, no forced network call) to enrich `PERSON` suggestion avatars and filter-sheet people rows with `faceThumbId`/`mainClusterId` so `PersonImageRequests.avatarRequest(..., PersonAvatarSize.Compact)` avoids `/api/people/{id}/thumbnail` redirects when cached.
     * **Layout & selection:**
         * Mirror `CameraDetailViewModel` / `PersonDetailViewModel`: combine `viewport` with `gridScalePreferencesSource` (`GridScaleViewer.SEARCH`) and compute `TimelineLayoutIndex` via `CalculateTimelineLayoutUseCase` inside `.mapLatest { ... }` with `debounceAfterFirst`.
-        * Expose `selection = MediaSelectionController()`, `selectionSummary` (`hasOwnedCloud = summary.hasCloud`), `shareSelection()` (via `MediaSelectionUseCase.shareProjections`), `backUpSelection()`, `deleteSelection(mode)`, and `findSimilarSelection()` (9D).
-    * **No eager startup work:** Keep `SearchViewModel.init` free of network calls! Fetch `filterRanges` lazily the first time `MainDestination.SEARCH` opens (or `SimilarSearchRoute` mounts). Refresh the random placeholder suggestion lazily on `MainDestination.SEARCH` open **only** (at most once per session) — **skip it on `SimilarSearchRoute`**, which doesn't show the placeholder hint (`GET /api/search/suggestions/random` random-sorts all distinct object tags plus three location aggregations).
-* **Search UI (`features/search/SearchScreen.kt`, `SearchBarHeader.kt`, `SearchFilterSheet.kt`, `SearchSuggestionsPanel.kt`):**
+        * Expose `selection = MediaSelectionController()`, `selectionSummary` (`hasOwnedCloud = summary.hasCloud`), `shareSelection()` (via `MediaSelectionUseCase.shareProjections`), `backUpSelection()`, `deleteSelection(mode)`, and `findSimilarSelection()` (9E).
+    * **No eager startup work:** Keep `SearchViewModel.init` free of network calls! Refresh the random placeholder suggestion lazily on `MainDestination.SEARCH` open **only** (at most once per session) — **skip it on `SimilarSearchRoute`**, which doesn't show the placeholder hint (`GET /api/search/suggestions/random` random-sorts all distinct object tags plus three location aggregations). (`filterRanges` lazy loading is wired in 9D when filters are introduced.)
+* **Search UI (`features/search/SearchScreen.kt`, `SearchBarHeader.kt`, `SearchSuggestionsPanel.kt`):**
     * **Top search bar (replaces `PhotosTopBar` when `destination == MainDestination.SEARCH`):**
-        * Back arrow (returns to `lastNonSearchTab` via `onBackFromSearch`, or pops `SimilarSearchRoute`), rounded pill text input (`CircleShape`, `surfaceContainerHigh`, `ImeAction.Search`, clear `×` button, dynamic placeholder `"Search “${placeholder}”"` or `"Search photos"`), and trailing `Filters` icon/pill button with active-count dot/badge.
-        * In `SimilarSearchRoute` (9D), show a compact horizontal strip of seed item thumbnails (up to `8` + `"+N"` avatar, matching `SearchView.vue`) with a clear `×` button when exiting/clearing similarity seeds. Pass a ladder-snapped `heightPx = 240` to `MediaImageRequests.previewRequest()` (not its `1440`/`720` defaults) so tiny `65.dp` tiles hit `240p.avif`.
-    * **Active filter chips & sort row (scrollable horizontal row below search bar):**
-        * Filter chips for active date range, media type, people (formatted `"A and B"` / `"A or B"`), countries (ISO code + name), and exclude query (`Exclude: "…"`), each individually removable, plus `"Clear all"` when >1 filter is active.
-        * Sort toggle pill: **`Relevancy`** vs **`Date`**. Locked to `Date` (disabled / read-only indicator) when `isFilterOnlyBrowse == true`, matching `SearchFilterMenu.vue`.
+        * Back arrow (returns to `lastNonSearchTab` via `onBackFromSearch`, or pops `SimilarSearchRoute`), rounded pill text input (`CircleShape`, `surfaceContainerHigh`, `ImeAction.Search`, clear `×` button, and dynamic placeholder `"Search “${placeholder}”"` or `"Search photos"`). *(Trailing `Filters` button with active-count badge is wired in 9D.)*
+        * In `SimilarSearchRoute` (9E), show a compact horizontal strip of seed item thumbnails (up to `8` + `"+N"` avatar, matching `SearchView.vue`) with a clear `×` button when exiting/clearing similarity seeds. Pass a ladder-snapped `heightPx = 240` to `MediaImageRequests.previewRequest()` (not its `1440`/`720` defaults) so tiny `65.dp` tiles hit `240p.avif`.
     * **Suggestions overlay (shown when search field is focused):**
         * List of suggestions with distinct icons: `History` (`HISTORY`), `Search` (`SEARCH`), `PhotoAlbum` (`ALBUM`), `LocationOn` (`LOCATION`), and circular avatar via `PersonImageRequests.avatarRequest(..., Compact)` (`PERSON`).
         * Bold/highlight matched substring cleanly (pure Kotlin span builder, escaping no regex — use `indexOf(ignoreCase = true)`), memoized via `remember(suggestion.text, query)` so cursor blink and IME animation frames don't reallocate `AnnotatedString`s.
@@ -176,16 +170,9 @@
             * `PERSON` → navigate to `PersonDetailRoute(suggestion.id)` (if non-null).
             * `LOCATION` → **Phase 11 fallback:** `LocationDetailRoute` does not exist yet in `NavRoutes.kt`, so execute a text search with `suggestion.text` for now (leave a single helper hook in `AuthenticatedSession` / `SearchScreen` so Phase 11 swaps it straight to `LocationDetailRoute(locationKey)`).
             * `SEARCH` or `HISTORY` or keyboard `ImeAction.Search` → **always** execute `GET /api/search` with that text (even if the text happens to match an album, person, or location name).
-    * **Filter bottom sheet (`SearchFilterSheet`, `ModalBottomSheet`, `PhotosRadii.Sheet = 30.dp`):**
-        * **Date range** row/card opening `DateRangeFilterSheet` (month histogram + day range picker).
-        * **Media type** segmented/chip group: `All`, `Photos`, `Videos`, `360 Photos`.
-        * **People** searchable multi-select list (from `filterRanges.people`, circular avatars via `PersonImageRequests`) inside a keyed `LazyColumn` (so hundreds of named people don't compose or fire hundreds of simultaneous `256px` avatar requests at once) + `"Must include all selected people"` checkbox/switch shown when `selectedPeople.size >= 2`.
-        * **Countries** searchable multi-select list (from `filterRanges.countries`) inside a keyed `LazyColumn`.
-        * **Exclude** text input (`"E.g. orange"` — helper explaining semantic + text exclusion).
-        * Keep draft filter state local to `SearchFilterSheet` (typing in **Exclude** or toggling checkboxes never recomposes the grid behind the scrim) and apply via explicit `"Show results"` / `"Reset"` footer so users don't fire intermediate network searches while picking filters; single chip removals on the results screen apply immediately.
     * **Results grid (`JustifiedMediaGrid`):**
         * Observe `selection` as `State<MediaSelectionState>` (matching `MainScreen.kt:138`) so toggling checkboxes only recomposes the affected tile and `SelectionChrome`, never `JustifiedMediaGrid` or `SearchBarHeader`.
-        * Reuse `JustifiedMediaGrid` with `rememberTimelineLazyListState()`, `TimelineGroupingMode.BY_MONTH` (`Date` sort, showing month headers + year/month scrubber + date pill) or `TimelineGroupingMode.FLAT` (`Relevancy` sort, thumb-only scrubber), `gridScale = layout.gridScale`, `onGridScaleChange`/`onGridScaleCommit`, a dedicated `rememberPullToRefreshState` wired to `searchViewModel.refresh()` (bypassing the LRU cache, not `MainScreen`'s timeline-sync one), `SelectionChrome` (`Share`, `Add to album`, `Bin`, `Back up`, `Delete from device`, and `Find similar` in 9D).
+        * Reuse `JustifiedMediaGrid` with `rememberTimelineLazyListState()`, `TimelineGroupingMode.BY_MONTH` (`Date` sort, showing month headers + year/month scrubber + date pill) or `TimelineGroupingMode.FLAT` (`Relevancy` sort, thumb-only scrubber), `gridScale = layout.gridScale`, `onGridScaleChange`/`onGridScaleCommit`, a dedicated `rememberPullToRefreshState` wired to `searchViewModel.refresh()` (bypassing the LRU cache, not `MainScreen`'s timeline-sync one), `SelectionChrome` (`Share`, `Add to album`, `Bin`, `Back up`, `Delete from device`, and `Find similar` in 9E).
         * `JustifiedMediaGrid` currently has no footer slot or near-end callback: add an optional `trailingContent: (@Composable () -> Unit)? = null` item inside the `else` branch after `itemsIndexed(layout.rows)` (rendered only when `!layout.isEmpty`, since empty loading already renders the centered spinner; leaves `leadingItemCount`, scrubber, date pill, and `scrollToMediaIfNeeded` indices unaffected) for the `isLoadingMore` spinner, and trigger `loadMore()` via `snapshotFlow` checking `lastVisibleIndex >= leadingItemCount + layout.rows.lastIndex - PREFETCH_ROW_THRESHOLD` so `leadingContent` doesn't skew the index check.
         * Clean states:
             * **Empty (no query/filters/seeds):** magnifying glass icon + `"Search your library"` + quick hint (e.g. `"Try describing a scene, person, place, or use filters."`) and recent history chips if present.
@@ -199,10 +186,40 @@
         * Track `isSearchSelectionMode` alongside `isPhotosSelectionMode`: hide `FloatingBottomNav`, switch `bottomInset` to `SelectionBottomSheetPeekHeight`, and switch `SnackbarHost`'s bottom padding to `isPhotosSelectionMode || isSearchSelectionMode`. Add `imePadding()` on `SnackbarHost` and hide `FloatingBottomNav` when the soft keyboard is visible (`WindowInsets.isImeVisible`) so suggestions, filters, and snackbars aren't covered or squeezed by the IME.
         * Layer `BackHandler` precedence cleanly — in Compose, the **last** enabled `BackHandler` wins, so declare lowest-to-highest: `uiState.destination == MainDestination.SEARCH` (`onBackFromSearch()`) → `isSearchSuggestionsFocused` (dismiss focus/keyboard) → `isSearchSelectionMode` (`clearSelection()`).
         * Keep `SearchViewModel` alive across tab switches (`Photos` ↔ `Collections` ↔ `Search`) while session-scoped, clearing on sign-out.
+* **Verification (9C):**
+    * `SearchViewModelTest` covering initial empty/loading/error/offline states, debounced suggestions (including cancellation/generation guard and 1-char history-only gating if used), history vs `SEARCH`/`ALBUM`/`PERSON`/`LOCATION` dispatch, `requestGeneration` race cancellation, incremental page hydration on `loadMore()` (only new page hits Room), `BY_MONTH` cross-timezone sort across paginated pages (`offset = 0`, `offset = 500`), `hasMore` pagination, `GridScaleViewer.SEARCH` persistence, and `clearSelection`/back precedence.
+    * Quick on-device smoke check of the Search tab (text query, history, entity suggestions, pagination, IME hiding `FloatingBottomNav`).
 
 ---
 
-### 9D: Find Similar Images, Viewer Integration & Verification
+### 9D: Search Filter Sheet, Active Filter Chips, Sort Toggle & Reusable Date Range Picker
+
+**Goal:** Add full search filtering, active filter chips, `Relevancy`/`Date` sort toggle (with filter-only lock), and the reusable date-range picker shared with Phase 10 Map.
+
+* **Lazy `filterRanges` loading (`SearchViewModel.kt`, `SearchBarHeader.kt`):**
+    * Trigger `searchRepository.ensureFilterRangesLoaded()` lazily the first time `MainDestination.SEARCH` opens (or the filter sheet opens; never in `SearchViewModel.init`).
+    * Add the trailing `Filters` icon/pill button with active-count dot/badge to `SearchBarHeader.kt`.
+* **Reusable date-range picker (`ui/components/DateRangePickerSheet.kt` or `features/search/components/DateRangeFilterSheet.kt`):**
+    * Designed to be reused directly by Phase 10's `MapRoute`.
+    * Supports both **month** granularity (presence/gap month bars or clean month/year range selectors derived from `SearchFilterRanges.availableMonths` — note `/api/search/params` returns distinct month dates with **no photo counts**, so true count-height histogram bars would require extending that endpoint) and **day** granularity (Material 3 `DateRangePicker`), with clear/reset action and UTC boundary formatting.
+    * Keep pure range-bucketing and label-formatting logic in a JVM-testable helper, and memoize month bar models (`remember(availableMonths)`) so dragging range sliders never allocates per frame.
+* **Active filter chips & sort row (scrollable horizontal row below search bar):**
+    * Filter chips for active date range, media type, people (formatted `"A and B"` / `"A or B"`), countries (ISO code + name), and exclude query (`Exclude: "…"`), each individually removable, plus `"Clear all"` when >1 filter is active.
+    * Sort toggle pill: **`Relevancy`** vs **`Date`**. Locked to `Date` (disabled / read-only indicator) when `isFilterOnlyBrowse == true`, matching `SearchFilterMenu.vue`.
+* **Filter bottom sheet (`features/search/SearchFilterSheet.kt`, `ModalBottomSheet`, `PhotosRadii.Sheet = 30.dp`):**
+    * **Date range** row/card opening `DateRangeFilterSheet` (month histogram + day range picker).
+    * **Media type** segmented/chip group: `All`, `Photos`, `Videos`, `360 Photos`.
+    * **People** searchable multi-select list (from `filterRanges.people`, circular avatars via `PersonImageRequests`) inside a keyed `LazyColumn` (so hundreds of named people don't compose or fire hundreds of simultaneous `256px` avatar requests at once) + `"Must include all selected people"` checkbox/switch shown when `selectedPeople.size >= 2`.
+    * **Countries** searchable multi-select list (from `filterRanges.countries`) inside a keyed `LazyColumn`.
+    * **Exclude** text input (`"E.g. orange"` — helper explaining semantic + text exclusion).
+    * Keep draft filter state local to `SearchFilterSheet` (typing in **Exclude** or toggling checkboxes never recomposes the grid behind the scrim) and apply via explicit `"Show results"` / `"Reset"` footer so users don't fire intermediate network searches while picking filters; single chip removals on the results screen apply immediately.
+* **Verification (9D):**
+    * Unit tests for `DateRangeFilterSheet`'s pure range-bucketing and label-formatting helpers, plus `SearchViewModelTest` coverage for `isFilterOnlyBrowse` locking sort to `Date`, applying/clearing individual chips, and filter-sheet draft apply/reset.
+    * Quick on-device check of date range (month & day), media type, multi-person (`OR`/`AND`), countries, exclude query, active chips, and `Relevancy` ↔ `Date` toggling.
+
+---
+
+### 9E: Find Similar Images, Viewer Integration & Verification
 
 **Goal:** Wire `ViewerSource.Search` cleanly on both `MainRoute` and a pushed `SimilarSearchRoute`, and expose **Find similar images** from the media viewer and multi-select sheet.
 
@@ -231,9 +248,9 @@
     * Add an optional `onFindSimilar: (() -> Unit)? = null` action (with `Icons.Outlined.ImageSearch`, label `"Find similar"`) to `SelectionActionSheet` in `SelectionChrome.kt` (never shown in `BinSelectionChrome`). Show when `onFindSimilar != null && summary.hasAnalyzedCloud`, disabled when `!isOnline`.
     * Compute the actual eligible cloud ID list only when the user taps **Find similar**; if more than `50` are selected, pass the first `50` and have the caller/ViewModel show the cap snackbar (keeping `SelectionChrome` decoupled from repository constants).
     * Wire `onFindSimilar` across `TimelineScreen`/`MainScreen`, `DeviceFolderDetailScreen`, `AlbumDetailScreen`, `CameraDetailScreen`, `PersonDetailScreen`, and `SearchScreen`.
-* **Verification (9D):**
+* **Verification (9E):**
     * **JVM unit tests:**
-        * `SearchViewModelTest`: initial empty/loading/error/offline states, debounced suggestions (including cancellation/generation guard and 1-char history-only gating if used), history vs `SEARCH`/`ALBUM`/`PERSON`/`LOCATION` dispatch, `requestGeneration` race cancellation, `isFilterOnlyBrowse` locking sort to `Date`, incremental page hydration on `loadMore()` (only new page hits Room), `BY_MONTH` cross-timezone sort across paginated pages (`offset = 0`, `offset = 500`), `hasMore` pagination, `Search` `GridScaleViewer.SEARCH` persistence, `SimilarSearch` skipping `refreshPlaceholderSuggestion()` and handling missing-embedding `404`, and `clearSelection`/back precedence.
+        * `SearchViewModelTest`: `SimilarSearch` skipping `refreshPlaceholderSuggestion()` and handling missing-embedding `404` (alongside the 9C & 9D cases above).
         * `MediaViewerViewModelTest` / capability checks: `isFindSimilarVisible` hidden in Bin, hidden for `LOCAL_ONLY`, and hidden when `!hasThumbnails`; `isFindSimilarEnabled` disabled when offline/missing and enabled for analyzed cloud/synced items.
         * `ViewerStackState` test confirming `ViewerSource.Search` stays dropped on process-death restore while `SimilarSearchRoute` remains reconstructible.
     * **Quality gate (`android/`):** `./gradlew qualityCheck` (Spotless, Android Lint + `compose-lint-checks`, JVM unit tests, debug/release/benchmark builds).
