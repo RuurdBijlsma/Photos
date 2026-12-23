@@ -55,6 +55,7 @@ fun MediaInfoPanel(
     onEditCaption: () -> Unit = {},
     baseUrl: String = "",
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     isBinMode: Boolean = false,
     sourceAlbumId: String? = null,
@@ -194,6 +195,15 @@ fun MediaInfoPanel(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
+            }
+
+            // People Section
+            if (model.people.isNotEmpty()) {
+                MediaPeopleSection(
+                    people = model.people,
+                    baseUrl = baseUrl,
+                    onOpenPerson = onOpenPerson,
+                )
             }
 
             // Albums Section
