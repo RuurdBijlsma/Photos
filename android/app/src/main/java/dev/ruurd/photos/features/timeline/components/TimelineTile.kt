@@ -263,8 +263,8 @@ internal fun TimelineTile(
                         Text(
                             text = item.durationLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 18.sp,
+                                fontSize = (14f * BADGE_SCALE).sp,
+                                lineHeight = (18f * BADGE_SCALE).sp,
                             ),
                             color = Color.White,
                         )
@@ -272,7 +272,7 @@ internal fun TimelineTile(
                     }
                     Box(
                         modifier = Modifier
-                            .size(19.dp)
+                            .size((19f * BADGE_SCALE).dp)
                             .border(1.5.dp, Color.White, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -280,7 +280,7 @@ internal fun TimelineTile(
                             imageVector = Icons.Default.PlayArrow,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size((15f * BADGE_SCALE).dp),
                         )
                     }
                 }
@@ -323,7 +323,7 @@ private fun MotionPhotoBadge(modifier: Modifier = Modifier) {
         painter = painterResource(R.drawable.ic_motion_photo_play),
         contentDescription = "Motion photo",
         tint = Color.White,
-        modifier = modifier.size(23.dp),
+        modifier = modifier.size((23f * BADGE_SCALE).dp),
     )
 }
 
@@ -335,7 +335,7 @@ private fun SelectionBadge(
 ) {
     Box(
         modifier = modifier
-            .size(SELECTION_BADGE_DP.dp)
+            .size((SELECTION_BADGE_DP * BADGE_SCALE).dp)
             .clip(CircleShape)
             .background(
                 if (selected) {
@@ -358,7 +358,7 @@ private fun SelectionBadge(
                 imageVector = Icons.Default.Check,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size((14f * BADGE_SCALE).dp),
             )
         }
     }
@@ -380,7 +380,7 @@ private fun UploadStateBadge(
         else -> false
     }
     Box(
-        modifier = modifier.size(18.dp),
+        modifier = modifier.size((18f * BADGE_SCALE).dp),
         contentAlignment = Alignment.Center,
     ) {
         if (isOfflinePending) {
@@ -436,5 +436,8 @@ private class TileLoadState {
 }
 
 private const val SELECTED_SCALE = 0.92f
+
+/** Single knob for all overlay badge sizes; hairline borders and insets stay unscaled. */
+private const val BADGE_SCALE = 0.9f
 private const val SELECTION_BADGE_DP = 22f
 private const val SELECTION_BADGE_INSET_DP = 6f
