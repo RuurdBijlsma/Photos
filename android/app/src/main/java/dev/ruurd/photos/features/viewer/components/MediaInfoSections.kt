@@ -116,6 +116,7 @@ private fun MediaPersonPreview(
     Column(
         modifier = Modifier
             .width(88.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable { onOpenPerson(person.id) }
             .semantics(mergeDescendants = true) { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally,
