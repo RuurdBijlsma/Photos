@@ -10,6 +10,7 @@ import dev.ruurd.photos.testing.FakeMediaRepository
 import dev.ruurd.photos.testing.FakePeopleRepository
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -70,6 +71,17 @@ class PersonProjectionSourceTest {
                 syncStatus = SyncStatus.SYNCED,
             ),
         )
+        val cached = PersonMedia(
+            person = person(),
+            items = persistentListOf(
+                item("c2", sortTimestamp = 2_000L),
+                item("c1", sortTimestamp = 1_000L),
+            ),
+        )
+        // Keep the uncached refresh pending so the state stays Loading instead of resolving
+        // to the failed-refresh empty list (covered by its own test below).
+        val gate = CompletableDeferred<Result<PersonMedia>>()
+        repo.refreshPersonMediaHandler = { _, _ -> gate.await() }
         val source = source(repo, mediaRepo, backgroundScope)
         assertTrue(source.state.value is TimelineProjectionState.Loading)
 
@@ -78,21 +90,14 @@ class PersonProjectionSourceTest {
         assertTrue(source.state.value is TimelineProjectionState.Loading)
         assertEquals(listOf("p1" to false), repo.refreshPersonMediaCalls)
 
-        repo.personMedia.value = mapOf(
-            "p1" to PersonMedia(
-                person = person(),
-                items = persistentListOf(
-                    item("c2", sortTimestamp = 2_000L),
-                    item("c1", sortTimestamp = 1_000L),
-                ),
-            ),
-        )
+        repo.personMedia.value = mapOf("p1" to cached)
         runCurrent()
 
         val loaded = source.state.value as TimelineProjectionState.Loaded
         assertEquals(listOf("local_1", "cloud_c2"), loaded.items.map { it.id })
         assertEquals("content://media/1", loaded.items.first().localContentUri)
         job.cancel()
+        gate.complete(Result.success(cached))
     }
 
     @Test

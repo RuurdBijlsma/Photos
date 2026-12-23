@@ -18,6 +18,7 @@ import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
+import dev.ruurd.photos.domain.model.MonthHeaderUiItem
 import dev.ruurd.photos.domain.model.PeopleInvalidation
 import dev.ruurd.photos.domain.model.PeopleLoadState
 import dev.ruurd.photos.domain.model.Person
@@ -624,11 +625,11 @@ class PersonDetailViewModelTest {
         backgroundScope.launch { viewModel.uiState.collect {} }
         runCurrent()
 
-        val headerKeys = viewModel.uiState.value.layout.rows
-            .map { it.key }
-            .filter { it.startsWith("header_") }
-        assertEquals(headerKeys.distinct(), headerKeys)
-        assertEquals(listOf("header_202612", "header_202611"), headerKeys)
+        val headerMonths = viewModel.uiState.value.layout.rows
+            .filterIsInstance<MonthHeaderUiItem>()
+            .map { it.yearMonth }
+        assertEquals(headerMonths.distinct(), headerMonths)
+        assertEquals(listOf(202612, 202611), headerMonths)
     }
 
     @Test
