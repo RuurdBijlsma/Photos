@@ -29,8 +29,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -169,7 +169,7 @@ fun PersonHeader(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        FilledTonalIconButton(
+                        IconButton(
                             onClick = onEditName,
                             modifier = Modifier.size(48.dp),
                         ) {
@@ -196,65 +196,74 @@ fun PersonHeader(
 
             if (showPersonSubclusters(person)) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Main photo",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val currentClusterId = currentCoverClusterId(person)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                    ) {
+                        items(
+                            items = person.faceClusterIds,
+                            key = { it },
+                            contentType = { "cluster_avatar" },
+                        ) { clusterId ->
+                            val isCurrent = clusterId == currentClusterId
+                            val description = clusterAvatarContentDescription(isCurrent)
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isCurrent) {
+                                            Modifier.border(
+                                                width = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = CircleShape,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .clickable(
+                                        enabled = !isCurrent && !isUpdatingCover,
+                                        onClick = { onSelectCover(clusterId) },
+                                    )
+                                    .semantics { contentDescription = description },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ClusterAvatar(
+                                    personId = person.id,
+                                    clusterId = clusterId,
+                                    baseUrl = baseUrl,
+                                    size = 42.dp,
+                                    isOnline = isOnline,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     if (isUpdatingCover) {
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(14.dp),
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                val currentClusterId = currentCoverClusterId(person)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                ) {
-                    items(
-                        items = person.faceClusterIds,
-                        key = { it },
-                        contentType = { "cluster_avatar" },
-                    ) { clusterId ->
-                        val isCurrent = clusterId == currentClusterId
-                        val description = clusterAvatarContentDescription(isCurrent)
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .then(
-                                    if (isCurrent) {
-                                        Modifier.border(
-                                            width = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = CircleShape,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .clickable(
-                                    enabled = !isCurrent && !isUpdatingCover,
-                                    onClick = { onSelectCover(clusterId) },
-                                )
-                                .semantics { contentDescription = description },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ClusterAvatar(
-                                personId = person.id,
-                                clusterId = clusterId,
-                                baseUrl = baseUrl,
-                                size = 42.dp,
-                                isOnline = isOnline,
-                            )
-                        }
+                    FilledTonalButton(
+                        onClick = {
+                            onClearUnmergeError()
+                            showSeparateDialog = true
+                        },
+                        enabled = !isUnmerging,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.CallSplit,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Separate")
                     }
                 }
                 if (!isOnline) {
@@ -264,22 +273,6 @@ fun PersonHeader(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                FilledTonalButton(
-                    onClick = {
-                        onClearUnmergeError()
-                        showSeparateDialog = true
-                    },
-                    enabled = !isUnmerging,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.CallSplit,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Separate")
                 }
             }
         }
