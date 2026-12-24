@@ -2,6 +2,7 @@ package dev.ruurd.photos.domain.repository
 
 import androidx.compose.runtime.Immutable
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,7 +10,10 @@ import kotlinx.coroutines.flow.StateFlow
 @Immutable
 sealed interface TimelineProjectionState {
     data object Loading : TimelineProjectionState
-    data class Loaded(val items: ImmutableList<TimelineMediaProjection>) : TimelineProjectionState
+    data class Loaded(
+        val items: ImmutableList<TimelineMediaProjection>,
+        val groupingMode: TimelineGroupingMode = TimelineGroupingMode.FLAT,
+    ) : TimelineProjectionState
 }
 
 private val EMPTY_UNOWNED_MEDIA_IDS: StateFlow<Set<String>> = MutableStateFlow(emptySet())

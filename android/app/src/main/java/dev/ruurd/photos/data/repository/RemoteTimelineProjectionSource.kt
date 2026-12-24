@@ -34,7 +34,8 @@ class RemoteTimelineProjectionSource(
     private val mediaRefreshCoordinator: MediaRefreshCoordinator,
     private val scope: CoroutineScope,
     private val dispatchers: AppDispatchers,
-    private val groupingMode: TimelineGroupingMode = TimelineGroupingMode.FLAT,
+    @Volatile
+    private var groupingMode: TimelineGroupingMode = TimelineGroupingMode.FLAT,
     private val linkLocalCopies: Boolean = true,
     private val removeOnCloudDelete: Boolean = true,
     private val hydrator: RemoteMediaHydrator = RemoteMediaHydrator(mediaRepository, dispatchers),
@@ -82,43 +83,89 @@ class RemoteTimelineProjectionSource(
         }
     }
 
+    fun currentHydrateToken(): Long = hydrateEpoch.get()
+
+    suspend fun setGroupingMode(mode: TimelineGroupingMode) {
+        mutationMutex.withLock {
+            if (groupingMode == mode) return
+            groupingMode = mode
+            val current = _state.value as? TimelineProjectionState.Loaded ?: return
+            synchronized(stateLock) {
+                stateEpoch.incrementAndGet()
+                _state.value = TimelineProjectionState.Loaded(
+                    items = finalizeItems(current.items),
+                    groupingMode = mode,
+                )
+            }
+        }
+    }
+
     fun setItems(items: ImmutableList<TimelineMediaProjection>) {
         synchronized(stateLock) {
             hydrateEpoch.incrementAndGet()
             stateEpoch.incrementAndGet()
-            _state.value = TimelineProjectionState.Loaded(items)
+            _state.value = TimelineProjectionState.Loaded(items, groupingMode)
         }
     }
 
     suspend fun hydrateAndSet(items: List<SimpleTimelineItem>) {
         val token = hydrateEpoch.incrementAndGet()
+        val mode = groupingMode
         val hydrated = hydrator.hydrate(
             items = items,
-            groupingMode = groupingMode,
+            groupingMode = mode,
             linkLocalCopies = linkLocalCopies,
         )
         mutationMutex.withLock {
             synchronized(stateLock) {
                 if (hydrateEpoch.get() == token) {
                     stateEpoch.incrementAndGet()
-                    _state.value = TimelineProjectionState.Loaded(hydrated)
+                    val resolvedMode = groupingMode
+                    val finalized = if (resolvedMode == mode) hydrated else finalizeItems(hydrated)
+                    _state.value = TimelineProjectionState.Loaded(finalized, resolvedMode)
                 }
+            }
+        }
+    }
+
+    suspend fun appendHydratedPage(
+        newItems: List<TimelineMediaProjection>,
+        expectedToken: Long,
+    ): Boolean {
+        if (newItems.isEmpty()) return false
+        mutationMutex.withLock {
+            synchronized(stateLock) {
+                if (hydrateEpoch.get() != expectedToken) return false
+                val current = _state.value as? TimelineProjectionState.Loaded ?: return false
+                val combined = ArrayList<TimelineMediaProjection>(current.items.size + newItems.size)
+                combined.addAll(current.items)
+                combined.addAll(newItems)
+                val resolvedMode = groupingMode
+                stateEpoch.incrementAndGet()
+                _state.value = TimelineProjectionState.Loaded(
+                    items = finalizeItems(combined),
+                    groupingMode = resolvedMode,
+                )
+                return true
             }
         }
     }
 
     suspend fun hydrateAndSetSeeds(items: List<RemoteMediaSeed>) {
         val token = hydrateEpoch.incrementAndGet()
+        val mode = groupingMode
         val hydrated = hydrator.hydrateSeeds(
             items = items,
-            groupingMode = groupingMode,
+            groupingMode = mode,
             linkLocalCopies = linkLocalCopies,
         )
         mutationMutex.withLock {
             synchronized(stateLock) {
                 if (hydrateEpoch.get() == token) {
                     stateEpoch.incrementAndGet()
-                    _state.value = TimelineProjectionState.Loaded(hydrated)
+                    val resolvedMode = groupingMode
+                    val finalized = if (resolvedMode == mode) hydrated else finalizeItems(hydrated)
+                    _state.value = TimelineProjectionState.Loaded(finalized, resolvedMode)
                 }
             }
         }
@@ -155,7 +202,8 @@ class RemoteTimelineProjectionSource(
             if (modified) {
                 synchronized(stateLock) {
                     if (stateEpoch.get() == epoch) {
-                        _state.value = TimelineProjectionState.Loaded(finalizeItems(working))
+                        val mode = groupingMode
+                        _state.value = TimelineProjectionState.Loaded(finalizeItems(working), mode)
                     }
                 }
             }
@@ -172,7 +220,8 @@ class RemoteTimelineProjectionSource(
             val refreshed = refreshCloudIdsFromRoom(current.items, targetCloudIds) ?: return
             synchronized(stateLock) {
                 if (stateEpoch.get() == epoch) {
-                    _state.value = TimelineProjectionState.Loaded(finalizeItems(refreshed))
+                    val mode = groupingMode
+                    _state.value = TimelineProjectionState.Loaded(finalizeItems(refreshed), mode)
                 }
             }
         }
@@ -280,7 +329,8 @@ class RemoteTimelineProjectionSource(
             if (updated != existingItems) {
                 synchronized(stateLock) {
                     if (stateEpoch.get() == epoch) {
-                        _state.value = TimelineProjectionState.Loaded(finalizeItems(updated))
+                        val mode = groupingMode
+                        _state.value = TimelineProjectionState.Loaded(finalizeItems(updated), mode)
                     }
                 }
             }
@@ -292,7 +342,7 @@ class RemoteTimelineProjectionSource(
             items
         } else {
             val seen = HashSet<String>((items.size * 4) / 3 + 1)
-            items.filter { seen.add(it.id) }
+            items.filter { seen.add(it.cloudId ?: it.id) }
         }
         return when (groupingMode) {
             TimelineGroupingMode.FLAT -> deduped.toImmutableList()

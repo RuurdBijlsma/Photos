@@ -25,38 +25,54 @@ fun resolveHoveredTarget(
     hysteresisPx: Float = PEOPLE_DRAG_HYSTERESIS_PX,
     nearestCenterPx: Float = PEOPLE_DRAG_NEAREST_CENTER_PX,
 ): String? {
-    if (!viewport.contains(pointerInRoot)) return null
-
-    val visible = boundsById.filter { (id, bounds) ->
-        id != draggedId && bounds.overlaps(viewport)
-    }
-    if (visible.isEmpty()) return null
+    if (!viewport.contains(pointerInRoot) || boundsById.isEmpty()) return null
 
     val nearestCenterSq = nearestCenterPx * nearestCenterPx
+    val hysteresisExpand = hitExpandPx + hysteresisPx
     val hysteresisCenterSq = (nearestCenterPx + hysteresisPx) * (nearestCenterPx + hysteresisPx)
 
-    previousTargetId?.let { previousId ->
-        val bounds = visible[previousId] ?: return@let
-        val inside = bounds.inflate(hitExpandPx + hysteresisPx).contains(pointerInRoot)
-        val nearCenter = (pointerInRoot - bounds.center).getDistanceSquared() <= hysteresisCenterSq
-        if (inside || nearCenter) return previousId
-    }
-
-    val hits = visible.filterValues { bounds ->
-        bounds.inflate(hitExpandPx).contains(pointerInRoot)
-    }
-    val candidates = if (hits.isNotEmpty()) {
-        hits
-    } else {
-        visible.filterValues { bounds ->
-            (pointerInRoot - bounds.center).getDistanceSquared() <= nearestCenterSq
+    if (previousTargetId != null && previousTargetId != draggedId) {
+        val previousBounds = boundsById[previousTargetId]
+        if (previousBounds != null && previousBounds.overlaps(viewport)) {
+            val inside = containsExpanded(previousBounds, pointerInRoot, hysteresisExpand)
+            val nearCenter = distanceSquaredToCenter(previousBounds, pointerInRoot) <= hysteresisCenterSq
+            if (inside || nearCenter) return previousTargetId
         }
     }
-    return candidates.minWithOrNull(
-        compareBy<Map.Entry<String, Rect>> {
-            (pointerInRoot - it.value.center).getDistanceSquared()
-        }.thenBy { it.key },
-    )?.key
+
+    var bestHitId: String? = null
+    var bestHitDistSq = Float.POSITIVE_INFINITY
+    var bestNearId: String? = null
+    var bestNearDistSq = Float.POSITIVE_INFINITY
+
+    for ((id, bounds) in boundsById) {
+        if (id == draggedId || !bounds.overlaps(viewport)) continue
+        val distSq = distanceSquaredToCenter(bounds, pointerInRoot)
+        if (containsExpanded(bounds, pointerInRoot, hitExpandPx)) {
+            if (distSq < bestHitDistSq || (distSq == bestHitDistSq && (bestHitId == null || id < bestHitId))) {
+                bestHitId = id
+                bestHitDistSq = distSq
+            }
+        } else if (bestHitId == null && distSq <= nearestCenterSq) {
+            if (distSq < bestNearDistSq || (distSq == bestNearDistSq && (bestNearId == null || id < bestNearId))) {
+                bestNearId = id
+                bestNearDistSq = distSq
+            }
+        }
+    }
+
+    return bestHitId ?: bestNearId
+}
+
+private fun containsExpanded(bounds: Rect, point: Offset, expand: Float): Boolean = point.x >= bounds.left - expand &&
+    point.x < bounds.right + expand &&
+    point.y >= bounds.top - expand &&
+    point.y < bounds.bottom + expand
+
+private fun distanceSquaredToCenter(bounds: Rect, point: Offset): Float {
+    val dx = point.x - (bounds.left + bounds.right) * 0.5f
+    val dy = point.y - (bounds.top + bounds.bottom) * 0.5f
+    return dx * dx + dy * dy
 }
 
 fun edgeAutoScrollDelta(

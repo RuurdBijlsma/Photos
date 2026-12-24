@@ -429,4 +429,39 @@ class MediaMutationPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `isFindSimilarVisible requires owned analyzed cloud item`() {
+        assertTrue(MediaMutationPolicy.isFindSimilarVisible(item(), isOwned = true))
+        assertFalse(
+            "unowned shared-album item",
+            MediaMutationPolicy.isFindSimilarVisible(item(), isOwned = false),
+        )
+        assertFalse(
+            "local only",
+            MediaMutationPolicy.isFindSimilarVisible(
+                item(cloudId = null, localContentUri = "content://media/1", syncStatus = SyncStatus.LOCAL_ONLY),
+                isOwned = true,
+            ),
+        )
+        assertFalse(
+            "no thumbnails",
+            MediaMutationPolicy.isFindSimilarVisible(item().copy(hasThumbnails = false), isOwned = true),
+        )
+        assertFalse("null item", MediaMutationPolicy.isFindSimilarVisible(null, isOwned = true))
+    }
+
+    @Test
+    fun `isFindSimilarEnabled requires online and non-missing details`() {
+        assertTrue(MediaMutationPolicy.isFindSimilarEnabled(isOnline = true, details = photo))
+        assertFalse("offline", MediaMutationPolicy.isFindSimilarEnabled(isOnline = false, details = photo))
+        assertFalse(
+            "missing",
+            MediaMutationPolicy.isFindSimilarEnabled(
+                isOnline = true,
+                details = photo.copy(missingSince = "2026-01-01"),
+            ),
+        )
+        assertTrue("details not loaded yet", MediaMutationPolicy.isFindSimilarEnabled(isOnline = true, details = null))
+    }
 }

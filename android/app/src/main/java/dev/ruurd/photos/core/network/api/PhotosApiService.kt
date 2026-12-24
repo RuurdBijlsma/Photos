@@ -12,6 +12,7 @@ import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
+import dev.ruurd.photos.core.network.dto.SearchFilterRangesDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
 import dev.ruurd.photos.core.network.dto.SortDirection
 import dev.ruurd.photos.core.network.dto.SystemStatsDto
@@ -27,6 +28,8 @@ import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
+import dev.ruurd.photos.core.network.proto.SearchResponse
+import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
@@ -226,4 +229,48 @@ interface PhotosApiService {
         @Path("albumId") albumId: String,
         @Path("collaboratorId") collaboratorId: Long,
     ): Response<Unit>
+
+    @GET("api/search")
+    suspend fun search(
+        @Query("query") query: String? = null,
+        @Query("limit") limit: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("startDate") startDate: String? = null,
+        @Query("endDate") endDate: String? = null,
+        @Query("mediaType") mediaType: String? = null,
+        @Query("sortBy") sortBy: String? = null,
+        @Query("negativeQuery") negativeQuery: String? = null,
+        @Query("countryCodes") countryCodes: String? = null,
+        @Query("personIds") personIds: String? = null,
+        @Query("allFacesRequired") allFacesRequired: Boolean? = null,
+    ): Response<SearchResponse>
+
+    @GET("api/search/media-items/{mediaItemIds}")
+    suspend fun searchByMediaItems(
+        @Path("mediaItemIds") mediaItemIds: String,
+        @Query("query") query: String? = null,
+        @Query("limit") limit: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("startDate") startDate: String? = null,
+        @Query("endDate") endDate: String? = null,
+        @Query("mediaType") mediaType: String? = null,
+        @Query("sortBy") sortBy: String? = null,
+        @Query("negativeQuery") negativeQuery: String? = null,
+        @Query("countryCodes") countryCodes: String? = null,
+        @Query("personIds") personIds: String? = null,
+        @Query("allFacesRequired") allFacesRequired: Boolean? = null,
+    ): Response<SearchResponse>
+
+    @GET("api/search/params")
+    suspend fun getSearchFilterRanges(): Response<SearchFilterRangesDto>
+
+    @GET("api/search/suggestions")
+    suspend fun getSearchSuggestions(
+        @Query("query") query: String,
+        @Query("limit") limit: Int = 10,
+    ): Response<SearchSuggestionsResponse>
+
+    /** Plain `text/plain` body (not JSON-quoted), decoded by `ScalarsConverterFactory`. */
+    @GET("api/search/suggestions/random")
+    suspend fun getRandomSearchSuggestion(): Response<String>
 }

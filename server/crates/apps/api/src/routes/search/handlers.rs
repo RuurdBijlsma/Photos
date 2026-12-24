@@ -5,7 +5,7 @@ use axum::{Extension, Json};
 use axum_extra::protobuf::Protobuf;
 use color_eyre::eyre;
 use common_services::api::app_error::AppError;
-use common_services::api::search::handler_utils::to_search_config;
+use common_services::api::search::handler_utils::{normalize_optional_query, to_search_config};
 use common_services::api::search::interfaces::{
     SearchFilterRanges, SearchImage, SearchParams, SearchSuggestionsParams, VisionQuery,
 };
@@ -31,11 +31,17 @@ pub async fn get_search_results(
     Extension(user): Extension<ApiUser>,
     Query(params): Query<SearchParams>,
 ) -> Result<Protobuf<SearchResponse>, AppError> {
+    let query = normalize_optional_query(params.query.clone());
+    let embedder = if query.is_some() {
+        Some(context.model_provider.get_or_load_text_embedder().await?)
+    } else {
+        None
+    };
     let items = search_media(
         user.id,
         &context.pool,
-        context.model_provider.get_or_load_text_embedder().await?,
-        params.clone().query,
+        embedder,
+        query,
         to_search_config(&context.settings.ingest.analyzer.search, params),
     )
     .await?;
@@ -126,12 +132,13 @@ pub async fn get_search_by_image_results(
         .decode()?;
     let session_id = Uuid::new_v4();
 
+    let query = normalize_optional_query(params.query.clone());
     let items = search_by_image(
         user.id,
         &context.pool,
-        context.model_provider.get_or_load_text_embedder().await?,
-        context.model_provider.get_or_load_vision_embedder().await?,
-        params.clone().query,
+        Some(context.model_provider.get_or_load_text_embedder().await?),
+        Some(context.model_provider.get_or_load_vision_embedder().await?),
+        query,
         VisionQuery::Raw(SearchImage {
             image: Some(img),
             session_id,
@@ -153,12 +160,13 @@ pub async fn get_search_by_image_uuid(
     Path(session_id): Path<Uuid>,
     Query(params): Query<SearchParams>,
 ) -> Result<Protobuf<SearchResponse>, AppError> {
+    let query = normalize_optional_query(params.query.clone());
     let items = search_by_image(
         user.id,
         &context.pool,
-        context.model_provider.get_or_load_text_embedder().await?,
-        context.model_provider.get_or_load_vision_embedder().await?,
-        params.clone().query,
+        Some(context.model_provider.get_or_load_text_embedder().await?),
+        Some(context.model_provider.get_or_load_vision_embedder().await?),
+        query,
         VisionQuery::Raw(SearchImage {
             image: None,
             session_id,
@@ -185,13 +193,20 @@ pub async fn get_search_by_media_items(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect::<Vec<String>>();
+    let query = normalize_optional_query(params.query.clone());
+    let config = to_search_config(&context.settings.ingest.analyzer.search, params);
+    let text_embedder = if query.is_some() || config.negative_query.is_some() {
+        Some(context.model_provider.get_or_load_text_embedder().await?)
+    } else {
+        None
+    };
     let items = search_by_media_items(
         user.id,
         &context.pool,
-        context.model_provider.get_or_load_text_embedder().await?,
-        context.model_provider.get_or_load_vision_embedder().await?,
-        params.clone().query,
-        to_search_config(&context.settings.ingest.analyzer.search, params),
+        text_embedder,
+        None,
+        query,
+        config,
         &media_item_ids,
     )
     .await?;

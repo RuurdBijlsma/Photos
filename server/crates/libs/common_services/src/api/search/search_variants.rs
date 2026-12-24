@@ -7,6 +7,7 @@ use pgvector::Vector;
 use sqlx::PgPool;
 use std::sync::Arc;
 
+#[allow(clippy::too_many_lines)]
 pub async fn basic_search_media(
     user_id: i32,
     pool: &PgPool,
@@ -38,18 +39,22 @@ pub async fn basic_search_media(
             SELECT
                 id,
                 ts_rank_cd(search_vector, websearch_to_tsquery('english', $1)) as score,
-                ROW_NUMBER() OVER (ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery('english', $1)) DESC) as rank
+                ROW_NUMBER() OVER (
+                    ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery('english', $1)) DESC,
+                             id DESC
+                ) as rank
             FROM media_item
             WHERE user_id = $2
               AND search_vector @@ websearch_to_tsquery('english', $1)
               AND deleted = false
+            ORDER BY ts_rank_cd(search_vector, websearch_to_tsquery('english', $1)) DESC, id DESC
             LIMIT $4
         ),
         vec AS (
             SELECT
                 id,
                 1 - distance as score,
-                ROW_NUMBER() OVER (ORDER BY distance) as rank
+                ROW_NUMBER() OVER (ORDER BY distance ASC, id DESC) as rank
             FROM (
                 SELECT DISTINCT ON (media_item_id)
                     media_item_id as id,
@@ -65,7 +70,7 @@ pub async fn basic_search_media(
                 ) sub_ordered
                 ORDER BY media_item_id, distance
             ) sub_unique
-            ORDER BY distance
+            ORDER BY distance ASC, id DESC
             LIMIT $4
         ),
         merged AS (
@@ -97,7 +102,7 @@ pub async fn basic_search_media(
                 as "timezone_offset_minutes?"
         FROM scored_candidates sc
         JOIN media_item mi ON mi.id = sc.id
-        ORDER BY sc.combined_score DESC
+        ORDER BY sc.combined_score DESC, mi.id DESC
         LIMIT $5 OFFSET $10
          "#,
         query,                 // $1
@@ -204,28 +209,34 @@ pub async fn advanced_search_media(
                   WHERE g.media_item_id = mi.id AND l.country_code = ANY($12)
               ))
               AND (cardinality($13::text[]) = 0 OR (
-                  SELECT COUNT(DISTINCT p.id)
+                  SELECT COUNT(DISTINCT fc.person_id)
                   FROM visual_analysis va
                   JOIN face f ON f.visual_analysis_id = va.id
                   JOIN face_cluster fc ON f.face_cluster_id = fc.id
-                  JOIN person p ON fc.person_id = p.id
-                  WHERE va.media_item_id = mi.id AND p.id = ANY($13)
+                  WHERE va.user_id = $2
+                    AND va.deleted = false
+                    AND va.media_item_id = mi.id
+                    AND fc.person_id = ANY($13)
               ) >= (CASE WHEN $16 THEN cardinality($13) ELSE 1 END))
         ),
         fts AS (
             SELECT
                 fm.id,
                 ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) as score,
-                ROW_NUMBER() OVER (ORDER BY ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) DESC) as rank
+                ROW_NUMBER() OVER (
+                    ORDER BY ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) DESC,
+                             fm.id DESC
+                ) as rank
             FROM filtered_media fm
             WHERE fm.search_vector @@ websearch_to_tsquery('english', $1)
+            ORDER BY ts_rank_cd(fm.search_vector, websearch_to_tsquery('english', $1)) DESC, fm.id DESC
             LIMIT $4
         ),
         vec AS (
             SELECT
                 id,
                 1 - distance as score,
-                ROW_NUMBER() OVER (ORDER BY distance) as rank
+                ROW_NUMBER() OVER (ORDER BY distance ASC, id DESC) as rank
             FROM (
                 SELECT DISTINCT ON (media_item_id)
                     media_item_id as id,
@@ -245,7 +256,7 @@ pub async fn advanced_search_media(
                 ) sub_ordered
                 ORDER BY media_item_id, distance
             ) sub_unique
-            ORDER BY distance
+            ORDER BY distance ASC, id DESC
             LIMIT $4
         ),
         merged AS (
@@ -279,7 +290,8 @@ pub async fn advanced_search_media(
         JOIN media_item mi ON mi.id = sc.id
         ORDER BY
             (CASE WHEN $14 = 'date' THEN NULL ELSE sc.combined_score END) DESC NULLS LAST,
-            mi.sort_timestamp DESC
+            mi.sort_timestamp DESC,
+            mi.id DESC
         LIMIT $5 OFFSET $17
          "#,
         fts_query,                // $1
@@ -346,14 +358,16 @@ pub async fn filter_only_search_media(
               WHERE g.media_item_id = mi.id AND l.country_code = ANY($5)
           ))
           AND (cardinality($6::text[]) = 0 OR (
-              SELECT COUNT(DISTINCT p.id)
+              SELECT COUNT(DISTINCT fc.person_id)
               FROM visual_analysis va
               JOIN face f ON f.visual_analysis_id = va.id
               JOIN face_cluster fc ON f.face_cluster_id = fc.id
-              JOIN person p ON fc.person_id = p.id
-              WHERE va.media_item_id = mi.id AND p.id = ANY($6)
+              WHERE va.user_id = $1
+                AND va.deleted = false
+                AND va.media_item_id = mi.id
+                AND fc.person_id = ANY($6)
           ) >= (CASE WHEN $7 THEN cardinality($6) ELSE 1 END))
-        ORDER BY mi.sort_timestamp DESC
+        ORDER BY mi.sort_timestamp DESC, mi.id DESC
         LIMIT $8 OFFSET $9
         "#,
         user_id,                   // $1

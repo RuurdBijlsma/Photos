@@ -377,11 +377,18 @@ class PeopleEditController(
                         )
                     } else {
                         val people = peopleRepository.people.value
-                        val sourcePerson = people.firstOrNull { it.id == dialog.source.id } ?: dialog.source
-                        val mergedSource = sourcePerson.copy(
-                            name = trimmed,
-                            photoCount = dialog.source.photoCount + dialog.target.photoCount,
-                        )
+                        val sourcePerson = people.firstOrNull { it.id == dialog.source.id }
+                        val mergedSource = if (
+                            sourcePerson != null &&
+                            peopleRepository.peopleLoadState.value is PeopleLoadState.Loaded
+                        ) {
+                            sourcePerson.copy(name = trimmed)
+                        } else {
+                            (sourcePerson ?: dialog.source).copy(
+                                name = trimmed,
+                                photoCount = dialog.source.photoCount + dialog.target.photoCount,
+                            )
+                        }
                         val existing = people.firstOrNull { it.id == collision.id } ?: collision
                         val pair = selectCollisionMergePair(mergedSource, existing)
                         suggestionIndex = persistentListOf()

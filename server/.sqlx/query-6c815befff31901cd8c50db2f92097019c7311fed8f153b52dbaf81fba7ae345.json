@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT DISTINCT p.name, p.id\n        FROM person p\n        WHERE p.user_id = $1\n          AND p.name IS NOT NULL\n          AND p.name != ''\n          AND EXISTS (\n              SELECT 1\n              FROM face_cluster fc\n              JOIN face f ON f.face_cluster_id = fc.id\n              JOIN visual_analysis va ON f.visual_analysis_id = va.id\n              WHERE fc.person_id = p.id\n                AND va.user_id = $1\n                AND va.deleted = false\n          )\n        ORDER BY p.name\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "person",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "6c815befff31901cd8c50db2f92097019c7311fed8f153b52dbaf81fba7ae345"
+}

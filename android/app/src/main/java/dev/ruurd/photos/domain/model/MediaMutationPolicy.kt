@@ -115,6 +115,21 @@ object MediaMutationPolicy {
         isOwned: Boolean = true,
     ): Boolean = isOwned && item.cloudId != null && details?.isMissing != true
 
+    /**
+     * Find similar needs an owned, analyzed cloud item: `search_by_media_items` scopes visual
+     * analysis by `user_id` and 404s unowned items and items without embeddings. Nullable item so
+     * the viewer call site folds its null-check in (siblings take non-null and let callers check).
+     */
+    fun isFindSimilarVisible(
+        item: TimelineMediaProjection?,
+        isOwned: Boolean,
+    ): Boolean = item != null && item.cloudId != null && item.hasThumbnails && isOwned
+
+    fun isFindSimilarEnabled(
+        isOnline: Boolean,
+        details: MediaDetails?,
+    ): Boolean = isOnline && details?.isMissing != true
+
     /** Manual backup applies to a local-only row that is not already waiting in `upload_queue`. */
     fun isBackUpVisible(
         item: TimelineMediaProjection,

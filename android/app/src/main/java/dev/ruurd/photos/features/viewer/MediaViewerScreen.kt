@@ -111,8 +111,10 @@ fun MediaViewerScreen(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     deleteScope: CoroutineScope? = null,
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenPerson: (personId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
     onJumpToTimeline: (mediaId: String) -> Unit = {},
@@ -505,6 +507,7 @@ fun MediaViewerScreen(
                 onEditDateTime = viewModel::openDateTimeEditor,
                 onEditCaption = { mediaId -> viewModel.openCaptionEditor(mediaId) },
                 onOpenAlbum = onOpenAlbum,
+                onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera,
             )
         }
@@ -561,6 +564,10 @@ fun MediaViewerScreen(
                     activeDetails,
                     isOwned = isActiveOwned,
                 )
+            val isFindSimilarVisible = !uiState.isBinMode &&
+                onFindSimilar != null &&
+                MediaMutationPolicy.isFindSimilarVisible(activeItem, isActiveOwned)
+            val isFindSimilarEnabled = MediaMutationPolicy.isFindSimilarEnabled(isOnline, activeDetails)
             val isBackUpVisible = activeItem != null &&
                 MediaMutationPolicy.isBackUpVisible(
                     activeItem,
@@ -643,6 +650,14 @@ fun MediaViewerScreen(
                         isOnline,
                         isOwned = isActiveOwned,
                     ),
+                isFindSimilarVisible = isFindSimilarVisible,
+                isFindSimilarEnabled = isFindSimilarEnabled,
+                onFindSimilar = {
+                    val cloudId = activeItem?.cloudId ?: return@ViewerChromeOverlay
+                    if (isFindSimilarVisible && isFindSimilarEnabled) {
+                        onFindSimilar?.invoke(listOf(cloudId))
+                    }
+                },
                 isLocalOverwriteFailed = activeItem != null &&
                     activeItem.id in uiState.localOverwriteFailedIds,
                 isRetryingLocalOverwrite = isMutating,

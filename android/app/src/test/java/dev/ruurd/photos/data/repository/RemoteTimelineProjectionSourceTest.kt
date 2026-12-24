@@ -13,6 +13,7 @@ import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -403,6 +404,72 @@ class RemoteTimelineProjectionSourceTest {
         val unlinkedItem = (unlinkedSource.state.value as TimelineProjectionState.Loaded).items.single()
         assertEquals("local_a", unlinkedItem.id)
         assertEquals("content://media/a", unlinkedItem.localContentUri)
+    }
+
+    @Test
+    fun `hydrateAndSet emits Loaded sorted BY_MONTH for cross-timezone month boundaries`() = testScope.runTest {
+        val source = RemoteTimelineProjectionSource(
+            mediaRepository = FakeMediaRepository(),
+            mediaRefreshCoordinator = FakeMediaRefreshCoordinator(),
+            scope = backgroundScope,
+            dispatchers = dispatchers,
+            groupingMode = TimelineGroupingMode.BY_MONTH,
+        )
+        runCurrent()
+        assertTrue(source.state.value is TimelineProjectionState.Loading)
+
+        source.hydrateAndSet(
+            listOf(
+                SimpleTimelineItem.newBuilder()
+                    .setId("jan")
+                    .setRatio(1.5f)
+                    .setSortTimestamp(1_767_225_600_000L)
+                    .setTimezoneOffsetMinutes(0)
+                    .setHasThumbnails(true)
+                    .build(),
+                SimpleTimelineItem.newBuilder()
+                    .setId("dec_tz")
+                    .setRatio(1.5f)
+                    .setSortTimestamp(1_767_225_600_000L)
+                    .setTimezoneOffsetMinutes(-600)
+                    .setHasThumbnails(true)
+                    .build(),
+                SimpleTimelineItem.newBuilder()
+                    .setId("feb")
+                    .setRatio(1.5f)
+                    .setSortTimestamp(1_771_113_600_000L)
+                    .setTimezoneOffsetMinutes(0)
+                    .setHasThumbnails(true)
+                    .build(),
+            ),
+        )
+
+        val loaded = source.state.value as TimelineProjectionState.Loaded
+        assertEquals(listOf("cloud_feb", "cloud_jan", "cloud_dec_tz"), loaded.items.map { it.id })
+        assertEquals(loaded.items.size, loaded.items.map { it.yearMonth }.distinct().size)
+    }
+
+    @Test
+    fun `stops observing coordinator after scope is cancelled`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        val coordinator = FakeMediaRefreshCoordinator()
+        val scope = kotlinx.coroutines.CoroutineScope(testDispatcher + kotlinx.coroutines.Job())
+        val source = RemoteTimelineProjectionSource(
+            mediaRepository = repo,
+            mediaRefreshCoordinator = coordinator,
+            scope = scope,
+            dispatchers = dispatchers,
+        )
+        runCurrent()
+        source.setItems(persistentListOf(cloudProj("c1"), cloudProj("c2")))
+
+        scope.cancel()
+        runCurrent()
+        coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = listOf("c1"))
+        runCurrent()
+
+        val loaded = source.state.value as TimelineProjectionState.Loaded
+        assertEquals(listOf("cloud_c1", "cloud_c2"), loaded.items.map { it.id })
     }
 
     @Test

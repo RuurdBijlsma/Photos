@@ -8,6 +8,7 @@ import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectedAnalyzedCloudIdsOf
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
@@ -320,6 +321,11 @@ class CameraDetailViewModel(
     fun clearSelection() = selection.clear()
 
     fun selectionSummary(): SelectionSummary = selectionSummaryOf(
+        layout = uiState.value.layout,
+        selectedIds = selection.state.value.selectedIds,
+    )
+
+    fun selectedAnalyzedCloudIds(): List<String> = selectedAnalyzedCloudIdsOf(
         layout = uiState.value.layout,
         selectedIds = selection.state.value.selectedIds,
     )

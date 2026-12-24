@@ -1,0 +1,107 @@
+package dev.ruurd.photos.ui.components
+
+import dev.ruurd.photos.domain.model.DateFilterGranularity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.YearMonth
+
+class DateRangeFilterHelpersTest {
+
+    @Test
+    fun `buildMonthTimeline returns empty list when input is empty`() {
+        assertTrue(DateRangeFilterHelpers.buildMonthTimeline(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `buildMonthTimeline fills contiguous gap months between min and max`() {
+        val timeline = DateRangeFilterHelpers.buildMonthTimeline(
+            listOf(YearMonth.of(2024, 3), YearMonth.of(2024, 1)),
+        )
+        assertEquals(3, timeline.size)
+        assertEquals(MonthTimelineBucket(YearMonth.of(2024, 1), hasMedia = true), timeline[0])
+        assertEquals(MonthTimelineBucket(YearMonth.of(2024, 2), hasMedia = false), timeline[1])
+        assertEquals(MonthTimelineBucket(YearMonth.of(2024, 3), hasMedia = true), timeline[2])
+    }
+
+    @Test
+    fun `index and yearMonth conversions clamp out of bounds values`() {
+        val timeline = DateRangeFilterHelpers.buildMonthTimeline(
+            listOf(YearMonth.of(2024, 1), YearMonth.of(2024, 5)),
+        )
+        assertEquals(0, DateRangeFilterHelpers.yearMonthToIndex(timeline, YearMonth.of(2020, 1)))
+        assertEquals(2, DateRangeFilterHelpers.yearMonthToIndex(timeline, YearMonth.of(2024, 3)))
+        assertEquals(4, DateRangeFilterHelpers.yearMonthToIndex(timeline, YearMonth.of(2025, 1)))
+        assertEquals(YearMonth.of(2024, 1), DateRangeFilterHelpers.indexToYearMonth(timeline, -3))
+        assertEquals(YearMonth.of(2024, 5), DateRangeFilterHelpers.indexToYearMonth(timeline, 99))
+    }
+
+    @Test
+    fun `formatDateRangeLabel handles month, day, open bounds, and same range`() {
+        assertNull(DateRangeFilterHelpers.formatDateRangeLabel(null, null))
+
+        assertEquals(
+            "May 2024",
+            DateRangeFilterHelpers.formatDateRangeLabel(
+                startDate = LocalDate.of(2024, 5, 1),
+                endDate = LocalDate.of(2024, 5, 31),
+                startGranularity = DateFilterGranularity.MONTH,
+                endGranularity = DateFilterGranularity.MONTH,
+            ),
+        )
+        assertEquals(
+            "May – Aug 2024",
+            DateRangeFilterHelpers.formatDateRangeLabel(
+                startDate = LocalDate.of(2024, 5, 1),
+                endDate = LocalDate.of(2024, 8, 31),
+                startGranularity = DateFilterGranularity.MONTH,
+                endGranularity = DateFilterGranularity.MONTH,
+            ),
+        )
+        assertEquals(
+            "Nov 2023 – Feb 2024",
+            DateRangeFilterHelpers.formatDateRangeLabel(
+                startDate = LocalDate.of(2023, 11, 1),
+                endDate = LocalDate.of(2024, 2, 29),
+                startGranularity = DateFilterGranularity.MONTH,
+                endGranularity = DateFilterGranularity.MONTH,
+            ),
+        )
+        assertEquals(
+            "May 15, 2024",
+            DateRangeFilterHelpers.formatDateRangeLabel(
+                startDate = LocalDate.of(2024, 5, 15),
+                endDate = LocalDate.of(2024, 5, 15),
+                startGranularity = DateFilterGranularity.DAY,
+                endGranularity = DateFilterGranularity.DAY,
+            ),
+        )
+        assertEquals(
+            "From May 15, 2024",
+            DateRangeFilterHelpers.formatDateRangeLabel(
+                startDate = LocalDate.of(2024, 5, 15),
+                endDate = null,
+                startGranularity = DateFilterGranularity.DAY,
+                endGranularity = DateFilterGranularity.DAY,
+            ),
+        )
+        assertEquals(
+            "Until Jun 2024",
+            DateRangeFilterHelpers.formatDateRangeLabel(
+                startDate = null,
+                endDate = LocalDate.of(2024, 6, 30),
+                startGranularity = DateFilterGranularity.MONTH,
+                endGranularity = DateFilterGranularity.MONTH,
+            ),
+        )
+    }
+
+    @Test
+    fun `UTC epoch millis round trip preserves LocalDate`() {
+        val date = LocalDate.of(2024, 12, 31)
+        val millis = DateRangeFilterHelpers.localDateToUtcEpochMillis(date)
+        assertEquals(date, DateRangeFilterHelpers.epochMillisToUtcLocalDate(millis))
+    }
+}

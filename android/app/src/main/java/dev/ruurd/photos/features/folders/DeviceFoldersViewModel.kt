@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.core.common.MediaSelectionController
 import dev.ruurd.photos.core.common.SelectionSummary
+import dev.ruurd.photos.core.common.selectedAnalyzedCloudIdsOf
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.database.dao.DeviceFolderSummary
 import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
@@ -360,6 +361,11 @@ class DeviceFolderDetailViewModel(
     fun clearSelection() = selection.clear()
 
     fun selectionSummary(): SelectionSummary = selectionSummaryOf(uiState.value.layout, selection.state.value.selectedIds)
+
+    fun selectedAnalyzedCloudIds(): List<String> = selectedAnalyzedCloudIdsOf(
+        layout = uiState.value.layout,
+        selectedIds = selection.state.value.selectedIds,
+    )
 
     fun backUpSelection() {
         val ids = selection.state.value.selectedIds.toList()

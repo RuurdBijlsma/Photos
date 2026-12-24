@@ -11,6 +11,51 @@ export const protobufPackage = 'api'
 
 /** proto definitions that apply to both mobile and web go here */
 
+export enum SuggestionType {
+  SEARCH = 0,
+  ALBUM = 1,
+  PERSON = 2,
+  LOCATION = 3,
+  UNRECOGNIZED = -1,
+}
+
+export function suggestionTypeFromJSON(object: any): SuggestionType {
+  switch (object) {
+    case 0:
+    case 'SEARCH':
+      return SuggestionType.SEARCH
+    case 1:
+    case 'ALBUM':
+      return SuggestionType.ALBUM
+    case 2:
+    case 'PERSON':
+      return SuggestionType.PERSON
+    case 3:
+    case 'LOCATION':
+      return SuggestionType.LOCATION
+    case -1:
+    case 'UNRECOGNIZED':
+    default:
+      return SuggestionType.UNRECOGNIZED
+  }
+}
+
+export function suggestionTypeToJSON(object: SuggestionType): string {
+  switch (object) {
+    case SuggestionType.SEARCH:
+      return 'SEARCH'
+    case SuggestionType.ALBUM:
+      return 'ALBUM'
+    case SuggestionType.PERSON:
+      return 'PERSON'
+    case SuggestionType.LOCATION:
+      return 'LOCATION'
+    case SuggestionType.UNRECOGNIZED:
+    default:
+      return 'UNRECOGNIZED'
+  }
+}
+
 /** --- Simple timeline --- */
 export interface SimpleTimelineItem {
   id: string
@@ -89,6 +134,22 @@ export interface AlbumInfo {
   firstDate?: string | undefined
   lastDate?: string | undefined
   collaborators: CollaboratorSummary[]
+}
+
+/** --- Search --- */
+export interface SearchResponse {
+  items: SimpleTimelineItem[]
+  sessionId?: string | undefined
+}
+
+export interface SearchSuggestion {
+  text: string
+  suggestionType: SuggestionType
+  id?: string | undefined
+}
+
+export interface SearchSuggestionsResponse {
+  suggestions: SearchSuggestion[]
 }
 
 function createBaseSimpleTimelineItem(): SimpleTimelineItem {
@@ -1369,6 +1430,253 @@ export const AlbumInfo: MessageFns<AlbumInfo> = {
     message.lastDate = object.lastDate ?? undefined
     message.collaborators =
       object.collaborators?.map((e) => CollaboratorSummary.fromPartial(e)) || []
+    return message
+  },
+}
+
+function createBaseSearchResponse(): SearchResponse {
+  return { items: [], sessionId: undefined }
+}
+
+export const SearchResponse: MessageFns<SearchResponse> = {
+  encode(message: SearchResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.items) {
+      SimpleTimelineItem.encode(v!, writer.uint32(10).fork()).join()
+    }
+    if (message.sessionId !== undefined) {
+      writer.uint32(18).string(message.sessionId)
+    }
+    return writer
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input)
+    const end = length === undefined ? reader.len : reader.pos + length
+    const message = createBaseSearchResponse()
+    while (reader.pos < end) {
+      const tag = reader.uint32()
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break
+          }
+
+          message.items.push(SimpleTimelineItem.decode(reader, reader.uint32()))
+          continue
+        }
+        case 2: {
+          if (tag !== 18) {
+            break
+          }
+
+          message.sessionId = reader.string()
+          continue
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break
+      }
+      reader.skip(tag & 7)
+    }
+    return message
+  },
+
+  fromJSON(object: any): SearchResponse {
+    return {
+      items: globalThis.Array.isArray(object?.items)
+        ? object.items.map((e: any) => SimpleTimelineItem.fromJSON(e))
+        : [],
+      sessionId: isSet(object.sessionId)
+        ? globalThis.String(object.sessionId)
+        : isSet(object.session_id)
+          ? globalThis.String(object.session_id)
+          : undefined,
+    }
+  },
+
+  toJSON(message: SearchResponse): unknown {
+    const obj: any = {}
+    if (message.items?.length) {
+      obj.items = message.items.map((e) => SimpleTimelineItem.toJSON(e))
+    }
+    if (message.sessionId !== undefined) {
+      obj.sessionId = message.sessionId
+    }
+    return obj
+  },
+
+  create<I extends Exact<DeepPartial<SearchResponse>, I>>(base?: I): SearchResponse {
+    return SearchResponse.fromPartial(base ?? ({} as any))
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchResponse>, I>>(object: I): SearchResponse {
+    const message = createBaseSearchResponse()
+    message.items = object.items?.map((e) => SimpleTimelineItem.fromPartial(e)) || []
+    message.sessionId = object.sessionId ?? undefined
+    return message
+  },
+}
+
+function createBaseSearchSuggestion(): SearchSuggestion {
+  return { text: '', suggestionType: 0, id: undefined }
+}
+
+export const SearchSuggestion: MessageFns<SearchSuggestion> = {
+  encode(message: SearchSuggestion, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.text !== '') {
+      writer.uint32(10).string(message.text)
+    }
+    if (message.suggestionType !== 0) {
+      writer.uint32(16).int32(message.suggestionType)
+    }
+    if (message.id !== undefined) {
+      writer.uint32(26).string(message.id)
+    }
+    return writer
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchSuggestion {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input)
+    const end = length === undefined ? reader.len : reader.pos + length
+    const message = createBaseSearchSuggestion()
+    while (reader.pos < end) {
+      const tag = reader.uint32()
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break
+          }
+
+          message.text = reader.string()
+          continue
+        }
+        case 2: {
+          if (tag !== 16) {
+            break
+          }
+
+          message.suggestionType = reader.int32() as any
+          continue
+        }
+        case 3: {
+          if (tag !== 26) {
+            break
+          }
+
+          message.id = reader.string()
+          continue
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break
+      }
+      reader.skip(tag & 7)
+    }
+    return message
+  },
+
+  fromJSON(object: any): SearchSuggestion {
+    return {
+      text: isSet(object.text) ? globalThis.String(object.text) : '',
+      suggestionType: isSet(object.suggestionType)
+        ? suggestionTypeFromJSON(object.suggestionType)
+        : isSet(object.suggestion_type)
+          ? suggestionTypeFromJSON(object.suggestion_type)
+          : 0,
+      id: isSet(object.id) ? globalThis.String(object.id) : undefined,
+    }
+  },
+
+  toJSON(message: SearchSuggestion): unknown {
+    const obj: any = {}
+    if (message.text !== '') {
+      obj.text = message.text
+    }
+    if (message.suggestionType !== 0) {
+      obj.suggestionType = suggestionTypeToJSON(message.suggestionType)
+    }
+    if (message.id !== undefined) {
+      obj.id = message.id
+    }
+    return obj
+  },
+
+  create<I extends Exact<DeepPartial<SearchSuggestion>, I>>(base?: I): SearchSuggestion {
+    return SearchSuggestion.fromPartial(base ?? ({} as any))
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchSuggestion>, I>>(object: I): SearchSuggestion {
+    const message = createBaseSearchSuggestion()
+    message.text = object.text ?? ''
+    message.suggestionType = object.suggestionType ?? 0
+    message.id = object.id ?? undefined
+    return message
+  },
+}
+
+function createBaseSearchSuggestionsResponse(): SearchSuggestionsResponse {
+  return { suggestions: [] }
+}
+
+export const SearchSuggestionsResponse: MessageFns<SearchSuggestionsResponse> = {
+  encode(
+    message: SearchSuggestionsResponse,
+    writer: BinaryWriter = new BinaryWriter(),
+  ): BinaryWriter {
+    for (const v of message.suggestions) {
+      SearchSuggestion.encode(v!, writer.uint32(10).fork()).join()
+    }
+    return writer
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SearchSuggestionsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input)
+    const end = length === undefined ? reader.len : reader.pos + length
+    const message = createBaseSearchSuggestionsResponse()
+    while (reader.pos < end) {
+      const tag = reader.uint32()
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break
+          }
+
+          message.suggestions.push(SearchSuggestion.decode(reader, reader.uint32()))
+          continue
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break
+      }
+      reader.skip(tag & 7)
+    }
+    return message
+  },
+
+  fromJSON(object: any): SearchSuggestionsResponse {
+    return {
+      suggestions: globalThis.Array.isArray(object?.suggestions)
+        ? object.suggestions.map((e: any) => SearchSuggestion.fromJSON(e))
+        : [],
+    }
+  },
+
+  toJSON(message: SearchSuggestionsResponse): unknown {
+    const obj: any = {}
+    if (message.suggestions?.length) {
+      obj.suggestions = message.suggestions.map((e) => SearchSuggestion.toJSON(e))
+    }
+    return obj
+  },
+
+  create<I extends Exact<DeepPartial<SearchSuggestionsResponse>, I>>(
+    base?: I,
+  ): SearchSuggestionsResponse {
+    return SearchSuggestionsResponse.fromPartial(base ?? ({} as any))
+  },
+  fromPartial<I extends Exact<DeepPartial<SearchSuggestionsResponse>, I>>(
+    object: I,
+  ): SearchSuggestionsResponse {
+    const message = createBaseSearchSuggestionsResponse()
+    message.suggestions = object.suggestions?.map((e) => SearchSuggestion.fromPartial(e)) || []
     return message
   },
 }

@@ -6,24 +6,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +31,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -79,10 +75,12 @@ import dev.ruurd.photos.core.navigation.FreeUpSpaceRoute
 import dev.ruurd.photos.core.navigation.MainRoute
 import dev.ruurd.photos.core.navigation.PeopleRoute
 import dev.ruurd.photos.core.navigation.PersonDetailRoute
+import dev.ruurd.photos.core.navigation.SimilarSearchRoute
 import dev.ruurd.photos.core.navigation.UploadActivityRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumDetailScreen
@@ -116,15 +114,22 @@ import dev.ruurd.photos.features.main.components.MainNavTab
 import dev.ruurd.photos.features.people.PeopleEditActions
 import dev.ruurd.photos.features.people.PeopleOverviewScreen
 import dev.ruurd.photos.features.people.PeopleViewModel
+import dev.ruurd.photos.features.people.PersonDetailScreen
+import dev.ruurd.photos.features.people.PersonDetailViewModel
+import dev.ruurd.photos.features.search.SearchScreen
+import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
+import dev.ruurd.photos.features.timeline.components.SelectionBottomSheetPeekHeight
 import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListState
+import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AuthenticatedSession(
     container: AppContainer,
@@ -200,6 +205,10 @@ internal fun AuthenticatedSession(
             key = "${userKey}_people",
             factory = container.peopleViewModelFactory(),
         )
+        val searchViewModel: SearchViewModel = viewModel(
+            key = "${userKey}_search",
+            factory = container.searchViewModelFactory(),
+        )
         val peopleEditActions = remember(peopleViewModel) {
             PeopleEditActions(
                 onDraftChanged = peopleViewModel::onDraftChanged,
@@ -212,6 +221,7 @@ internal fun AuthenticatedSession(
 
         val navController = rememberNavController()
         val timelineListState = rememberTimelineLazyListState()
+        val searchListState = rememberTimelineLazyListState()
         val albumPickerActions = rememberAlbumPickerActions(albumPickerViewModel)
         val coroutineScope = rememberCoroutineScope()
         val undoSnackbarHostState = remember { SnackbarHostState() }
@@ -255,6 +265,13 @@ internal fun AuthenticatedSession(
         var pendingTimelineScrollMediaId by rememberSaveable { mutableStateOf<String?>(null) }
 
         fun pendingScrollSignalFor(entryId: String): PendingScrollSignal = pendingScrollSignals.getOrPut(entryId) { PendingScrollSignal() }
+
+        fun clearEntryViewerState(entryId: String) {
+            hiddenMediaByEntry.remove(entryId)
+            pendingScrollSignals.remove(entryId)?.clear()
+            viewerStack.remove(entryId)
+            sessionHolder.clearViewerStore(entryId)
+        }
 
         val currentBackStackEntry by navController.currentBackStackEntryAsState()
         val currentTopEntryId = currentBackStackEntry?.id
@@ -330,6 +347,22 @@ internal fun AuthenticatedSession(
             }
         }
 
+        fun openPersonFromViewer(sourceEntryId: String, personId: String) {
+            val topEntry = navController.currentBackStackEntry
+            if (topEntry == null || topEntry.id != sourceEntryId) return
+            val alreadyOnPerson = topEntry.destination.hasRoute<PersonDetailRoute>() &&
+                topEntry.toRoute<PersonDetailRoute>().personId == personId
+            hiddenMediaByEntry.remove(sourceEntryId)
+            if (alreadyOnPerson) {
+                pendingScrollSignals[sourceEntryId]?.clear()
+                viewerStack.remove(sourceEntryId)
+                sessionHolder.clearViewerStore(sourceEntryId)
+            } else {
+                viewerStack.suspendForPush(sourceEntryId)
+                navController.navigate(PersonDetailRoute(personId))
+            }
+        }
+
         fun openCameraFromViewer(
             sourceEntryId: String,
             make: String,
@@ -353,6 +386,36 @@ internal fun AuthenticatedSession(
             }
         }
 
+        fun navigateToSimilarSearch(cloudIds: List<String>) {
+            val normalized = cloudIds
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (normalized.isEmpty()) return
+            val capped = if (normalized.size > SearchRepository.MAX_SIMILAR_SEED_IDS) {
+                showSessionMessage(
+                    "Finding similar images for the first ${SearchRepository.MAX_SIMILAR_SEED_IDS} selected items.",
+                )
+                normalized.take(SearchRepository.MAX_SIMILAR_SEED_IDS)
+            } else {
+                normalized
+            }
+            navController.navigate(SimilarSearchRoute(mediaItemIds = capped.joinToString(",")))
+        }
+
+        fun openFindSimilarFromViewer(sourceEntryId: String, cloudIds: List<String>) {
+            val topEntry = navController.currentBackStackEntry
+            if (topEntry == null || topEntry.id != sourceEntryId) return
+            val normalized = cloudIds
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            if (normalized.isEmpty()) return
+            hiddenMediaByEntry.remove(sourceEntryId)
+            viewerStack.suspendForPush(sourceEntryId)
+            navigateToSimilarSearch(normalized)
+        }
+
         fun jumpToTimeline(mediaId: String) {
             val resolvedId = container.mediaRefreshCoordinator.resolveRedirect(mediaId) ?: mediaId
             sessionHolder.clearAllViewerStores()
@@ -361,6 +424,7 @@ internal fun AuthenticatedSession(
             pendingScrollSignals.values.forEach(PendingScrollSignal::clear)
             pendingScrollSignals.clear()
             timelineViewModel.clearSelection()
+            searchViewModel.clearSelection()
             mainViewModel.setAvatarMenuOpen(false)
             mainViewModel.onTabSelected(MainNavTab.PHOTOS)
             navController.popBackStack<MainRoute>(inclusive = false)
@@ -447,10 +511,12 @@ internal fun AuthenticatedSession(
                     val albumsUiState by albumsViewModel.uiState.collectAsState()
                     val albumPickerState by albumPickerViewModel.uiState.collectAsState()
                     val peopleUiState by peopleViewModel.uiState.collectAsState()
+                    val activeMainLaunch = viewerStack[entryId]
+                    val isMainSearchViewer = activeMainLaunch?.source == ViewerSource.Search
                     ViewerHost(
                         entryId = entryId,
                         isTopEntry = entryId == currentTopEntryId,
-                        viewerLaunch = viewerStack[entryId],
+                        viewerLaunch = activeMainLaunch,
                         hiddenMediaId = hiddenMediaByEntry[entryId],
                         pendingScrollSignal = pendingScrollSignalFor(entryId),
                         container = container,
@@ -463,6 +529,11 @@ internal fun AuthenticatedSession(
                         deleteScope = coroutineScope,
                         albumPickerState = albumPickerState,
                         albumPickerActions = albumPickerActions,
+                        projectionSourceOverride = if (isMainSearchViewer) {
+                            searchViewModel.projectionSource
+                        } else {
+                            null
+                        },
                         onHiddenMediaChanged = { mediaId ->
                             if (mediaId != null) {
                                 hiddenMediaByEntry[entryId] = mediaId
@@ -480,11 +551,15 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { albumId ->
                             openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
                         },
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
+                        },
+                        onFindSimilar = { cloudIds ->
+                            openFindSimilarFromViewer(entryId, cloudIds)
                         },
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
@@ -495,11 +570,15 @@ internal fun AuthenticatedSession(
                             viewModel = mainViewModel,
                             timelineViewModel = timelineViewModel,
                             timelineListState = timelineListState,
+                            searchViewModel = searchViewModel,
+                            searchListState = searchListState,
                             deviceFolders = deviceFoldersUiState.folders,
                             albums = albumsUiState.albums,
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
-                            hiddenTimelineMediaId = entryHiddenMediaId,
-                            pendingScrollSignal = pendingScrollSignal,
+                            hiddenTimelineMediaId = if (isMainSearchViewer) null else entryHiddenMediaId,
+                            hiddenSearchMediaId = if (isMainSearchViewer) entryHiddenMediaId else null,
+                            pendingScrollSignal = if (isMainSearchViewer) null else pendingScrollSignal,
+                            searchPendingScrollSignal = if (isMainSearchViewer) pendingScrollSignal else null,
                             pendingTimelineScrollMediaId = pendingTimelineScrollMediaId,
                             mainProjectionStateFlow = container.timelineProjectionStore.state,
                             onPendingTimelineScrollHandled = { pendingTimelineScrollMediaId = null },
@@ -510,6 +589,15 @@ internal fun AuthenticatedSession(
                                     sourceRect,
                                     sourceCorners,
                                     ViewerSource.Timeline,
+                                )
+                            },
+                            onSearchMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Search,
                                 )
                             },
                             onOpenFolder = { bucketId ->
@@ -528,6 +616,7 @@ internal fun AuthenticatedSession(
                             onOpenFreeUpSpace = { navController.navigate(FreeUpSpaceRoute) },
                             onOpenCameras = { navController.navigate(CamerasRoute) },
                             onOpenBin = { navController.navigate(BinRoute) },
+                            onFindSimilar = ::navigateToSimilarSearch,
                             onUndoAvailable = ::offerUndo,
                             albumPickerState = albumPickerState,
                             albumPickerActions = albumPickerActions,
@@ -613,11 +702,15 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { albumId -> openAlbumFromViewer(entryId, albumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { albumId ->
                             openAlbumFromViewer(entryId, albumId, startEditingTitle = true)
                         },
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
+                        },
+                        onFindSimilar = { cloudIds ->
+                            openFindSimilarFromViewer(entryId, cloudIds)
                         },
                         onAlbumAdded = { albumId, message ->
                             offerAlbumAdded(entryId, albumId, message)
@@ -631,6 +724,7 @@ internal fun AuthenticatedSession(
                             pendingScrollSignal = pendingScrollSignal,
                             isOnline = mainUiState.isOnline,
                             onUndoAvailable = ::offerUndo,
+                            onFindSimilar = ::navigateToSimilarSearch,
                             onOpenAlbum = { albumId ->
                                 navController.navigate(AlbumDetailRoute(albumId))
                             },
@@ -700,11 +794,15 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
+                        },
+                        onFindSimilar = { cloudIds ->
+                            openFindSimilarFromViewer(entryId, cloudIds)
                         },
                         onAlbumAdded = { targetAlbumId, message ->
                             offerAlbumAdded(entryId, targetAlbumId, message)
@@ -724,6 +822,7 @@ internal fun AuthenticatedSession(
                                 isTopEntryAlbumDetail,
                             onShowMessage = ::showSessionMessage,
                             onUndoAvailable = ::offerUndo,
+                            onFindSimilar = ::navigateToSimilarSearch,
                             onOpenAlbum = { targetAlbumId ->
                                 if (targetAlbumId != albumId) {
                                     navController.navigate(AlbumDetailRoute(targetAlbumId))
@@ -805,11 +904,15 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
                         // No onOpenCamera here: the viewer's camera chip must not navigate to the
                         // camera page the viewer was already opened from.
+                        onFindSimilar = { cloudIds ->
+                            openFindSimilarFromViewer(entryId, cloudIds)
+                        },
                         onAlbumAdded = { targetAlbumId, message ->
                             offerAlbumAdded(entryId, targetAlbumId, message)
                         },
@@ -824,6 +927,7 @@ internal fun AuthenticatedSession(
                             hiddenMediaId = entryHiddenMediaId,
                             pendingScrollSignal = pendingScrollSignal,
                             onUndoAvailable = ::offerUndo,
+                            onFindSimilar = ::navigateToSimilarSearch,
                             onOpenAlbum = { targetAlbumId ->
                                 navController.navigate(AlbumDetailRoute(targetAlbumId))
                             },
@@ -883,6 +987,7 @@ internal fun AuthenticatedSession(
                         },
                         onUndoAvailable = ::offerUndo,
                         onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
                         onOpenNewAlbum = { targetAlbumId ->
                             openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
                         },
@@ -959,8 +1064,10 @@ internal fun AuthenticatedSession(
                 composable<PeopleRoute> {
                     val mainUiState by mainViewModel.uiState.collectAsState()
                     val peopleUiState by peopleViewModel.uiState.collectAsState()
+                    val peopleEditState by peopleViewModel.editState.collectAsState()
                     PeopleOverviewScreen(
                         uiState = peopleUiState,
+                        editState = peopleEditState,
                         baseUrl = mainUiState.serverUrl,
                         isOnline = mainUiState.isOnline,
                         editActions = peopleEditActions,
@@ -980,8 +1087,238 @@ internal fun AuthenticatedSession(
                         onPersonDropped = peopleViewModel::onPersonDropped,
                     )
                 }
-                composable<PersonDetailRoute> {
-                    PersonDetailPlaceholderScreen(onBack = { navController.popBackStack() })
+                composable<PersonDetailRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val personId = backStackEntry.toRoute<PersonDetailRoute>().personId
+                    val mainUiState by mainViewModel.uiState.collectAsState()
+                    val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val personDetailViewModel: PersonDetailViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_person_$personId",
+                        factory = container.personDetailViewModelFactory(personId),
+                    )
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            if (mediaId != null) {
+                                hiddenMediaByEntry[entryId] = mediaId
+                            } else {
+                                hiddenMediaByEntry.remove(entryId)
+                            }
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack.updateActiveMediaId(entryId, activeId)
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry.remove(entryId)
+                            viewerStack.remove(entryId)
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { targetPersonId -> openPersonFromViewer(entryId, targetPersonId) },
+                        onOpenNewAlbum = { targetAlbumId ->
+                            openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
+                        },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
+                        },
+                        onFindSimilar = { cloudIds ->
+                            openFindSimilarFromViewer(entryId, cloudIds)
+                        },
+                        onAlbumAdded = { targetAlbumId, message ->
+                            offerAlbumAdded(entryId, targetAlbumId, message)
+                        },
+                        onJumpToTimeline = ::jumpToTimeline,
+                        projectionSourceOverride = personDetailViewModel.projectionSource,
+                        allowJumpToTimeline = true,
+                    ) { _, entryHiddenMediaId, pendingScrollSignal ->
+                        PersonDetailScreen(
+                            viewModel = personDetailViewModel,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
+                            hiddenMediaId = entryHiddenMediaId,
+                            pendingScrollSignal = pendingScrollSignal,
+                            onUndoAvailable = ::offerUndo,
+                            onFindSimilar = ::navigateToSimilarSearch,
+                            onOpenAlbum = { targetAlbumId ->
+                                navController.navigate(AlbumDetailRoute(targetAlbumId))
+                            },
+                            onAlbumCreated = ::openNewAlbum,
+                            onBack = { navController.popBackStack() },
+                            onRedirectToPerson = { survivorId ->
+                                if (navController.currentBackStackEntry?.id != entryId) {
+                                    return@PersonDetailScreen
+                                }
+                                clearEntryViewerState(entryId)
+                                // Pop only this back stack entry; popUpTo(destination.id) would
+                                // drop every stacked PersonDetailRoute underneath.
+                                navController.popBackStack()
+                                val newTop = navController.currentBackStackEntry
+                                val alreadyOnSurvivor =
+                                    newTop?.destination?.hasRoute<PersonDetailRoute>() == true &&
+                                        newTop.toRoute<PersonDetailRoute>().personId == survivorId
+                                if (!alreadyOnSurvivor) {
+                                    navController.navigate(PersonDetailRoute(survivorId))
+                                }
+                            },
+                            onNavigateToPeople = {
+                                if (navController.currentBackStackEntry?.id != entryId) {
+                                    return@PersonDetailScreen
+                                }
+                                clearEntryViewerState(entryId)
+                                navController.popBackStack()
+                                if (navController.currentBackStackEntry?.destination?.hasRoute<PeopleRoute>() != true) {
+                                    navController.navigate(PeopleRoute)
+                                }
+                            },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Person(personId),
+                                )
+                            },
+                        )
+                    }
+                }
+                composable<SimilarSearchRoute> { backStackEntry ->
+                    val entryId = backStackEntry.id
+                    val route = backStackEntry.toRoute<SimilarSearchRoute>()
+                    val seedIds = remember(route.mediaItemIds) {
+                        route.mediaItemIds.split(',').filter(String::isNotBlank)
+                    }
+                    val mainUiState by mainViewModel.uiState.collectAsState()
+                    val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val similarSearchViewModel: SearchViewModel = viewModel(
+                        viewModelStoreOwner = backStackEntry,
+                        key = "${userKey}_similar_$entryId",
+                        factory = container.searchViewModelFactory(initialSimilarIds = seedIds),
+                    )
+                    val similarListState = rememberTimelineLazyListState()
+                    val similarSelectionState = similarSearchViewModel.selection.state.collectAsState()
+                    val isSimilarSelectionMode by remember(similarSelectionState) {
+                        derivedStateOf { similarSelectionState.value.isSelectionMode }
+                    }
+                    val similarStatusBarHeight = WindowInsets.statusBarsIgnoringVisibility
+                        .asPaddingValues()
+                        .calculateTopPadding()
+                    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val similarBottomInset = if (isSimilarSelectionMode) {
+                        SelectionBottomSheetPeekHeight + navBarBottom
+                    } else {
+                        navBarBottom
+                    }
+                    ViewerHost(
+                        entryId = entryId,
+                        isTopEntry = entryId == currentTopEntryId,
+                        viewerLaunch = viewerStack[entryId],
+                        hiddenMediaId = hiddenMediaByEntry[entryId],
+                        pendingScrollSignal = pendingScrollSignalFor(entryId),
+                        container = container,
+                        sessionHolder = sessionHolder,
+                        userId = user.id,
+                        userKey = userKey,
+                        baseUrl = mainUiState.serverUrl,
+                        isOnline = mainUiState.isOnline,
+                        containerSize = rootContainerSize,
+                        deleteScope = coroutineScope,
+                        albumPickerState = albumPickerState,
+                        albumPickerActions = albumPickerActions,
+                        onHiddenMediaChanged = { mediaId ->
+                            if (mediaId != null) {
+                                hiddenMediaByEntry[entryId] = mediaId
+                            } else {
+                                hiddenMediaByEntry.remove(entryId)
+                            }
+                        },
+                        onActiveMediaChanged = { activeId ->
+                            viewerStack.updateActiveMediaId(entryId, activeId)
+                        },
+                        onDismissFinished = {
+                            hiddenMediaByEntry.remove(entryId)
+                            viewerStack.remove(entryId)
+                            sessionHolder.clearViewerStore(entryId)
+                        },
+                        onUndoAvailable = ::offerUndo,
+                        onOpenAlbum = { targetAlbumId -> openAlbumFromViewer(entryId, targetAlbumId) },
+                        onOpenPerson = { personId -> openPersonFromViewer(entryId, personId) },
+                        onOpenNewAlbum = { targetAlbumId ->
+                            openAlbumFromViewer(entryId, targetAlbumId, startEditingTitle = true)
+                        },
+                        onOpenCamera = { make, model ->
+                            openCameraFromViewer(entryId, make, model)
+                        },
+                        onFindSimilar = { cloudIds ->
+                            openFindSimilarFromViewer(entryId, cloudIds)
+                        },
+                        onAlbumAdded = { targetAlbumId, message ->
+                            offerAlbumAdded(entryId, targetAlbumId, message)
+                        },
+                        onJumpToTimeline = ::jumpToTimeline,
+                        projectionSourceOverride = similarSearchViewModel.projectionSource,
+                        allowJumpToTimeline = true,
+                    ) { _, entryHiddenMediaId, pendingScrollSignal ->
+                        val similarUiState by similarSearchViewModel.uiState.collectAsState()
+                        val similarLayout by rememberUpdatedState(similarUiState.layout)
+                        LaunchedEffect(pendingScrollSignal, similarUiState.isLoading) {
+                            if (similarUiState.isLoading) return@LaunchedEffect
+                            pendingScrollSignal.requests.collect { mediaId ->
+                                similarListState.scrollToMediaIfNeeded(
+                                    mediaId = mediaId,
+                                    layout = similarLayout,
+                                )
+                                pendingScrollSignal.clear()
+                            }
+                        }
+                        SearchScreen(
+                            viewModel = similarSearchViewModel,
+                            listState = similarListState,
+                            statusBarHeight = similarStatusBarHeight,
+                            bottomInset = similarBottomInset,
+                            selectionState = similarSelectionState,
+                            isSelectionMode = isSimilarSelectionMode,
+                            albumPickerState = albumPickerState,
+                            albumPickerActions = albumPickerActions,
+                            snackbarHostState = undoSnackbarHostState,
+                            hiddenMediaId = entryHiddenMediaId,
+                            onBack = { navController.popBackStack() },
+                            onMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Search,
+                                )
+                            },
+                            onOpenAlbum = { targetAlbumId ->
+                                navController.navigate(AlbumDetailRoute(targetAlbumId))
+                            },
+                            onOpenPerson = { personId ->
+                                navController.navigate(PersonDetailRoute(personId))
+                            },
+                            onAlbumCreated = ::openNewAlbum,
+                            onUndoAvailable = ::offerUndo,
+                            onFindSimilar = ::navigateToSimilarSearch,
+                        )
+                    }
                 }
                 composable<FreeUpSpaceRoute> { backStackEntry ->
                     val freeUpSpaceViewModel: FreeUpSpaceViewModel = viewModel(
@@ -1001,43 +1338,6 @@ internal fun AuthenticatedSession(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 140.dp, start = 16.dp, end = 16.dp),
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PersonDetailPlaceholderScreen(
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        TopAppBar(
-            title = { Text("Person") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                    )
-                }
-            },
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "Person details will appear here in the next update.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1080,10 +1380,12 @@ private fun ViewerHost(
     onDismissFinished: () -> Unit,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenPerson: (personId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     projectionSourceOverride: TimelineProjectionSource? = null,
     allowJumpToTimeline: Boolean = true,
     content: @Composable (
@@ -1145,8 +1447,10 @@ private fun ViewerHost(
                         albumPickerState = albumPickerState,
                         albumPickerActions = albumPickerActions,
                         onOpenAlbum = onOpenAlbum,
+                        onOpenPerson = onOpenPerson,
                         onOpenNewAlbum = onOpenNewAlbum,
                         onOpenCamera = onOpenCamera,
+                        onFindSimilar = onFindSimilar,
                         onAlbumAdded = onAlbumAdded,
                         onRegisterOpaqueCheck = { check -> opaqueViewerCheck = check },
                         onJumpToTimeline = onJumpToTimeline,
@@ -1305,7 +1609,7 @@ internal fun decodeViewerSource(encoded: String): ViewerSource? = when {
     encoded.startsWith("album:") -> ViewerSource.Album(encoded.removePrefix("album:"))
     encoded.startsWith("camera:") -> decodeCameraSource(encoded.removePrefix("camera:"))
     encoded == "bin" -> ViewerSource.Bin
-    encoded.startsWith("person:") -> ViewerSource.Person(encoded.removePrefix("person:"))
+    encoded.startsWith("person:") -> encoded.removePrefix("person:").takeIf { it.isNotBlank() }?.let(ViewerSource::Person)
     encoded.startsWith("location:") -> ViewerSource.Location(encoded.removePrefix("location:"))
     encoded == "search" || encoded == "map" || encoded == "explore" -> null
     else -> null
@@ -1349,11 +1653,13 @@ private fun SessionMediaViewer(
     albumPickerState: AlbumPickerUiState,
     albumPickerActions: AlbumPickerActions,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenPerson: (personId: String) -> Unit,
     onOpenNewAlbum: (albumId: String) -> Unit,
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     projectionSourceOverride: TimelineProjectionSource? = null,
     allowJumpToTimeline: Boolean = true,
 ) {
@@ -1397,8 +1703,10 @@ private fun SessionMediaViewer(
         albumPickerState = albumPickerState,
         albumPickerActions = albumPickerActions,
         onOpenAlbum = onOpenAlbum,
+        onOpenPerson = onOpenPerson,
         onOpenNewAlbum = onOpenNewAlbum,
         onOpenCamera = onOpenCamera.takeIf { source != ViewerSource.Bin },
+        onFindSimilar = onFindSimilar.takeIf { source != ViewerSource.Bin },
         onAlbumAdded = onAlbumAdded,
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,
         onJumpToTimeline = onJumpToTimeline,

@@ -87,6 +87,7 @@ class MediaViewerViewModel(
     private val binRepository: BinRepository? = null,
     private val isBinMode: Boolean = false,
     sourceAlbumId: String? = null,
+    sourcePersonId: String? = null,
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -103,6 +104,7 @@ class MediaViewerViewModel(
             isBinMode = isBinMode,
             allowPermanentDelete = isBinMode && binRepository?.allowFileDeletion?.value == true,
             sourceAlbumId = sourceAlbumId,
+            sourcePersonId = sourcePersonId,
         ),
     )
     val uiState: StateFlow<MediaViewerUiState> = _uiState.asStateFlow()

@@ -28,6 +28,7 @@ data class SelectionSummary(
     val hasCloud: Boolean = false,
     val hasOwnedCloud: Boolean = hasCloud,
     val hasUnownedCloud: Boolean = false,
+    val hasAnalyzedCloud: Boolean = false,
 )
 
 fun selectionSummaryOf(
@@ -41,8 +42,15 @@ fun selectionSummaryOf(
     var hasCloud = false
     var hasOwnedCloud = false
     var hasUnownedCloud = false
+    var hasAnalyzedCloud = false
 
-    fun recordTile(id: String, localContentUri: String?, syncStatus: SyncStatus, cloudId: String?): Boolean {
+    fun recordTile(
+        id: String,
+        localContentUri: String?,
+        syncStatus: SyncStatus,
+        cloudId: String?,
+        hasThumbnails: Boolean,
+    ): Boolean {
         if (localContentUri != null) hasLocal = true
         if (syncStatus == SyncStatus.LOCAL_ONLY) hasLocalOnly = true
         if (cloudId != null) {
@@ -51,9 +59,16 @@ fun selectionSummaryOf(
                 hasUnownedCloud = true
             } else {
                 hasOwnedCloud = true
+                if (hasThumbnails) {
+                    hasAnalyzedCloud = true
+                }
             }
         }
-        return hasLocal && hasLocalOnly && hasOwnedCloud && (unownedIds.isEmpty() || hasUnownedCloud)
+        return hasLocal &&
+            hasLocalOnly &&
+            hasOwnedCloud &&
+            hasAnalyzedCloud &&
+            (unownedIds.isEmpty() || hasUnownedCloud)
     }
 
     if (selectedIds.size <= SUMMARY_LOOKUP_THRESHOLD && layout.itemOffsets.isNotEmpty()) {
@@ -61,7 +76,7 @@ fun selectionSummaryOf(
             val rowIndex = layout.itemOffsets[id] ?: continue
             val row = layout.rows.getOrNull(rowIndex) as? TimelineRowUiItem ?: continue
             val tile = row.items.firstOrNull { it.id == id } ?: continue
-            if (recordTile(tile.id, tile.localContentUri, tile.syncStatus, tile.cloudId)) {
+            if (recordTile(tile.id, tile.localContentUri, tile.syncStatus, tile.cloudId, tile.hasThumbnails)) {
                 break
             }
         }
@@ -70,7 +85,7 @@ fun selectionSummaryOf(
             if (row !is TimelineRowUiItem) continue
             for (tile in row.items) {
                 if (tile.id !in selectedIds) continue
-                if (recordTile(tile.id, tile.localContentUri, tile.syncStatus, tile.cloudId)) {
+                if (recordTile(tile.id, tile.localContentUri, tile.syncStatus, tile.cloudId, tile.hasThumbnails)) {
                     break@outer
                 }
             }
@@ -82,7 +97,37 @@ fun selectionSummaryOf(
         hasCloud = hasCloud,
         hasOwnedCloud = hasOwnedCloud,
         hasUnownedCloud = hasUnownedCloud,
+        hasAnalyzedCloud = hasAnalyzedCloud,
     )
+}
+
+/**
+ * Extracts eligible owned, analyzed cloud IDs from the current selection in visual order.
+ * Call only on user action (e.g. tapping "Find similar") so selection toggles never allocate.
+ */
+fun selectedAnalyzedCloudIdsOf(
+    layout: TimelineLayoutIndex,
+    selectedIds: Set<String>,
+    unownedIds: Set<String> = emptySet(),
+    limit: Int = Int.MAX_VALUE,
+): List<String> {
+    if (selectedIds.isEmpty() || limit <= 0) return emptyList()
+    val result = ArrayList<String>(minOf(selectedIds.size, limit))
+    val seen = HashSet<String>(minOf(selectedIds.size, limit))
+    outer@ for (row in layout.rows) {
+        if (row !is TimelineRowUiItem) continue
+        for (tile in row.items) {
+            if (tile.id !in selectedIds) continue
+            if (tile.id in unownedIds) continue
+            if (!tile.hasThumbnails) continue
+            val cloudId = tile.cloudId?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            if (seen.add(cloudId)) {
+                result.add(cloudId)
+                if (result.size >= limit) break@outer
+            }
+        }
+    }
+    return result
 }
 
 /**

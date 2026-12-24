@@ -55,9 +55,11 @@ fun MediaInfoPanel(
     onEditCaption: () -> Unit = {},
     baseUrl: String = "",
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
     isBinMode: Boolean = false,
     sourceAlbumId: String? = null,
+    sourcePersonId: String? = null,
 ) {
     val model = remember(details, localInfo, item, isOnline, isDetailsLoading, hasDetailsFailed, isBinMode) {
         mediaInfoUiModel(
@@ -194,6 +196,17 @@ fun MediaInfoPanel(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
+            }
+
+            // People Section
+            if (model.people.isNotEmpty()) {
+                MediaPeopleSection(
+                    people = model.people,
+                    baseUrl = baseUrl,
+                    isOnline = isOnline,
+                    sourcePersonId = sourcePersonId,
+                    onOpenPerson = onOpenPerson,
+                )
             }
 
             // Albums Section

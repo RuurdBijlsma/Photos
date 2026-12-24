@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.people
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -63,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,19 +96,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.ruurd.photos.core.image.PersonAvatarSize
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.text.NumberFormat
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PeopleOverviewScreen(
     uiState: PeopleUiState,
+    editState: PeopleEditState,
     baseUrl: String,
     isOnline: Boolean,
     editActions: PeopleEditActions,
@@ -125,17 +130,20 @@ fun PeopleOverviewScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val gridState = rememberLazyGridState()
     val boundsRegistry = remember { PeopleBoundsRegistry() }
+    val boundsScratch = remember { HashMap<String, Rect>() }
     val dragState = remember { PeopleDragState() }
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
 
     val refreshScope = rememberCoroutineScope()
     var holdRefreshIndicator by remember { mutableStateOf(false) }
+    var refreshHoldJob by remember { mutableStateOf<Job?>(null) }
     val currentOnRefresh = rememberUpdatedState(onRefresh)
     // A fast response can finish in under a frame; hold the indicator so the refresh is visible.
     val onRefreshWithFeedback: () -> Unit = remember(refreshScope) {
         {
-            refreshScope.launch {
+            refreshHoldJob?.cancel()
+            refreshHoldJob = refreshScope.launch {
                 holdRefreshIndicator = true
                 currentOnRefresh.value()
                 delay(REFRESH_MIN_VISIBLE_MS)
@@ -144,6 +152,10 @@ fun PeopleOverviewScreen(
         }
     }
     val showRefreshIndicator = uiState.isRefreshing || holdRefreshIndicator
+
+    BackHandler(enabled = dragState.isDragging) {
+        dragState.clear()
+    }
 
     var containerOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var gridBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
@@ -186,9 +198,10 @@ fun PeopleOverviewScreen(
     }
 
     fun updateHoveredTarget(draggedId: String, pointerInRoot: Offset, viewport: Rect) {
+        boundsRegistry.fillBoundsInRoot(boundsScratch)
         val next = resolveHoveredTarget(
             pointerInRoot = pointerInRoot,
-            boundsById = boundsRegistry.snapshotBoundsInRoot(),
+            boundsById = boundsScratch,
             draggedId = draggedId,
             previousTargetId = dragState.hoveredTargetId,
             viewport = viewport,
@@ -207,19 +220,31 @@ fun PeopleOverviewScreen(
     val activeDraggedId = dragState.draggedPerson?.id
     LaunchedEffect(activeDraggedId) {
         if (activeDraggedId == null) return@LaunchedEffect
-        while (isActive) {
-            withFrameNanos { }
-            val viewport = gridBoundsInRoot ?: continue
-            val delta = edgeAutoScrollDelta(
+        snapshotFlow {
+            val viewport = gridBoundsInRoot ?: return@snapshotFlow false
+            edgeAutoScrollDelta(
                 pointerY = dragState.pointerInRoot.y,
                 viewportTop = viewport.top,
                 viewportBottom = viewport.bottom,
                 edgePx = edgeScrollPx,
                 maxStepPx = maxScrollStepPx,
-            )
-            if (delta != 0f) {
-                gridState.scrollBy(delta)
-                updateHoveredTarget(activeDraggedId, dragState.pointerInRoot, viewport)
+            ) != 0f
+        }.collectLatest { nearEdge ->
+            if (!nearEdge) return@collectLatest
+            while (isActive) {
+                withFrameNanos { }
+                val viewport = gridBoundsInRoot ?: continue
+                val delta = edgeAutoScrollDelta(
+                    pointerY = dragState.pointerInRoot.y,
+                    viewportTop = viewport.top,
+                    viewportBottom = viewport.bottom,
+                    edgePx = edgeScrollPx,
+                    maxStepPx = maxScrollStepPx,
+                )
+                if (delta != 0f) {
+                    gridState.scrollBy(delta)
+                    updateHoveredTarget(activeDraggedId, dragState.pointerInRoot, viewport)
+                }
             }
         }
     }
@@ -236,8 +261,8 @@ fun PeopleOverviewScreen(
                         if (gridBoundsInRoot?.contains(pointerInRoot) != true) {
                             return@detectDragGesturesAfterLongPress
                         }
-                        val boundsMap = boundsRegistry.snapshotBoundsInRoot()
-                        val hitEntry = boundsMap.entries.firstOrNull { (_, rect) ->
+                        boundsRegistry.fillBoundsInRoot(boundsScratch)
+                        val hitEntry = boundsScratch.entries.firstOrNull { (_, rect) ->
                             rect.contains(pointerInRoot)
                         } ?: return@detectDragGesturesAfterLongPress
                         val person = currentPeople.firstOrNull { it.id == hitEntry.key }
@@ -410,8 +435,12 @@ fun PeopleOverviewScreen(
                         clip = true
                     },
             ) {
+                val ghostCountText = remember(draggedPerson.photoCount) {
+                    photoCountText(draggedPerson.photoCount)
+                }
                 PersonGridCardContent(
                     person = draggedPerson,
+                    countText = ghostCountText,
                     baseUrl = baseUrl,
                     isOnline = isOnline,
                     avatarSize = ghostAvatarSize,
@@ -435,7 +464,7 @@ fun PeopleOverviewScreen(
     }
 
     PeopleEditDialogHost(
-        state = uiState.editState,
+        state = editState,
         actions = editActions,
         baseUrl = baseUrl,
         isOnline = isOnline,
@@ -476,7 +505,7 @@ private fun PeopleOverviewTopBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (hasPeople) {
-                    val formatted = NumberFormat.getIntegerInstance().format(totalCount)
+                    val formatted = formatInteger(totalCount)
                     Text(
                         text = "$formatted ${if (totalCount == 1) "person" else "people"}",
                         style = MaterialTheme.typography.bodySmall,
@@ -540,7 +569,7 @@ private fun UnnamedSectionHeader(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
             ) {
                 Text(
-                    text = NumberFormat.getIntegerInstance().format(count),
+                    text = formatInteger(count),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
@@ -569,19 +598,22 @@ private fun PersonGridCard(
     onAccessibilityMerge: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val cardCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val scale by animateFloatAsState(
         targetValue = if (isDropTarget) 1.03f else 1f,
         label = "person_drop_target_scale",
     )
     val cardShape = RoundedCornerShape(PhotosRadii.Card)
     val primaryColor = MaterialTheme.colorScheme.primary
-    val accessibilityLabel =
-        "${person.displayName ?: "Unnamed"}, ${photoCountText(person.photoCount)}"
+    val countText = remember(person.photoCount) { photoCountText(person.photoCount) }
+    val accessibilityLabel = remember(person.displayName, countText) {
+        "${person.displayName ?: "Unnamed"}, $countText"
+    }
 
     DisposableEffect(person.id, boundsRegistry) {
         onDispose {
-            boundsRegistry.unregister(person.id, cardCoords)
+            boundsRegistry.unregister(person.id, cardCoords[0])
+            cardCoords[0] = null
         }
     }
 
@@ -589,7 +621,7 @@ private fun PersonGridCard(
         modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { coords ->
-                cardCoords = coords
+                cardCoords[0] = coords
                 boundsRegistry.register(person.id, coords)
             }
             .graphicsLayer {
@@ -606,6 +638,7 @@ private fun PersonGridCard(
     ) {
         PersonGridCardContent(
             person = person,
+            countText = countText,
             baseUrl = baseUrl,
             isOnline = isOnline,
             avatarSize = avatarSize,
@@ -640,6 +673,7 @@ private fun PersonGridCard(
 @Composable
 private fun PersonGridCardContent(
     person: Person,
+    countText: String,
     baseUrl: String,
     isOnline: Boolean,
     avatarSize: Dp,
@@ -657,7 +691,7 @@ private fun PersonGridCardContent(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             // Separate hit layer behind content so the Unnamed pill handles rename without
             // nested clickable semantics; TalkBack description & merge action attach directly here.
             Box(
@@ -695,6 +729,7 @@ private fun PersonGridCardContent(
                     baseUrl = baseUrl,
                     size = avatarSize,
                     isOnline = isOnline,
+                    imageSize = PersonAvatarSize.Compact,
                 )
 
                 Column(
@@ -755,7 +790,7 @@ private fun PersonGridCardContent(
                     }
 
                     Text(
-                        text = photoCountText(person.photoCount),
+                        text = countText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

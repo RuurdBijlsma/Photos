@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MotionPhotosPaused
 import androidx.compose.material.icons.outlined.Refresh
@@ -72,6 +73,8 @@ internal fun ViewerTopBar(
     isRotateEnabled: Boolean,
     isReprocessVisible: Boolean,
     isReprocessEnabled: Boolean,
+    isFindSimilarVisible: Boolean,
+    isFindSimilarEnabled: Boolean,
     isBackUpVisible: Boolean,
     isWallpaperVisible: Boolean,
     isSettingWallpaper: Boolean,
@@ -81,6 +84,7 @@ internal fun ViewerTopBar(
     onCopy: () -> Unit,
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
+    onFindSimilar: () -> Unit,
     onBackUp: () -> Unit,
     onSetWallpaper: () -> Unit,
     canJumpToTimeline: Boolean,
@@ -202,6 +206,8 @@ internal fun ViewerTopBar(
                     isRotateEnabled = isRotateEnabled,
                     isReprocessVisible = isReprocessVisible,
                     isReprocessEnabled = isReprocessEnabled,
+                    isFindSimilarVisible = isFindSimilarVisible,
+                    isFindSimilarEnabled = isFindSimilarEnabled,
                     isBackUpVisible = isBackUpVisible,
                     isWallpaperVisible = isWallpaperVisible,
                     isSettingWallpaper = isSettingWallpaper,
@@ -210,6 +216,7 @@ internal fun ViewerTopBar(
                     onCopy = onCopy,
                     onRotate = onRotate,
                     onReprocess = onReprocess,
+                    onFindSimilar = onFindSimilar,
                     onBackUp = onBackUp,
                     onSetWallpaper = onSetWallpaper,
                     modifier = Modifier.graphicsLayer { this.alpha = alpha },
@@ -288,6 +295,8 @@ private fun ViewerOverflowMenuButton(
     isRotateEnabled: Boolean,
     isReprocessVisible: Boolean,
     isReprocessEnabled: Boolean,
+    isFindSimilarVisible: Boolean,
+    isFindSimilarEnabled: Boolean,
     isBackUpVisible: Boolean,
     isWallpaperVisible: Boolean,
     isSettingWallpaper: Boolean,
@@ -296,6 +305,7 @@ private fun ViewerOverflowMenuButton(
     onCopy: () -> Unit,
     onRotate: () -> Unit,
     onReprocess: () -> Unit,
+    onFindSimilar: () -> Unit,
     onBackUp: () -> Unit,
     onSetWallpaper: () -> Unit,
     modifier: Modifier = Modifier,
@@ -397,6 +407,19 @@ private fun ViewerOverflowMenuButton(
                     onClick = {
                         isMenuExpanded = false
                         onRotate()
+                    },
+                )
+            }
+            if (!isBinMode && isFindSimilarVisible) {
+                DropdownMenuItem(
+                    text = { Text("Find similar images") },
+                    enabled = isFindSimilarEnabled,
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Outlined.ImageSearch, contentDescription = null)
+                    },
+                    onClick = {
+                        isMenuExpanded = false
+                        onFindSimilar()
                     },
                 )
             }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +45,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +57,10 @@ import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.domain.model.DetailGroupCard
 import dev.ruurd.photos.domain.model.MediaInfoFormat
 import dev.ruurd.photos.domain.model.MediaInfoUiModel
+import dev.ruurd.photos.domain.model.MediaPersonUi
+import dev.ruurd.photos.domain.model.Person
+import dev.ruurd.photos.features.people.PersonAvatar
+import kotlinx.collections.immutable.persistentListOf
 
 @Composable
 internal fun MediaInfoSectionTitle(text: String) {
@@ -62,6 +70,100 @@ internal fun MediaInfoSectionTitle(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
+
+@Composable
+internal fun MediaPeopleSection(
+    people: List<MediaPersonUi>,
+    baseUrl: String,
+    isOnline: Boolean,
+    sourcePersonId: String?,
+    onOpenPerson: (personId: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MediaInfoSectionTitle("People")
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            items(
+                items = people,
+                key = { it.id },
+                contentType = { "viewer_person" },
+            ) { person ->
+                val isCurrentPerson = person.id == sourcePersonId
+                val openPerson = { onOpenPerson(person.id) }
+                MediaPersonPreview(
+                    person = person,
+                    baseUrl = baseUrl,
+                    isOnline = isOnline,
+                    // The person the viewer was opened from stays inert; others still navigate.
+                    isCurrentPerson = isCurrentPerson,
+                    onClick = if (isCurrentPerson) null else openPerson,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaPersonPreview(
+    person: MediaPersonUi,
+    baseUrl: String,
+    isOnline: Boolean,
+    isCurrentPerson: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val description = if (person.isUnnamed) {
+        if (isCurrentPerson) "Unnamed person" else "Open Unnamed person"
+    } else {
+        if (isCurrentPerson) person.displayName else "Open ${person.displayName}"
+    }
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(
+                // The person the viewer was opened from reads as a status card, not a link.
+                if (isCurrentPerson) {
+                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                } else {
+                    Modifier
+                },
+            )
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 4.dp, horizontal = 6.dp)
+            .semantics(mergeDescendants = true) { contentDescription = description },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PersonAvatar(
+            person = person.toAvatarPerson(),
+            baseUrl = baseUrl,
+            size = 64.dp,
+            isOnline = isOnline,
+            // The merged parent node carries the single TalkBack announcement.
+            contentDescription = null,
+        )
+        if (!person.isUnnamed) {
+            Text(
+                text = person.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun MediaPersonUi.toAvatarPerson(): Person = Person(
+    id = id,
+    name = displayName.takeUnless { isUnnamed },
+    photoCount = 0,
+    faceThumbId = faceThumbId,
+    faceClusterIds = persistentListOf(),
+)
 
 @Composable
 internal fun MediaAlbumPreviewRow(

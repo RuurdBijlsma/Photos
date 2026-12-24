@@ -45,6 +45,7 @@ internal fun MediaViewerPager(
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit = { _, _ -> },
     onEditCaption: (mediaId: String) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
+    onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
 ) {
     val items = uiState.items
@@ -108,6 +109,7 @@ internal fun MediaViewerPager(
                         onEditDateTime = onEditDateTime,
                         onEditCaption = onEditCaption,
                         onOpenAlbum = onOpenAlbum,
+                        onOpenPerson = onOpenPerson,
                         onOpenCamera = onOpenCamera,
                     )
                 }
@@ -141,6 +143,7 @@ private fun MediaViewerPageContent(
     onEditDateTime: (mediaId: String, focusTimezone: Boolean) -> Unit,
     onEditCaption: (mediaId: String) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenPerson: (personId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)?,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
@@ -271,11 +274,13 @@ private fun MediaViewerPageContent(
                 onEditCaption = { onEditCaption(item.id) },
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
+                onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera.takeIf { isOwned && !uiState.isBinMode },
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
                 isBinMode = uiState.isBinMode,
                 sourceAlbumId = uiState.sourceAlbumId,
+                sourcePersonId = uiState.sourcePersonId,
             )
         }
     }
@@ -366,11 +371,13 @@ private fun InlineMediaInfoPanelLayout(
     onEditCaption: () -> Unit,
     baseUrl: String,
     onOpenAlbum: (albumId: String) -> Unit,
+    onOpenPerson: (personId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)?,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
     isBinMode: Boolean,
     sourceAlbumId: String?,
+    sourcePersonId: String?,
 ) {
     Layout(
         content = {
@@ -388,12 +395,14 @@ private fun InlineMediaInfoPanelLayout(
                 onEditCaption = onEditCaption,
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
+                onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera,
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },
                 isBinMode = isBinMode,
                 sourceAlbumId = sourceAlbumId,
+                sourcePersonId = sourcePersonId,
             )
         },
     ) { measurables, constraints ->

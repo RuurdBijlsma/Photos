@@ -5,6 +5,7 @@ import dev.ruurd.photos.domain.model.PeopleLoadState
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.PersonMedia
 import dev.ruurd.photos.domain.repository.PeopleRepository
+import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -33,6 +34,7 @@ import org.junit.Test
 class PeopleViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val dispatchers = TestAppDispatchers(testDispatcher)
 
     @Before
     fun setUp() {
@@ -47,7 +49,7 @@ class PeopleViewModelTest {
     @Test
     fun `init performs no network call and derives sections from repository emissions`() = runTest(testDispatcher) {
         val repo = FakePeopleRepository()
-        val viewModel = PeopleViewModel(repo)
+        val viewModel = PeopleViewModel(repo, dispatchers)
         val states = mutableListOf<PeopleUiState>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect { states += it }
@@ -82,7 +84,7 @@ class PeopleViewModelTest {
             ).toImmutableList()
             peopleLoadState.value = PeopleLoadState.Loaded
         }
-        val viewModel = PeopleViewModel(repo)
+        val viewModel = PeopleViewModel(repo, dispatchers)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}
         }
@@ -90,7 +92,7 @@ class PeopleViewModelTest {
 
         viewModel.onPersonDropped(draggedId = "named2", droppedOnId = "named1")
         runCurrent()
-        val merge = viewModel.uiState.value.editState.dialog as PeopleEditDialog.Merge
+        val merge = viewModel.editState.value.dialog as PeopleEditDialog.Merge
         assertEquals("named1", merge.source.id)
         assertEquals("named2", merge.target.id)
 
@@ -99,7 +101,7 @@ class PeopleViewModelTest {
 
         viewModel.onPersonDropped(draggedId = "u2", droppedOnId = "u1")
         runCurrent()
-        val nameMerge = viewModel.uiState.value.editState.dialog as PeopleEditDialog.NameMerge
+        val nameMerge = viewModel.editState.value.dialog as PeopleEditDialog.NameMerge
         assertEquals("u1", nameMerge.source.id)
         assertEquals("u2", nameMerge.target.id)
     }
@@ -110,7 +112,7 @@ class PeopleViewModelTest {
             people.value = listOf(person("a", "Alice", 2)).toImmutableList()
             peopleLoadState.value = PeopleLoadState.Loaded
         }
-        val viewModel = PeopleViewModel(repo)
+        val viewModel = PeopleViewModel(repo, dispatchers)
         val messages = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}
@@ -122,12 +124,12 @@ class PeopleViewModelTest {
 
         viewModel.onPersonDropped(draggedId = "a", droppedOnId = "a")
         runCurrent()
-        assertEquals(PeopleEditDialog.None, viewModel.uiState.value.editState.dialog)
+        assertEquals(PeopleEditDialog.None, viewModel.editState.value.dialog)
         assertTrue(messages.isEmpty())
 
         viewModel.onPersonDropped(draggedId = "a", droppedOnId = "missing")
         runCurrent()
-        assertEquals(PeopleEditDialog.None, viewModel.uiState.value.editState.dialog)
+        assertEquals(PeopleEditDialog.None, viewModel.editState.value.dialog)
         assertEquals(listOf("That person is no longer available."), messages)
     }
 
@@ -142,7 +144,7 @@ class PeopleViewModelTest {
             peopleLoadState.value = PeopleLoadState.Loaded
             mergeHandler = { _, _ -> gate.await() }
         }
-        val viewModel = PeopleViewModel(repo)
+        val viewModel = PeopleViewModel(repo, dispatchers)
         val messages = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}
@@ -165,12 +167,12 @@ class PeopleViewModelTest {
 
         viewModel.onConfirmEdit()
         runCurrent()
-        assertTrue(viewModel.uiState.value.isMutating)
+        assertTrue(viewModel.editState.value.isSaving)
         assertFalse(viewModel.canStartDrag(isOnline = true))
 
         gate.complete(Result.success(Unit))
         runCurrent()
-        assertFalse(viewModel.uiState.value.isMutating)
+        assertFalse(viewModel.editState.value.isSaving)
         assertTrue(viewModel.canStartDrag(isOnline = true))
     }
 
@@ -183,7 +185,7 @@ class PeopleViewModelTest {
             ).toImmutableList()
             peopleLoadState.value = PeopleLoadState.Loaded
         }
-        val viewModel = PeopleViewModel(repo)
+        val viewModel = PeopleViewModel(repo, dispatchers)
         val messages = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect {}

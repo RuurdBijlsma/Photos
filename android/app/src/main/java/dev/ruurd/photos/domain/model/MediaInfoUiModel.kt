@@ -132,14 +132,18 @@ fun mediaInfoUiModel(
         timezone = MediaInfoFormat.timezoneLabel(offsetSeconds, details?.timezoneName),
         caption = details?.userCaption,
         albums = if (isBinMode) emptyList() else details?.albums.orEmpty(),
-        people = details?.people.orEmpty().map { ref ->
-            val displayName = ref.name?.trim()?.takeIf { it.isNotEmpty() }
-            MediaPersonUi(
-                id = ref.id,
-                displayName = displayName ?: "Unnamed",
-                isUnnamed = displayName == null,
-                faceThumbId = ref.faceThumbId,
-            )
+        people = if (isBinMode) {
+            emptyList()
+        } else {
+            details?.people.orEmpty().map { ref ->
+                val displayName = ref.name?.trim()?.takeIf { it.isNotEmpty() }
+                MediaPersonUi(
+                    id = ref.id,
+                    displayName = displayName ?: "Unnamed",
+                    isUnnamed = displayName == null,
+                    faceThumbId = ref.faceThumbId,
+                )
+            }
         },
         latitude = latitude,
         longitude = longitude,

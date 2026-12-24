@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -86,6 +87,8 @@ import dev.ruurd.photos.features.main.components.PhotosTopBarHeight
 import dev.ruurd.photos.features.main.components.TopBarVisibilityState
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
+import dev.ruurd.photos.features.search.SearchScreen
+import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineScreen
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.timeline.components.PendingScrollSignal
@@ -104,6 +107,8 @@ fun MainScreen(
     viewModel: MainViewModel,
     timelineViewModel: TimelineViewModel,
     timelineListState: LazyListState,
+    searchViewModel: SearchViewModel,
+    searchListState: LazyListState,
     deviceFolders: ImmutableList<DeviceFolderSummary>,
     albums: ImmutableList<AlbumSummary>,
     albumPickerState: AlbumPickerUiState,
@@ -111,11 +116,18 @@ fun MainScreen(
     modifier: Modifier = Modifier,
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
+    hiddenSearchMediaId: String? = null,
     pendingScrollSignal: PendingScrollSignal? = null,
+    searchPendingScrollSignal: PendingScrollSignal? = null,
     pendingTimelineScrollMediaId: String? = null,
     mainProjectionStateFlow: StateFlow<TimelineProjectionState>? = null,
     onPendingTimelineScrollHandled: () -> Unit = {},
     onMediaClick: (
+        mediaId: String,
+        sourceRect: Rect?,
+        sourceCorners: TileCornerRadii,
+    ) -> Unit = { _, _, _ -> },
+    onSearchMediaClick: (
         mediaId: String,
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
@@ -131,6 +143,7 @@ fun MainScreen(
     onOpenFreeUpSpace: () -> Unit = {},
     onOpenCameras: () -> Unit = {},
     onOpenBin: () -> Unit = {},
+    onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     people: ImmutableList<Person> = persistentListOf(),
     peopleLoading: Boolean = false,
@@ -150,6 +163,14 @@ fun MainScreen(
         derivedStateOf { selectionState.value.isSelectionMode }
     }
     val isPhotosSelectionMode = uiState.destination == MainDestination.PHOTOS && isSelectionMode
+
+    val searchSelectionState = searchViewModel.selection.state.collectAsState()
+    val isSearchSelection by remember(searchSelectionState) {
+        derivedStateOf { searchSelectionState.value.isSelectionMode }
+    }
+    val isSearchSelectionMode = uiState.destination == MainDestination.SEARCH && isSearchSelection
+    val isAnySelectionMode = isPhotosSelectionMode || isSearchSelectionMode
+    val isImeVisible = WindowInsets.isImeVisible
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -194,7 +215,19 @@ fun MainScreen(
         )
     }
 
+    if (searchPendingScrollSignal != null) {
+        SearchPendingScrollEffect(
+            searchViewModel = searchViewModel,
+            searchListState = searchListState,
+            isSearchDestination = uiState.destination == MainDestination.SEARCH,
+            pendingScrollSignal = searchPendingScrollSignal,
+        )
+    }
+
     LaunchedEffect(uiState.destination) {
+        // Clear pending scroll signals on tab switch so a replayed request never fires on the new tab.
+        pendingScrollSignal?.clear()
+        searchPendingScrollSignal?.clear()
         if (uiState.destination == MainDestination.COLLECTIONS) {
             onEnsurePeopleLoaded()
         }
@@ -266,7 +299,7 @@ fun MainScreen(
     val topInset = statusBarHeight + PhotosTopBarHeight
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomInset = navBarBottom +
-        if (isPhotosSelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
+        if (isAnySelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
 
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
     val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
@@ -349,13 +382,31 @@ fun MainScreen(
             }
 
             MainDestination.SEARCH -> {
-                PlaceholderTabContent(
-                    title = "Search",
-                    subtitle = "Semantic, people, and place search will appear here.",
-                    icon = Icons.Default.Search,
-                    modifier = Modifier.padding(top = topInset, bottom = bottomInset),
+                SearchScreen(
+                    viewModel = searchViewModel,
+                    listState = searchListState,
+                    statusBarHeight = statusBarHeight,
+                    bottomInset = bottomInset,
+                    selectionState = searchSelectionState,
+                    isSelectionMode = isSearchSelectionMode,
+                    albumPickerState = albumPickerState,
+                    albumPickerActions = albumPickerActions,
+                    snackbarHostState = snackbarHostState,
+                    hiddenMediaId = hiddenSearchMediaId,
+                    onBack = viewModel::onBackFromSearch,
+                    onMediaClick = onSearchMediaClick,
+                    onOpenAlbum = onAlbumClick,
+                    onOpenPerson = onPersonClick,
+                    onAlbumCreated = onAlbumCreated,
+                    onUndoAvailable = onUndoAvailable,
+                    onFindSimilar = onFindSimilar,
                 )
             }
+        }
+
+        // Declared after SearchScreen so clearing Search selection wins over dismissing suggestion focus.
+        BackHandler(enabled = isSearchSelectionMode) {
+            searchViewModel.clearSelection()
         }
 
         // Kept behind PhotosTopBar (and shorter than it) so it stays hidden while the bar is
@@ -368,7 +419,7 @@ fun MainScreen(
         }
 
         AnimatedVisibility(
-            visible = !hideTopBar && !isPhotosSelectionMode,
+            visible = uiState.destination != MainDestination.SEARCH && !hideTopBar && !isPhotosSelectionMode,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -394,9 +445,12 @@ fun MainScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(
-                    bottom = if (isPhotosSelectionMode) {
+                    bottom = if (isAnySelectionMode) {
                         SelectionBottomSheetPeekHeight + 4.dp
+                    } else if (isImeVisible) {
+                        8.dp
                     } else {
                         FloatingBottomNavHeight + 4.dp
                     },
@@ -405,7 +459,7 @@ fun MainScreen(
                 ),
         )
 
-        if (!isPhotosSelectionMode) {
+        if (!isAnySelectionMode && !isImeVisible) {
             FloatingBottomNav(
                 selectedTab = uiState.destination.asNavTabOrNull(),
                 showSearchButton = uiState.destination != MainDestination.SEARCH,
@@ -439,6 +493,15 @@ fun MainScreen(
                 onUndoAvailable = onUndoAvailable,
                 onSelectAll = timelineViewModel::selectAll,
                 onClear = timelineViewModel::clearSelection,
+                onFindSimilar = onFindSimilar?.let { callback ->
+                    {
+                        val cloudIds = timelineViewModel.selectedAnalyzedCloudIds()
+                        if (cloudIds.isNotEmpty()) {
+                            timelineViewModel.clearSelection()
+                            callback(cloudIds)
+                        }
+                    }
+                },
                 onOpenAlbum = onAlbumClick,
                 onAlbumCreated = onAlbumCreated,
             )
@@ -476,6 +539,27 @@ private fun TimelinePendingScrollEffect(
         if (!isPhotosDestination || timelineUiState.isLoading) return@LaunchedEffect
         pendingScrollSignal.requests.collect { mediaId ->
             timelineListState.scrollToMediaIfNeeded(
+                mediaId = mediaId,
+                layout = latestLayout,
+            )
+            pendingScrollSignal.clear()
+        }
+    }
+}
+
+@Composable
+private fun SearchPendingScrollEffect(
+    searchViewModel: SearchViewModel,
+    searchListState: LazyListState,
+    isSearchDestination: Boolean,
+    pendingScrollSignal: PendingScrollSignal,
+) {
+    val searchUiState by searchViewModel.uiState.collectAsState()
+    val latestLayout by rememberUpdatedState(searchUiState.layout)
+    LaunchedEffect(pendingScrollSignal, isSearchDestination, searchUiState.isLoading) {
+        if (!isSearchDestination || searchUiState.isLoading) return@LaunchedEffect
+        pendingScrollSignal.requests.collect { mediaId ->
+            searchListState.scrollToMediaIfNeeded(
                 mediaId = mediaId,
                 layout = latestLayout,
             )

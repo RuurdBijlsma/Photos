@@ -3,6 +3,7 @@ package dev.ruurd.photos.features.people
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.ruurd.photos.core.common.AppDispatchers
 import dev.ruurd.photos.domain.model.PeopleLoadState
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.repository.PeopleRepository
@@ -14,6 +15,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -24,12 +27,10 @@ data class PeopleUiState(
     val sections: ImmutableList<PeopleSection> = persistentListOf(),
     val gridEntries: ImmutableList<PeopleGridEntry> = persistentListOf(),
     val loadState: PeopleLoadState = PeopleLoadState.Idle,
-    val editState: PeopleEditState = PeopleEditState(),
 ) {
     val totalCount: Int get() = people.size
     val isLoading: Boolean get() = loadState is PeopleLoadState.Loading
     val isRefreshing: Boolean get() = loadState is PeopleLoadState.Refreshing
-    val isMutating: Boolean get() = editState.isSaving
     val errorMessage: String? get() = (loadState as? PeopleLoadState.Error)?.message
 }
 
@@ -39,6 +40,7 @@ data class PeopleUiState(
  */
 class PeopleViewModel(
     private val peopleRepository: PeopleRepository,
+    dispatchers: AppDispatchers,
 ) : ViewModel() {
 
     private val editController = PeopleEditController(
@@ -46,22 +48,34 @@ class PeopleViewModel(
         scope = viewModelScope,
     )
 
+    /** Kept separate from [uiState] so edit dialog keystrokes don't recompose MainRoute. */
+    val editState: StateFlow<PeopleEditState> = editController.state
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val derivedPeople = peopleRepository.people
+        .map { people ->
+            val sections = buildPeopleSections(people)
+            DerivedPeople(
+                people = people,
+                carouselPeople = flattenPeopleSections(sections),
+                sections = sections,
+                gridEntries = buildPeopleGridEntries(sections),
+            )
+        }
+        .flowOn(dispatchers.default)
+
     val uiState: StateFlow<PeopleUiState> = combine(
-        peopleRepository.people,
+        derivedPeople,
         peopleRepository.peopleLoadState,
-        editController.state,
-    ) { people, loadState, editState ->
-        val sections = buildPeopleSections(people)
+    ) { derived, loadState ->
         PeopleUiState(
-            people = people,
-            carouselPeople = flattenPeopleSections(sections),
-            sections = sections,
-            gridEntries = buildPeopleGridEntries(sections),
+            people = derived.people,
+            carouselPeople = derived.carouselPeople,
+            sections = derived.sections,
+            gridEntries = derived.gridEntries,
             loadState = loadState,
-            editState = editState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -158,6 +172,13 @@ class PeopleViewModel(
     fun onRetryPeopleLoad() {
         editController.retryPeopleLoad()
     }
+
+    private data class DerivedPeople(
+        val people: ImmutableList<Person>,
+        val carouselPeople: ImmutableList<Person>,
+        val sections: ImmutableList<PeopleSection>,
+        val gridEntries: ImmutableList<PeopleGridEntry>,
+    )
 
     private companion object {
         const val OFFLINE_MERGE_MESSAGE = "Connect to merge people."

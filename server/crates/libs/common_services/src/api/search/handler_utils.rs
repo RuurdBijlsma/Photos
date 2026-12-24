@@ -2,6 +2,18 @@ use crate::api::search::interfaces::{SearchMediaConfig, SearchParams};
 use app_state::SearchSettings;
 
 #[must_use]
+pub fn normalize_optional_query(query: Option<String>) -> Option<String> {
+    query.and_then(|q| {
+        let trimmed = q.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    })
+}
+
+#[must_use]
 pub fn to_search_config(
     search_settings: &SearchSettings,
     search_params: SearchParams,
@@ -17,7 +29,7 @@ pub fn to_search_config(
         end_date: search_params.end_date,
         media_type: search_params.media_type,
         sort_by: search_params.sort_by,
-        negative_query: search_params.negative_query,
+        negative_query: normalize_optional_query(search_params.negative_query),
         country_codes: search_params
             .country_codes
             .unwrap_or_default()

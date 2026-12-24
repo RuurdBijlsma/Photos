@@ -85,3 +85,26 @@ message AlbumInfo {
   optional string last_date = 10;
   repeated CollaboratorSummary collaborators = 11;
 }
+
+// --- Search ---
+message SearchResponse {
+  repeated SimpleTimelineItem items = 1;
+  optional string session_id = 2;
+}
+
+enum SuggestionType {
+  SEARCH = 0;
+  ALBUM = 1;
+  PERSON = 2;
+  LOCATION = 3;
+}
+
+message SearchSuggestion {
+  string text = 1;
+  SuggestionType suggestion_type = 2;
+  optional string id = 3;
+}
+
+message SearchSuggestionsResponse {
+  repeated SearchSuggestion suggestions = 1;
+}
