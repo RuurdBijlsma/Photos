@@ -19,6 +19,17 @@ message SimpleTimelineItem {
   optional sint32 timezone_offset_minutes = 7;
 }
 
+// --- Map ---
+message MapPhotoItem {
+  double latitude = 1;
+  double longitude = 2;
+  SimpleTimelineItem item = 3;
+}
+
+message MapPhotosResponse {
+  repeated MapPhotoItem items = 1;
+}
+
 // --- Camera ---
 message CameraInfo {
   string make = 1;

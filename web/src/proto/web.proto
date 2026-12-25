@@ -33,17 +33,6 @@ message TimelineItem {
   string timestamp = 5;
 }
 
-// --- Map specific ---
-message MapPhotoItem {
-  double latitude = 1;
-  double longitude = 2;
-  SimpleTimelineItem item = 3;
-}
-
-message MapPhotosResponse {
-  repeated MapPhotoItem items = 1;
-}
-
 // --- Storage review ---
 message StorageReviewItem {
   string id = 1;
