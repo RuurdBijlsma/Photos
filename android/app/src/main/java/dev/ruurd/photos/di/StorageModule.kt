@@ -24,6 +24,8 @@ import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.CollectionViewModePreferencesStore
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesStore
+import dev.ruurd.photos.core.network.MapPreferencesSource
+import dev.ruurd.photos.core.network.MapPreferencesStore
 import dev.ruurd.photos.core.network.SearchPreferencesSource
 import dev.ruurd.photos.core.network.SearchPreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
@@ -128,6 +130,10 @@ internal class StorageModule(
 
     val collectionViewModePreferencesSource: CollectionViewModePreferencesSource by lazy {
         CollectionViewModePreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val mapPreferencesSource: MapPreferencesSource by lazy {
+        MapPreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val blake3Hasher: Blake3Hasher by lazy {
