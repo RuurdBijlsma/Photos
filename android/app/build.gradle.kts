@@ -142,6 +142,9 @@ dependencies {
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.ui.compose)
 
+    // Map
+    implementation(libs.maplibre.android.sdk)
+
     // Lint
     lintChecks(libs.compose.lint.checks)
 
