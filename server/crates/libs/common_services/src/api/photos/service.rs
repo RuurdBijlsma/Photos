@@ -547,20 +547,39 @@ async fn apply_orientation_update(
     Ok(new_id)
 }
 
-fn apply_gps_write(file_path: &Path, gps: &UpdateField<GpsEdit>) -> Result<(), AppError> {
-    if let UpdateField::Value(gps_edit) = gps {
-        if !(-90.0..=90.0).contains(&gps_edit.latitude)
-            || !(-180.0..=180.0).contains(&gps_edit.longitude)
-        {
-            return Err(AppError::BadRequest(format!(
-                "Invalid coordinates: {}, {}",
-                gps_edit.latitude, gps_edit.longitude
-            )));
-        }
-        write_media_gps(file_path, gps_edit.latitude, gps_edit.longitude)?;
-    } else if matches!(gps, UpdateField::SetNull) {
-        remove_media_gps(file_path)?;
+fn validate_gps(gps: &UpdateField<GpsEdit>) -> Result<(), AppError> {
+    if let UpdateField::Value(gps_edit) = gps
+        && (!(-90.0..=90.0).contains(&gps_edit.latitude)
+            || !(-180.0..=180.0).contains(&gps_edit.longitude))
+    {
+        return Err(AppError::BadRequest(format!(
+            "Invalid coordinates: {}, {}",
+            gps_edit.latitude, gps_edit.longitude
+        )));
     }
+    Ok(())
+}
+
+async fn apply_gps_write(
+    file_path: &Path,
+    gps: &UpdateField<GpsEdit>,
+    is_video: bool,
+) -> Result<(), AppError> {
+    let coordinates = match gps {
+        UpdateField::Value(gps_edit) => Some((gps_edit.latitude, gps_edit.longitude)),
+        UpdateField::SetNull => None,
+        UpdateField::Ignore => return Ok(()),
+    };
+    let target_file_path = file_path.to_path_buf();
+    task::spawn_blocking(move || match coordinates {
+        Some((latitude, longitude)) => {
+            write_media_gps(&target_file_path, latitude, longitude, is_video)
+        }
+        None => remove_media_gps(&target_file_path, is_video),
+    })
+    .await
+    .map_err(|e| AppError::Internal(eyre!("Failed to spawn blocking task: {e}")))?
+    .map_err(|e| AppError::Internal(eyre!("Failed to write GPS tags: {e}")))?;
     Ok(())
 }
 
@@ -655,6 +674,7 @@ pub async fn update_media_item(
         .map(|dt| NaiveDateTime::parse_from_str(dt, "%Y-%m-%dT%H:%M:%S"))
         .transpose()
         .map_err(|e| AppError::BadRequest(format!("Invalid date format: {e}")))?;
+    validate_gps(gps)?;
 
     // 1. Process EXIF Orientation update if provided
     if let Some(new_orientation) = orientation {
@@ -681,7 +701,7 @@ pub async fn update_media_item(
         }
 
         if is_editing_gps {
-            apply_gps_write(&file_path, gps)?;
+            apply_gps_write(&file_path, gps, existing_item.is_video).await?;
         }
 
         if is_editing_datetime {
@@ -734,4 +754,46 @@ pub async fn update_media_item(
     Ok(UpdateMediaItemResponse {
         media_item_id: current_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_gps_accepts_ignore_set_null_and_bounds() {
+        for gps in [
+            UpdateField::Ignore,
+            UpdateField::SetNull,
+            UpdateField::Value(GpsEdit {
+                latitude: 90.0,
+                longitude: 180.0,
+            }),
+            UpdateField::Value(GpsEdit {
+                latitude: -90.0,
+                longitude: -180.0,
+            }),
+        ] {
+            assert!(validate_gps(&gps).is_ok());
+        }
+    }
+
+    #[test]
+    fn validate_gps_rejects_out_of_range_and_non_finite() {
+        for (latitude, longitude) in [
+            (90.1, 0.0),
+            (0.0, 180.1),
+            (f64::NAN, 0.0),
+            (0.0, f64::INFINITY),
+        ] {
+            let result = validate_gps(&UpdateField::Value(GpsEdit {
+                latitude,
+                longitude,
+            }));
+            assert!(
+                matches!(result, Err(AppError::BadRequest(_))),
+                "{latitude}, {longitude}"
+            );
+        }
+    }
 }
