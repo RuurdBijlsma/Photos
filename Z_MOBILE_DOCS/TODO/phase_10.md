@@ -5,9 +5,10 @@
 * **Subphase map:**
     * **10A:** Shared map protos (`common.proto`) & backend geo / GPS audit & fixes.
     * **10B:** MapLibre Android SDK setup, styles, Map DTOs/API/repository, preferences & grid scale.
-    * **10C:** Map entry points, full Map screen (`MapRoute`), native layers, date filter, bottom sheet & `ViewerSource.Map` wiring.
-    * **10D:** Media Info Panel mini-map card (with `HorizontalPager` & gesture safety).
-    * **10E:** GPS location editing (`EditMediaLocationUseCase`, `ViewerLocationCoordinator`, `LocationPickerDialog`, `LOCAL_ONLY` EXIF + `ACCESS_MEDIA_LOCATION` guards) & verification.
+    * **10C:** Map entry points, full Map screen (`MapRoute`), `Dots` & `Heatmap` layers, date filter, bottom sheet & `ViewerSource.Map` wiring.
+    * **10D:** Clustered photo thumbnail `Markers` layer (Coil bitmap pipeline, LRU cache, cluster leaves & GL badges).
+    * **10E:** Media Info Panel mini-map card (with `MapSnapshotter` / `HorizontalPager` & gesture safety).
+    * **10F:** GPS location editing (`EditMediaLocationUseCase`, `ViewerLocationCoordinator`, `LocationPickerDialog`, `LOCAL_ONLY` EXIF + `ACCESS_MEDIA_LOCATION` guards) & verification.
 
 ---
 
@@ -100,9 +101,9 @@
 
 ---
 
-### 10C: Map Entry Points, Full Map Screen (`MapRoute`) & `ViewerSource.Map`
+### 10C: Map Entry Points, Full Map Screen (`MapRoute`), `Dots` & `Heatmap` Layers & `ViewerSource.Map`
 
-**Goal:** Ship the interactive Map screen with native clustering/dots/heatmap layers, date range filter, expandable viewport/cluster photo sheet, and full viewer integration.
+**Goal:** Ship the working end-to-end interactive Map screen with pure GL `Dots` and `Heatmap` layers, date range filter, expandable viewport photo sheet, and full viewer integration (before adding the Coil→GL clustered thumbnail `Markers` layer in 10D).
 
 * **Navigation & entry points (`NavRoutes.kt`, `CollectionsTabContent.kt`, `MainScreen.kt`):**
     * Add `@Serializable data class MapRoute(val focusLat: Double? = null, val focusLon: Double? = null)`.
@@ -117,25 +118,18 @@
     * Reuses `CalculateTimelineLayoutUseCase` (`BY_MONTH`, `GridScaleViewer.MAP`), `MediaSelectionController`, and `MediaSelectionUseCase` (matching `CameraDetailViewModel` / `PersonDetailViewModel` / `SearchViewModel`).
     * Ensures `BY_MONTH` ordering: `RemoteMediaHydrator` sorts `(yearMonth, sortTimestamp, id) DESC` client-side since `find_all_geo_by_user_id` only orders by `sort_timestamp DESC`.
     * Handles `MediaRefreshCoordinator` deletions, local-copy removals, and redirects seamlessly through `RemoteTimelineProjectionSource`.
-* **Native MapLibre layers (`features/map/components/MapLayers.kt`):**
-    * Re-register GeoJSON source, layers, and icon images on every style load (`onDidFinishLoadingStyle`), since switching styles clears runtime MapLibre layers/images.
-    * **Markers (clustered photo thumbnails):**
-        * GeoJSON source with `cluster = true`, `clusterMaxZoom = 17`, `clusterRadius = 48` (matching `MapMarkersLayer.vue`).
-        * Use native GL `SymbolLayer` + `CircleLayer` (never thousands of Android `View` markers). Fetch thumbnails through the app's Coil `ImageLoader` using `MediaImageRequests.previewModel(...)` (never via MapLibre's HTTP stack, keeping auth cookies for the `hasThumbnails == false` `/api/photos/{cloudId}/thumbnail?size=...` fallback and reusing Coil's disk cache) defaulting to ladder-snapped **`heightPx = 144`** (~81 KB ARGB_8888 vs. 2.8× more memory/decode for `240`). Set `.allowHardware(false)` on the Coil `ImageRequest` (hardware `Bitmap`s crash `Style.addImage` / `Canvas`), bound concurrent fetches (e.g., `Semaphore(4–6)`) cancelling out-of-viewport requests on the next `onCameraIdle`, and register images on the main thread guarded by `style === currentStyle` / `!isDisposed`.
-        * Keep the decoded `Bitmap` LRU separate from MapLibre's style registration set so switching styles (`onDidFinishLoadingStyle`) re-uploads cached textures instantaneously without re-decoding AVIFs; clear the LRU on `onLowMemory` / `onDestroy`.
-        * Use `source.getClusterLeaves(clusterFeature, 1, 0)` when picking a cluster's preview thumbnail on pan/zoom (avoiding loading thousands of leaves for large city clusters on every move). Trigger `queryRenderedFeatures` strictly on `onCameraIdle` (plus style load / GeoJSON update), never per `onCameraMove` frame.
-        * Render cluster count badges (`primary` pill, white border), video indicators (accent border matching `#ff9800` in `MapMarkersLayer.vue` or tiny play icon), and selected-marker highlight rings via **native GL layer expressions** driven by GeoJSON properties (`point_count`, `isVideo`, `selected`) — uploading only the raw photo thumbnail keyed by `cloudId` so cluster count changes (`12 → 13`) and selection toggles trigger zero bitmap redraws or GPU re-uploads.
-        * Show a fallback `CircleLayer` dot immediately while thumbnails load or when offline so points are always visible.
+* **Pure GL MapLibre layers (`features/map/components/MapLayers.kt`):**
+    * Re-register GeoJSON source and layers on every style load (`onDidFinishLoadingStyle`), since switching styles clears runtime MapLibre layers/images.
     * **Dots (`MapDotsLayer.vue` parity):** Native `CircleLayer` with zoom-interpolated radius (`1→4`, `8→5`, `13→7`, `16→9`), theme `primary` fill, white `1.5dp` stroke, `0.85` opacity.
     * **Heatmap (`MapHeatmapLayer.vue` + `heatmapConfig.ts` parity):** Native `HeatmapLayer` (`maxzoom = 16`, intensity/radius/opacity curves and thermal color stops matching `HEATMAP_CONFIG`) fading into a high-zoom `CircleLayer` (`minzoom = 13`).
-    * **Cluster & marker taps:** Tapping a cluster queries `source.getClusterLeaves(clusterFeature, limit, 0)` (capped/chunked if needed for huge clusters) to select its items in the bottom sheet (and/or zooms in on second tap or via a subtle zoom action); tapping an unclustered marker selects that item (or highlights it & shows it in the sheet); tapping empty map space clears cluster selection.
+    * Note: Until 10D adds the thumbnail `Markers` layer, render `MapLayerMode.MARKERS` via `Dots` as a temporary fallback (keeping the `MapPreferencesStore` default unchanged so users automatically upgrade to `Markers` once 10D lands).
 * **Map Screen UI (`features/map/MapScreen.kt`):**
     * Edge-to-edge map using `WindowInsets.statusBarsIgnoringVisibility` (matching `MainScreen` so hero bounds stay pixel-exact when viewer toggles system bars).
     * Floating Material 3 controls (`CircleShape` / `PhotosRadii.Card` opaque tonal surfaces per `Style_and_Layout.md`):
-        * **Top bar:** Back button, item count / loading indicator pill, **Date range** filter button with active indicator dot/chip (opening the reused **`DateRangeFilterSheet`** from Phase 9D — keep apply-on-button, no live slider `setGeoJson` rebuilds), and **Layers / Style** button opening a clean bottom sheet/popover (`Markers` / `Dots` / `Heatmap` + `Light` / `Dark` / `Satellite`).
+        * **Top bar:** Back button, item count / loading indicator pill, **Date range** filter button with active indicator dot/chip (opening the reused **`DateRangeFilterSheet`** from Phase 9D — keep apply-on-button, no live slider `setGeoJson` rebuilds), and **Layers / Style** button opening a clean bottom sheet/popover (`Dots` / `Heatmap` here, plus `Markers` enabled in 10D, and `Light` / `Dark` / `Satellite`).
         * **Fit all** FAB/pill when zoomed into a focus coordinate or empty area.
     * **Expandable bottom sheet** (`BottomSheetScaffold` or peek/half/full sheet, `PhotosRadii.Sheet = 30.dp`):
-        * Header: `"In View · N"` (or `"Cluster · N"` with `"Show all in view"` clear chip when a cluster is selected).
+        * Header: `"In View · N"` (or `"Cluster · N"` with `"Show all in view"` clear chip when a cluster is selected in 10D).
         * Content: **`JustifiedMediaGrid`** (`BY_MONTH`, `TimelineScrubber`, `FloatingDatePillOverlay`, `GridScaleViewer.MAP`, `SelectionChrome` with `Share`, `Add to album`, `Bin`, `Back up`, `Delete from device`, `Find similar`).
         * Empty viewport state: `"No items in this area"` + `"View all photos"` button (fits bounds to all filtered items).
     * Clean full-screen states: initial loading, offline with no cache (`"Connect to load your map."` + retry), empty library (`"No geotagged photos yet."`), and error retry.
@@ -148,10 +142,35 @@
     * `AppContainer.kt`'s `projectionSourceFor(ViewerSource.Map)` remains `EmptyTimelineProjectionSource` because `ViewerHost` supplies `projectionSourceOverride`.
 * **Verification (10C):**
     * `MapViewModelTest` covering initial load/error/offline states, date filter application & `availableMonths`, viewport bounds filtering, cluster selection/clear, `BY_MONTH` cross-timezone sort, `GridScaleViewer.MAP` persistence, and `MediaRefreshCoordinator` deletion/redirect updates.
+    * On-device smoke test of entry points, `Dots` & `Heatmap` layers, style switching, date filter, bottom sheet grid & selection, and `ViewerSource.Map` open/dismiss + Jump to Timeline.
 
 ---
 
-### 10D: Media Info Panel Mini-Map
+### 10D: Clustered Photo Thumbnail `Markers` Layer
+
+**Goal:** Add the native GL clustered photo-thumbnail `Markers` mode (`MapMarkersLayer.vue` parity) with bounded Coil decoding, style-independent bitmap caching, and cluster/marker tap selection.
+
+*(Note: 10E and 10F do not depend on 10D, so 10C → 10E → 10F → 10D is also a valid execution order if you want viewer mini-map and GPS editing working earliest.)*
+
+* **Clustered GeoJSON source & GL layers (`features/map/components/MapLayers.kt`):**
+    * GeoJSON source with `cluster = true`, `clusterMaxZoom = 17`, `clusterRadius = 48` (matching `MapMarkersLayer.vue`).
+    * Use native GL `SymbolLayer` + `CircleLayer` (never thousands of Android `View` markers).
+    * Show a fallback `CircleLayer` dot immediately while thumbnails load or when offline so points are always visible.
+    * Render cluster count badges (`primary` pill, white border), video indicators (accent border matching `#ff9800` in `MapMarkersLayer.vue` or tiny play icon), and selected-marker highlight rings via **native GL layer expressions** driven by GeoJSON properties (`point_count`, `isVideo`, `selected`) — uploading only the raw photo thumbnail keyed by `cloudId` so cluster count changes (`12 → 13`) and selection toggles trigger zero bitmap redraws or GPU re-uploads.
+* **Coil → MapLibre bitmap pipeline & LRU cache:**
+    * Fetch thumbnails through the app's Coil `ImageLoader` using `MediaImageRequests.previewModel(...)` (never via MapLibre's HTTP stack, keeping auth cookies for the `hasThumbnails == false` `/api/photos/{cloudId}/thumbnail?size=...` fallback and reusing Coil's disk cache) defaulting to ladder-snapped **`heightPx = 144`** (~81 KB ARGB_8888 vs. 2.8× more memory/decode for `240`).
+    * Set `.allowHardware(false)` on the Coil `ImageRequest` (hardware `Bitmap`s crash `Style.addImage` / `Canvas`), bound concurrent fetches (e.g., `Semaphore(4–6)`) cancelling out-of-viewport requests on the next `onCameraIdle`, and register images on the main thread guarded by `style === currentStyle` / `!isDisposed`.
+    * Keep the decoded `Bitmap` LRU separate from MapLibre's style registration set so switching styles (`onDidFinishLoadingStyle`) re-uploads cached textures instantaneously without re-decoding AVIFs; clear the LRU on `onLowMemory` / `onDestroy`.
+* **Cluster preview & tap interactions:**
+    * Use `source.getClusterLeaves(clusterFeature, 1, 0)` when picking a cluster's preview thumbnail on pan/zoom (avoiding loading thousands of leaves for large city clusters on every move). Trigger `queryRenderedFeatures` strictly on `onCameraIdle` (plus style load / GeoJSON update), never per `onCameraMove` frame.
+    * **Cluster & marker taps:** Tapping a cluster queries `source.getClusterLeaves(clusterFeature, limit, 0)` (capped/chunked if needed for huge clusters) to select its items in the bottom sheet (and/or zooms in on second tap or via a subtle zoom action); tapping an unclustered marker selects that item (or highlights it & shows it in the sheet); tapping empty map space clears cluster selection.
+    * Enable **`Markers`** in `MapScreen`'s Layers / Style switcher and remove the 10C temporary `Dots` fallback.
+* **Verification (10D):**
+    * On-device verification of dense city panning (smooth frame pacing, bounded memory, zero hardware-bitmap crashes), `Markers` thumbnail loading (incl. `hasThumbnails == false` fallback and video accent border), cluster count badges, tapping clusters to filter the sheet vs. tapping empty space to clear, style switching re-uploading textures without re-decoding, and offline fallback dots.
+
+---
+
+### 10E: Media Info Panel Mini-Map
 
 **Goal:** Show a compact, crisp mini-map preview inside `MediaLocationSection` that navigates directly to `MapRoute(lat, lon)` without spawning GL contexts on offscreen viewer pages or fighting viewer gestures.
 
@@ -165,12 +184,12 @@
     * Pass `isMiniMapActive = isSettledPage && transition.isInfoPanelActive && isTopEntry` down through `MediaViewerPager` → `InlineMediaInfoPanelLayout` → `MediaInfoPanel` → `MediaLocationSection` (verify `transition.isInfoPanelActive` / `panel.isActive` turns `true` reliably for both swipe-up and programmatic `"About"` opens, and clears when closing or dragging away):
         * **Recommended primary path (`MapSnapshotter`):** For a non-interactive static preview card, prefer rendering via `MapSnapshotter` into a small LRU `Bitmap` cache keyed by `(roundedLat, roundedLon, isDark)` and displaying a plain Compose `Image`. This avoids spawning persistent EGL contexts (typically 100–300 ms per open), eliminates `textureMode` compositing cost, eliminates gesture conflicts, and renders instantaneously on revisit or when stepping Next/Prev with the info panel open (keeping live `MapView` strictly for `MapRoute` and `LocationPickerDialog`).
         * **Alternative (`textureMode(true)` live `MapView`):** When `isMiniMapActive == false`, render a lightweight tonal placeholder card matching the exact mini-map height (preventing layout jumps as `infoPanelAlpha` fades or pages settle). When `isMiniMapActive == true`, defer attachment by one frame (`withFrameNanos`) so the end of the swipe-up spring does not hitch, attach a non-interactive `MapView` (`uiSettings.setAllGesturesEnabled(false)`, compass/logo/attribution clutter hidden or compact) covered by a transparent Compose click-only overlay, and cleanly pause/stop/destroy it in `DisposableEffect` on dispose, page change, `isTopEntry == false`, or info panel close.
-* **Verification (10D):**
+* **Verification (10E):**
     * On-device check swiping rapidly through geotagged photos in `MediaViewerScreen` (no GL lag, no OOM, no gesture conflict with swipe-up/swipe-down/horizontal paging), tapping the mini-map pushes `MapRoute` centered on the photo, and predictive back returns cleanly to the suspended viewer + info panel.
 
 ---
 
-### 10E: GPS Location Editing (`EditMediaLocationUseCase`) & End-to-End Verification
+### 10F: GPS Location Editing (`EditMediaLocationUseCase`) & End-to-End Verification
 
 **Goal:** Add full Add / Edit / Remove GPS location support for `CLOUD_ONLY`, `SYNCED`, and `LOCAL_ONLY` items, with strict permission, ownership, MIME, and active-upload guards.
 
@@ -222,7 +241,7 @@
     * Toggleable manual Latitude / Longitude inputs with inline validation, tappable cardinal coordinate badge to copy, **`"Remove location"`** (only shown when editing existing coordinates), **`"Cancel"`**, and **`"Save"`** (with inline saving spinner).
     * **Place search (explicit note):** Because the server exposes no forward-geocoding endpoint, keep search optional & submit-only (never per-keystroke): use Android's **async listener-based API 33+ `Geocoder.getFromLocationName(..., listener)`** (since `minSdk = 35`, never the deprecated blocking overload) when `Geocoder.isPresent()`, ignoring stale callbacks if resubmitted or dismissed (falling back cleanly on devices without a geocoder backend; optionally allow submit-only Nominatim with a custom `User-Agent` and ≥1s throttle if desired), while pan/tap + manual lat/lon always work without Play Services.
     * Layer `BackHandler` inside `LocationPickerDialog` above `MediaViewerScreen` (dismisses picker when not saving).
-* **Verification (10E):**
+* **Verification (10F):**
     * **JVM unit tests:**
         * `MediaMutationPolicyTest`: `canEditLocation` across `CLOUD_ONLY`, `SYNCED`, `LOCAL_ONLY` (MIME, video, missing `ACCESS_MEDIA_LOCATION`, `isTransferring`, unowned, missing on disk), `buildGpsUpdateRequest` (`Ignore` / `SetNull` / `Value` / no-op), and coordinate validation/formatting.
         * `EditMediaLocationUseCaseTest`: `CLOUD_ONLY` (cache eviction + sync), `SYNCED` photo (consent-before-`PUT`, overwrite success & failure/stale flag), `SYNCED` video (skips consent & overwrite), `LOCAL_ONLY` (write & 11-tag remove, `blake3Hash = null`, `sizeBytes` update), and `CancellationException` propagation.
