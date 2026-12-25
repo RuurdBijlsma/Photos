@@ -6,6 +6,8 @@ import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.MapPhotoItem
+import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.PersonInfo
 import dev.ruurd.photos.core.network.proto.SearchResponse
 import dev.ruurd.photos.core.network.proto.SearchSuggestion
@@ -189,6 +191,49 @@ class PhotosApiConvertersTest {
         assertEquals(listOf(listOf("Ada", "p1")), paramsBody?.people)
         assertEquals(listOf(listOf("NL", "Netherlands")), paramsBody?.countries)
         assertEquals("beach sunset", randomBody)
+    }
+
+    @Test
+    fun `geo photos endpoint decodes protobuf and sends default timestamps flag`() = runBlocking {
+        val payload = MapPhotosResponse.newBuilder()
+            .addItems(
+                MapPhotoItem.newBuilder()
+                    .setLatitude(52.37)
+                    .setLongitude(4.91)
+                    .setItem(
+                        SimpleTimelineItem.newBuilder()
+                            .setId("cloud-1")
+                            .setIsVideo(false)
+                            .setHasThumbnails(true)
+                            .setSortTimestamp(1234L)
+                            .build(),
+                    )
+                    .build(),
+            )
+            .build()
+            .toByteArray()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                assertEquals("/api/photos/geo", chain.request().url.encodedPath)
+                assertEquals("true", chain.request().url.queryParameter("includeTimestamps"))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/x-protobuf".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = createService(client)
+
+        val item = service.getGeoPhotos().body()?.itemsList?.single()
+
+        assertEquals(52.37, item?.latitude ?: 0.0, 0.0)
+        assertEquals(4.91, item?.longitude ?: 0.0, 0.0)
+        assertEquals("cloud-1", item?.item?.id)
+        assertEquals(true, item?.item?.hasThumbnails)
+        assertEquals(1234L, item?.item?.sortTimestamp)
     }
 
     private fun createService(client: OkHttpClient): PhotosApiService = Retrofit.Builder()

@@ -28,6 +28,7 @@ import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.SearchResponse
 import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
@@ -44,6 +45,12 @@ open class StubPhotosApiService : PhotosApiService {
     override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
 
     override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())
+
+    override suspend fun getGeoPhotos(
+        startDate: String?,
+        endDate: String?,
+        includeTimestamps: Boolean,
+    ): Response<MapPhotosResponse> = Response.success(MapPhotosResponse.getDefaultInstance())
 
     override suspend fun getMediaItem(cloudId: String): Response<MediaItemWithAlbumsDto> = Response.success(MediaItemWithAlbumsDto())
 

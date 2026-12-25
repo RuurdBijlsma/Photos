@@ -27,6 +27,7 @@ import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.SearchResponse
 import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
@@ -65,6 +66,13 @@ interface PhotosApiService {
     suspend fun getTimelineSync(
         @Query("since") since: Long? = null,
     ): Response<TimelineSyncResponse>
+
+    @GET("api/photos/geo")
+    suspend fun getGeoPhotos(
+        @Query("startDate") startDate: String? = null,
+        @Query("endDate") endDate: String? = null,
+        @Query("includeTimestamps") includeTimestamps: Boolean = true,
+    ): Response<MapPhotosResponse>
 
     @GET("api/photos/{cloudId}/item")
     suspend fun getMediaItem(
