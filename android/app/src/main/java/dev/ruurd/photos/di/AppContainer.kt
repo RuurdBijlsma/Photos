@@ -31,6 +31,7 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.MapPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SearchPreferencesSource
 import dev.ruurd.photos.core.network.SessionManager
@@ -54,6 +55,7 @@ import dev.ruurd.photos.data.repository.BinRepositoryImpl
 import dev.ruurd.photos.data.repository.CameraRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
+import dev.ruurd.photos.data.repository.MapRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
@@ -73,6 +75,7 @@ import dev.ruurd.photos.domain.repository.BinRepository
 import dev.ruurd.photos.domain.repository.CameraRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.repository.MapRepository
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
@@ -180,9 +183,11 @@ interface AppContainer {
     val cameraRepository: CameraRepository
     val binRepository: BinRepository
     val searchRepository: SearchRepository
+    val mapRepository: MapRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
     val searchPreferencesSource: SearchPreferencesSource
+    val mapPreferencesSource: MapPreferencesSource
     val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
@@ -290,6 +295,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         get() = storage.gridScalePreferencesSource
     override val searchPreferencesSource: SearchPreferencesSource
         get() = storage.searchPreferencesSource
+    override val mapPreferencesSource: MapPreferencesSource
+        get() = storage.mapPreferencesSource
     override val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
         get() = storage.collectionViewModePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
@@ -652,6 +659,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
     override val searchRepository: SearchRepository by searchRepositoryLazy
 
+    private val mapRepositoryLazy = lazy {
+        MapRepositoryImpl(
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val mapRepository: MapRepository by mapRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -674,6 +691,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
         if (searchRepositoryLazy.isInitialized()) {
             searchRepository.clearInMemoryState()
+        }
+        if (mapRepositoryLazy.isInitialized()) {
+            mapRepository.clearInMemoryState()
         }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
@@ -700,6 +720,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 peopleRepository.clearAll()
             }
             searchPreferencesSource.clearAll()
+            mapPreferencesSource.clearAll()
             fullResFileCache.clear()
             shareCache.clear()
             motionPhotoCache.clear()
