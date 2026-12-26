@@ -43,6 +43,8 @@ fun MapLibreView(
     onMapReady: (MapLibreMap) -> Unit = {},
     onStyleLoaded: (Style) -> Unit = {},
     onCameraIdle: (bounds: MapBounds, zoom: Double) -> Unit = { _, _ -> },
+    onMapClick: (LatLng) -> Unit = {},
+    onLowMemory: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -50,6 +52,8 @@ fun MapLibreView(
     val currentOnMapReady by rememberUpdatedState(onMapReady)
     val currentOnStyleLoaded by rememberUpdatedState(onStyleLoaded)
     val currentOnCameraIdle by rememberUpdatedState(onCameraIdle)
+    val currentOnMapClick by rememberUpdatedState(onMapClick)
+    val currentOnLowMemory by rememberUpdatedState(onLowMemory)
     val handle = remember { MapLibreViewHandle() }
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -115,8 +119,16 @@ fun MapLibreView(
                 )
             }
             currentMap.addOnCameraIdleListener(listener)
+            val clickListener = MapLibreMap.OnMapClickListener { point ->
+                if (handle.isActive) {
+                    currentOnMapClick(point)
+                }
+                true
+            }
+            currentMap.addOnMapClickListener(clickListener)
             onDispose {
                 currentMap.removeOnCameraIdleListener(listener)
+                currentMap.removeOnMapClickListener(clickListener)
             }
         }
     }
@@ -173,12 +185,18 @@ fun MapLibreView(
             val appContext = context.applicationContext
             val callbacks = object : ComponentCallbacks2 {
                 override fun onTrimMemory(level: Int) {
-                    if (handle.isActive) view.onLowMemory()
+                    if (handle.isActive) {
+                        view.onLowMemory()
+                        currentOnLowMemory()
+                    }
                 }
 
                 @Suppress("OVERRIDE_DEPRECATION")
                 override fun onLowMemory() {
-                    if (handle.isActive) view.onLowMemory()
+                    if (handle.isActive) {
+                        view.onLowMemory()
+                        currentOnLowMemory()
+                    }
                 }
 
                 override fun onConfigurationChanged(newConfig: Configuration) = Unit

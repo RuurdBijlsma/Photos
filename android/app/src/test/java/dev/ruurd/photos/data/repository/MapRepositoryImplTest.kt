@@ -14,8 +14,8 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -55,7 +55,7 @@ class MapRepositoryImplTest {
         api: StubPhotosApiService,
         coordinator: FakeRefreshCoordinator = FakeRefreshCoordinator(),
     ): MapRepositoryImpl {
-        val dispatchers = TestAppDispatchers(StandardTestDispatcher(scope.testScheduler))
+        val dispatchers = TestAppDispatchers(UnconfinedTestDispatcher(scope.testScheduler))
         return MapRepositoryImpl(
             apiService = api,
             mediaRefreshCoordinator = coordinator,

@@ -45,6 +45,7 @@ import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
+import dev.ruurd.photos.features.map.components.MapMarkerThumbnailInfo
 import dev.ruurd.photos.ui.components.DateRangeSelection
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
@@ -524,6 +525,25 @@ class MapViewModel(
         selectedClusterIdsState.value = null
     }
 
+    fun markerLookupFor(cloudId: String): MapMarkerThumbnailInfo? {
+        val projection = projectionSnapshotState.value.byCloudId[cloudId]
+        if (projection != null) {
+            return MapMarkerThumbnailInfo(
+                cloudId = cloudId,
+                localContentUri = projection.localContentUri,
+                isVideo = projection.isVideo,
+                hasThumbnails = projection.hasThumbnails,
+            )
+        }
+        val point = mapRepository.points.value?.firstOrNull { it.cloudId == cloudId } ?: return null
+        return MapMarkerThumbnailInfo(
+            cloudId = point.cloudId,
+            localContentUri = null,
+            isVideo = point.isVideo,
+            hasThumbnails = point.hasThumbnails,
+        )
+    }
+
     fun setStylePreset(stylePreset: MapStylePreset?) {
         viewModelScope.launch {
             mapPreferencesSource.setStylePreset(stylePreset)
@@ -634,7 +654,6 @@ class MapViewModel(
     override fun onCleared() {
         projectionSnapshotState.value = ProjectionSnapshot()
         lastHydratedPointIds = emptySet()
-        super.onCleared()
     }
 
     private suspend fun loadPoints(force: Boolean, userTriggered: Boolean) {
@@ -780,11 +799,12 @@ class MapViewModel(
                 }
             }
 
-            if (updated != null) {
-                lastHydratedPointIds = updated.keys.toSet()
+            val finalUpdated = updated
+            if (finalUpdated != null) {
+                lastHydratedPointIds = finalUpdated.keys.toSet()
                 projectionSnapshotState.value = ProjectionSnapshot(
                     version = projectionVersion.incrementAndGet(),
-                    byCloudId = updated,
+                    byCloudId = finalUpdated,
                 )
             }
         }

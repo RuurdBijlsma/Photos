@@ -1,14 +1,30 @@
 package dev.ruurd.photos.ui.components
 
 import dev.ruurd.photos.domain.model.DateFilterGranularity
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 
 class DateRangeFilterHelpersTest {
+
+    private lateinit var previousLocale: Locale
+
+    @Before
+    fun setUp() {
+        previousLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+    }
+
+    @After
+    fun tearDown() {
+        Locale.setDefault(previousLocale)
+    }
 
     @Test
     fun `buildMonthTimeline returns empty list when input is empty`() {

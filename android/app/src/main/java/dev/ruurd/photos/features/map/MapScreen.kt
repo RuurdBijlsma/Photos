@@ -79,6 +79,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil3.SingletonImageLoader
 import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.MapLayerMode
@@ -98,6 +101,7 @@ import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.map.components.MapLibreView
+import dev.ruurd.photos.features.map.components.MapMarkerController
 import dev.ruurd.photos.features.map.components.applyMapCamera
 import dev.ruurd.photos.features.map.components.registerMapPhotoLayers
 import dev.ruurd.photos.features.map.components.updateMapPhotoSource
@@ -165,6 +169,9 @@ fun MapScreen(
     val isDarkTheme = isSystemInDarkTheme()
     val resolvedStylePreset = resolveMapStylePreset(uiState.preferredStylePreset, isDarkTheme)
     val primaryColorArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val secondaryColorArgb = MaterialTheme.colorScheme.secondary.toArgb()
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
 
     val statusBarHeight = WindowInsets.statusBarsIgnoringVisibility
         .asPaddingValues()
@@ -187,6 +194,24 @@ fun MapScreen(
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyle by remember { mutableStateOf<Style?>(null) }
     var lastPushedFeatureGen by remember { mutableLongStateOf(-1L) }
+
+    val latestServerUrl by rememberUpdatedState(uiState.serverUrl)
+    val markerController = remember(context, viewModel, density) {
+        MapMarkerController(
+            context = context.applicationContext,
+            imageLoader = SingletonImageLoader.get(context.applicationContext),
+            scope = coroutineScope,
+            lookupThumbnail = viewModel::markerLookupFor,
+            getBaseUrl = { latestServerUrl },
+            density = density,
+        )
+    }
+
+    DisposableEffect(markerController) {
+        onDispose {
+            markerController.dispose()
+        }
+    }
 
     val bottomSheetState = rememberStandardBottomSheetState(
         initialValue = SheetValue.PartiallyExpanded,
@@ -234,16 +259,31 @@ fun MapScreen(
         }
     }
 
-    // Re-register GL source and layers when active style, layer mode, or theme primary changes.
-    LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb) {
+    // Clear marker highlight ring whenever selection is cleared from UI chip or BackHandler.
+    LaunchedEffect(activeStyle, uiState.isClusterSelected) {
+        if (!uiState.isClusterSelected) {
+            markerController.clearHighlight(activeStyle)
+        }
+    }
+
+    // Re-register GL source and layers when active style, layer mode, or theme colors change.
+    LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb, secondaryColorArgb) {
         val style = activeStyle ?: return@LaunchedEffect
         registerMapPhotoLayers(
             style = style,
             layerMode = uiState.layerMode,
             primaryColorArgb = primaryColorArgb,
+            secondaryColorArgb = secondaryColorArgb,
             featureCollection = featureData.featureCollection,
+            density = density,
         )
         lastPushedFeatureGen = featureData.generation
+        if (uiState.layerMode == MapLayerMode.MARKERS) {
+            markerController.onStyleLoaded(style, featureData.generation)
+            mapInstance?.let { map ->
+                markerController.syncVisibleMarkers(map, style, featureData.generation)
+            }
+        }
     }
 
     // Update GeoJSON source only when the filtered dataset changes (never on pan/zoom).
@@ -252,6 +292,12 @@ fun MapScreen(
         if (featureData.generation == lastPushedFeatureGen) return@LaunchedEffect
         updateMapPhotoSource(style, featureData.featureCollection)
         lastPushedFeatureGen = featureData.generation
+        if (uiState.layerMode == MapLayerMode.MARKERS) {
+            markerController.onGenerationChanged(featureData.generation)
+            mapInstance?.let { map ->
+                markerController.syncVisibleMarkers(map, style, featureData.generation)
+            }
+        }
     }
 
     // Apply explicit camera commands (Fit all, View all, flyTo).
@@ -388,13 +434,50 @@ fun MapScreen(
                                 style = style,
                                 layerMode = uiState.layerMode,
                                 primaryColorArgb = primaryColorArgb,
+                                secondaryColorArgb = secondaryColorArgb,
                                 featureCollection = featureData.featureCollection,
+                                density = density,
                             )
                             lastPushedFeatureGen = featureData.generation
+                            if (uiState.layerMode == MapLayerMode.MARKERS) {
+                                markerController.onStyleLoaded(style, featureData.generation)
+                                mapInstance?.let { map ->
+                                    markerController.syncVisibleMarkers(map, style, featureData.generation)
+                                }
+                            }
                         },
                         onCameraIdle = { bounds, _ ->
                             viewModel.onCameraIdle(bounds)
+                            val map = mapInstance
+                            val style = activeStyle
+                            if (map != null && style != null && uiState.layerMode == MapLayerMode.MARKERS) {
+                                markerController.syncVisibleMarkers(map, style, featureData.generation)
+                            }
                         },
+                        onMapClick = { latLng ->
+                            val map = mapInstance
+                            val style = activeStyle
+                            if (map != null && style != null && uiState.layerMode == MapLayerMode.MARKERS) {
+                                markerController.handleMapClick(
+                                    map = map,
+                                    style = style,
+                                    point = latLng,
+                                    onSelectCluster = { cloudIds ->
+                                        viewModel.selectClusterItemIds(cloudIds)
+                                    },
+                                    onSelectItem = { cloudId ->
+                                        viewModel.selectClusterItemIds(setOf(cloudId))
+                                    },
+                                    onClearSelection = {
+                                        viewModel.clearClusterSelection()
+                                    },
+                                    onExpandCluster = { camera ->
+                                        applyMapCamera(map, camera, animate = true)
+                                    },
+                                )
+                            }
+                        },
+                        onLowMemory = markerController::clearCache,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -955,8 +1038,6 @@ private fun MapLayersSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // Until Phase 10D adds clustered thumbnail markers, MARKERS falls back to DOTS.
-    val dotsActive = layerMode == MapLayerMode.DOTS || layerMode == MapLayerMode.MARKERS
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -983,7 +1064,12 @@ private fun MapLayersSheet(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = dotsActive,
+                        selected = layerMode == MapLayerMode.MARKERS,
+                        onClick = { onLayerModeSelected(MapLayerMode.MARKERS) },
+                        label = { Text("Markers") },
+                    )
+                    FilterChip(
+                        selected = layerMode == MapLayerMode.DOTS,
                         onClick = { onLayerModeSelected(MapLayerMode.DOTS) },
                         label = { Text("Dots") },
                     )
