@@ -424,8 +424,6 @@ internal fun AuthenticatedSession(
             navigateToSimilarSearch(normalized)
         }
 
-        // Wired to ViewerHost's mini-map card in Phase 10E.
-        @Suppress("unused")
         fun openMapFromViewer(sourceEntryId: String, lat: Double, lon: Double) {
             val topEntry = navController.currentBackStackEntry
             if (topEntry == null || topEntry.id != sourceEntryId) return
@@ -585,6 +583,7 @@ internal fun AuthenticatedSession(
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
                         },
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -737,6 +736,7 @@ internal fun AuthenticatedSession(
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
                         },
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -829,6 +829,7 @@ internal fun AuthenticatedSession(
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
                         },
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -938,6 +939,7 @@ internal fun AuthenticatedSession(
                         },
                         // No onOpenCamera here: the viewer's camera chip must not navigate to the
                         // camera page the viewer was already opened from.
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -1165,6 +1167,7 @@ internal fun AuthenticatedSession(
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
                         },
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -1293,6 +1296,7 @@ internal fun AuthenticatedSession(
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
                         },
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -1401,6 +1405,7 @@ internal fun AuthenticatedSession(
                         onOpenCamera = { make, model ->
                             openCameraFromViewer(entryId, make, model)
                         },
+                        onOpenMap = { lat, lon -> openMapFromViewer(entryId, lat, lon) },
                         onFindSimilar = { cloudIds ->
                             openFindSimilarFromViewer(entryId, cloudIds)
                         },
@@ -1502,6 +1507,7 @@ private fun ViewerHost(
     onAlbumAdded: (albumId: String, message: String) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
     onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     projectionSourceOverride: TimelineProjectionSource? = null,
     allowJumpToTimeline: Boolean = true,
@@ -1567,6 +1573,7 @@ private fun ViewerHost(
                         onOpenPerson = onOpenPerson,
                         onOpenNewAlbum = onOpenNewAlbum,
                         onOpenCamera = onOpenCamera,
+                        onOpenMap = onOpenMap,
                         onFindSimilar = onFindSimilar,
                         onAlbumAdded = onAlbumAdded,
                         onRegisterOpaqueCheck = { check -> opaqueViewerCheck = check },
@@ -1776,6 +1783,7 @@ private fun SessionMediaViewer(
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit,
     onJumpToTimeline: (mediaId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
     onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     projectionSourceOverride: TimelineProjectionSource? = null,
     allowJumpToTimeline: Boolean = true,
@@ -1823,6 +1831,7 @@ private fun SessionMediaViewer(
         onOpenPerson = onOpenPerson,
         onOpenNewAlbum = onOpenNewAlbum,
         onOpenCamera = onOpenCamera.takeIf { source != ViewerSource.Bin },
+        onOpenMap = onOpenMap.takeIf { source != ViewerSource.Bin },
         onFindSimilar = onFindSimilar.takeIf { source != ViewerSource.Bin },
         onAlbumAdded = onAlbumAdded,
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,

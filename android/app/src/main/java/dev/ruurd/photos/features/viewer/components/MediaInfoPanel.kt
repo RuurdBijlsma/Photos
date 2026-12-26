@@ -57,6 +57,8 @@ fun MediaInfoPanel(
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
+    isMiniMapActive: Boolean = false,
     isBinMode: Boolean = false,
     sourceAlbumId: String? = null,
     sourcePersonId: String? = null,
@@ -240,6 +242,9 @@ fun MediaInfoPanel(
                     longitude = model.longitude,
                     placeLabel = model.placeLabel,
                     coordinates = model.coordinates,
+                    isOnline = isOnline,
+                    isMiniMapActive = isMiniMapActive,
+                    onOpenMap = onOpenMap,
                 )
             }
 

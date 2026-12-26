@@ -3,8 +3,11 @@ package dev.ruurd.photos.features.viewer.components
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,13 +46,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import coil3.compose.AsyncImage
@@ -61,6 +71,7 @@ import dev.ruurd.photos.domain.model.MediaPersonUi
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.features.people.PersonAvatar
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun MediaInfoSectionTitle(text: String) {
@@ -263,8 +274,12 @@ internal fun MediaLocationSection(
     placeLabel: String?,
     coordinates: String?,
     modifier: Modifier = Modifier,
+    isOnline: Boolean = true,
+    isMiniMapActive: Boolean = false,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val hasCoordinates = latitude != null && longitude != null
     Column(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier,
@@ -275,65 +290,168 @@ internal fun MediaLocationSection(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .then(
-                    if (latitude != null && longitude != null) {
-                        Modifier.clickable { openMaps(context, latitude, longitude) }
-                    } else {
-                        Modifier
-                    },
-                ),
+                .clip(RoundedCornerShape(20.dp)),
         ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.LocationOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp),
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (hasCoordinates) {
+                    MiniMapPreviewCard(
+                        latitude = latitude,
+                        longitude = longitude,
+                        isOnline = isOnline,
+                        isActive = isMiniMapActive,
+                        onClick = onOpenMap?.let { openMap -> { openMap(latitude, longitude) } },
                     )
                 }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = placeLabel ?: "Pinned location",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    coordinates?.let { coords ->
-                        Text(
-                            text = coords,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                }
-                if (latitude != null && longitude != null) {
-                    TextButton(
-                        onClick = { openMaps(context, latitude, longitude) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text("Open in Maps")
+                        Text(
+                            text = placeLabel ?: "Pinned location",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        coordinates?.let { coords ->
+                            Text(
+                                text = coords,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (hasCoordinates) {
+                        TextButton(
+                            onClick = { openMaps(context, latitude, longitude) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text("Open in Maps")
+                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun MiniMapPreviewCard(
+    latitude: Double,
+    longitude: Double,
+    isOnline: Boolean,
+    isActive: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val isDark = isSystemInDarkTheme()
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    val snapshotKey = remember(latitude, longitude, isDark, cardSize) {
+        if (cardSize.width > 0 && cardSize.height > 0) {
+            miniMapSnapshotKey(
+                latitude = latitude,
+                longitude = longitude,
+                isDark = isDark,
+                widthPx = cardSize.width,
+                heightPx = cardSize.height,
+            )
+        } else {
+            null
+        }
+    }
+    var snapshotBitmap by remember(snapshotKey) {
+        mutableStateOf(snapshotKey?.let(MiniMapSnapshotRenderer::getCached))
+    }
+
+    LaunchedEffect(snapshotKey, isActive, isOnline, latitude, longitude, isDark, density) {
+        val key = snapshotKey ?: return@LaunchedEffect
+        if (snapshotBitmap != null || !isActive || !isOnline) return@LaunchedEffect
+        delay(MINI_MAP_DEBOUNCE_MS)
+        val rendered = MiniMapSnapshotRenderer.render(
+            context = context,
+            key = key,
+            latitude = latitude,
+            longitude = longitude,
+            isDark = isDark,
+            density = density,
+        )
+        if (rendered != null) {
+            snapshotBitmap = rendered
+        }
+    }
+
+    val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(MINI_MAP_HEIGHT_DP)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .onSizeChanged { size ->
+                if (size.width > 0 && size.height > 0 && size != cardSize) {
+                    cardSize = size
+                }
+            }
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(onClick = onClick)
+                        .semantics { contentDescription = "Open on map" }
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bitmap = snapshotBitmap
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Centered pin marker overlaid in Compose so theme color changes never invalidate snapshots.
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .shadow(elevation = 4.dp, shape = CircleShape)
+                    .border(width = 3.dp, color = Color.White, shape = CircleShape)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.LocationOn,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(32.dp),
+            )
+        }
+    }
+}
+
+private val MINI_MAP_HEIGHT_DP = 168.dp
+private const val MINI_MAP_DEBOUNCE_MS = 120L
 
 @Composable
 internal fun MediaDetailsSection(

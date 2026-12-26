@@ -47,6 +47,7 @@ internal fun MediaViewerPager(
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
 ) {
     val items = uiState.items
     val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
@@ -111,6 +112,7 @@ internal fun MediaViewerPager(
                         onOpenAlbum = onOpenAlbum,
                         onOpenPerson = onOpenPerson,
                         onOpenCamera = onOpenCamera,
+                        onOpenMap = onOpenMap,
                     )
                 }
             }
@@ -145,6 +147,7 @@ private fun MediaViewerPageContent(
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)?,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)?,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
     val itemLocalInfo = uiState.localInfoById[item.id]
@@ -276,6 +279,8 @@ private fun MediaViewerPageContent(
                 onOpenAlbum = onOpenAlbum,
                 onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera.takeIf { isOwned && !uiState.isBinMode },
+                onOpenMap = onOpenMap.takeIf { !uiState.isBinMode },
+                isMiniMapActive = isSettledPage && transition.isInfoPanelActive && isTopEntry,
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
                 isBinMode = uiState.isBinMode,
@@ -373,6 +378,8 @@ private fun InlineMediaInfoPanelLayout(
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)?,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)?,
+    isMiniMapActive: Boolean,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
     isBinMode: Boolean,
@@ -397,6 +404,8 @@ private fun InlineMediaInfoPanelLayout(
                 onOpenAlbum = onOpenAlbum,
                 onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera,
+                onOpenMap = onOpenMap,
+                isMiniMapActive = isMiniMapActive,
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },

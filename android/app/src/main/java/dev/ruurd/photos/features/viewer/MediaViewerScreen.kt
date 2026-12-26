@@ -114,6 +114,7 @@ fun MediaViewerScreen(
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
     onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
@@ -509,6 +510,7 @@ fun MediaViewerScreen(
                 onOpenAlbum = onOpenAlbum,
                 onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera,
+                onOpenMap = onOpenMap,
             )
         }
 
