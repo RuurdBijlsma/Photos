@@ -112,8 +112,9 @@ changing anything on the startup path. Practical rules:
 
 ## Logging
 
-Use `Timber` (`Timber.w(error, "message")`), never `android.util.Log`. `DebugTree` walks the stack
-per call (avoid it in hot loops; explicit `Timber.tag`), and with no tree planted logs are silent.
+Use `Timber` (`Timber.w(error, "message")`), never `android.util.Log`. `DebugTree` is planted in
+debug builds only and walks the stack per call (avoid it in hot loops; explicit `Timber.tag`); with
+no tree planted logs are silent.
 
 ## Baseline profile (`app/src/main/baseline-prof.txt`)
 
