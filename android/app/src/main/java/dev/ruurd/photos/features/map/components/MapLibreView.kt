@@ -57,6 +57,7 @@ fun MapLibreView(
     val handle = remember { MapLibreViewHandle() }
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    val currentMapView = mapView
 
     AndroidView(
         modifier = modifier,
@@ -154,8 +155,8 @@ fun MapLibreView(
         )
     }
 
-    DisposableEffect(lifecycleOwner, mapView) {
-        val view = mapView
+    DisposableEffect(lifecycleOwner, currentMapView) {
+        val view = currentMapView
         if (view == null) {
             onDispose { }
         } else {
@@ -177,8 +178,8 @@ fun MapLibreView(
         }
     }
 
-    DisposableEffect(context, mapView) {
-        val view = mapView
+    DisposableEffect(context, currentMapView) {
+        val view = currentMapView
         if (view == null) {
             onDispose { }
         } else {
