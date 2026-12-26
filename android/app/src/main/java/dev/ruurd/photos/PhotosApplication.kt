@@ -1,7 +1,6 @@
 package dev.ruurd.photos
 
 import android.app.Application
-import android.content.pm.ApplicationInfo
 import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -24,7 +23,7 @@ class PhotosApplication :
 
     override fun onCreate() {
         super.onCreate()
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+        if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
         }
         container = DefaultAppContainer(this)
