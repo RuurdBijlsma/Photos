@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -81,9 +82,9 @@ class MapMarkerController(
         }
         // Re-upload cached textures immediately without re-decoding AVIFs.
         if (lastDisplayFeatures.isNotEmpty()) {
+            bitmapCache.syncActiveDisplayIds(style, lastDisplayIds)
             style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
                 ?.setGeoJson(FeatureCollection.fromFeatures(lastDisplayFeatures))
-            bitmapCache.syncActiveDisplayIds(style, lastDisplayIds)
         }
     }
 
@@ -100,12 +101,25 @@ class MapMarkerController(
     ) {
         if (disposed || currentStyle !== style) return
         onGenerationChanged(generation)
-        val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.PHOTOS_SOURCE) ?: return
+        val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.CLUSTERED_PHOTOS_SOURCE) ?: return
 
         syncJob?.cancel()
         syncJob = scope.launch {
-            val allClusterFeatures = queryVisibleFeatures(map, MapLayerIds.CLUSTER_HIT_LAYER)
-            val allPointFeatures = queryVisibleFeatures(map, MapLayerIds.UNCLUSTERED_HIT_LAYER)
+            var allClusterFeatures = queryVisibleFeatures(map, MapLayerIds.CLUSTER_HIT_LAYER)
+            var allPointFeatures = queryVisibleFeatures(map, MapLayerIds.UNCLUSTERED_HIT_LAYER)
+            // GeoJSON tiles may not be built yet when sync runs right after setGeoJson/style load.
+            var retryCount = 0
+            while (allClusterFeatures.isEmpty() && allPointFeatures.isEmpty() &&
+                retryCount < VISIBLE_FEATURE_RETRY_COUNT
+            ) {
+                delay(VISIBLE_FEATURE_RETRY_DELAY_MS)
+                if (disposed || currentStyle !== style || generation != currentGeneration) {
+                    return@launch
+                }
+                allClusterFeatures = queryVisibleFeatures(map, MapLayerIds.CLUSTER_HIT_LAYER)
+                allPointFeatures = queryVisibleFeatures(map, MapLayerIds.UNCLUSTERED_HIT_LAYER)
+                retryCount++
+            }
 
             if (disposed || currentStyle !== style || generation != currentGeneration) return@launch
 
@@ -228,7 +242,7 @@ class MapMarkerController(
         onExpandCluster: (camera: MapInitialCamera) -> Unit,
     ) {
         if (disposed || currentStyle !== style) return
-        val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.PHOTOS_SOURCE) ?: return
+        val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.CLUSTERED_PHOTOS_SOURCE) ?: return
         val screenPoint = map.projection.toScreenLocation(point)
         val tapPadPx = TAP_TARGET_PADDING_DP * density
         val tapRect = RectF(
@@ -388,6 +402,9 @@ class MapMarkerController(
 
             bitmapCache.put(thumbId, masked)
             bitmapCache.ensureUploaded(style, thumbId, masked)
+            // MapLibre keeps unresolved iconImage references until the display source re-lays out.
+            style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
+                ?.setGeoJson(FeatureCollection.fromFeatures(lastDisplayFeatures))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -405,6 +422,11 @@ class MapMarkerController(
         const val CLUSTER_EXPAND_THRESHOLD = 500
         const val MARKER_FETCH_HEIGHT_PX = 144
         private const val MAX_CONCURRENT_THUMBNAIL_FETCHES = 4
+
+        // Markers sync can run before the clustered GeoJSON tiles finish building, so keep
+        // retrying briefly until the hit layers report rendered features.
+        private const val VISIBLE_FEATURE_RETRY_COUNT = 40
+        private const val VISIBLE_FEATURE_RETRY_DELAY_MS = 150L
         private const val MARKER_DISPLAY_DP = 46f
         private const val MARKER_BORDER_DP = 2f
         private const val MARKER_CORNER_DP = 8f

@@ -271,6 +271,7 @@ fun MapScreen(
         val style = activeStyle ?: return@LaunchedEffect
         registerMapPhotoLayers(
             style = style,
+            stylePreset = resolvedStylePreset,
             layerMode = uiState.layerMode,
             primaryColorArgb = primaryColorArgb,
             secondaryColorArgb = secondaryColorArgb,
@@ -432,6 +433,7 @@ fun MapScreen(
                             activeStyle = style
                             registerMapPhotoLayers(
                                 style = style,
+                                stylePreset = resolvedStylePreset,
                                 layerMode = uiState.layerMode,
                                 primaryColorArgb = primaryColorArgb,
                                 secondaryColorArgb = secondaryColorArgb,

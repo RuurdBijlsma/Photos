@@ -28,10 +28,11 @@ enum class MapLayerMode(val storageKey: String) {
 enum class MapStylePreset(
     val storageKey: String,
     val styleUrl: String?,
+    val glyphFont: String,
 ) {
-    LIBERTY("liberty", "https://tiles.openfreemap.org/styles/liberty"),
-    DARK_COLORFUL("dark_colorful", "https://tiles.versatiles.org/assets/styles/eclipse/style.json"),
-    SATELLITE("satellite", null),
+    LIBERTY("liberty", "https://tiles.openfreemap.org/styles/liberty", "Noto Sans Bold"),
+    DARK_COLORFUL("dark_colorful", "https://tiles.versatiles.org/assets/styles/eclipse/style.json", "noto_sans_bold"),
+    SATELLITE("satellite", null, "Noto Sans Bold"),
     ;
 
     companion object {
@@ -46,6 +47,7 @@ fun resolveMapStylePreset(preferred: MapStylePreset?, isDark: Boolean): MapStyle
 val SATELLITE_STYLE_JSON: String = """
     {
       "version": 8,
+      "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
       "sources": {
         "satellite": {
           "type": "raster",

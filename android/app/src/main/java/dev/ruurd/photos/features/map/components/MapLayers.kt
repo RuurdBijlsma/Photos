@@ -3,6 +3,7 @@ package dev.ruurd.photos.features.map.components
 import android.graphics.Color
 import dev.ruurd.photos.domain.model.MapHeatmapConfig
 import dev.ruurd.photos.domain.model.MapLayerMode
+import dev.ruurd.photos.domain.model.MapStylePreset
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.expressions.Expression.eq
@@ -28,6 +29,7 @@ import org.maplibre.geojson.FeatureCollection
 
 object MapLayerIds {
     const val PHOTOS_SOURCE = "photos-map-source"
+    const val CLUSTERED_PHOTOS_SOURCE = "photos-map-clustered-source"
     const val MARKERS_DISPLAY_SOURCE = "photos-markers-display-source"
     const val MARKER_HIGHLIGHT_SOURCE = "photos-marker-highlight-source"
 
@@ -51,6 +53,7 @@ object MapLayerIds {
  */
 fun registerMapPhotoLayers(
     style: Style,
+    stylePreset: MapStylePreset,
     layerMode: MapLayerMode,
     primaryColorArgb: Int,
     secondaryColorArgb: Int,
@@ -62,16 +65,21 @@ fun registerMapPhotoLayers(
     val features = featureCollection ?: EMPTY_FEATURES
     val wantsClustered = layerMode == MapLayerMode.MARKERS
 
-    // Always recreate PHOTOS_SOURCE when switching between clustered (MARKERS) and unclustered
-    // (DOTS/HEATMAP) modes, because MapLibre locks GeoJsonOptions at source creation time.
-    val existingSource = style.getSourceAs<GeoJsonSource>(MapLayerIds.PHOTOS_SOURCE)
-    val shouldRecreateSource = existingSource == null || (
-        wantsClustered != (style.getSource(MapLayerIds.MARKERS_DISPLAY_SOURCE) != null)
-        )
-    if (shouldRecreateSource) {
-        if (existingSource != null) {
-            style.removeSource(MapLayerIds.PHOTOS_SOURCE)
-        }
+    // Separate source IDs keep cached clustered and unclustered tiles from bleeding into each
+    // other when switching layer modes.
+    val sourceId = if (wantsClustered) {
+        MapLayerIds.CLUSTERED_PHOTOS_SOURCE
+    } else {
+        MapLayerIds.PHOTOS_SOURCE
+    }
+    val staleSourceId = if (wantsClustered) {
+        MapLayerIds.PHOTOS_SOURCE
+    } else {
+        MapLayerIds.CLUSTERED_PHOTOS_SOURCE
+    }
+    removeSourceIfPresent(style, staleSourceId)
+    val existingSource = style.getSourceAs<GeoJsonSource>(sourceId)
+    if (existingSource == null) {
         val options = if (wantsClustered) {
             GeoJsonOptions()
                 .withCluster(true)
@@ -80,7 +88,7 @@ fun registerMapPhotoLayers(
         } else {
             GeoJsonOptions()
         }
-        style.addSource(GeoJsonSource(MapLayerIds.PHOTOS_SOURCE, features, options))
+        style.addSource(GeoJsonSource(sourceId, features, options))
     } else {
         existingSource.setGeoJson(features)
     }
@@ -95,7 +103,7 @@ fun registerMapPhotoLayers(
         style.addLayer(buildMarkersFallbackLayer(primaryColorArgb))
         style.addLayer(buildMarkerHighlightLayer(secondaryColorArgb))
         style.addLayer(buildMarkerThumbSymbolLayer())
-        style.addLayer(buildClusterBadgeLayer())
+        style.addLayer(buildClusterBadgeLayer(stylePreset.glyphFont))
     } else {
         removeSourceIfPresent(style, MapLayerIds.MARKERS_DISPLAY_SOURCE)
         removeSourceIfPresent(style, MapLayerIds.MARKER_HIGHLIGHT_SOURCE)
@@ -118,7 +126,9 @@ fun updateMapPhotoSource(
     style: Style,
     featureCollection: FeatureCollection?,
 ) {
-    val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.PHOTOS_SOURCE) ?: return
+    val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.CLUSTERED_PHOTOS_SOURCE)
+        ?: style.getSourceAs<GeoJsonSource>(MapLayerIds.PHOTOS_SOURCE)
+        ?: return
     source.setGeoJson(featureCollection ?: EMPTY_FEATURES)
 }
 
@@ -159,25 +169,25 @@ private fun registerBadgePillImage(
 
 private fun buildClusterHitLayer(): CircleLayer = CircleLayer(
     MapLayerIds.CLUSTER_HIT_LAYER,
-    MapLayerIds.PHOTOS_SOURCE,
+    MapLayerIds.CLUSTERED_PHOTOS_SOURCE,
 ).apply {
     setFilter(has(MapMarkerController.PROP_POINT_COUNT))
     setProperties(
         PropertyFactory.circleRadius(CLUSTER_HIT_RADIUS_DP),
-        PropertyFactory.circleOpacity(0f),
-        PropertyFactory.circleStrokeOpacity(0f),
+        PropertyFactory.circleOpacity(HIT_LAYER_OPACITY),
+        PropertyFactory.circleStrokeOpacity(HIT_LAYER_OPACITY),
     )
 }
 
 private fun buildUnclusteredHitLayer(): CircleLayer = CircleLayer(
     MapLayerIds.UNCLUSTERED_HIT_LAYER,
-    MapLayerIds.PHOTOS_SOURCE,
+    MapLayerIds.CLUSTERED_PHOTOS_SOURCE,
 ).apply {
     setFilter(not(has(MapMarkerController.PROP_POINT_COUNT)))
     setProperties(
         PropertyFactory.circleRadius(UNCLUSTERED_HIT_RADIUS_DP),
-        PropertyFactory.circleOpacity(0f),
-        PropertyFactory.circleStrokeOpacity(0f),
+        PropertyFactory.circleOpacity(HIT_LAYER_OPACITY),
+        PropertyFactory.circleStrokeOpacity(HIT_LAYER_OPACITY),
     )
 }
 
@@ -242,7 +252,7 @@ private fun buildMarkerThumbSymbolLayer(): SymbolLayer = SymbolLayer(
     PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
 )
 
-private fun buildClusterBadgeLayer(): SymbolLayer = SymbolLayer(
+private fun buildClusterBadgeLayer(glyphFont: String): SymbolLayer = SymbolLayer(
     MapLayerIds.CLUSTER_BADGE_LAYER,
     MapLayerIds.MARKERS_DISPLAY_SOURCE,
 ).apply {
@@ -254,6 +264,7 @@ private fun buildClusterBadgeLayer(): SymbolLayer = SymbolLayer(
         PropertyFactory.iconAllowOverlap(true),
         PropertyFactory.iconIgnorePlacement(true),
         PropertyFactory.textField(get(MapMarkerController.PROP_COUNT_LABEL)),
+        PropertyFactory.textFont(arrayOf(glyphFont)),
         PropertyFactory.textSize(11.5f),
         PropertyFactory.textColor(Color.WHITE),
         PropertyFactory.textAllowOverlap(true),
@@ -385,6 +396,9 @@ private const val CLUSTER_MAX_ZOOM = 17
 private const val CLUSTER_RADIUS_PX = 48
 private const val CLUSTER_HIT_RADIUS_DP = 28f
 private const val UNCLUSTERED_HIT_RADIUS_DP = 22f
+
+// MapLibre excludes fully transparent layers from queryRenderedFeatures.
+private const val HIT_LAYER_OPACITY = 0.01f
 private const val CLUSTER_FALLBACK_RADIUS_DP = 20f
 private const val PHOTO_FALLBACK_RADIUS_DP = 14f
 private const val CLUSTER_HIGHLIGHT_RADIUS_DP = 29f

@@ -92,7 +92,7 @@ class MapMarkerBitmapCache(
 
     fun ensureUploaded(style: Style, id: String, bitmap: Bitmap) {
         if (activeStyle !== style) return
-        if (id in registeredIds) return
+        if (id in registeredIds && style.getImage(id) != null) return
         style.addImage(id, bitmap)
         registeredIds.add(id)
         pendingGpuEvictions.remove(id)
@@ -116,7 +116,7 @@ class MapMarkerBitmapCache(
 
         // Re-upload any visible bitmap that is already decoded in the LRU (e.g. after style switch).
         for (id in displayIds) {
-            if (id in registeredIds) continue
+            if (id in registeredIds && style.getImage(id) != null) continue
             val cached = lru.get(id) ?: continue
             style.addImage(id, cached)
             registeredIds.add(id)
