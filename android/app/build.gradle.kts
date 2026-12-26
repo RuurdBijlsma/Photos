@@ -142,6 +142,8 @@ dependencies {
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.ui.compose)
 
+    implementation(libs.timber)
+
     // Map
     implementation(libs.maplibre.android.sdk)
 

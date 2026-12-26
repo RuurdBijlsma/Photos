@@ -110,6 +110,11 @@ changing anything on the startup path. Practical rules:
   then `motionevent MOVE`/`UP`. `input swipe` starts moving immediately, so the long press never
   fires and the drag never starts.
 
+## Logging
+
+Use `Timber` (`Timber.w(error, "message")`), never `android.util.Log`. `DebugTree` walks the stack
+per call (avoid it in hot loops; explicit `Timber.tag`), and with no tree planted logs are silent.
+
 ## Baseline profile (`app/src/main/baseline-prof.txt`)
 
 Recorded from the timeline with `BaselineProfileGenerator`. Sign in and grant media permissions

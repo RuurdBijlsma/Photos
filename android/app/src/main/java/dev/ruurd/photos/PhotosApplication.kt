@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.di.DefaultAppContainer
+import timber.log.Timber
 
 class PhotosApplication :
     Application(),
@@ -22,6 +23,7 @@ class PhotosApplication :
 
     override fun onCreate() {
         super.onCreate()
+        Timber.plant(Timber.DebugTree())
         container = DefaultAppContainer(this)
         container.warmUp()
     }
