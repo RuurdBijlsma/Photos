@@ -1,7 +1,6 @@
 package dev.ruurd.photos.features.map.components
 
 import android.content.ComponentCallbacks2
-import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,12 +19,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.model.MapInitialCamera
 import dev.ruurd.photos.domain.model.MapStylePreset
 import dev.ruurd.photos.domain.model.SATELLITE_STYLE_JSON
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.constants.MapLibreConstants
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
@@ -35,18 +36,20 @@ import org.maplibre.android.maps.Style
 
 @Composable
 fun MapLibreView(
-    modifier: Modifier = Modifier,
     stylePreset: MapStylePreset,
+    modifier: Modifier = Modifier,
     initialCamera: MapInitialCamera? = null,
     attributionBottomInset: Dp = 0.dp,
     onMapReady: (MapLibreMap) -> Unit = {},
     onStyleLoaded: (Style) -> Unit = {},
+    onCameraIdle: (bounds: MapBounds, zoom: Double) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val currentOnMapReady by rememberUpdatedState(onMapReady)
     val currentOnStyleLoaded by rememberUpdatedState(onStyleLoaded)
+    val currentOnCameraIdle by rememberUpdatedState(onCameraIdle)
     val handle = remember { MapLibreViewHandle() }
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -81,32 +84,39 @@ fun MapLibreView(
             ?.let { Style.Builder().fromUri(it) }
             ?: Style.Builder().fromJson(SATELLITE_STYLE_JSON)
         currentMap.setStyle(builder) { style ->
-            if (handle.isActive) currentOnStyleLoaded(style)
+            if (handle.isActive) {
+                currentOnStyleLoaded(style)
+            }
         }
     }
 
     LaunchedEffect(map, initialCamera) {
         val currentMap = map ?: return@LaunchedEffect
-        if (!handle.isActive) return@LaunchedEffect
-        when (initialCamera) {
-            null -> Unit
+        if (!handle.isActive || initialCamera == null) return@LaunchedEffect
+        applyMapCamera(currentMap, initialCamera, animate = false)
+    }
 
-            is MapInitialCamera.Center -> currentMap.moveCamera(
-                CameraUpdateFactory.newCameraPosition(
-                    CameraPosition.Builder()
-                        .target(LatLng(initialCamera.latitude, initialCamera.longitude))
-                        .zoom(initialCamera.zoom)
-                        .build(),
-                ),
-            )
-
-            is MapInitialCamera.FitBounds -> {
-                val bounds = LatLngBounds.Builder()
-                    .include(LatLng(initialCamera.bounds.south, initialCamera.bounds.west))
-                    .include(LatLng(initialCamera.bounds.north, initialCamera.bounds.east))
-                    .build()
-                currentMap.setMaxZoomPreference(initialCamera.maxZoom)
-                currentMap.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, initialCamera.paddingPx))
+    DisposableEffect(map) {
+        val currentMap = map
+        if (currentMap == null) {
+            onDispose { }
+        } else {
+            val listener = MapLibreMap.OnCameraIdleListener {
+                if (!handle.isActive) return@OnCameraIdleListener
+                val visibleBounds = currentMap.projection.visibleRegion.latLngBounds
+                currentOnCameraIdle(
+                    MapBounds(
+                        west = visibleBounds.longitudeWest,
+                        south = visibleBounds.latitudeSouth,
+                        east = visibleBounds.longitudeEast,
+                        north = visibleBounds.latitudeNorth,
+                    ),
+                    currentMap.cameraPosition.zoom,
+                )
+            }
+            currentMap.addOnCameraIdleListener(listener)
+            onDispose {
+                currentMap.removeOnCameraIdleListener(listener)
             }
         }
     }
@@ -118,8 +128,18 @@ fun MapLibreView(
         val ui = currentMap.uiSettings
         ui.isAttributionEnabled = true
         ui.isLogoEnabled = true
-        ui.setAttributionMargins(ui.attributionMarginLeft, ui.attributionMarginTop, ui.attributionMarginRight, bottomInsetPx)
-        ui.setLogoMargins(ui.logoMarginLeft, ui.logoMarginTop, ui.logoMarginRight, bottomInsetPx)
+        ui.setAttributionMargins(
+            ui.attributionMarginLeft,
+            ui.attributionMarginTop,
+            ui.attributionMarginRight,
+            bottomInsetPx,
+        )
+        ui.setLogoMargins(
+            ui.logoMarginLeft,
+            ui.logoMarginTop,
+            ui.logoMarginRight,
+            bottomInsetPx,
+        )
     }
 
     DisposableEffect(lifecycleOwner, mapView) {
@@ -173,6 +193,63 @@ fun MapLibreView(
     }
 }
 
+fun applyMapCamera(
+    map: MapLibreMap,
+    camera: MapInitialCamera,
+    animate: Boolean,
+) {
+    val maxAllowedZoom = MapLibreConstants.MAXIMUM_ZOOM.toDouble()
+    when (camera) {
+        is MapInitialCamera.Center -> {
+            val update = CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(LatLng(camera.latitude, camera.longitude))
+                    .zoom(camera.zoom)
+                    .build(),
+            )
+            if (animate) map.animateCamera(update) else map.moveCamera(update)
+        }
+
+        is MapInitialCamera.FitBounds -> {
+            val bounds = LatLngBounds.Builder()
+                .include(LatLng(camera.bounds.south, camera.bounds.west))
+                .include(LatLng(camera.bounds.north, camera.bounds.east))
+                .build()
+            if (bounds.latitudeSpan < DEGENERATE_BOUNDS_EPS &&
+                bounds.longitudeSpan < DEGENERATE_BOUNDS_EPS
+            ) {
+                val update = CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(bounds.center)
+                        .zoom(camera.maxZoom)
+                        .build(),
+                )
+                if (animate) map.animateCamera(update) else map.moveCamera(update)
+            } else {
+                val update = CameraUpdateFactory.newLatLngBounds(bounds, camera.paddingPx)
+                map.setMaxZoomPreference(camera.maxZoom)
+                if (animate) {
+                    map.animateCamera(
+                        update,
+                        object : MapLibreMap.CancelableCallback {
+                            override fun onCancel() {
+                                map.setMaxZoomPreference(maxAllowedZoom)
+                            }
+
+                            override fun onFinish() {
+                                map.setMaxZoomPreference(maxAllowedZoom)
+                            }
+                        },
+                    )
+                } else {
+                    map.moveCamera(update)
+                    map.setMaxZoomPreference(maxAllowedZoom)
+                }
+            }
+        }
+    }
+}
+
 private class MapLibreViewHandle {
     private var disposed = false
     private var destroyed = false
@@ -189,3 +266,5 @@ private class MapLibreViewHandle {
         view.onDestroy()
     }
 }
+
+private const val DEGENERATE_BOUNDS_EPS = 1e-6

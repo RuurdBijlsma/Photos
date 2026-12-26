@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,6 +98,7 @@ fun CollectionsTabContent(
     contentPadding: PaddingValues = PaddingValues(),
     onAlbumCreated: (albumId: String) -> Unit = onAlbumClick,
     onCreateAlbumError: (String) -> Unit = {},
+    onMapClick: () -> Unit = {},
     onCamerasClick: () -> Unit = {},
     onBinClick: () -> Unit = {},
     people: ImmutableList<Person> = persistentListOf(),
@@ -345,6 +347,19 @@ fun CollectionsTabContent(
                 else -> PlaceholderSectionCard(
                     icon = Icons.Outlined.Face,
                     text = "People will appear here after faces are detected and clustered on the server.",
+                )
+            }
+        }
+        item(key = "places_section") {
+            Spacer(modifier = Modifier.height(12.dp))
+            SectionHeader(title = "Places")
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                CollectionNavigationCard(
+                    icon = Icons.Outlined.Map,
+                    title = "Map",
+                    subtitle = "Browse geotagged photos on a map",
+                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                    onClick = onMapClick,
                 )
             }
         }
