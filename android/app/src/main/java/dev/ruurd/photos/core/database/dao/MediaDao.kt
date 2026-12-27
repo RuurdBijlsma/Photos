@@ -25,6 +25,14 @@ data class HashedLocalRowRef(
     val blake3Hash: String,
 )
 
+data class MonthCountRow(
+    @ColumnInfo(name = "year_month")
+    val yearMonth: Int,
+
+    @ColumnInfo(name = "item_count")
+    val count: Int,
+)
+
 @Dao
 interface MediaDao {
 
@@ -61,6 +69,20 @@ interface MediaDao {
         """,
     )
     fun getTimelineStage2(): Flow<List<TimelineMediaProjection>>
+
+    /** Per-month item counts matching timeline visibility, for the date-range histogram. */
+    @Query(
+        """
+        SELECT m.year_month, COUNT(*) AS item_count
+        FROM media_item m
+        LEFT JOIN device_folder f ON f.bucket_id = m.bucket_id
+        WHERE (m.bucket_id IS NULL OR f.backup_enabled = 1 OR m.sync_status = 'SYNCED')
+          AND m.year_month > 0
+        GROUP BY m.year_month
+        ORDER BY m.year_month ASC
+        """,
+    )
+    fun getTimelineMonthCounts(): Flow<List<MonthCountRow>>
 
     /** Device-folder view: unfiltered by backup state so unbacked-up copies show up. */
     @Query(

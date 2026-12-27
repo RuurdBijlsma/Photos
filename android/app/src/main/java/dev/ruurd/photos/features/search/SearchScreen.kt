@@ -267,6 +267,7 @@ fun SearchScreen(
             SearchFilterSheet(
                 initialFilters = uiState.filters,
                 filterRanges = uiState.filterRanges,
+                monthCounts = uiState.monthCounts,
                 isRangesLoading = uiState.isFilterRangesLoading,
                 rangesError = uiState.filterRangesError,
                 personClusterIds = uiState.personClusterIds,

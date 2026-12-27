@@ -607,6 +607,7 @@ fun MapScreen(
         DateRangeFilterSheet(
             initialSelection = uiState.dateRange,
             availableMonths = uiState.availableMonths,
+            monthCounts = uiState.monthCounts,
             onApply = { selection ->
                 viewModel.applyDateRange(selection)
                 showDateFilterSheet = false

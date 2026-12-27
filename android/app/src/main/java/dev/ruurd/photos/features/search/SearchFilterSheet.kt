@@ -68,7 +68,9 @@ import dev.ruurd.photos.ui.components.DateRangeSelection
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import java.time.YearMonth
 
 /**
  * Filter bottom sheet for Search.
@@ -90,6 +92,7 @@ fun SearchFilterSheet(
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember(initialFilters) { mutableStateOf(initialFilters) }
@@ -492,6 +495,7 @@ fun SearchFilterSheet(
                 endGranularity = draft.endGranularity,
             ),
             availableMonths = filterRanges?.availableMonths ?: persistentListOf(),
+            monthCounts = monthCounts,
             isRangesLoading = isRangesLoading,
             onRetryLoadRanges = onRetryLoadRanges,
             onApply = { selection ->

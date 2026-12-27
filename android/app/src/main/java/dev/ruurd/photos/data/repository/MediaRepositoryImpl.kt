@@ -13,6 +13,8 @@ import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.domain.repository.MediaRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import java.time.YearMonth
 
 class MediaRepositoryImpl(
     private val database: AppDatabase,
@@ -23,6 +25,19 @@ class MediaRepositoryImpl(
     override fun getTimelineStage1(limitMonths: Int): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineStage1(limitMonths).flowOn(dispatchers.io)
 
     override fun getTimelineStage2(): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineStage2().flowOn(dispatchers.io)
+
+    override fun getTimelineMonthCounts(): Flow<Map<YearMonth, Int>> = mediaDao.getTimelineMonthCounts()
+        .map { rows ->
+            buildMap(rows.size) {
+                for (row in rows) {
+                    val month = row.yearMonth % 100
+                    if (month in 1..12) {
+                        put(YearMonth.of(row.yearMonth / 100, month), row.count)
+                    }
+                }
+            }
+        }
+        .flowOn(dispatchers.io)
 
     override fun getTimelineByBucket(bucketId: String): Flow<List<TimelineMediaProjection>> = mediaDao.getTimelineByBucket(bucketId).flowOn(dispatchers.io)
 

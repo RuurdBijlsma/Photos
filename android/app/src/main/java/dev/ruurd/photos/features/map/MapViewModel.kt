@@ -32,7 +32,7 @@ import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.model.buildMapPhotoFeatureCollection
 import dev.ruurd.photos.domain.model.computeInitialMapCamera
-import dev.ruurd.photos.domain.model.deriveAvailableMapMonths
+import dev.ruurd.photos.domain.model.deriveMapMonthCounts
 import dev.ruurd.photos.domain.model.filterMapPointsByBounds
 import dev.ruurd.photos.domain.model.filterMapPointsByDateRange
 import dev.ruurd.photos.domain.model.uploadTileStates
@@ -106,6 +106,7 @@ data class MapUiState(
     val filteredCount: Int = 0,
     val inViewCount: Int = 0,
     val availableMonths: ImmutableList<YearMonth> = persistentListOf(),
+    val monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
     val dateRange: DateRangeSelection = DateRangeSelection(),
     val selectedClusterItemIds: ImmutableSet<String>? = null,
     val isGridLoading: Boolean = true,
@@ -214,10 +215,12 @@ class MapViewModel(
             DerivedPoints(
                 totalCount = 0,
                 availableMonths = persistentListOf(),
+                monthCounts = persistentMapOf(),
                 filteredPoints = persistentListOf(),
             )
         } else {
-            val months = deriveAvailableMapMonths(points)
+            val monthCounts = deriveMapMonthCounts(points)
+            val months = monthCounts.keys.toImmutableList()
             val filtered = filterMapPointsByDateRange(
                 points = points,
                 startDate = dateRange.startDate,
@@ -229,6 +232,7 @@ class MapViewModel(
             DerivedPoints(
                 totalCount = points.size,
                 availableMonths = months,
+                monthCounts = monthCounts,
                 filteredPoints = filtered,
             )
         }
@@ -352,6 +356,7 @@ class MapViewModel(
             filteredCount = derived.filteredPoints.size,
             inViewCount = inView.size,
             availableMonths = derived.availableMonths,
+            monthCounts = derived.monthCounts,
             dateRange = dateRange,
             selectedClusterItemIds = clusterIds,
             isGridLoading = layoutResult.isGridLoading,
@@ -959,6 +964,7 @@ class MapViewModel(
     private data class DerivedPoints(
         val totalCount: Int = 0,
         val availableMonths: ImmutableList<YearMonth> = persistentListOf(),
+        val monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
         val filteredPoints: ImmutableList<MapPhotoPoint> = persistentListOf(),
     )
 

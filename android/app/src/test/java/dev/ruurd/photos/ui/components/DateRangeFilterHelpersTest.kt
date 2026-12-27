@@ -43,6 +43,44 @@ class DateRangeFilterHelpersTest {
     }
 
     @Test
+    fun `buildMonthTimeline populates per-month counts and falls back to count keys`() {
+        val timeline = DateRangeFilterHelpers.buildMonthTimeline(
+            availableMonths = listOf(YearMonth.of(2024, 1), YearMonth.of(2024, 3)),
+            monthCounts = mapOf(
+                YearMonth.of(2024, 1) to 5,
+                YearMonth.of(2024, 3) to 20,
+            ),
+        )
+        assertEquals(
+            listOf(
+                MonthTimelineBucket(YearMonth.of(2024, 1), hasMedia = true, count = 5),
+                MonthTimelineBucket(YearMonth.of(2024, 2), hasMedia = false, count = 0),
+                MonthTimelineBucket(YearMonth.of(2024, 3), hasMedia = true, count = 20),
+            ),
+            timeline,
+        )
+
+        val fallback = DateRangeFilterHelpers.buildMonthTimeline(
+            availableMonths = emptyList(),
+            monthCounts = mapOf(
+                YearMonth.of(2024, 1) to 3,
+                YearMonth.of(2024, 2) to 0,
+                YearMonth.of(2024, 4) to 7,
+            ),
+        )
+        assertEquals(4, fallback.size)
+        assertEquals(3, fallback[0].count)
+        assertEquals(0, fallback[1].count)
+        assertEquals(0, fallback[2].count)
+        assertEquals(7, fallback[3].count)
+    }
+
+    @Test
+    fun `formatBoundMonthLabel formats month and year`() {
+        assertEquals("Dec 2000", DateRangeFilterHelpers.formatBoundMonthLabel(YearMonth.of(2000, 12)))
+    }
+
+    @Test
     fun `index and yearMonth conversions clamp out of bounds values`() {
         val timeline = DateRangeFilterHelpers.buildMonthTimeline(
             listOf(YearMonth.of(2024, 1), YearMonth.of(2024, 5)),

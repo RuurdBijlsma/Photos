@@ -45,8 +45,10 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.CancellationException
+import java.time.YearMonth
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -113,6 +115,7 @@ data class SearchUiState(
     val itemCount: Int = 0,
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.FLAT,
     val filterRanges: SearchFilterRanges? = null,
+    val monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
     val isFilterRangesLoading: Boolean = false,
     val filterRangesError: Boolean = false,
     val personClusterIds: ImmutableMap<String, String> = persistentMapOf(),
@@ -270,14 +273,22 @@ class SearchViewModel(
         }
         .flowOn(dispatchers.default)
 
+    private val monthCountsFlow: Flow<ImmutableMap<YearMonth, Int>> =
+        mediaRepository.getTimelineMonthCounts()
+            .map { it.toImmutableMap() }
+            .distinctUntilChanged()
+            .flowOn(dispatchers.default)
+
     private val filterRangesMetaFlow = combine(
         searchRepository.filterRanges,
+        monthCountsFlow,
         isFilterRangesLoadingState,
         filterRangesErrorState,
         personClusterIdsState,
-    ) { ranges, loading, hasError, clusterIds ->
+    ) { ranges, monthCounts, loading, hasError, clusterIds ->
         FilterRangesMeta(
             filterRanges = ranges,
+            monthCounts = monthCounts,
             isLoading = loading,
             hasError = hasError,
             personClusterIds = clusterIds,
@@ -379,6 +390,7 @@ class SearchViewModel(
             itemCount = layoutResult.itemCount,
             groupingMode = layoutResult.groupingMode,
             filterRanges = rangesMeta.filterRanges,
+            monthCounts = rangesMeta.monthCounts,
             isFilterRangesLoading = rangesMeta.isLoading,
             filterRangesError = rangesMeta.hasError,
             personClusterIds = rangesMeta.personClusterIds,
@@ -1056,6 +1068,7 @@ class SearchViewModel(
 
     private data class FilterRangesMeta(
         val filterRanges: SearchFilterRanges?,
+        val monthCounts: ImmutableMap<YearMonth, Int>,
         val isLoading: Boolean,
         val hasError: Boolean,
         val personClusterIds: ImmutableMap<String, String>,

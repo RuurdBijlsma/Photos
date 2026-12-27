@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import java.time.YearMonth
 
 /** In-memory repository mirroring the DAO semantics and unique constraints the use cases rely on. */
 class FakeMediaRepository : MediaRepository {
@@ -44,6 +45,18 @@ class FakeMediaRepository : MediaRepository {
     }
 
     override fun getTimelineStage2(): Flow<List<TimelineMediaProjection>> = timelineFlow
+
+    override fun getTimelineMonthCounts(): Flow<Map<YearMonth, Int>> = timelineFlow.map { list ->
+        buildMap {
+            for (item in list) {
+                if (item.yearMonth <= 0) continue
+                val month = item.yearMonth % 100
+                if (month !in 1..12) continue
+                val ym = YearMonth.of(item.yearMonth / 100, month)
+                put(ym, (get(ym) ?: 0) + 1)
+            }
+        }
+    }
 
     override suspend fun getById(id: String): MediaEntity? = items[id]
 

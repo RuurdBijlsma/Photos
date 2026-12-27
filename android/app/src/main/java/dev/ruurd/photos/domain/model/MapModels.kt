@@ -2,8 +2,11 @@ package dev.ruurd.photos.domain.model
 
 import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
@@ -133,10 +136,19 @@ fun filterMapPointsByDateRange(
     }.toImmutableList()
 }
 
-fun deriveAvailableMapMonths(points: List<MapPhotoPoint>): ImmutableList<YearMonth> = points
-    .mapNotNull(::pointYearMonth)
-    .distinct()
-    .sorted()
+fun deriveMapMonthCounts(points: List<MapPhotoPoint>): ImmutableMap<YearMonth, Int> {
+    if (points.isEmpty()) return persistentMapOf()
+    val counts = LinkedHashMap<YearMonth, Int>()
+    for (point in points) {
+        val month = pointYearMonth(point) ?: continue
+        counts[month] = (counts[month] ?: 0) + 1
+    }
+    if (counts.isEmpty()) return persistentMapOf()
+    return counts.toSortedMap().toImmutableMap()
+}
+
+fun deriveAvailableMapMonths(points: List<MapPhotoPoint>): ImmutableList<YearMonth> = deriveMapMonthCounts(points)
+    .keys
     .toImmutableList()
 
 fun filterMapPointsByBounds(

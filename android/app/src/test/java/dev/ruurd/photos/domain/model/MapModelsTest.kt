@@ -150,6 +150,14 @@ class MapModelsTest {
             listOf(YearMonth.of(2024, 1), YearMonth.of(2024, 2), YearMonth.of(2024, 3)),
             deriveAvailableMapMonths(points),
         )
+        assertEquals(
+            mapOf(
+                YearMonth.of(2024, 1) to 1,
+                YearMonth.of(2024, 2) to 1,
+                YearMonth.of(2024, 3) to 2,
+            ),
+            deriveMapMonthCounts(points),
+        )
     }
 
     @Test
