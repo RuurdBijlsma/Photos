@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -161,23 +162,30 @@ fun CollectionsTabContent(
             )
         }
         item(key = "device_folders_row") {
-            if (folders.isEmpty()) {
-                PlaceholderSectionCard(
-                    icon = Icons.Outlined.Folder,
-                    text = "Device folders appear here after the next media scan.",
-                )
-            } else {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(folders, key = { it.bucketId }) { folder ->
-                        DeviceFolderCard(
-                            folder = folder,
-                            isBackupEnabled = isAutoBackupEnabled && folder.backupEnabled,
-                            baseUrl = baseUrl,
-                            onClick = { onFolderClick(folder.bucketId) },
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(CarouselCardHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (folders.isEmpty()) {
+                    PlaceholderSectionCard(
+                        icon = Icons.Outlined.Folder,
+                        text = "Device folders appear here after the next media scan.",
+                    )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(folders, key = { it.bucketId }) { folder ->
+                            DeviceFolderCard(
+                                folder = folder,
+                                isBackupEnabled = isAutoBackupEnabled && folder.backupEnabled,
+                                baseUrl = baseUrl,
+                                onClick = { onFolderClick(folder.bucketId) },
+                            )
+                        }
                     }
                 }
             }
@@ -187,6 +195,7 @@ fun CollectionsTabContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 58.dp)
                     .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -228,65 +237,72 @@ fun CollectionsTabContent(
                     }
                 }
             }
-            if (albums.isEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(PhotosRadii.NestedCard),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(PhotosRadii.NestedCard))
-                        .clickable(enabled = isOnline && !isCreatingAlbum) { createInstantAlbum() },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(CarouselCardHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (albums.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(PhotosRadii.NestedCard),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(PhotosRadii.NestedCard))
+                            .clickable(enabled = isOnline && !isCreatingAlbum) { createInstantAlbum() },
                     ) {
-                        if (isCreatingAlbum) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.PhotoLibrary,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Create your first album",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = if (isOnline) {
-                                    "Collect photos and videos in one place."
-                                } else {
-                                    "Connect to create an album."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (isCreatingAlbum) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.PhotoLibrary,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Create your first album",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (isOnline) {
+                                        "Collect photos and videos in one place."
+                                    } else {
+                                        "Connect to create an album."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
-                }
-            } else {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(albums, key = { it.id }) { album ->
-                        AlbumCollectionCard(
-                            album = album,
-                            baseUrl = baseUrl,
-                            onClick = { onAlbumClick(album.id) },
-                        )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(albums, key = { it.id }) { album ->
+                            AlbumCollectionCard(
+                                album = album,
+                                baseUrl = baseUrl,
+                                onClick = { onAlbumClick(album.id) },
+                            )
+                        }
                     }
                 }
             }
@@ -298,56 +314,63 @@ fun CollectionsTabContent(
                 actionLabel = if (people.isNotEmpty()) "View all" else null,
                 onActionClick = onViewAllPeopleClick,
             )
-            when {
-                people.isNotEmpty() -> LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(
-                        items = people,
-                        key = { it.id },
-                        contentType = { "person_card" },
-                    ) { person ->
-                        PersonCollectionCard(
-                            person = person,
-                            baseUrl = baseUrl,
-                            isOnline = isOnline,
-                            onClick = { onPersonClick(person.id) },
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(CarouselCardHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                when {
+                    people.isNotEmpty() -> LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = people,
+                            key = { it.id },
+                            contentType = { "person_card" },
+                        ) { person ->
+                            PersonCollectionCard(
+                                person = person,
+                                baseUrl = baseUrl,
+                                isOnline = isOnline,
+                                onClick = { onPersonClick(person.id) },
+                            )
+                        }
                     }
-                }
 
-                showPeopleSkeleton -> LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(count = PEOPLE_SKELETON_COUNT, key = { "person_skeleton_$it" }) {
-                        PersonCollectionSkeletonCard()
+                    showPeopleSkeleton -> LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(count = PEOPLE_SKELETON_COUNT, key = { "person_skeleton_$it" }) {
+                            PersonCollectionSkeletonCard()
+                        }
                     }
+
+                    peopleLoading -> Spacer(modifier = Modifier.height(CarouselCardHeight))
+
+                    peopleError -> PlaceholderSectionCard(
+                        icon = Icons.Outlined.CloudOff,
+                        text = if (isOnline) {
+                            "Couldn't load people. Tap to retry."
+                        } else {
+                            "Connect to load people."
+                        },
+                        onClick = onRefreshPeople,
+                    )
+
+                    !isOnline -> PlaceholderSectionCard(
+                        icon = Icons.Outlined.CloudOff,
+                        text = "Connect to load people.",
+                        onClick = onRefreshPeople,
+                    )
+
+                    else -> PlaceholderSectionCard(
+                        icon = Icons.Outlined.Face,
+                        text = "People will appear here after faces are detected and clustered on the server.",
+                    )
                 }
-
-                peopleLoading -> Spacer(modifier = Modifier.height(CarouselCardHeight))
-
-                peopleError -> PlaceholderSectionCard(
-                    icon = Icons.Outlined.CloudOff,
-                    text = if (isOnline) {
-                        "Couldn't load people. Tap to retry."
-                    } else {
-                        "Connect to load people."
-                    },
-                    onClick = onRefreshPeople,
-                )
-
-                !isOnline -> PlaceholderSectionCard(
-                    icon = Icons.Outlined.CloudOff,
-                    text = "Connect to load people.",
-                    onClick = onRefreshPeople,
-                )
-
-                else -> PlaceholderSectionCard(
-                    icon = Icons.Outlined.Face,
-                    text = "People will appear here after faces are detected and clustered on the server.",
-                )
             }
         }
         item(key = "places_section") {
@@ -554,6 +577,7 @@ private fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 54.dp)
             .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
