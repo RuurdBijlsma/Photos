@@ -1,13 +1,13 @@
 package dev.ruurd.photos.features.map.components
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.util.LruCache
 import androidx.core.graphics.createBitmap
 import org.maplibre.android.maps.Style
@@ -92,7 +92,7 @@ class MapMarkerBitmapCache(
 
     fun ensureUploaded(style: Style, id: String, bitmap: Bitmap) {
         if (activeStyle !== style) return
-        if (id in registeredIds && style.getImage(id) != null) return
+        if (id in registeredIds) return
         style.addImage(id, bitmap)
         registeredIds.add(id)
         pendingGpuEvictions.remove(id)
@@ -116,7 +116,7 @@ class MapMarkerBitmapCache(
 
         // Re-upload any visible bitmap that is already decoded in the LRU (e.g. after style switch).
         for (id in displayIds) {
-            if (id in registeredIds && style.getImage(id) != null) continue
+            if (id in registeredIds) continue
             val cached = lru.get(id) ?: continue
             style.addImage(id, cached)
             registeredIds.add(id)
@@ -191,33 +191,35 @@ fun createMaskedMarkerBitmap(
         val srcWidth = argbSource.width
         val srcHeight = argbSource.height
         val cropSide = minOf(srcWidth, srcHeight).coerceAtLeast(1)
-        val srcLeft = (srcWidth - cropSide) / 2
-        val srcTop = (srcHeight - cropSide) / 2
-        val srcRect = Rect(srcLeft, srcTop, srcLeft + cropSide, srcTop + cropSide)
+        val srcLeft = (srcWidth - cropSide) / 2f
+        val srcTop = (srcHeight - cropSide) / 2f
+        val scale = drawRect.width() / cropSide.toFloat()
 
-        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
+        // BitmapShader masks directly without allocating a saveLayer offscreen buffer.
+        val shader = BitmapShader(argbSource, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val shaderMatrix = Matrix().apply {
+            setTranslate(-srcLeft, -srcTop)
+            postScale(scale, scale)
+            postTranslate(drawRect.left, drawRect.top)
         }
+        shader.setLocalMatrix(shaderMatrix)
         val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            this.shader = shader
         }
 
-        val saveCount = canvas.saveLayer(0f, 0f, size.toFloat(), size.toFloat(), null)
         when (shape) {
             MapMarkerShape.CLUSTER_CIRCLE -> {
                 val radius = (size - borderWidthPx) / 2f
-                canvas.drawCircle(size / 2f, size / 2f, radius, maskPaint)
+                canvas.drawCircle(size / 2f, size / 2f, radius, imagePaint)
             }
 
             MapMarkerShape.PHOTO_ROUNDED,
             MapMarkerShape.VIDEO_ROUNDED,
             -> {
-                canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, maskPaint)
+                canvas.drawRoundRect(drawRect, cornerRadiusPx, cornerRadiusPx, imagePaint)
             }
         }
-        canvas.drawBitmap(argbSource, srcRect, drawRect, imagePaint)
-        canvas.restoreToCount(saveCount)
+        imagePaint.shader = null
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE

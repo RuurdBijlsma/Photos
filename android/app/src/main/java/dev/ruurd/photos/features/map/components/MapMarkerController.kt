@@ -66,6 +66,7 @@ class MapMarkerController(
     private var currentGeneration: Long = -1L
     private var lastDisplayFeatures: List<Feature> = emptyList()
     private var lastDisplayIds: Set<String> = emptySet()
+    private var lastDisplaySignature: List<DisplayFeatureSignature> = emptyList()
     private var syncJob: Job? = null
     private var displayRefreshJob: Job? = null
     private var displayRefreshDirty = false
@@ -83,6 +84,7 @@ class MapMarkerController(
             currentGeneration = generation
             clusterPreviewCache.clear()
         }
+        lastDisplaySignature = emptyList()
         // Re-upload cached textures immediately without re-decoding AVIFs.
         if (lastDisplayFeatures.isNotEmpty()) {
             bitmapCache.syncActiveDisplayIds(style, lastDisplayIds)
@@ -101,6 +103,7 @@ class MapMarkerController(
         map: MapLibreMap,
         style: Style,
         generation: Long,
+        awaitTiles: Boolean = false,
     ) {
         if (disposed || currentStyle !== style) return
         onGenerationChanged(generation)
@@ -108,19 +111,22 @@ class MapMarkerController(
 
         syncJob?.cancel()
         syncJob = scope.launch {
-            var allClusterFeatures = queryVisibleFeatures(map, MapLayerIds.CLUSTER_HIT_LAYER)
-            var allPointFeatures = queryVisibleFeatures(map, MapLayerIds.UNCLUSTERED_HIT_LAYER)
-            // GeoJSON tiles may not be built yet when sync runs right after setGeoJson/style load.
+            var (allClusterFeatures, allPointFeatures) = queryVisibleFeatures(map)
+            // Only poll for initial GeoJSON tiles right after setGeoJson/style load, never when
+            // panning across genuinely empty ocean/desert viewports.
             var retryCount = 0
-            while (allClusterFeatures.isEmpty() && allPointFeatures.isEmpty() &&
+            while (awaitTiles &&
+                allClusterFeatures.isEmpty() &&
+                allPointFeatures.isEmpty() &&
                 retryCount < VISIBLE_FEATURE_RETRY_COUNT
             ) {
                 delay(VISIBLE_FEATURE_RETRY_DELAY_MS)
                 if (disposed || currentStyle !== style || generation != currentGeneration) {
                     return@launch
                 }
-                allClusterFeatures = queryVisibleFeatures(map, MapLayerIds.CLUSTER_HIT_LAYER)
-                allPointFeatures = queryVisibleFeatures(map, MapLayerIds.UNCLUSTERED_HIT_LAYER)
+                val queried = queryVisibleFeatures(map)
+                allClusterFeatures = queried.first
+                allPointFeatures = queried.second
                 retryCount++
             }
 
@@ -128,6 +134,7 @@ class MapMarkerController(
 
             val seenKeys = HashSet<String>((allClusterFeatures.size + allPointFeatures.size) * 2)
             val displayFeatures = ArrayList<Feature>(allClusterFeatures.size + allPointFeatures.size)
+            val displaySignature = ArrayList<DisplayFeatureSignature>(allClusterFeatures.size + allPointFeatures.size)
             val displayThumbIds = HashSet<String>()
             val pendingFetches = LinkedHashMap<String, Pair<MapMarkerShape, MapMarkerThumbnailInfo>>()
 
@@ -172,6 +179,7 @@ class MapMarkerController(
                         addStringProperty(PROP_COUNT_LABEL, formatClusterCount(pointCount))
                     },
                 )
+                displaySignature.add(DisplayFeatureSignature(key = key, pointCount = pointCount, thumbId = thumbId))
             }
 
             // 2. Resolve unclustered points.
@@ -206,19 +214,23 @@ class MapMarkerController(
                         addNumberProperty(PROP_POINT_COUNT, 1)
                     },
                 )
+                displaySignature.add(DisplayFeatureSignature(key = key, pointCount = 1, thumbId = thumbId))
             }
 
             if (disposed || currentStyle !== style || generation != currentGeneration) return@launch
 
-            lastDisplayFeatures = displayFeatures
-            lastDisplayIds = displayThumbIds
-            displayRefreshDirty = false
-            displayRefreshJob?.cancel()
-            displayRefreshJob = null
+            if (displaySignature != lastDisplaySignature) {
+                lastDisplayFeatures = displayFeatures
+                lastDisplayIds = displayThumbIds
+                lastDisplaySignature = displaySignature
+                displayRefreshDirty = false
+                displayRefreshJob?.cancel()
+                displayRefreshJob = null
 
-            style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
-                ?.setGeoJson(FeatureCollection.fromFeatures(displayFeatures))
-            bitmapCache.syncActiveDisplayIds(style, displayThumbIds)
+                style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
+                    ?.setGeoJson(FeatureCollection.fromFeatures(displayFeatures))
+                bitmapCache.syncActiveDisplayIds(style, displayThumbIds)
+            }
 
             // Fetch missing thumbnails concurrently with a tight semaphore bound.
             val baseUrl = getBaseUrl()
@@ -327,6 +339,7 @@ class MapMarkerController(
         bitmapCache.clearRegisteredImages(style)
         lastDisplayFeatures = emptyList()
         lastDisplayIds = emptySet()
+        lastDisplaySignature = emptyList()
         if (currentStyle === style) {
             currentStyle = null
         }
@@ -340,6 +353,7 @@ class MapMarkerController(
         displayRefreshDirty = false
         lastDisplayFeatures = emptyList()
         lastDisplayIds = emptySet()
+        lastDisplaySignature = emptyList()
         bitmapCache.clear()
         clusterPreviewCache.clear()
     }
@@ -353,6 +367,7 @@ class MapMarkerController(
         displayRefreshDirty = false
         lastDisplayFeatures = emptyList()
         lastDisplayIds = emptySet()
+        lastDisplaySignature = emptyList()
         bitmapCache.clear()
         clusterPreviewCache.clear()
         currentStyle = null
@@ -367,10 +382,10 @@ class MapMarkerController(
             ?.setGeoJson(FeatureCollection.fromFeature(feature))
     }
 
-    private fun queryVisibleFeatures(map: MapLibreMap, layerId: String): List<Feature> {
+    private fun queryVisibleFeatures(map: MapLibreMap): Pair<List<Feature>, List<Feature>> {
         val visibleRegion = map.projection.visibleRegion
-        val farLeft = visibleRegion.farLeft ?: return emptyList()
-        val nearRight = visibleRegion.nearRight ?: return emptyList()
+        val farLeft = visibleRegion.farLeft ?: return emptyList<Feature>() to emptyList()
+        val nearRight = visibleRegion.nearRight ?: return emptyList<Feature>() to emptyList()
         val topLeft = map.projection.toScreenLocation(farLeft)
         val bottomRight = map.projection.toScreenLocation(nearRight)
         val rect = RectF(
@@ -379,7 +394,22 @@ class MapMarkerController(
             maxOf(topLeft.x, bottomRight.x),
             maxOf(topLeft.y, bottomRight.y),
         )
-        return map.queryRenderedFeatures(rect, layerId)
+        val rendered = map.queryRenderedFeatures(
+            rect,
+            MapLayerIds.CLUSTER_HIT_LAYER,
+            MapLayerIds.UNCLUSTERED_HIT_LAYER,
+        )
+        if (rendered.isEmpty()) return emptyList<Feature>() to emptyList()
+        val clusters = ArrayList<Feature>()
+        val points = ArrayList<Feature>()
+        for (feature in rendered) {
+            if (feature.hasProperty(PROP_POINT_COUNT)) {
+                clusters.add(feature)
+            } else {
+                points.add(feature)
+            }
+        }
+        return clusters to points
     }
 
     private suspend fun fetchAndUploadThumbnail(
@@ -468,11 +498,18 @@ class MapMarkerController(
         null
     }
 
+    private data class DisplayFeatureSignature(
+        val key: String,
+        val pointCount: Int,
+        val thumbId: String?,
+    )
+
     companion object {
         const val CLUSTER_EXPAND_THRESHOLD = 500
         const val MARKER_FETCH_HEIGHT_PX = 144
         private const val LOG_TAG = "MapMarkerController"
-        private const val MAX_CONCURRENT_THUMBNAIL_FETCHES = 4
+        // LibavifDecoder uses 2 threads per decode, so 3 permits caps peak decode threads at 6.
+        private const val MAX_CONCURRENT_THUMBNAIL_FETCHES = 3
         private const val DISPLAY_REFRESH_COALESCE_MS = 64L
 
         // Markers sync can run before the clustered GeoJSON tiles finish building, so keep

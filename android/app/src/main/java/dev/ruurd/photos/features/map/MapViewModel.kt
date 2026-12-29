@@ -206,6 +206,24 @@ class MapViewModel(
     private var loadInFlight = false
     private var pendingForceReload = false
 
+    // Derived solely from loaded points so date-filter changes never recount all items' months.
+    private val monthStatsState = mapRepository.points
+        .mapLatest { points ->
+            currentCoroutineContext().ensureActive()
+            if (points == null) {
+                MonthStats()
+            } else {
+                val monthCounts = deriveMapMonthCounts(points)
+                MonthStats(
+                    totalCount = points.size,
+                    availableMonths = monthCounts.keys.toImmutableList(),
+                    monthCounts = monthCounts,
+                )
+            }
+        }
+        .flowOn(dispatchers.default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, MonthStats())
+
     private val derivedPointsState = combine(
         mapRepository.points,
         dateRangeState,
@@ -214,40 +232,26 @@ class MapViewModel(
     }.mapLatest { (points, dateRange) ->
         currentCoroutineContext().ensureActive()
         if (points == null) {
-            DerivedPoints(
-                totalCount = 0,
-                availableMonths = persistentListOf(),
-                monthCounts = persistentMapOf(),
-                filteredPoints = persistentListOf(),
-            )
+            persistentListOf()
         } else {
-            val monthCounts = deriveMapMonthCounts(points)
-            val months = monthCounts.keys.toImmutableList()
-            val filtered = filterMapPointsByDateRange(
+            filterMapPointsByDateRange(
                 points = points,
                 startDate = dateRange.startDate,
                 endDate = dateRange.endDate,
                 startGranularity = dateRange.startGranularity,
                 endGranularity = dateRange.endGranularity,
             )
-            currentCoroutineContext().ensureActive()
-            DerivedPoints(
-                totalCount = points.size,
-                availableMonths = months,
-                monthCounts = monthCounts,
-                filteredPoints = filtered,
-            )
         }
     }
         .flowOn(dispatchers.default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, DerivedPoints())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, persistentListOf())
 
     private val inViewPointsState = combine(
         derivedPointsState,
         settledBoundsState,
         selectedClusterIdsState,
-    ) { derived, bounds, clusterIds ->
-        Triple(derived.filteredPoints, bounds, clusterIds)
+    ) { filtered, bounds, clusterIds ->
+        Triple(filtered, bounds, clusterIds)
     }.mapLatest { (filtered, bounds, clusterIds) ->
         currentCoroutineContext().ensureActive()
         when {
@@ -337,7 +341,9 @@ class MapViewModel(
     }
 
     val uiState: StateFlow<MapUiState> = combine(
-        combine(derivedPointsState, inViewPointsState) { derived, inView -> derived to inView },
+        combine(monthStatsState, derivedPointsState, inViewPointsState) { monthStats, filtered, inView ->
+            Triple(monthStats, filtered, inView)
+        },
         combine(dateRangeState, selectedClusterIdsState) { dateRange, clusterIds -> dateRange to clusterIds },
         combine(layoutState, loadStatusState) { layout, status -> layout to status },
         combine(
@@ -347,18 +353,18 @@ class MapViewModel(
         ) { prefs, (online, url), initialCamera ->
             Triple(prefs, online to url, initialCamera)
         },
-    ) { (derived, inView), (dateRange, clusterIds), (layoutResult, status), (prefs, network, initialCamera) ->
+    ) { (monthStats, filtered, inView), (dateRange, clusterIds), (layoutResult, status), (prefs, network, initialCamera) ->
         val (online, serverUrl) = network
         MapUiState(
             isLoading = status.isLoading,
             isRefreshing = status.isRefreshing,
             isOnline = online,
             serverUrl = serverUrl,
-            totalCount = derived.totalCount,
-            filteredCount = derived.filteredPoints.size,
+            totalCount = monthStats.totalCount,
+            filteredCount = filtered.size,
             inViewCount = inView.size,
-            availableMonths = derived.availableMonths,
-            monthCounts = derived.monthCounts,
+            availableMonths = monthStats.availableMonths,
+            monthCounts = monthStats.monthCounts,
             dateRange = dateRange,
             selectedClusterItemIds = clusterIds,
             isGridLoading = layoutResult.isGridLoading,
@@ -367,7 +373,7 @@ class MapViewModel(
             layerMode = prefs.layerMode,
             initialCamera = initialCamera,
             isOfflineNoCache = status.isOfflineNoCache,
-            isEmptyLibrary = status.hasLoadedOnce && !status.isLoading && derived.totalCount == 0 &&
+            isEmptyLibrary = status.hasLoadedOnce && !status.isLoading && monthStats.totalCount == 0 &&
                 status.blockingErrorMessage == null && !status.isOfflineNoCache,
             blockingErrorMessage = status.blockingErrorMessage,
         )
@@ -401,8 +407,7 @@ class MapViewModel(
         // Only rebuild the native MapLibre FeatureCollection when the filtered points change.
         viewModelScope.launch(dispatchers.default) {
             var lastPointsRef: ImmutableList<MapPhotoPoint>? = null
-            derivedPointsState.collect { derived ->
-                val points = derived.filteredPoints
+            derivedPointsState.collect { points ->
                 if (points === lastPointsRef) return@collect
                 if (lastPointsRef == null && !hasLoadedOnceState.value && mapRepository.points.value == null) {
                     return@collect
@@ -416,17 +421,29 @@ class MapViewModel(
             }
         }
 
-        // Hydrate loaded MapPhotoPoints once into our VM-owned projection map.
+        // Index loaded points for O(1) marker lookup, and defer Room projection hydration until
+        // the bottom sheet actually leaves peek.
         viewModelScope.launch {
-            mapRepository.points.collect { points ->
+            var lastIndexedRef: ImmutableList<MapPhotoPoint>? = null
+            combine(
+                mapRepository.points,
+                isSheetShowingGridState,
+            ) { points, showingGrid ->
+                points to showingGrid
+            }.collect { (points, showingGrid) ->
                 if (points == null) return@collect
-                pointsByCloudId = withContext(dispatchers.default) {
-                    points.associateBy { it.cloudId }
+                if (points !== lastIndexedRef) {
+                    lastIndexedRef = points
+                    pointsByCloudId = withContext(dispatchers.default) {
+                        points.associateBy { it.cloudId }
+                    }
+                    if (initialCameraState.value == null && points.isNotEmpty()) {
+                        initialCameraState.value = computeInitialMapCamera(points, focusLat, focusLon)
+                    }
                 }
-                if (initialCameraState.value == null && points.isNotEmpty()) {
-                    initialCameraState.value = computeInitialMapCamera(points, focusLat, focusLon)
+                if (showingGrid) {
+                    hydrateProjectionMapIfNeeded(points)
                 }
-                hydrateProjectionMapIfNeeded(points)
             }
         }
 
@@ -567,7 +584,7 @@ class MapViewModel(
     }
 
     fun fitAll() {
-        val points = derivedPointsState.value.filteredPoints
+        val points = derivedPointsState.value
         if (points.isEmpty()) return
         selectedClusterIdsState.value = null
         _cameraCommand.value = MapCameraCommand(
@@ -713,7 +730,7 @@ class MapViewModel(
                                 )
                             }
                             projectionSource.setItems(persistentListOf())
-                        } else {
+                        } else if (isSheetShowingGridState.value) {
                             hydrateProjectionMapIfNeeded(points, force = currentForce)
                         }
                     },
@@ -798,6 +815,14 @@ class MapViewModel(
 
     private suspend fun handleCloudItemsChange(change: CloudItemsChange) {
         if (change.isEmpty) return
+        if (change.deleted.isNotEmpty()) {
+            selectedClusterIdsState.value?.let { clusterIds ->
+                val remaining = clusterIds - change.deleted
+                if (remaining.size != clusterIds.size) {
+                    selectedClusterIdsState.value = remaining.takeIf { it.isNotEmpty() }?.toImmutableSet()
+                }
+            }
+        }
         projectionMapMutex.withLock {
             val current = projectionSnapshotState.value.byCloudId
             if (current.isEmpty()) return
@@ -808,12 +833,6 @@ class MapViewModel(
                     if (cloudId in current) {
                         val map = updated ?: current.toMutableMap().also { updated = it }
                         map.remove(cloudId)
-                    }
-                }
-                selectedClusterIdsState.value?.let { clusterIds ->
-                    val remaining = clusterIds - change.deleted
-                    if (remaining.size != clusterIds.size) {
-                        selectedClusterIdsState.value = remaining.takeIf { it.isNotEmpty() }?.toImmutableSet()
                     }
                 }
             }
@@ -858,6 +877,14 @@ class MapViewModel(
         val oldCloudId = oldId.removePrefix(CLOUD_ID_PREFIX).takeIf { oldId.startsWith(CLOUD_ID_PREFIX) }
         val newCloudId = newId.removePrefix(CLOUD_ID_PREFIX).takeIf { newId.startsWith(CLOUD_ID_PREFIX) }
 
+        if (oldCloudId != null && newCloudId != null && oldCloudId != newCloudId) {
+            selectedClusterIdsState.value?.let { clusterIds ->
+                if (oldCloudId in clusterIds) {
+                    selectedClusterIdsState.value = (clusterIds - oldCloudId + newCloudId).toImmutableSet()
+                }
+            }
+        }
+
         projectionMapMutex.withLock {
             val current = projectionSnapshotState.value.byCloudId
             if (current.isEmpty()) return
@@ -897,14 +924,6 @@ class MapViewModel(
                 version = projectionVersion.incrementAndGet(),
                 byCloudId = mutable,
             )
-
-            if (oldCloudId != null && newCloudId != null && oldCloudId != newCloudId) {
-                selectedClusterIdsState.value?.let { clusterIds ->
-                    if (oldCloudId in clusterIds) {
-                        selectedClusterIdsState.value = (clusterIds - oldCloudId + newCloudId).toImmutableSet()
-                    }
-                }
-            }
         }
     }
 
@@ -984,11 +1003,10 @@ class MapViewModel(
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
 
-    private data class DerivedPoints(
+    private data class MonthStats(
         val totalCount: Int = 0,
         val availableMonths: ImmutableList<YearMonth> = persistentListOf(),
         val monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
-        val filteredPoints: ImmutableList<MapPhotoPoint> = persistentListOf(),
     )
 
     private data class LayoutResult(

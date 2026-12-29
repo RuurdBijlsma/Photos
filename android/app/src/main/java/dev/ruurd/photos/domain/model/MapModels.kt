@@ -138,13 +138,18 @@ fun filterMapPointsByDateRange(
 
 fun deriveMapMonthCounts(points: List<MapPhotoPoint>): ImmutableMap<YearMonth, Int> {
     if (points.isEmpty()) return persistentMapOf()
-    val counts = LinkedHashMap<YearMonth, Int>()
+    // Group by packed YYYYMM Int first so we only instantiate YearMonth for unique months.
+    val countsByInt = HashMap<Int, Int>()
     for (point in points) {
-        val month = pointYearMonth(point) ?: continue
-        counts[month] = (counts[month] ?: 0) + 1
+        val ym = pointYearMonthInt(point) ?: continue
+        countsByInt[ym] = (countsByInt[ym] ?: 0) + 1
     }
-    if (counts.isEmpty()) return persistentMapOf()
-    return counts.toSortedMap().toImmutableMap()
+    if (countsByInt.isEmpty()) return persistentMapOf()
+    val sorted = LinkedHashMap<YearMonth, Int>(countsByInt.size)
+    countsByInt.keys.sorted().forEach { ym ->
+        sorted[YearMonth.of(ym / 100, ym % 100)] = countsByInt.getValue(ym)
+    }
+    return sorted.toImmutableMap()
 }
 
 fun deriveAvailableMapMonths(points: List<MapPhotoPoint>): ImmutableList<YearMonth> = deriveMapMonthCounts(points)
@@ -239,18 +244,21 @@ object MapHeatmapConfig {
     )
 }
 
-private fun pointYearMonth(point: MapPhotoPoint): YearMonth? {
+private fun pointYearMonthInt(point: MapPhotoPoint): Int? {
     if (point.yearMonth > 0) {
-        val year = point.yearMonth / 100
         val month = point.yearMonth % 100
-        if (month in 1..12) return YearMonth.of(year, month)
+        if (month in 1..12) return point.yearMonth
     }
     if (point.sortTimestamp <= 0L) return null
     val computed = computeYearMonth(point.sortTimestamp, point.timezoneOffsetMinutes)
     if (computed <= 0) return null
     val month = computed % 100
-    if (month !in 1..12) return null
-    return YearMonth.of(computed / 100, month)
+    return computed.takeIf { month in 1..12 }
+}
+
+private fun pointYearMonth(point: MapPhotoPoint): YearMonth? {
+    val ym = pointYearMonthInt(point) ?: return null
+    return YearMonth.of(ym / 100, ym % 100)
 }
 
 private fun pointLocalDate(point: MapPhotoPoint): LocalDate? {

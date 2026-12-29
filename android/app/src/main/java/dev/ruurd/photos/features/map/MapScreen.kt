@@ -285,7 +285,12 @@ fun MapScreen(
         if (uiState.layerMode == MapLayerMode.MARKERS) {
             markerController.onStyleLoaded(style, featureData.generation)
             mapInstance?.let { map ->
-                markerController.syncVisibleMarkers(map, style, featureData.generation)
+                markerController.syncVisibleMarkers(
+                    map = map,
+                    style = style,
+                    generation = featureData.generation,
+                    awaitTiles = true,
+                )
             }
         } else if (previousMode == MapLayerMode.MARKERS) {
             markerController.detachFromStyle(style)
@@ -301,7 +306,12 @@ fun MapScreen(
         if (uiState.layerMode == MapLayerMode.MARKERS) {
             markerController.onGenerationChanged(featureData.generation)
             mapInstance?.let { map ->
-                markerController.syncVisibleMarkers(map, style, featureData.generation)
+                markerController.syncVisibleMarkers(
+                    map = map,
+                    style = style,
+                    generation = featureData.generation,
+                    awaitTiles = true,
+                )
             }
         }
     }
