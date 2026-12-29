@@ -306,43 +306,60 @@ internal fun MediaLocationSection(
                         isActive = isMiniMapActive,
                         onClick = onOpenMap?.let { openMap -> { openMap(latitude, longitude) } },
                     )
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        LocationIcon()
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = placeLabel ?: "Pinned location",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            coordinates?.let { coords ->
+                            LocationIcon()
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = coords,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = placeLabel ?: "Pinned location",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                coordinates?.let { coords ->
+                                    Text(
+                                        text = coords,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
-                        TextButton(
-                            onClick = { openMaps(context, latitude, longitude) },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Open in Maps")
-                        }
-                        if (canEditLocation) {
                             TextButton(
-                                onClick = onEditLocation,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                onClick = { openMaps(context, latitude, longitude) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
-                                Text("Edit")
+                                Text("Open in Maps")
+                            }
+                            if (canEditLocation) {
+                                TextButton(
+                                    onClick = onEditLocation,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text("Edit")
+                                }
                             }
                         }
                     }

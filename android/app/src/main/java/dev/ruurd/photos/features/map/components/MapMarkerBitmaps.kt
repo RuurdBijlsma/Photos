@@ -123,6 +123,21 @@ class MapMarkerBitmapCache(
         }
     }
 
+    /**
+     * Removes uploaded marker textures from [style] while preserving the decoded bitmap LRU so
+     * switching back to `MARKERS` mode avoids re-decoding AVIFs.
+     */
+    fun clearRegisteredImages(style: Style) {
+        if (activeStyle === style) {
+            for (id in registeredIds) {
+                runCatching { style.removeImage(id) }
+            }
+        }
+        registeredIds.clear()
+        pendingGpuEvictions.clear()
+        activeDisplayIds = emptySet()
+    }
+
     fun clear() {
         val style = activeStyle
         if (style != null) {

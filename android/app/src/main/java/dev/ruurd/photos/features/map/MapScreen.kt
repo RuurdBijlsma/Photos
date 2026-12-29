@@ -194,6 +194,7 @@ fun MapScreen(
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyle by remember { mutableStateOf<Style?>(null) }
     var lastPushedFeatureGen by remember { mutableLongStateOf(-1L) }
+    var lastRegisteredLayerMode by remember { mutableStateOf<MapLayerMode?>(null) }
 
     val latestServerUrl by rememberUpdatedState(uiState.serverUrl)
     val markerController = remember(context, viewModel, density) {
@@ -269,6 +270,7 @@ fun MapScreen(
     // Re-register GL source and layers when active style, layer mode, or theme colors change.
     LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb, secondaryColorArgb) {
         val style = activeStyle ?: return@LaunchedEffect
+        val previousMode = lastRegisteredLayerMode
         registerMapPhotoLayers(
             style = style,
             stylePreset = resolvedStylePreset,
@@ -279,11 +281,14 @@ fun MapScreen(
             density = density,
         )
         lastPushedFeatureGen = featureData.generation
+        lastRegisteredLayerMode = uiState.layerMode
         if (uiState.layerMode == MapLayerMode.MARKERS) {
             markerController.onStyleLoaded(style, featureData.generation)
             mapInstance?.let { map ->
                 markerController.syncVisibleMarkers(map, style, featureData.generation)
             }
+        } else if (previousMode == MapLayerMode.MARKERS) {
+            markerController.detachFromStyle(style)
         }
     }
 
@@ -431,22 +436,6 @@ fun MapScreen(
                         onMapReady = { map -> mapInstance = map },
                         onStyleLoaded = { style ->
                             activeStyle = style
-                            registerMapPhotoLayers(
-                                style = style,
-                                stylePreset = resolvedStylePreset,
-                                layerMode = uiState.layerMode,
-                                primaryColorArgb = primaryColorArgb,
-                                secondaryColorArgb = secondaryColorArgb,
-                                featureCollection = featureData.featureCollection,
-                                density = density,
-                            )
-                            lastPushedFeatureGen = featureData.generation
-                            if (uiState.layerMode == MapLayerMode.MARKERS) {
-                                markerController.onStyleLoaded(style, featureData.generation)
-                                mapInstance?.let { map ->
-                                    markerController.syncVisibleMarkers(map, style, featureData.generation)
-                                }
-                            }
                         },
                         onCameraIdle = { bounds, _ ->
                             viewModel.onCameraIdle(bounds)

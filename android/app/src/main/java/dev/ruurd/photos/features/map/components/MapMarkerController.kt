@@ -30,6 +30,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import timber.log.Timber
 
 @Immutable
 data class MapMarkerThumbnailInfo(
@@ -66,6 +67,8 @@ class MapMarkerController(
     private var lastDisplayFeatures: List<Feature> = emptyList()
     private var lastDisplayIds: Set<String> = emptySet()
     private var syncJob: Job? = null
+    private var displayRefreshJob: Job? = null
+    private var displayRefreshDirty = false
     private var disposed = false
 
     private val markerTargetSizePx: Int = (MARKER_DISPLAY_DP * density).toInt().coerceAtLeast(48)
@@ -209,6 +212,9 @@ class MapMarkerController(
 
             lastDisplayFeatures = displayFeatures
             lastDisplayIds = displayThumbIds
+            displayRefreshDirty = false
+            displayRefreshJob?.cancel()
+            displayRefreshJob = null
 
             style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
                 ?.setGeoJson(FeatureCollection.fromFeatures(displayFeatures))
@@ -308,9 +314,32 @@ class MapMarkerController(
             ?.setGeoJson(EMPTY_HIGHLIGHT_FEATURES)
     }
 
+    /**
+     * Releases GPU marker textures registered on [style] when leaving `MARKERS` mode while
+     * keeping decoded bitmaps in the LRU for instant re-entry.
+     */
+    fun detachFromStyle(style: Style) {
+        syncJob?.cancel()
+        syncJob = null
+        displayRefreshJob?.cancel()
+        displayRefreshJob = null
+        displayRefreshDirty = false
+        bitmapCache.clearRegisteredImages(style)
+        lastDisplayFeatures = emptyList()
+        lastDisplayIds = emptySet()
+        if (currentStyle === style) {
+            currentStyle = null
+        }
+    }
+
     fun clearCache() {
         syncJob?.cancel()
         syncJob = null
+        displayRefreshJob?.cancel()
+        displayRefreshJob = null
+        displayRefreshDirty = false
+        lastDisplayFeatures = emptyList()
+        lastDisplayIds = emptySet()
         bitmapCache.clear()
         clusterPreviewCache.clear()
     }
@@ -319,6 +348,11 @@ class MapMarkerController(
         disposed = true
         syncJob?.cancel()
         syncJob = null
+        displayRefreshJob?.cancel()
+        displayRefreshJob = null
+        displayRefreshDirty = false
+        lastDisplayFeatures = emptyList()
+        lastDisplayIds = emptySet()
         bitmapCache.clear()
         clusterPreviewCache.clear()
         currentStyle = null
@@ -402,13 +436,29 @@ class MapMarkerController(
 
             bitmapCache.put(thumbId, masked)
             bitmapCache.ensureUploaded(style, thumbId, masked)
-            // MapLibre keeps unresolved iconImage references until the display source re-lays out.
-            style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
-                ?.setGeoJson(FeatureCollection.fromFeatures(lastDisplayFeatures))
+            // MapLibre keeps unresolved iconImage references until the display source re-lays out;
+            // coalesce bursts of completing thumbnails into one refresh.
+            scheduleDisplaySourceRefresh(style, generation)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
-            // Keep fallback GL circle visible on decode/network failures.
+        } catch (e: Throwable) {
+            Timber.tag(LOG_TAG).w(e, "Failed to decode map marker thumbnail %s", info.cloudId)
+        }
+    }
+
+    private fun scheduleDisplaySourceRefresh(style: Style, generation: Long) {
+        displayRefreshDirty = true
+        if (displayRefreshJob?.isActive == true) return
+        displayRefreshJob = scope.launch {
+            delay(DISPLAY_REFRESH_COALESCE_MS)
+            if (disposed || currentStyle !== style || generation != currentGeneration || !displayRefreshDirty) {
+                return@launch
+            }
+            displayRefreshDirty = false
+            if (lastDisplayFeatures.isNotEmpty()) {
+                style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKERS_DISPLAY_SOURCE)
+                    ?.setGeoJson(FeatureCollection.fromFeatures(lastDisplayFeatures))
+            }
         }
     }
 
@@ -421,7 +471,9 @@ class MapMarkerController(
     companion object {
         const val CLUSTER_EXPAND_THRESHOLD = 500
         const val MARKER_FETCH_HEIGHT_PX = 144
+        private const val LOG_TAG = "MapMarkerController"
         private const val MAX_CONCURRENT_THUMBNAIL_FETCHES = 4
+        private const val DISPLAY_REFRESH_COALESCE_MS = 64L
 
         // Markers sync can run before the clustered GeoJSON tiles finish building, so keep
         // retrying briefly until the hit layers report rendered features.

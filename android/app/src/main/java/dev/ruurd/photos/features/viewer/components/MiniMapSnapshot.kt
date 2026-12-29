@@ -2,6 +2,8 @@ package dev.ruurd.photos.features.viewer.components
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import dev.ruurd.photos.domain.model.MapStylePreset
 import dev.ruurd.photos.domain.model.SATELLITE_STYLE_JSON
 import kotlinx.coroutines.CancellationException
@@ -15,6 +17,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.Style
 import org.maplibre.android.snapshotter.MapSnapshotter
+import timber.log.Timber
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
@@ -110,8 +113,13 @@ internal class MiniMapSnapshotCache(
 internal object MiniMapSnapshotRenderer {
     private val cache = MiniMapSnapshotCache()
     private val renderMutex = Mutex()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun getCached(key: MiniMapSnapshotKey): Bitmap? = cache.get(key)
+
+    fun clear() {
+        cache.clear()
+    }
 
     suspend fun render(
         context: Context,
@@ -147,7 +155,8 @@ internal object MiniMapSnapshotRenderer {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                Timber.tag(LOG_TAG).w(e, "Failed to render mini-map snapshot")
                 null
             } ?: return@withLock null
 
@@ -187,7 +196,11 @@ internal object MiniMapSnapshotRenderer {
             )
         val snapshotter = MapSnapshotter(context, options)
         continuation.invokeOnCancellation {
-            snapshotter.cancel()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                snapshotter.cancel()
+            } else {
+                mainHandler.post { snapshotter.cancel() }
+            }
         }
         snapshotter.start(
             { snapshot ->
@@ -204,6 +217,7 @@ internal object MiniMapSnapshotRenderer {
     }
 }
 
+private const val LOG_TAG = "MiniMapSnapshot"
 private const val MINI_MAP_ZOOM = 11.5
 private const val MAX_SNAPSHOT_PIXEL_RATIO = 1.5f
 private const val MIN_SNAPSHOT_PX = 64

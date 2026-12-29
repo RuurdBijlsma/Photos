@@ -120,6 +120,7 @@ import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
+import dev.ruurd.photos.features.viewer.components.MiniMapSnapshotRenderer
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.work.AndroidBackupConstraintChecker
 import dev.ruurd.photos.work.PhotosWorkerFactory
@@ -742,6 +743,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             fullResFileCache.clear()
             shareCache.clear()
             motionPhotoCache.clear()
+            MiniMapSnapshotRenderer.clear()
         }
         timelineProjectionStore.reset()
     }

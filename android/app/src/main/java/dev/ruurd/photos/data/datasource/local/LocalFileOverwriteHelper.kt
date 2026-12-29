@@ -11,6 +11,7 @@ import dev.ruurd.photos.core.image.FullResFileStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -100,7 +101,8 @@ class MediaStoreFileOverwriteHelper(
             } ?: return@withContext null
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Timber.tag(LOG_TAG).w(e, "Failed to update EXIF tags for %s", contentUri)
             return@withContext null
         }
 
@@ -167,6 +169,8 @@ class MediaStoreFileOverwriteHelper(
         }
     }
 }
+
+private const val LOG_TAG = "LocalFileOverwrite"
 
 private val GPS_TAGS_TO_CLEAR = listOf(
     ExifInterface.TAG_GPS_LATITUDE,

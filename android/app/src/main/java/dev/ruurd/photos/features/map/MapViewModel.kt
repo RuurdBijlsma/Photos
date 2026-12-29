@@ -200,6 +200,8 @@ class MapViewModel(
     private val projectionSnapshotState = MutableStateFlow(ProjectionSnapshot())
     private val projectionVersion = AtomicLong(0L)
 
+    @Volatile
+    private var pointsByCloudId: Map<String, MapPhotoPoint> = emptyMap()
     private var lastHydratedPointIds: Set<String> = emptySet()
     private var loadInFlight = false
     private var pendingForceReload = false
@@ -418,6 +420,9 @@ class MapViewModel(
         viewModelScope.launch {
             mapRepository.points.collect { points ->
                 if (points == null) return@collect
+                pointsByCloudId = withContext(dispatchers.default) {
+                    points.associateBy { it.cloudId }
+                }
                 if (initialCameraState.value == null && points.isNotEmpty()) {
                     initialCameraState.value = computeInitialMapCamera(points, focusLat, focusLon)
                 }
@@ -540,7 +545,7 @@ class MapViewModel(
                 hasThumbnails = projection.hasThumbnails,
             )
         }
-        val point = mapRepository.points.value?.firstOrNull { it.cloudId == cloudId } ?: return null
+        val point = pointsByCloudId[cloudId] ?: return null
         return MapMarkerThumbnailInfo(
             cloudId = point.cloudId,
             localContentUri = null,
@@ -657,6 +662,7 @@ class MapViewModel(
     }
 
     override fun onCleared() {
+        pointsByCloudId = emptyMap()
         projectionSnapshotState.value = ProjectionSnapshot()
         lastHydratedPointIds = emptySet()
     }
@@ -740,10 +746,12 @@ class MapViewModel(
     private suspend fun hydrateProjectionMapIfNeeded(
         points: List<MapPhotoPoint>,
         force: Boolean = false,
+        attempt: Int = 0,
     ) {
         val nextIds = withContext(dispatchers.default) {
             points.mapTo(HashSet((points.size * 4) / 3 + 1)) { it.cloudId }
         }
+        val startVersion = projectionVersion.get()
         val alreadyHydrated = !force && nextIds == lastHydratedPointIds &&
             (projectionSnapshotState.value.byCloudId.isNotEmpty() || points.isEmpty())
         if (alreadyHydrated) return
@@ -764,11 +772,26 @@ class MapViewModel(
                 }
             }
         }
-        projectionMapMutex.withLock {
-            lastHydratedPointIds = nextIds
-            projectionSnapshotState.value = ProjectionSnapshot(
-                version = projectionVersion.incrementAndGet(),
-                byCloudId = byCloudId,
+        val invalidatedWhileHydrating = projectionMapMutex.withLock {
+            if (projectionVersion.get() != startVersion) {
+                true
+            } else {
+                lastHydratedPointIds = nextIds
+                projectionSnapshotState.value = ProjectionSnapshot(
+                    version = projectionVersion.incrementAndGet(),
+                    byCloudId = byCloudId,
+                )
+                false
+            }
+        }
+        // Retry once if a concurrent delete/upsert/redirect mutated projectionSnapshotState while
+        // hydrateSeeds ran outside the mutex, so stale rows never overwrite newer events.
+        if (invalidatedWhileHydrating && attempt < MAX_HYDRATION_RETRIES) {
+            val currentPoints = mapRepository.points.value ?: return
+            hydrateProjectionMapIfNeeded(
+                points = currentPoints,
+                force = true,
+                attempt = attempt + 1,
             )
         }
     }
@@ -989,6 +1012,7 @@ class MapViewModel(
     companion object {
         const val CAMERA_IDLE_DEBOUNCE_MS = 180L
         const val FOCUS_ZOOM = 16.0
+        private const val MAX_HYDRATION_RETRIES = 1
         private const val CLOUD_ID_PREFIX = "cloud_"
 
         private val BY_MONTH_COMPARATOR: Comparator<TimelineMediaProjection> =

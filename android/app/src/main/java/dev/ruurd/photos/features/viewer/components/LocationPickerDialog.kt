@@ -86,6 +86,13 @@ fun LocationPickerDialog(
     var longitudeInput by rememberSaveable(state.mediaId, state.initialLongitude) {
         mutableStateOf(state.initialLongitude?.let(::formatCoordinateInput).orEmpty())
     }
+    var isCoordinatesDirty by rememberSaveable(
+        state.mediaId,
+        state.initialLatitude,
+        state.initialLongitude,
+    ) {
+        mutableStateOf(false)
+    }
     var showManualInput by rememberSaveable { mutableStateOf(false) }
 
     val selectedLatitude = latitudeInput.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
@@ -203,6 +210,7 @@ fun LocationPickerDialog(
                             if (!state.isSaving) {
                                 latitudeInput = formatCoordinateInput(latLng.latitude)
                                 longitudeInput = formatCoordinateInput(latLng.longitude)
+                                isCoordinatesDirty = true
                             }
                         },
                     )
@@ -266,7 +274,10 @@ fun LocationPickerDialog(
                     ) {
                         OutlinedTextField(
                             value = latitudeInput,
-                            onValueChange = { latitudeInput = it },
+                            onValueChange = {
+                                latitudeInput = it
+                                isCoordinatesDirty = true
+                            },
                             label = { Text("Latitude") },
                             singleLine = true,
                             enabled = !state.isSaving,
@@ -276,12 +287,19 @@ fun LocationPickerDialog(
                             } else {
                                 null
                             },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            // KeyboardType.Decimal omits the minus sign on many Android IMEs.
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                autoCorrectEnabled = false,
+                            ),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = longitudeInput,
-                            onValueChange = { longitudeInput = it },
+                            onValueChange = {
+                                longitudeInput = it
+                                isCoordinatesDirty = true
+                            },
                             label = { Text("Longitude") },
                             singleLine = true,
                             enabled = !state.isSaving,
@@ -291,7 +309,10 @@ fun LocationPickerDialog(
                             } else {
                                 null
                             },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                autoCorrectEnabled = false,
+                            ),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -322,6 +343,7 @@ fun LocationPickerDialog(
                                         onResult = { result ->
                                             latitudeInput = formatCoordinateInput(result.latitude)
                                             longitudeInput = formatCoordinateInput(result.longitude)
+                                            isCoordinatesDirty = true
                                             searchError = null
                                             mapInstance?.let { map ->
                                                 map.animateCamera(
@@ -332,8 +354,8 @@ fun LocationPickerDialog(
                                                 )
                                             }
                                         },
-                                        onError = { elapsed ->
-                                            if (elapsed == searchGeneration) {
+                                        onError = { generation ->
+                                            if (generation == searchGeneration) {
                                                 searchError = "No place found"
                                             }
                                         },
@@ -389,7 +411,13 @@ fun LocationPickerDialog(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
-                        onClick = { onSave(selectedLatitude, selectedLongitude) },
+                        onClick = {
+                            if (isCoordinatesDirty) {
+                                onSave(selectedLatitude, selectedLongitude)
+                            } else {
+                                onSave(state.initialLatitude, state.initialLongitude)
+                            }
+                        },
                         enabled = coordinatesValid && !state.isSaving,
                     ) {
                         if (state.isSaving) {

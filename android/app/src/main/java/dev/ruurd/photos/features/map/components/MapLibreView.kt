@@ -186,6 +186,7 @@ fun MapLibreView(
             val appContext = context.applicationContext
             val callbacks = object : ComponentCallbacks2 {
                 override fun onTrimMemory(level: Int) {
+                    if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
                     if (handle.isActive) {
                         view.onLowMemory()
                         currentOnLowMemory()

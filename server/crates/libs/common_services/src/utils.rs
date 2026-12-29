@@ -153,6 +153,13 @@ pub fn remove_media_gps(file_path: &Path, is_video: bool) -> color_eyre::Result<
             "-all:GPSProcessingMethod=",
             "-all:GPSAreaInformation=",
             "-all:GPSDOP=",
+            "-all:GPSImgDirection=",
+            "-all:GPSImgDirectionRef=",
+            "-all:GPSSpeed=",
+            "-all:GPSSpeedRef=",
+            "-all:GPSDestBearing=",
+            "-all:GPSDestBearingRef=",
+            "-all:GPSHPositioningError=",
         ]
     };
     let path = file_path.to_string_lossy();
