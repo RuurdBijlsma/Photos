@@ -34,6 +34,12 @@ interface LocalFileOverwriteHelper {
         exifOffset: String,
     ): Long? = null
 
+    /** Writes GPS latitude/longitude EXIF tags into a local JPEG/PNG/WebP; returns the new size or `null`. */
+    suspend fun writeGps(contentUri: String, latitude: Double, longitude: Double): Long? = null
+
+    /** Clears GPS EXIF tags from a local JPEG/PNG/WebP; returns the new size or `null`. */
+    suspend fun removeGps(contentUri: String): Long? = null
+
     /**
      * Replaces the local file with the (already updated) server original; returns the new file size
      * in bytes, or `null` on failure.
@@ -64,6 +70,18 @@ class MediaStoreFileOverwriteHelper(
         setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, exifOffset)
         setAttribute(ExifInterface.TAG_OFFSET_TIME, exifOffset)
         setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, exifOffset)
+    }
+
+    override suspend fun writeGps(
+        contentUri: String,
+        latitude: Double,
+        longitude: Double,
+    ): Long? = editLocalExif(contentUri) {
+        setLatLong(latitude, longitude)
+    }
+
+    override suspend fun removeGps(contentUri: String): Long? = editLocalExif(contentUri) {
+        GPS_TAGS_TO_CLEAR.forEach { tag -> setAttribute(tag, null) }
     }
 
     private suspend fun editLocalExif(
@@ -149,3 +167,24 @@ class MediaStoreFileOverwriteHelper(
         }
     }
 }
+
+private val GPS_TAGS_TO_CLEAR = listOf(
+    ExifInterface.TAG_GPS_LATITUDE,
+    ExifInterface.TAG_GPS_LATITUDE_REF,
+    ExifInterface.TAG_GPS_LONGITUDE,
+    ExifInterface.TAG_GPS_LONGITUDE_REF,
+    ExifInterface.TAG_GPS_ALTITUDE,
+    ExifInterface.TAG_GPS_ALTITUDE_REF,
+    ExifInterface.TAG_GPS_DATESTAMP,
+    ExifInterface.TAG_GPS_TIMESTAMP,
+    ExifInterface.TAG_GPS_PROCESSING_METHOD,
+    ExifInterface.TAG_GPS_AREA_INFORMATION,
+    ExifInterface.TAG_GPS_DOP,
+    ExifInterface.TAG_GPS_IMG_DIRECTION,
+    ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+    ExifInterface.TAG_GPS_SPEED,
+    ExifInterface.TAG_GPS_SPEED_REF,
+    ExifInterface.TAG_GPS_DEST_BEARING,
+    ExifInterface.TAG_GPS_DEST_BEARING_REF,
+    ExifInterface.TAG_GPS_H_POSITIONING_ERROR,
+)
