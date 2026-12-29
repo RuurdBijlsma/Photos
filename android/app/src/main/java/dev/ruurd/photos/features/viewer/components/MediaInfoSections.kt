@@ -273,9 +273,14 @@ internal fun MediaLocationSection(
     longitude: Double?,
     placeLabel: String?,
     coordinates: String?,
+    canEditLocation: Boolean,
+    needsLocationPermission: Boolean,
+    isLocalLocationWritable: Boolean,
     modifier: Modifier = Modifier,
     isOnline: Boolean = true,
     isMiniMapActive: Boolean = false,
+    onEditLocation: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
     onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -301,56 +306,105 @@ internal fun MediaLocationSection(
                         isActive = isMiniMapActive,
                         onClick = onOpenMap?.let { openMap -> { openMap(latitude, longitude) } },
                     )
-                }
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocationOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = placeLabel ?: "Pinned location",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        coordinates?.let { coords ->
+                        LocationIcon()
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
-                                text = coords,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = placeLabel ?: "Pinned location",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
+                            coordinates?.let { coords ->
+                                Text(
+                                    text = coords,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
-                    }
-                    if (hasCoordinates) {
                         TextButton(
                             onClick = { openMaps(context, latitude, longitude) },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Text("Open in Maps")
                         }
+                        if (canEditLocation) {
+                            TextButton(
+                                onClick = onEditLocation,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text("Edit")
+                            }
+                        }
+                    }
+                } else if (canEditLocation) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LocationIcon()
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = "No location",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onEditLocation) {
+                            Text("Add location")
+                        }
+                    }
+                } else if (needsLocationPermission) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LocationIcon()
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = if (isLocalLocationWritable) {
+                                "Allow location access to view or edit GPS metadata"
+                            } else {
+                                "Allow location access to view GPS metadata"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRequestLocationPermission) {
+                            Text("Allow")
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LocationIcon() {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.LocationOn,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
