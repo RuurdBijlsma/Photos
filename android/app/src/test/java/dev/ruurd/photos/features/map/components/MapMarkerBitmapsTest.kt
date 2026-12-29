@@ -41,7 +41,7 @@ class MapMarkerBitmapsTest {
 
     @Test
     fun clusterExpandThreshold_andFetchHeightMatchSpec() {
-        assertEquals(500, MapMarkerController.CLUSTER_EXPAND_THRESHOLD)
+        assertEquals(500, MapMarkerController.MAX_CLUSTER_LEAVES_FOR_BOUNDS)
         assertEquals(144, MapMarkerController.MARKER_FETCH_HEIGHT_PX)
     }
 }

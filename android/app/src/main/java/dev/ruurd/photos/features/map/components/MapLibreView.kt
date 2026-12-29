@@ -45,6 +45,7 @@ fun MapLibreView(
     onMapReady: (MapLibreMap) -> Unit = {},
     onStyleLoaded: (Style) -> Unit = {},
     onCameraIdle: (bounds: MapBounds, zoom: Double) -> Unit = { _, _ -> },
+    onMapIdle: () -> Unit = {},
     onMapClick: (LatLng) -> Unit = {},
     onLowMemory: () -> Unit = {},
 ) {
@@ -54,6 +55,7 @@ fun MapLibreView(
     val currentOnMapReady by rememberUpdatedState(onMapReady)
     val currentOnStyleLoaded by rememberUpdatedState(onStyleLoaded)
     val currentOnCameraIdle by rememberUpdatedState(onCameraIdle)
+    val currentOnMapIdle by rememberUpdatedState(onMapIdle)
     val currentOnMapClick by rememberUpdatedState(onMapClick)
     val currentOnLowMemory by rememberUpdatedState(onLowMemory)
     val handle = remember { MapLibreViewHandle() }
@@ -138,6 +140,21 @@ fun MapLibreView(
             onDispose {
                 currentMap.removeOnCameraIdleListener(listener)
                 currentMap.removeOnMapClickListener(clickListener)
+            }
+        }
+    }
+
+    DisposableEffect(currentMapView) {
+        val view = currentMapView
+        if (view == null) {
+            onDispose { }
+        } else {
+            val listener = MapView.OnDidBecomeIdleListener {
+                if (handle.isActive) currentOnMapIdle()
+            }
+            view.addOnDidBecomeIdleListener(listener)
+            onDispose {
+                view.removeOnDidBecomeIdleListener(listener)
             }
         }
     }

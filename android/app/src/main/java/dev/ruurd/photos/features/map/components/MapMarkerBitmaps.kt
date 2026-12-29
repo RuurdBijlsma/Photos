@@ -91,7 +91,7 @@ class MapMarkerBitmapCache(
     }
 
     fun ensureUploaded(style: Style, id: String, bitmap: Bitmap) {
-        if (activeStyle !== style) return
+        if (activeStyle !== style || !style.isFullyLoaded) return
         if (id in registeredIds) return
         style.addImage(id, bitmap)
         registeredIds.add(id)
@@ -100,7 +100,7 @@ class MapMarkerBitmapCache(
 
     fun syncActiveDisplayIds(style: Style, displayIds: Set<String>) {
         activeDisplayIds = displayIds
-        if (activeStyle !== style) return
+        if (activeStyle !== style || !style.isFullyLoaded) return
 
         // Flush any previously evicted IDs that are no longer referenced on screen.
         if (pendingGpuEvictions.isNotEmpty()) {
@@ -128,7 +128,7 @@ class MapMarkerBitmapCache(
      * switching back to `MARKERS` mode avoids re-decoding AVIFs.
      */
     fun clearRegisteredImages(style: Style) {
-        if (activeStyle === style) {
+        if (activeStyle === style && style.isFullyLoaded) {
             for (id in registeredIds) {
                 runCatching { style.removeImage(id) }
             }
@@ -140,7 +140,7 @@ class MapMarkerBitmapCache(
 
     fun clear() {
         val style = activeStyle
-        if (style != null) {
+        if (style != null && style.isFullyLoaded) {
             for (id in registeredIds) {
                 runCatching { style.removeImage(id) }
             }
@@ -153,7 +153,9 @@ class MapMarkerBitmapCache(
 
     private fun removeFromActiveStyle(id: String) {
         val style = activeStyle ?: return
-        runCatching { style.removeImage(id) }
+        if (style.isFullyLoaded) {
+            runCatching { style.removeImage(id) }
+        }
         registeredIds.remove(id)
     }
 

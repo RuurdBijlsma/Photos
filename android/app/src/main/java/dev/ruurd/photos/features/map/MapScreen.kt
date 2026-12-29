@@ -266,6 +266,7 @@ fun MapScreen(
     // Re-register GL source and layers when active style, layer mode, or theme colors change.
     LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb) {
         val style = activeStyle ?: return@LaunchedEffect
+        if (!style.isFullyLoaded) return@LaunchedEffect
         val previousMode = lastRegisteredLayerMode
         registerMapPhotoLayers(
             style = style,
@@ -295,6 +296,7 @@ fun MapScreen(
     // Update GeoJSON source only when the filtered dataset changes (never on pan/zoom).
     LaunchedEffect(activeStyle, featureData) {
         val style = activeStyle ?: return@LaunchedEffect
+        if (!style.isFullyLoaded) return@LaunchedEffect
         if (featureData.generation == lastPushedFeatureGen) return@LaunchedEffect
         updateMapPhotoSource(style, featureData.featureCollection)
         lastPushedFeatureGen = featureData.generation
@@ -448,16 +450,22 @@ fun MapScreen(
                         },
                         onCameraIdle = { bounds, _ ->
                             viewModel.onCameraIdle(bounds)
+                        },
+                        onMapIdle = {
                             val map = mapInstance
                             val style = activeStyle
-                            if (map != null && style != null && uiState.layerMode == MapLayerMode.MARKERS) {
+                            if (map != null && style != null && style.isFullyLoaded &&
+                                uiState.layerMode == MapLayerMode.MARKERS
+                            ) {
                                 markerController.syncVisibleMarkers(map, style, featureData.generation)
                             }
                         },
                         onMapClick = { latLng ->
                             val map = mapInstance
                             val style = activeStyle
-                            if (map != null && style != null && uiState.layerMode == MapLayerMode.MARKERS) {
+                            if (map != null && style != null && style.isFullyLoaded &&
+                                uiState.layerMode == MapLayerMode.MARKERS
+                            ) {
                                 markerController.handleMapClick(
                                     map = map,
                                     style = style,

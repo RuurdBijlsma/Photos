@@ -19,6 +19,7 @@ import dev.ruurd.photos.domain.model.MapInitialCamera
 import dev.ruurd.photos.domain.model.areMapCoordinatesCoLocated
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -43,9 +44,33 @@ data class MapMarkerThumbnailInfo(
     val hasThumbnails: Boolean,
 )
 
+internal data class MarkerSyncKey(
+    val styleToken: Any?,
+    val generation: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val zoom: Double,
+    val bearing: Double,
+    val tilt: Double,
+)
+
+internal class MarkerSyncGate {
+    private var lastKey: MarkerSyncKey? = null
+
+    fun allow(key: MarkerSyncKey): Boolean {
+        if (key == lastKey) return false
+        lastKey = key
+        return true
+    }
+
+    fun reset() {
+        lastKey = null
+    }
+}
+
 /**
  * Coordinates the native GL clustered thumbnail `Markers` layer:
- * - Resolves visible clusters and unclustered points strictly on `onCameraIdle` (or style/data reload).
+ * - Resolves visible clusters and unclustered points strictly on map idle (or style/data reload).
  * - Maintains a per-GeoJSON-generation `clusterId -> previewCloudId` cache using `getClusterLeaves(cluster, 1, 0)`.
  * - Populates a small viewport-only display [GeoJsonSource] so `SymbolLayer` can reference `thumbId`.
  * - Fetches thumbnails through Coil (`heightPx = 144`, `bypassPlatformThumbnail = false`,
@@ -73,13 +98,17 @@ class MapMarkerController(
     private var displayRefreshJob: Job? = null
     private var displayRefreshDirty = false
     private var disposed = false
+    private val idleSyncGate = MarkerSyncGate()
+    private val thumbnailJobs = HashMap<String, Job>()
 
     private val markerTargetSizePx: Int = (MARKER_DISPLAY_DP * density).toInt().coerceAtLeast(48)
     private val markerBorderWidthPx: Float = (MARKER_BORDER_DP * density).coerceAtLeast(2f)
     private val markerCornerRadiusPx: Float = (MARKER_CORNER_DP * density).coerceAtLeast(6f)
 
     fun onStyleLoaded(style: Style, generation: Long) {
-        if (disposed) return
+        if (disposed || !style.isFullyLoaded) return
+        cancelThumbnailFetches()
+        idleSyncGate.reset()
         currentStyle = style
         bitmapCache.bindStyle(style)
         if (generation != currentGeneration) {
@@ -97,6 +126,7 @@ class MapMarkerController(
 
     fun onGenerationChanged(generation: Long) {
         if (generation == currentGeneration) return
+        cancelThumbnailFetches()
         currentGeneration = generation
         clusterPreviewCache.clear()
     }
@@ -107,9 +137,10 @@ class MapMarkerController(
         generation: Long,
         awaitTiles: Boolean = false,
     ) {
-        if (disposed || currentStyle !== style) return
+        if (disposed || currentStyle !== style || !style.isFullyLoaded) return
         onGenerationChanged(generation)
         val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.CLUSTERED_PHOTOS_SOURCE) ?: return
+        if (!awaitTiles && !idleSyncGate.allow(syncKey(map, style, generation))) return
 
         syncJob?.cancel()
         syncJob = scope.launch {
@@ -123,7 +154,7 @@ class MapMarkerController(
                 retryCount < VISIBLE_FEATURE_RETRY_COUNT
             ) {
                 delay(VISIBLE_FEATURE_RETRY_DELAY_MS)
-                if (disposed || currentStyle !== style || generation != currentGeneration) {
+                if (!isStyleUsable(style, generation)) {
                     return@launch
                 }
                 val queried = queryVisibleFeatures(map)
@@ -132,7 +163,7 @@ class MapMarkerController(
                 retryCount++
             }
 
-            if (disposed || currentStyle !== style || generation != currentGeneration) return@launch
+            if (!isStyleUsable(style, generation)) return@launch
 
             val seenKeys = HashSet<String>((allClusterFeatures.size + allPointFeatures.size) * 2)
             val displayFeatures = ArrayList<Feature>(allClusterFeatures.size + allPointFeatures.size)
@@ -142,7 +173,7 @@ class MapMarkerController(
 
             // 1. Resolve clusters (1 leaf per cluster, cached per GeoJSON generation).
             for (feature in allClusterFeatures) {
-                if (disposed || currentStyle !== style || generation != currentGeneration) return@launch
+                if (!isStyleUsable(style, generation)) return@launch
                 val clusterId = feature.numberProperty(PROP_CLUSTER_ID) ?: continue
                 val pointCount = feature.numberProperty(PROP_POINT_COUNT)?.toInt() ?: continue
                 val point = feature.geometry() as? Point ?: continue
@@ -219,7 +250,7 @@ class MapMarkerController(
                 displaySignature.add(DisplayFeatureSignature(key = key, pointCount = 1, thumbId = thumbId))
             }
 
-            if (disposed || currentStyle !== style || generation != currentGeneration) return@launch
+            if (!isStyleUsable(style, generation)) return@launch
 
             if (displaySignature != lastDisplaySignature) {
                 lastDisplayFeatures = displayFeatures
@@ -234,20 +265,30 @@ class MapMarkerController(
                 bitmapCache.syncActiveDisplayIds(style, displayThumbIds)
             }
 
-            // Fetch missing thumbnails concurrently with a tight semaphore bound.
+            // Fetch missing thumbnails concurrently with a tight semaphore bound. Launched on
+            // the controller scope so a later sync cancelling syncJob does not abort them.
             val baseUrl = getBaseUrl()
             for ((thumbId, shapeAndInfo) in pendingFetches) {
+                if (thumbnailJobs[thumbId]?.isActive == true) continue
                 val (shape, info) = shapeAndInfo
-                launch {
-                    fetchAndUploadThumbnail(
-                        style = style,
-                        generation = generation,
-                        thumbId = thumbId,
-                        shape = shape,
-                        info = info,
-                        baseUrl = baseUrl,
-                    )
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        fetchAndUploadThumbnail(
+                            style = style,
+                            generation = generation,
+                            thumbId = thumbId,
+                            shape = shape,
+                            info = info,
+                            baseUrl = baseUrl,
+                        )
+                    } finally {
+                        if (thumbnailJobs[thumbId] === coroutineContext[Job]) {
+                            thumbnailJobs.remove(thumbId)
+                        }
+                    }
                 }
+                thumbnailJobs[thumbId] = job
+                job.start()
             }
         }
     }
@@ -260,7 +301,7 @@ class MapMarkerController(
         onOpenStack: (cloudIds: Set<String>) -> Unit,
         onOpenItem: (cloudId: String) -> Unit,
     ) {
-        if (disposed || currentStyle !== style) return
+        if (disposed || currentStyle !== style || !style.isFullyLoaded) return
         val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.CLUSTERED_PHOTOS_SOURCE) ?: return
         val screenPoint = map.projection.toScreenLocation(point)
         val tapPadPx = TAP_TARGET_PADDING_DP * density
@@ -458,6 +499,8 @@ class MapMarkerController(
     fun detachFromStyle(style: Style) {
         syncJob?.cancel()
         syncJob = null
+        cancelThumbnailFetches()
+        idleSyncGate.reset()
         displayRefreshJob?.cancel()
         displayRefreshJob = null
         displayRefreshDirty = false
@@ -473,6 +516,8 @@ class MapMarkerController(
     fun clearCache() {
         syncJob?.cancel()
         syncJob = null
+        cancelThumbnailFetches()
+        idleSyncGate.reset()
         displayRefreshJob?.cancel()
         displayRefreshJob = null
         displayRefreshDirty = false
@@ -487,6 +532,8 @@ class MapMarkerController(
         disposed = true
         syncJob?.cancel()
         syncJob = null
+        cancelThumbnailFetches()
+        idleSyncGate.reset()
         displayRefreshJob?.cancel()
         displayRefreshJob = null
         displayRefreshDirty = false
@@ -548,7 +595,7 @@ class MapMarkerController(
             ) ?: return
 
             val masked = fetchSemaphore.withPermit {
-                if (disposed || currentStyle !== style || generation != currentGeneration) return@withPermit null
+                if (!isStyleUsable(style, generation)) return@withPermit null
                 val request = ImageRequest.Builder(context)
                     .data(model)
                     .apply {
@@ -575,7 +622,7 @@ class MapMarkerController(
                 }
             } ?: return
 
-            if (disposed || currentStyle !== style || generation != currentGeneration) {
+            if (!isStyleUsable(style, generation)) {
                 masked.recycle()
                 return
             }
@@ -597,7 +644,7 @@ class MapMarkerController(
         if (displayRefreshJob?.isActive == true) return
         displayRefreshJob = scope.launch {
             delay(DISPLAY_REFRESH_COALESCE_MS)
-            if (disposed || currentStyle !== style || generation != currentGeneration || !displayRefreshDirty) {
+            if (!isStyleUsable(style, generation) || !displayRefreshDirty) {
                 return@launch
             }
             displayRefreshDirty = false
@@ -606,6 +653,27 @@ class MapMarkerController(
                     ?.setGeoJson(FeatureCollection.fromFeatures(lastDisplayFeatures))
             }
         }
+    }
+
+    private fun isStyleUsable(style: Style, generation: Long): Boolean = !disposed && currentStyle === style && style.isFullyLoaded && generation == currentGeneration
+
+    private fun syncKey(map: MapLibreMap, style: Style, generation: Long): MarkerSyncKey {
+        val camera = map.cameraPosition
+        val target = camera.target
+        return MarkerSyncKey(
+            styleToken = style,
+            generation = generation,
+            latitude = target?.latitude ?: 0.0,
+            longitude = target?.longitude ?: 0.0,
+            zoom = camera.zoom,
+            bearing = camera.bearing,
+            tilt = camera.tilt,
+        )
+    }
+
+    private fun cancelThumbnailFetches() {
+        thumbnailJobs.values.forEach { it.cancel() }
+        thumbnailJobs.clear()
     }
 
     private fun Feature.numberProperty(name: String): Long? = if (hasProperty(name)) {
@@ -623,6 +691,7 @@ class MapMarkerController(
     companion object {
         const val MARKER_FETCH_HEIGHT_PX = 144
         private const val LOG_TAG = "MapMarkerController"
+
         // LibavifDecoder uses 2 threads per decode, so 3 permits caps peak decode threads at 6.
         private const val MAX_CONCURRENT_THUMBNAIL_FETCHES = 3
         private const val DISPLAY_REFRESH_COALESCE_MS = 64L
@@ -637,7 +706,7 @@ class MapMarkerController(
         private const val TAP_TARGET_PADDING_DP = 26f
         private const val STACK_OVERLAP_DISTANCE_DP = 16f
         private const val CLUSTER_FIT_PADDING_PX = 80
-        private const val MAX_CLUSTER_LEAVES_FOR_BOUNDS = 500
+        internal const val MAX_CLUSTER_LEAVES_FOR_BOUNDS = 500
         private const val CLUSTER_MAX_EXPAND_ZOOM = CLUSTER_MAX_ZOOM + 1.0
 
         const val PROP_ID = "id"
