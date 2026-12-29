@@ -31,7 +31,6 @@ object MapLayerIds {
     const val PHOTOS_SOURCE = "photos-map-source"
     const val CLUSTERED_PHOTOS_SOURCE = "photos-map-clustered-source"
     const val MARKERS_DISPLAY_SOURCE = "photos-markers-display-source"
-    const val MARKER_HIGHLIGHT_SOURCE = "photos-marker-highlight-source"
 
     const val DOTS_CIRCLE_LAYER = "photos-dots-circle"
     const val HEATMAP_LAYER = "photos-heat"
@@ -40,7 +39,6 @@ object MapLayerIds {
     const val CLUSTER_HIT_LAYER = "photos-cluster-hit"
     const val UNCLUSTERED_HIT_LAYER = "photos-unclustered-hit"
     const val MARKERS_FALLBACK_LAYER = "photos-markers-fallback"
-    const val MARKER_HIGHLIGHT_LAYER = "photos-marker-highlight"
     const val MARKER_THUMB_SYMBOL_LAYER = "photos-marker-thumbs"
     const val CLUSTER_BADGE_LAYER = "photos-cluster-badge"
 
@@ -56,7 +54,6 @@ fun registerMapPhotoLayers(
     stylePreset: MapStylePreset,
     layerMode: MapLayerMode,
     primaryColorArgb: Int,
-    secondaryColorArgb: Int,
     featureCollection: FeatureCollection?,
     density: Float = 1f,
 ) {
@@ -95,18 +92,15 @@ fun registerMapPhotoLayers(
 
     if (wantsClustered) {
         ensureSource(style, MapLayerIds.MARKERS_DISPLAY_SOURCE)
-        ensureSource(style, MapLayerIds.MARKER_HIGHLIGHT_SOURCE)
         registerBadgePillImage(style, primaryColorArgb, density)
 
         style.addLayer(buildClusterHitLayer())
         style.addLayer(buildUnclusteredHitLayer())
         style.addLayer(buildMarkersFallbackLayer(primaryColorArgb))
-        style.addLayer(buildMarkerHighlightLayer(secondaryColorArgb))
         style.addLayer(buildMarkerThumbSymbolLayer())
         style.addLayer(buildClusterBadgeLayer(stylePreset.glyphFont))
     } else {
         removeSourceIfPresent(style, MapLayerIds.MARKERS_DISPLAY_SOURCE)
-        removeSourceIfPresent(style, MapLayerIds.MARKER_HIGHLIGHT_SOURCE)
         runCatching { style.removeImage(MapLayerIds.BADGE_PILL_IMAGE_ID) }
 
         when (layerMode) {
@@ -222,23 +216,6 @@ private fun buildMarkersFallbackLayer(primaryColorArgb: Int): CircleLayer = Circ
     ),
     PropertyFactory.circleStrokeWidth(2f),
     PropertyFactory.circleOpacity(0.92f),
-)
-
-private fun buildMarkerHighlightLayer(secondaryColorArgb: Int): CircleLayer = CircleLayer(
-    MapLayerIds.MARKER_HIGHLIGHT_LAYER,
-    MapLayerIds.MARKER_HIGHLIGHT_SOURCE,
-).withProperties(
-    PropertyFactory.circleRadius(
-        switchCase(
-            eq(get(MapMarkerController.PROP_IS_CLUSTER), literal(true)),
-            literal(CLUSTER_HIGHLIGHT_RADIUS_DP),
-            literal(PHOTO_HIGHLIGHT_RADIUS_DP),
-        ),
-    ),
-    PropertyFactory.circleColor(secondaryColorArgb),
-    PropertyFactory.circleOpacity(0.32f),
-    PropertyFactory.circleStrokeColor(secondaryColorArgb),
-    PropertyFactory.circleStrokeWidth(3f),
 )
 
 private fun buildMarkerThumbSymbolLayer(): SymbolLayer = SymbolLayer(
@@ -380,7 +357,6 @@ internal fun parseCssColorExpression(css: String): Expression {
 private val MANAGED_LAYER_IDS = listOf(
     MapLayerIds.CLUSTER_BADGE_LAYER,
     MapLayerIds.MARKER_THUMB_SYMBOL_LAYER,
-    MapLayerIds.MARKER_HIGHLIGHT_LAYER,
     MapLayerIds.MARKERS_FALLBACK_LAYER,
     MapLayerIds.UNCLUSTERED_HIT_LAYER,
     MapLayerIds.CLUSTER_HIT_LAYER,
@@ -392,7 +368,7 @@ private val MANAGED_LAYER_IDS = listOf(
 private val EMPTY_FEATURES: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
 private val HEATMAP_POINT_COLOR = Color.rgb(80, 30, 120)
 private val FALLBACK_PHOTO_FILL_COLOR = Color.argb(180, 36, 36, 42)
-private const val CLUSTER_MAX_ZOOM = 17
+internal const val CLUSTER_MAX_ZOOM = 17
 private const val CLUSTER_RADIUS_PX = 48
 private const val CLUSTER_HIT_RADIUS_DP = 28f
 private const val UNCLUSTERED_HIT_RADIUS_DP = 22f
@@ -401,8 +377,6 @@ private const val UNCLUSTERED_HIT_RADIUS_DP = 22f
 private const val HIT_LAYER_OPACITY = 0.01f
 private const val CLUSTER_FALLBACK_RADIUS_DP = 20f
 private const val PHOTO_FALLBACK_RADIUS_DP = 14f
-private const val CLUSTER_HIGHLIGHT_RADIUS_DP = 29f
-private const val PHOTO_HIGHLIGHT_RADIUS_DP = 27f
 private const val BADGE_PILL_WIDTH_DP = 26f
 private const val BADGE_PILL_HEIGHT_DP = 20f
 private const val BADGE_PILL_BORDER_DP = 1.5f

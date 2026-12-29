@@ -116,6 +116,7 @@ import dev.ruurd.photos.ui.components.DateRangeFilterSheet
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -169,7 +170,6 @@ fun MapScreen(
     val isDarkTheme = isSystemInDarkTheme()
     val resolvedStylePreset = resolveMapStylePreset(uiState.preferredStylePreset, isDarkTheme)
     val primaryColorArgb = MaterialTheme.colorScheme.primary.toArgb()
-    val secondaryColorArgb = MaterialTheme.colorScheme.secondary.toArgb()
     val context = LocalContext.current
     val density = LocalDensity.current.density
 
@@ -178,6 +178,8 @@ fun MapScreen(
         .calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val sheetPeekHeight = MAP_SHEET_PEEK_HEIGHT + navBarBottom
+    val mapFitTopPaddingPx = with(LocalDensity.current) { (statusBarHeight + 68.dp).roundToPx() }
+    val mapFitBottomPaddingPx = with(LocalDensity.current) { (sheetPeekHeight + 24.dp).roundToPx() }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -195,6 +197,7 @@ fun MapScreen(
     var activeStyle by remember { mutableStateOf<Style?>(null) }
     var lastPushedFeatureGen by remember { mutableLongStateOf(-1L) }
     var lastRegisteredLayerMode by remember { mutableStateOf<MapLayerMode?>(null) }
+    var pendingViewerLaunchJob by remember { mutableStateOf<Job?>(null) }
 
     val latestServerUrl by rememberUpdatedState(uiState.serverUrl)
     val markerController = remember(context, viewModel, density) {
@@ -260,15 +263,8 @@ fun MapScreen(
         }
     }
 
-    // Clear marker highlight ring whenever selection is cleared from UI chip or BackHandler.
-    LaunchedEffect(activeStyle, uiState.isClusterSelected) {
-        if (!uiState.isClusterSelected) {
-            markerController.clearHighlight(activeStyle)
-        }
-    }
-
     // Re-register GL source and layers when active style, layer mode, or theme colors change.
-    LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb, secondaryColorArgb) {
+    LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb) {
         val style = activeStyle ?: return@LaunchedEffect
         val previousMode = lastRegisteredLayerMode
         registerMapPhotoLayers(
@@ -276,7 +272,6 @@ fun MapScreen(
             stylePreset = resolvedStylePreset,
             layerMode = uiState.layerMode,
             primaryColorArgb = primaryColorArgb,
-            secondaryColorArgb = secondaryColorArgb,
             featureCollection = featureData.featureCollection,
             density = density,
         )
@@ -320,7 +315,13 @@ fun MapScreen(
     LaunchedEffect(mapInstance, cameraCommand) {
         val map = mapInstance ?: return@LaunchedEffect
         val command = cameraCommand ?: return@LaunchedEffect
-        applyMapCamera(map, command.camera, animate = command.animate)
+        applyMapCamera(
+            map = map,
+            camera = command.camera,
+            animate = command.animate,
+            topPaddingPx = mapFitTopPaddingPx,
+            bottomPaddingPx = mapFitBottomPaddingPx,
+        )
         viewModel.consumeCameraCommand(command.id)
     }
 
@@ -351,10 +352,7 @@ fun MapScreen(
         }
     }
 
-    // BackHandler precedence (lowest -> highest): cluster clear -> collapse sheet -> clear selection.
-    BackHandler(enabled = uiState.isClusterSelected && !isSheetExpanded && !isSelectionMode) {
-        viewModel.clearClusterSelection()
-    }
+    // BackHandler precedence (lowest -> highest): collapse sheet -> clear selection.
     BackHandler(enabled = isSheetExpanded && !isSelectionMode) {
         coroutineScope.launch { bottomSheetState.partialExpand() }
     }
@@ -421,7 +419,6 @@ fun MapScreen(
                                 }
                             }
                         },
-                        onClearCluster = viewModel::clearClusterSelection,
                         onClearDateRange = viewModel::clearDateRange,
                         onOpenDateRange = { showDateFilterSheet = true },
                         onViewAllPhotos = {
@@ -442,6 +439,8 @@ fun MapScreen(
                     MapLibreView(
                         stylePreset = resolvedStylePreset,
                         initialCamera = uiState.initialCamera,
+                        fitBoundsTopPaddingPx = mapFitTopPaddingPx,
+                        fitBoundsBottomPaddingPx = mapFitBottomPaddingPx,
                         attributionBottomInset = settledSheetBottomInset,
                         onMapReady = { map -> mapInstance = map },
                         onStyleLoaded = { style ->
@@ -463,17 +462,24 @@ fun MapScreen(
                                     map = map,
                                     style = style,
                                     point = latLng,
-                                    onSelectCluster = { cloudIds ->
-                                        viewModel.selectClusterItemIds(cloudIds)
-                                    },
-                                    onSelectItem = { cloudId ->
-                                        viewModel.selectClusterItemIds(setOf(cloudId))
-                                    },
-                                    onClearSelection = {
-                                        viewModel.clearClusterSelection()
-                                    },
                                     onExpandCluster = { camera ->
-                                        applyMapCamera(map, camera, animate = true)
+                                        applyMapCamera(
+                                            map = map,
+                                            camera = camera,
+                                            animate = true,
+                                            topPaddingPx = mapFitTopPaddingPx,
+                                            bottomPaddingPx = mapFitBottomPaddingPx,
+                                        )
+                                    },
+                                    onOpenStack = { cloudIds ->
+                                        viewModel.openStackSheet(cloudIds)
+                                    },
+                                    onOpenItem = { cloudId ->
+                                        pendingViewerLaunchJob?.cancel()
+                                        pendingViewerLaunchJob = coroutineScope.launch {
+                                            val mediaId = viewModel.prepareItemForViewer(cloudId)
+                                            onMediaClick(mediaId, null, TileCornerRadii.Zero)
+                                        }
                                     },
                                 )
                             }
@@ -626,6 +632,26 @@ fun MapScreen(
             onDismiss = { showLayersSheet = false },
         )
     }
+
+    val stackSheet = uiState.stackSheet
+    if (stackSheet != null) {
+        MapStackBottomSheet(
+            stackSheet = stackSheet,
+            serverUrl = uiState.serverUrl,
+            imageRevisions = imageRevisions,
+            uploadStates = uploadStates,
+            navBarBottom = navBarBottom,
+            onViewportChanged = viewModel::onViewportChanged,
+            onMediaClick = { mediaId ->
+                val stackCloudIds = stackSheet.cloudIds
+                viewModel.openStackItemInViewer(stackCloudIds)
+                onMediaClick(mediaId, null, TileCornerRadii.Zero)
+            },
+            onGridScaleChange = viewModel::previewGridScale,
+            onGridScaleCommit = viewModel::commitGridScale,
+            onDismiss = viewModel::dismissStackSheet,
+        )
+    }
 }
 
 @Composable
@@ -776,7 +802,6 @@ private fun MapSheetContent(
     hiddenMediaId: String?,
     navBarBottom: Dp,
     onToggleExpand: () -> Unit,
-    onClearCluster: () -> Unit,
     onClearDateRange: () -> Unit,
     onOpenDateRange: () -> Unit,
     onViewAllPhotos: () -> Unit,
@@ -788,9 +813,9 @@ private fun MapSheetContent(
     onSelectionExtend: (String) -> Unit,
     onToggleSelection: (String) -> Unit,
 ) {
-    val headerLabel = remember(uiState.inViewCount, uiState.isClusterSelected) {
+    val headerLabel = remember(uiState.inViewCount) {
         val formatted = NumberFormat.getIntegerInstance().format(uiState.inViewCount)
-        if (uiState.isClusterSelected) "Cluster · $formatted" else "In View · $formatted"
+        "In View · $formatted"
     }
 
     Column(
@@ -840,7 +865,7 @@ private fun MapSheetContent(
             }
         }
 
-        if (uiState.isClusterSelected || dateRangeLabel != null) {
+        if (dateRangeLabel != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -848,42 +873,26 @@ private fun MapSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (uiState.isClusterSelected) {
-                    FilterChip(
-                        selected = true,
-                        onClick = onClearCluster,
-                        label = { Text("Show all in view") },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                    )
-                }
-                if (dateRangeLabel != null) {
-                    FilterChip(
-                        selected = true,
-                        onClick = onOpenDateRange,
-                        label = {
-                            Text(
-                                text = dateRangeLabel,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear date filter",
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable(onClick = onClearDateRange),
-                            )
-                        },
-                    )
-                }
+                FilterChip(
+                    selected = true,
+                    onClick = onOpenDateRange,
+                    label = {
+                        Text(
+                            text = dateRangeLabel,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear date filter",
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable(onClick = onClearDateRange),
+                        )
+                    },
+                )
             }
         }
 
@@ -1116,5 +1125,85 @@ private fun MapLayersSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MapStackBottomSheet(
+    stackSheet: MapStackSheetState,
+    serverUrl: String,
+    imageRevisions: ImmutableMap<String, Int>,
+    uploadStates: ImmutableMap<String, UploadTileState>,
+    navBarBottom: Dp,
+    onViewportChanged: (widthPx: Int, density: Float) -> Unit,
+    onMediaClick: (mediaId: String) -> Unit,
+    onGridScaleChange: (TimelineGridScale) -> Unit,
+    onGridScaleCommit: (TimelineGridScale) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val listState = rememberTimelineLazyListState()
+    val headerTitle = remember(stackSheet.itemCount) {
+        val formatted = NumberFormat.getIntegerInstance().format(stackSheet.itemCount)
+        if (stackSheet.itemCount == 1) "1 item at this spot" else "$formatted items at this spot"
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = PhotosRadii.Sheet, topEnd = PhotosRadii.Sheet),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(MAP_STACK_SHEET_MAX_HEIGHT_FRACTION),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            JustifiedMediaGrid(
+                layout = stackSheet.layout,
+                listState = listState,
+                baseUrl = serverUrl,
+                isLoading = stackSheet.isLoading,
+                imageRevisions = imageRevisions,
+                uploadStates = uploadStates,
+                onViewportChanged = onViewportChanged,
+                onMediaClick = { mediaId, _, _ -> onMediaClick(mediaId) },
+                showScrubber = false,
+                showDatePill = false,
+                gridScale = stackSheet.layout.gridScale,
+                onGridScaleChange = onGridScaleChange,
+                onGridScaleCommit = onGridScaleCommit,
+                contentPadding = PaddingValues(top = 4.dp, bottom = navBarBottom + 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            )
+        }
+    }
+}
+
 private val MAP_SHEET_PEEK_HEIGHT = 86.dp
 private const val MAP_SHEET_MAX_HEIGHT_FRACTION = 0.88f
+private const val MAP_STACK_SHEET_MAX_HEIGHT_FRACTION = 0.78f

@@ -97,6 +97,14 @@ data class MapFeatureData(
 )
 
 @Immutable
+data class MapStackSheetState(
+    val cloudIds: ImmutableSet<String>,
+    val itemCount: Int,
+    val isLoading: Boolean = true,
+    val layout: TimelineLayoutIndex = TimelineLayoutIndex(),
+)
+
+@Immutable
 data class MapUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -108,7 +116,7 @@ data class MapUiState(
     val availableMonths: ImmutableList<YearMonth> = persistentListOf(),
     val monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
     val dateRange: DateRangeSelection = DateRangeSelection(),
-    val selectedClusterItemIds: ImmutableSet<String>? = null,
+    val stackSheet: MapStackSheetState? = null,
     val isGridLoading: Boolean = true,
     val layout: TimelineLayoutIndex = TimelineLayoutIndex(),
     val preferredStylePreset: MapStylePreset? = null,
@@ -117,9 +125,7 @@ data class MapUiState(
     val isOfflineNoCache: Boolean = false,
     val isEmptyLibrary: Boolean = false,
     val blockingErrorMessage: String? = null,
-) {
-    val isClusterSelected: Boolean get() = selectedClusterItemIds != null
-}
+)
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MapViewModel(
@@ -167,8 +173,9 @@ class MapViewModel(
     private val dateRangeState = MutableStateFlow(DateRangeSelection())
     private val rawCameraBoundsState = MutableStateFlow<MapBounds?>(null)
     private val settledBoundsState = MutableStateFlow<MapBounds?>(null)
-    private val selectedClusterIdsState = MutableStateFlow<ImmutableSet<String>?>(null)
+    private val stackSheetIdsState = MutableStateFlow<ImmutableSet<String>?>(null)
     private val isSheetShowingGridState = MutableStateFlow(false)
+    private val needsProjectionHydrationState = MutableStateFlow(false)
 
     private val isLoadingState = MutableStateFlow(true)
     private val isRefreshingState = MutableStateFlow(false)
@@ -249,23 +256,20 @@ class MapViewModel(
     private val inViewPointsState = combine(
         derivedPointsState,
         settledBoundsState,
-        selectedClusterIdsState,
-    ) { filtered, bounds, clusterIds ->
-        Triple(filtered, bounds, clusterIds)
-    }.mapLatest { (filtered, bounds, clusterIds) ->
+    ) { filtered, bounds ->
+        filtered to bounds
+    }.mapLatest { (filtered, bounds) ->
         currentCoroutineContext().ensureActive()
-        when {
-            clusterIds != null -> filtered.filter { it.cloudId in clusterIds }.toImmutableList()
-
-            bounds != null -> filterMapPointsByBounds(
+        if (bounds != null) {
+            filterMapPointsByBounds(
                 points = filtered,
                 west = bounds.west,
                 south = bounds.south,
                 east = bounds.east,
                 north = bounds.north,
             )
-
-            else -> filtered
+        } else {
+            filtered
         }
     }
         .flowOn(dispatchers.default)
@@ -325,6 +329,62 @@ class MapViewModel(
     }
         .flowOn(dispatchers.default)
 
+    private val stackSheetState = combine(
+        stackSheetIdsState,
+        derivedPointsState,
+        projectionSnapshotState,
+        viewportWithGridScale,
+    ) { stackIds, filtered, snapshot, viewportWithScale ->
+        if (stackIds == null) return@combine null
+        StackSheetInput(
+            stackIds = stackIds,
+            filtered = filtered,
+            snapshot = snapshot,
+            viewport = viewportWithScale.first,
+            gridScale = viewportWithScale.second,
+        )
+    }.mapLatest { input ->
+        if (input == null) return@mapLatest null
+        currentCoroutineContext().ensureActive()
+        val stackPoints = input.filtered.filter { it.cloudId in input.stackIds }
+        if (stackPoints.isEmpty()) {
+            return@mapLatest MapStackSheetState(
+                cloudIds = input.stackIds,
+                itemCount = 0,
+                isLoading = false,
+            )
+        }
+        if (input.snapshot.byCloudId.isEmpty() || input.viewport.widthPx <= 0) {
+            return@mapLatest MapStackSheetState(
+                cloudIds = input.stackIds,
+                itemCount = stackPoints.size,
+                isLoading = true,
+            )
+        }
+        val slice = buildSortedSlice(stackPoints, input.snapshot.byCloudId)
+        val layout = calculateTimelineLayoutUseCase(
+            media = slice,
+            params = TimelineLayoutParams(
+                containerWidthPx = input.viewport.widthPx,
+                density = input.viewport.density,
+                desiredRowHeightDp = CalculateTimelineLayoutUseCase.desiredRowHeightDp(
+                    input.viewport.widthPx / input.viewport.density,
+                    input.gridScale,
+                ),
+                groupingMode = TimelineGroupingMode.BY_MONTH,
+                gridScale = input.gridScale,
+            ),
+        )
+        currentCoroutineContext().ensureActive()
+        MapStackSheetState(
+            cloudIds = input.stackIds,
+            itemCount = slice.size,
+            isLoading = false,
+            layout = layout,
+        )
+    }
+        .flowOn(dispatchers.default)
+
     private val loadStatusState = combine(
         combine(isLoadingState, isRefreshingState) { loading, refreshing -> loading to refreshing },
         combine(isOfflineNoCacheState, blockingErrorState, hasLoadedOnceState) { offline, error, loaded ->
@@ -344,7 +404,7 @@ class MapViewModel(
         combine(monthStatsState, derivedPointsState, inViewPointsState) { monthStats, filtered, inView ->
             Triple(monthStats, filtered, inView)
         },
-        combine(dateRangeState, selectedClusterIdsState) { dateRange, clusterIds -> dateRange to clusterIds },
+        combine(dateRangeState, stackSheetState) { dateRange, stackSheet -> dateRange to stackSheet },
         combine(layoutState, loadStatusState) { layout, status -> layout to status },
         combine(
             mapPreferencesSource.preferences,
@@ -353,7 +413,7 @@ class MapViewModel(
         ) { prefs, (online, url), initialCamera ->
             Triple(prefs, online to url, initialCamera)
         },
-    ) { (monthStats, filtered, inView), (dateRange, clusterIds), (layoutResult, status), (prefs, network, initialCamera) ->
+    ) { (monthStats, filtered, inView), (dateRange, stackSheet), (layoutResult, status), (prefs, network, initialCamera) ->
         val (online, serverUrl) = network
         MapUiState(
             isLoading = status.isLoading,
@@ -366,7 +426,7 @@ class MapViewModel(
             availableMonths = monthStats.availableMonths,
             monthCounts = monthStats.monthCounts,
             dateRange = dateRange,
-            selectedClusterItemIds = clusterIds,
+            stackSheet = stackSheet,
             isGridLoading = layoutResult.isGridLoading,
             layout = layoutResult.layout,
             preferredStylePreset = prefs.stylePreset,
@@ -422,15 +482,15 @@ class MapViewModel(
         }
 
         // Index loaded points for O(1) marker lookup, and defer Room projection hydration until
-        // the bottom sheet actually leaves peek.
+        // the bottom sheet leaves peek, a stack sheet opens, or a marker opens the viewer.
         viewModelScope.launch {
             var lastIndexedRef: ImmutableList<MapPhotoPoint>? = null
             combine(
                 mapRepository.points,
-                isSheetShowingGridState,
-            ) { points, showingGrid ->
-                points to showingGrid
-            }.collect { (points, showingGrid) ->
+                needsProjectionHydrationState,
+            ) { points, needsHydration ->
+                points to needsHydration
+            }.collect { (points, needsHydration) ->
                 if (points == null) return@collect
                 if (points !== lastIndexedRef) {
                     lastIndexedRef = points
@@ -441,7 +501,7 @@ class MapViewModel(
                         initialCameraState.value = computeInitialMapCamera(points, focusLat, focusLon)
                     }
                 }
-                if (showingGrid) {
+                if (needsHydration) {
                     hydrateProjectionMapIfNeeded(points)
                 }
             }
@@ -531,12 +591,15 @@ class MapViewModel(
 
     fun setSheetShowingGrid(showingGrid: Boolean) {
         isSheetShowingGridState.value = showingGrid
+        if (showingGrid) {
+            needsProjectionHydrationState.value = true
+        }
     }
 
     fun applyDateRange(selection: DateRangeSelection) {
         if (dateRangeState.value != selection) {
             dateRangeState.value = selection
-            selectedClusterIdsState.value = null
+            stackSheetIdsState.value = null
         }
     }
 
@@ -544,12 +607,58 @@ class MapViewModel(
         applyDateRange(DateRangeSelection())
     }
 
-    fun selectClusterItemIds(cloudIds: Set<String>) {
-        selectedClusterIdsState.value = cloudIds.toImmutableSet()
+    fun openStackSheet(cloudIds: Set<String>) {
+        if (cloudIds.isEmpty()) return
+        needsProjectionHydrationState.value = true
+        stackSheetIdsState.value = cloudIds.toImmutableSet()
     }
 
-    fun clearClusterSelection() {
-        selectedClusterIdsState.value = null
+    fun dismissStackSheet() {
+        stackSheetIdsState.value = null
+    }
+
+    fun openStackItemInViewer(stackCloudIds: Set<String>) {
+        val snapshot = projectionSnapshotState.value.byCloudId
+        val targetPoints = derivedPointsState.value.filter { it.cloudId in stackCloudIds }
+        val slice = buildSortedSlice(targetPoints, snapshot)
+        if (slice.isNotEmpty()) {
+            projectionSource.setItems(slice)
+        }
+        stackSheetIdsState.value = null
+    }
+
+    suspend fun prepareItemForViewer(cloudId: String): String {
+        needsProjectionHydrationState.value = true
+        val allPoints = mapRepository.points.value
+        if (allPoints != null && projectionSnapshotState.value.byCloudId.isEmpty() && allPoints.isNotEmpty()) {
+            hydrateProjectionMapIfNeeded(allPoints)
+        }
+        val snapshot = projectionSnapshotState.value.byCloudId
+        val inView = inViewPointsState.value
+        val targetPoints = if (inView.any { it.cloudId == cloudId }) {
+            inView
+        } else {
+            val single = pointsByCloudId[cloudId]
+            if (single != null) listOf(single) else emptyList()
+        }
+        val slice = buildSortedSlice(targetPoints, snapshot)
+        if (slice.isNotEmpty()) {
+            projectionSource.setItems(slice)
+            return snapshot[cloudId]?.id ?: "$CLOUD_ID_PREFIX$cloudId"
+        }
+        val point = pointsByCloudId[cloudId]
+        if (point != null) {
+            val hydrated = remoteMediaHydrator.hydrateSeeds(
+                items = listOf(point.toRemoteMediaSeed()),
+                groupingMode = TimelineGroupingMode.BY_MONTH,
+                linkLocalCopies = true,
+            )
+            if (hydrated.isNotEmpty()) {
+                projectionSource.setItems(hydrated)
+                return hydrated.first().id
+            }
+        }
+        return "$CLOUD_ID_PREFIX$cloudId"
     }
 
     fun markerLookupFor(cloudId: String): MapMarkerThumbnailInfo? {
@@ -586,7 +695,7 @@ class MapViewModel(
     fun fitAll() {
         val points = derivedPointsState.value
         if (points.isEmpty()) return
-        selectedClusterIdsState.value = null
+        stackSheetIdsState.value = null
         _cameraCommand.value = MapCameraCommand(
             id = cameraCommandId.incrementAndGet(),
             camera = computeInitialMapCamera(points),
@@ -595,7 +704,7 @@ class MapViewModel(
     }
 
     fun flyTo(latitude: Double, longitude: Double, zoom: Double = FOCUS_ZOOM) {
-        selectedClusterIdsState.value = null
+        stackSheetIdsState.value = null
         _cameraCommand.value = MapCameraCommand(
             id = cameraCommandId.incrementAndGet(),
             camera = MapInitialCamera.Center(latitude = latitude, longitude = longitude, zoom = zoom),
@@ -730,7 +839,7 @@ class MapViewModel(
                                 )
                             }
                             projectionSource.setItems(persistentListOf())
-                        } else if (isSheetShowingGridState.value) {
+                        } else if (needsProjectionHydrationState.value) {
                             hydrateProjectionMapIfNeeded(points, force = currentForce)
                         }
                     },
@@ -816,10 +925,10 @@ class MapViewModel(
     private suspend fun handleCloudItemsChange(change: CloudItemsChange) {
         if (change.isEmpty) return
         if (change.deleted.isNotEmpty()) {
-            selectedClusterIdsState.value?.let { clusterIds ->
-                val remaining = clusterIds - change.deleted
-                if (remaining.size != clusterIds.size) {
-                    selectedClusterIdsState.value = remaining.takeIf { it.isNotEmpty() }?.toImmutableSet()
+            stackSheetIdsState.value?.let { stackIds ->
+                val remaining = stackIds - change.deleted
+                if (remaining.size != stackIds.size) {
+                    stackSheetIdsState.value = remaining.takeIf { it.isNotEmpty() }?.toImmutableSet()
                 }
             }
         }
@@ -878,9 +987,9 @@ class MapViewModel(
         val newCloudId = newId.removePrefix(CLOUD_ID_PREFIX).takeIf { newId.startsWith(CLOUD_ID_PREFIX) }
 
         if (oldCloudId != null && newCloudId != null && oldCloudId != newCloudId) {
-            selectedClusterIdsState.value?.let { clusterIds ->
-                if (oldCloudId in clusterIds) {
-                    selectedClusterIdsState.value = (clusterIds - oldCloudId + newCloudId).toImmutableSet()
+            stackSheetIdsState.value?.let { stackIds ->
+                if (oldCloudId in stackIds) {
+                    stackSheetIdsState.value = (stackIds - oldCloudId + newCloudId).toImmutableSet()
                 }
             }
         }
@@ -1002,6 +1111,14 @@ class MapViewModel(
     }
 
     private data class Viewport(val widthPx: Int = 0, val density: Float = 1f)
+
+    private data class StackSheetInput(
+        val stackIds: ImmutableSet<String>,
+        val filtered: ImmutableList<MapPhotoPoint>,
+        val snapshot: ProjectionSnapshot,
+        val viewport: Viewport,
+        val gridScale: TimelineGridScale,
+    )
 
     private data class MonthStats(
         val totalCount: Int = 0,

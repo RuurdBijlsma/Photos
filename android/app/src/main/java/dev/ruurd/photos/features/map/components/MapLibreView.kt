@@ -39,6 +39,8 @@ fun MapLibreView(
     stylePreset: MapStylePreset,
     modifier: Modifier = Modifier,
     initialCamera: MapInitialCamera? = null,
+    fitBoundsTopPaddingPx: Int? = null,
+    fitBoundsBottomPaddingPx: Int? = null,
     attributionBottomInset: Dp = 0.dp,
     onMapReady: (MapLibreMap) -> Unit = {},
     onStyleLoaded: (Style) -> Unit = {},
@@ -98,7 +100,13 @@ fun MapLibreView(
     LaunchedEffect(map, initialCamera) {
         val currentMap = map ?: return@LaunchedEffect
         if (!handle.isActive || initialCamera == null) return@LaunchedEffect
-        applyMapCamera(currentMap, initialCamera, animate = false)
+        applyMapCamera(
+            map = currentMap,
+            camera = initialCamera,
+            animate = false,
+            topPaddingPx = fitBoundsTopPaddingPx,
+            bottomPaddingPx = fitBoundsBottomPaddingPx,
+        )
     }
 
     DisposableEffect(map) {
@@ -217,6 +225,8 @@ fun applyMapCamera(
     map: MapLibreMap,
     camera: MapInitialCamera,
     animate: Boolean,
+    topPaddingPx: Int? = null,
+    bottomPaddingPx: Int? = null,
 ) {
     val maxAllowedZoom = MapLibreConstants.MAXIMUM_ZOOM.toDouble()
     when (camera) {
@@ -246,7 +256,17 @@ fun applyMapCamera(
                 )
                 if (animate) map.animateCamera(update) else map.moveCamera(update)
             } else {
-                val update = CameraUpdateFactory.newLatLngBounds(bounds, camera.paddingPx)
+                val update = if (topPaddingPx != null || bottomPaddingPx != null) {
+                    CameraUpdateFactory.newLatLngBounds(
+                        bounds,
+                        camera.paddingPx,
+                        topPaddingPx ?: camera.paddingPx,
+                        camera.paddingPx,
+                        bottomPaddingPx ?: camera.paddingPx,
+                    )
+                } else {
+                    CameraUpdateFactory.newLatLngBounds(bounds, camera.paddingPx)
+                }
                 map.setMaxZoomPreference(camera.maxZoom)
                 if (animate) {
                     map.animateCamera(

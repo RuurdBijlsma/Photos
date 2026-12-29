@@ -200,6 +200,22 @@ fun computeInitialMapCamera(
     )
 }
 
+fun areMapCoordinatesCoLocated(
+    coordinates: List<Pair<Double, Double>>,
+    epsilonDegrees: Double = CO_LOCATED_DEGREES_EPS,
+): Boolean {
+    if (coordinates.size < 2) return true
+    val minLat = coordinates.minOf { it.first }
+    val maxLat = coordinates.maxOf { it.first }
+    val minLon = coordinates.minOf { it.second }
+    val maxLon = coordinates.maxOf { it.second }
+    if (maxLat - minLat > epsilonDegrees) return false
+    val lonSpan = maxLon - minLon
+    return lonSpan <= epsilonDegrees || (360.0 - lonSpan) <= epsilonDegrees
+}
+
+const val CO_LOCATED_DEGREES_EPS = 5e-5
+
 fun buildMapPhotoFeatureCollection(points: List<MapPhotoPoint>): FeatureCollection = FeatureCollection.fromFeatures(
     points.map { point ->
         Feature.fromGeometry(Point.fromLngLat(point.longitude, point.latitude)).apply {

@@ -181,7 +181,7 @@ class MapViewModelTest {
     }
 
     @Test
-    fun `date filter uses local wall clock day and clears cluster selection`() = testScope.runTest {
+    fun `date filter uses local wall clock day and clears stack sheet`() = testScope.runTest {
         // 2024-06-10 23:30 UTC is 2024-06-11 01:30 in UTC+02:00.
         val lateNightUtc = Instant.parse("2024-06-10T23:30:00Z").toEpochMilli()
         val points = listOf(
@@ -203,10 +203,10 @@ class MapViewModelTest {
         backgroundScope.launch { viewModel.uiState.collect {} }
         runCurrent()
 
-        viewModel.selectClusterItemIds(setOf("plus2", "utc"))
+        viewModel.openStackSheet(setOf("plus2", "utc"))
         viewModel.setSheetShowingGrid(true)
         runCurrent()
-        assertTrue(viewModel.uiState.value.isClusterSelected)
+        assertNotNull(viewModel.uiState.value.stackSheet)
 
         viewModel.applyDateRange(
             DateRangeSelection(
@@ -218,7 +218,7 @@ class MapViewModelTest {
         )
         runCurrent()
 
-        assertFalse(viewModel.uiState.value.isClusterSelected)
+        assertNull(viewModel.uiState.value.stackSheet)
         assertEquals(1, viewModel.uiState.value.filteredCount)
         val loaded = viewModel.projectionSource.state.value as TimelineProjectionState.Loaded
         assertEquals(listOf("plus2"), loaded.items.map { it.cloudId })
@@ -289,29 +289,64 @@ class MapViewModelTest {
     }
 
     @Test
-    fun `cluster selection filters slice and clear restores viewport items`() = testScope.runTest {
+    fun `stack sheet stays separate from in view sheet and pushes stack slice on viewer open`() = testScope.runTest {
         val points = listOf(
             point("a", lat = 52.37, lon = 4.90, sortTimestamp = 3_000L, yearMonth = 202405),
-            point("b", lat = 52.38, lon = 4.91, sortTimestamp = 2_000L, yearMonth = 202405),
+            point("b", lat = 52.37, lon = 4.90, sortTimestamp = 2_000L, yearMonth = 202405),
             point("c", lat = 52.39, lon = 4.92, sortTimestamp = 1_000L, yearMonth = 202405),
         )
         val mapRepo = FakeMapRepository(results = mutableListOf(Result.success(points)))
         val viewModel = createViewModel(mapRepo = mapRepo)
         backgroundScope.launch { viewModel.uiState.collect {} }
-        viewModel.setSheetShowingGrid(true)
         runCurrent()
 
-        viewModel.selectClusterItemIds(setOf("b"))
+        viewModel.openStackSheet(setOf("a", "b"))
         runCurrent()
-        assertEquals(1, viewModel.uiState.value.inViewCount)
-        assertTrue(viewModel.uiState.value.isClusterSelected)
-        val clusterLoaded = viewModel.projectionSource.state.value as TimelineProjectionState.Loaded
-        assertEquals(listOf("b"), clusterLoaded.items.map { it.cloudId })
 
-        viewModel.clearClusterSelection()
-        runCurrent()
+        // Main sheet count remains viewport-based, while the modal stack sheet holds only the stack.
         assertEquals(3, viewModel.uiState.value.inViewCount)
-        assertFalse(viewModel.uiState.value.isClusterSelected)
+        val stackSheet = viewModel.uiState.value.stackSheet
+        assertNotNull(stackSheet)
+        assertEquals(2, stackSheet!!.itemCount)
+        assertFalse(stackSheet.isLoading)
+        assertEquals(setOf("cloud_a", "cloud_b"), stackSheet.layout.itemOffsets.keys)
+
+        viewModel.openStackItemInViewer(stackSheet.cloudIds)
+        runCurrent()
+        assertNull(viewModel.uiState.value.stackSheet)
+        val viewerLoaded = viewModel.projectionSource.state.value as TimelineProjectionState.Loaded
+        assertEquals(listOf("a", "b"), viewerLoaded.items.map { it.cloudId })
+    }
+
+    @Test
+    fun `prepareItemForViewer hydrates on demand while sheet stays collapsed`() = testScope.runTest {
+        val points = listOf(
+            point("local-backed", lat = 52.37, lon = 4.90, sortTimestamp = 2_000L, yearMonth = 202405),
+            point("cloud-only", lat = 52.38, lon = 4.91, sortTimestamp = 1_000L, yearMonth = 202405),
+        )
+        val mapRepo = FakeMapRepository(results = mutableListOf(Result.success(points)))
+        val mediaRepo = FakeMediaRepository().apply {
+            items["local-1"] = MediaEntity(
+                id = "local-1",
+                cloudId = "local-backed",
+                localContentUri = "content://media/1",
+                yearMonth = 202405,
+                sortTimestamp = 2_000L,
+                syncStatus = SyncStatus.SYNCED,
+            )
+        }
+        val viewModel = createViewModel(mapRepo = mapRepo, mediaRepo = mediaRepo)
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        runCurrent()
+
+        assertTrue(viewModel.projectionSource.state.value is TimelineProjectionState.Loading)
+
+        val resolvedId = viewModel.prepareItemForViewer("local-backed")
+        runCurrent()
+
+        assertEquals("local-1", resolvedId)
+        val loaded = viewModel.projectionSource.state.value as TimelineProjectionState.Loaded
+        assertEquals(listOf("local-backed", "cloud-only"), loaded.items.map { it.cloudId })
     }
 
     @Test
@@ -383,16 +418,16 @@ class MapViewModelTest {
         viewModel.setSheetShowingGrid(true)
         runCurrent()
 
-        viewModel.selectClusterItemIds(setOf("old", "drop"))
+        viewModel.openStackSheet(setOf("old", "drop"))
         runCurrent()
 
         coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = listOf("drop"))
         runCurrent()
-        assertEquals(setOf("old"), viewModel.uiState.value.selectedClusterItemIds)
+        assertEquals(setOf("old"), viewModel.uiState.value.stackSheet?.cloudIds)
 
         coordinator.onItemIdRedirected("cloud_old", "cloud_new")
         runCurrent()
-        assertEquals(setOf("new"), viewModel.uiState.value.selectedClusterItemIds)
+        assertEquals(setOf("new"), viewModel.uiState.value.stackSheet?.cloudIds)
 
         mapRepo.markDirty()
         viewModel.onResume()

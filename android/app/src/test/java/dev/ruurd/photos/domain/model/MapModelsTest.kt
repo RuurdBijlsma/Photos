@@ -216,6 +216,44 @@ class MapModelsTest {
     }
 
     @Test
+    fun `co-located coordinates helper handles empty single tight spread and anti meridian`() {
+        assertTrue(areMapCoordinatesCoLocated(emptyList()))
+        assertTrue(areMapCoordinatesCoLocated(listOf(52.37000 to 4.90000)))
+        assertTrue(
+            areMapCoordinatesCoLocated(
+                listOf(
+                    52.37000 to 4.90000,
+                    52.37003 to 4.90004,
+                ),
+            ),
+        )
+        assertFalse(
+            areMapCoordinatesCoLocated(
+                listOf(
+                    52.37000 to 4.90000,
+                    52.37100 to 4.90000,
+                ),
+            ),
+        )
+        assertTrue(
+            areMapCoordinatesCoLocated(
+                listOf(
+                    10.0 to 179.99999,
+                    10.0 to -179.99999,
+                ),
+            ),
+        )
+        assertFalse(
+            areMapCoordinatesCoLocated(
+                listOf(
+                    10.0 to 179.9,
+                    10.0 to -179.9,
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `feature collection preserves order and carries only minimal properties`() {
         val collection = buildMapPhotoFeatureCollection(
             listOf(

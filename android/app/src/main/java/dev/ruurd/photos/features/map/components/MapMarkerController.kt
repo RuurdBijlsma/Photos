@@ -1,6 +1,7 @@
 package dev.ruurd.photos.features.map.components
 
 import android.content.Context
+import android.graphics.PointF
 import android.graphics.RectF
 import androidx.compose.runtime.Immutable
 import coil3.ImageLoader
@@ -13,7 +14,9 @@ import coil3.size.Size
 import coil3.toBitmap
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.MediaStoreThumbnail
+import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.model.MapInitialCamera
+import dev.ruurd.photos.domain.model.areMapCoordinatesCoLocated
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +50,6 @@ data class MapMarkerThumbnailInfo(
  * - Populates a small viewport-only display [GeoJsonSource] so `SymbolLayer` can reference `thumbId`.
  * - Fetches thumbnails through Coil (`heightPx = 144`, `bypassPlatformThumbnail = false`,
  *   `allowHardware(false)`, `memoryCachePolicy(CachePolicy.DISABLED)`) bounded by [Semaphore].
- * - Keeps selected marker/cluster ring in a separate 1-feature highlight source.
  */
 class MapMarkerController(
     private val context: Context,
@@ -254,10 +256,9 @@ class MapMarkerController(
         map: MapLibreMap,
         style: Style,
         point: LatLng,
-        onSelectCluster: (cloudIds: Set<String>) -> Unit,
-        onSelectItem: (cloudId: String) -> Unit,
-        onClearSelection: () -> Unit,
         onExpandCluster: (camera: MapInitialCamera) -> Unit,
+        onOpenStack: (cloudIds: Set<String>) -> Unit,
+        onOpenItem: (cloudId: String) -> Unit,
     ) {
         if (disposed || currentStyle !== style) return
         val source = style.getSourceAs<GeoJsonSource>(MapLayerIds.CLUSTERED_PHOTOS_SOURCE) ?: return
@@ -270,60 +271,184 @@ class MapMarkerController(
             screenPoint.y + tapPadPx,
         )
 
-        val clusterHit = map.queryRenderedFeatures(tapRect, MapLayerIds.CLUSTER_HIT_LAYER)
-            .firstOrNull()
-        if (clusterHit != null) {
-            val pointCount = clusterHit.numberProperty(PROP_POINT_COUNT)?.toInt() ?: 0
-            val geometry = clusterHit.geometry() as? Point
-            if (pointCount > CLUSTER_EXPAND_THRESHOLD && geometry != null) {
-                val expansionZoom = runCatching {
-                    source.getClusterExpansionZoom(clusterHit).toDouble()
-                }.getOrElse { (map.cameraPosition.zoom + 2.0).coerceAtMost(18.0) }
+        val clusterHits = map.queryRenderedFeatures(tapRect, MapLayerIds.CLUSTER_HIT_LAYER)
+        if (clusterHits.isNotEmpty()) {
+            val clusterHit = closestFeatureTo(map, screenPoint, clusterHits) ?: return
+            handleClusterClick(
+                map = map,
+                source = source,
+                clusterHit = clusterHit,
+                onExpandCluster = onExpandCluster,
+                onOpenStack = onOpenStack,
+            )
+            return
+        }
+
+        val pointHits = map.queryRenderedFeatures(tapRect, MapLayerIds.UNCLUSTERED_HIT_LAYER)
+        if (pointHits.isNotEmpty()) {
+            handleUnclusteredClick(
+                map = map,
+                screenPoint = screenPoint,
+                pointHits = pointHits,
+                onOpenStack = onOpenStack,
+                onOpenItem = onOpenItem,
+            )
+        }
+    }
+
+    private fun handleClusterClick(
+        map: MapLibreMap,
+        source: GeoJsonSource,
+        clusterHit: Feature,
+        onExpandCluster: (camera: MapInitialCamera) -> Unit,
+        onOpenStack: (cloudIds: Set<String>) -> Unit,
+    ) {
+        val pointCount = clusterHit.numberProperty(PROP_POINT_COUNT)?.toInt() ?: 0
+        val clusterPoint = clusterHit.geometry() as? Point ?: return
+        val currentZoom = map.cameraPosition.zoom
+        val hasFullLeaves = pointCount <= MAX_CLUSTER_LEAVES_FOR_BOUNDS
+        val fetchLimit = pointCount.coerceIn(1, MAX_CLUSTER_LEAVES_FOR_BOUNDS)
+
+        val leaves = runCatching {
+            source.getClusterLeaves(clusterHit, fetchLimit.toLong(), 0L).features()
+        }.getOrNull().orEmpty()
+        val coords = leaves.mapNotNull { leaf ->
+            (leaf.geometry() as? Point)?.let { it.latitude() to it.longitude() }
+        }
+        val sampledCoLocated = coords.isNotEmpty() && areMapCoordinatesCoLocated(coords)
+
+        if (hasFullLeaves && (sampledCoLocated || currentZoom >= CLUSTER_MAX_EXPAND_ZOOM - 0.1)) {
+            val leafIds = leaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
+            if (leafIds.isNotEmpty()) {
+                onOpenStack(leafIds)
+                return
+            }
+        }
+
+        if (!hasFullLeaves && (sampledCoLocated || currentZoom >= CLUSTER_MAX_EXPAND_ZOOM - 0.1)) {
+            val allLeaves = runCatching {
+                source.getClusterLeaves(clusterHit, pointCount.toLong(), 0L).features()
+            }.getOrNull().orEmpty()
+            val allCoords = allLeaves.mapNotNull { leaf ->
+                (leaf.geometry() as? Point)?.let { it.latitude() to it.longitude() }
+            }
+            if ((allCoords.isNotEmpty() && areMapCoordinatesCoLocated(allCoords)) ||
+                currentZoom >= CLUSTER_MAX_EXPAND_ZOOM - 0.1
+            ) {
+                val leafIds = allLeaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
+                if (leafIds.isNotEmpty()) {
+                    onOpenStack(leafIds)
+                    return
+                }
+            }
+        }
+
+        val expansionZoom = runCatching {
+            source.getClusterExpansionZoom(clusterHit).toDouble()
+        }.getOrElse { (currentZoom + 2.0).coerceAtMost(CLUSTER_MAX_EXPAND_ZOOM) }
+            .coerceAtMost(CLUSTER_MAX_EXPAND_ZOOM)
+
+        if (hasFullLeaves && coords.size >= 2) {
+            val minLat = coords.minOf { it.first }
+            val maxLat = coords.maxOf { it.first }
+            val minLon = coords.minOf { it.second }
+            val maxLon = coords.maxOf { it.second }
+            if (maxLon - minLon <= 180.0) {
+                if (currentZoom + 0.1 >= expansionZoom && expansionZoom >= CLUSTER_MAX_EXPAND_ZOOM) {
+                    val leafIds = leaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
+                    if (leafIds.isNotEmpty()) {
+                        onOpenStack(leafIds)
+                        return
+                    }
+                }
                 onExpandCluster(
-                    MapInitialCamera.Center(
-                        latitude = geometry.latitude(),
-                        longitude = geometry.longitude(),
-                        zoom = expansionZoom,
+                    MapInitialCamera.FitBounds(
+                        bounds = MapBounds(west = minLon, south = minLat, east = maxLon, north = maxLat),
+                        paddingPx = CLUSTER_FIT_PADDING_PX,
+                        maxZoom = CLUSTER_MAX_EXPAND_ZOOM,
                     ),
                 )
                 return
             }
+        }
 
-            if (geometry != null) {
-                setHighlight(style, geometry, isCluster = true)
-            }
-            val leaves = runCatching {
-                source.getClusterLeaves(clusterHit, pointCount.coerceAtLeast(1).toLong(), 0L).features()
-            }.getOrNull().orEmpty()
-            val leafIds = leaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
-            if (leafIds.isNotEmpty()) {
-                onSelectCluster(leafIds)
-            }
+        onExpandCluster(
+            MapInitialCamera.Center(
+                latitude = clusterPoint.latitude(),
+                longitude = clusterPoint.longitude(),
+                zoom = maxOf(expansionZoom, (currentZoom + 1.0).coerceAtMost(CLUSTER_MAX_EXPAND_ZOOM)),
+            ),
+        )
+    }
+
+    private fun handleUnclusteredClick(
+        map: MapLibreMap,
+        screenPoint: PointF,
+        pointHits: List<Feature>,
+        onOpenStack: (cloudIds: Set<String>) -> Unit,
+        onOpenItem: (cloudId: String) -> Unit,
+    ) {
+        val closest = closestFeatureTo(map, screenPoint, pointHits) ?: return
+        val closestId = closest.getStringProperty(PROP_ID) ?: return
+        val closestGeo = closest.geometry() as? Point
+        if (closestGeo == null) {
+            onOpenItem(closestId)
             return
         }
 
-        val pointHit = map.queryRenderedFeatures(tapRect, MapLayerIds.UNCLUSTERED_HIT_LAYER)
-            .firstOrNull()
-        if (pointHit != null) {
-            val cloudId = pointHit.getStringProperty(PROP_ID)
-            val geometry = pointHit.geometry() as? Point
-            if (cloudId != null) {
-                if (geometry != null) {
-                    setHighlight(style, geometry, isCluster = false)
-                }
-                onSelectItem(cloudId)
-                return
+        val closestScreen = map.projection.toScreenLocation(
+            LatLng(closestGeo.latitude(), closestGeo.longitude()),
+        )
+        val stackRadiusPx = STACK_OVERLAP_DISTANCE_DP * density
+        val stackRadiusSq = stackRadiusPx * stackRadiusPx
+
+        val stackedIds = LinkedHashSet<String>()
+        stackedIds.add(closestId)
+        for (candidate in pointHits) {
+            val id = candidate.getStringProperty(PROP_ID) ?: continue
+            if (id == closestId) continue
+            val geo = candidate.geometry() as? Point ?: continue
+            val candidateScreen = map.projection.toScreenLocation(LatLng(geo.latitude(), geo.longitude()))
+            val dx = candidateScreen.x - closestScreen.x
+            val dy = candidateScreen.y - closestScreen.y
+            val isCloseOnScreen = (dx * dx + dy * dy) <= stackRadiusSq
+            val isCoLocated = areMapCoordinatesCoLocated(
+                listOf(
+                    closestGeo.latitude() to closestGeo.longitude(),
+                    geo.latitude() to geo.longitude(),
+                ),
+            )
+            if (isCloseOnScreen || isCoLocated) {
+                stackedIds.add(id)
             }
         }
 
-        clearHighlight(style)
-        onClearSelection()
+        if (stackedIds.size > 1) {
+            onOpenStack(stackedIds)
+        } else {
+            onOpenItem(closestId)
+        }
     }
 
-    fun clearHighlight(style: Style?) {
-        if (style == null || currentStyle !== style) return
-        style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKER_HIGHLIGHT_SOURCE)
-            ?.setGeoJson(EMPTY_HIGHLIGHT_FEATURES)
+    private fun closestFeatureTo(
+        map: MapLibreMap,
+        target: PointF,
+        features: List<Feature>,
+    ): Feature? {
+        var best: Feature? = null
+        var bestDistSq = Float.MAX_VALUE
+        for (feature in features) {
+            val geo = feature.geometry() as? Point ?: continue
+            val screen = map.projection.toScreenLocation(LatLng(geo.latitude(), geo.longitude()))
+            val dx = screen.x - target.x
+            val dy = screen.y - target.y
+            val distSq = dx * dx + dy * dy
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq
+                best = feature
+            }
+        }
+        return best ?: features.firstOrNull()
     }
 
     /**
@@ -371,15 +496,6 @@ class MapMarkerController(
         bitmapCache.clear()
         clusterPreviewCache.clear()
         currentStyle = null
-    }
-
-    private fun setHighlight(style: Style, point: Point, isCluster: Boolean) {
-        if (currentStyle !== style) return
-        val feature = Feature.fromGeometry(point).apply {
-            addBooleanProperty(PROP_IS_CLUSTER, isCluster)
-        }
-        style.getSourceAs<GeoJsonSource>(MapLayerIds.MARKER_HIGHLIGHT_SOURCE)
-            ?.setGeoJson(FeatureCollection.fromFeature(feature))
     }
 
     private fun queryVisibleFeatures(map: MapLibreMap): Pair<List<Feature>, List<Feature>> {
@@ -505,7 +621,6 @@ class MapMarkerController(
     )
 
     companion object {
-        const val CLUSTER_EXPAND_THRESHOLD = 500
         const val MARKER_FETCH_HEIGHT_PX = 144
         private const val LOG_TAG = "MapMarkerController"
         // LibavifDecoder uses 2 threads per decode, so 3 permits caps peak decode threads at 6.
@@ -520,6 +635,10 @@ class MapMarkerController(
         private const val MARKER_BORDER_DP = 2f
         private const val MARKER_CORNER_DP = 8f
         private const val TAP_TARGET_PADDING_DP = 26f
+        private const val STACK_OVERLAP_DISTANCE_DP = 16f
+        private const val CLUSTER_FIT_PADDING_PX = 80
+        private const val MAX_CLUSTER_LEAVES_FOR_BOUNDS = 500
+        private const val CLUSTER_MAX_EXPAND_ZOOM = CLUSTER_MAX_ZOOM + 1.0
 
         const val PROP_ID = "id"
         const val PROP_KEY = "key"
@@ -531,7 +650,5 @@ class MapMarkerController(
         const val PROP_POINT_COUNT = "point_count"
         const val PROP_CLUSTER_ID = "cluster_id"
         const val PROP_COUNT_LABEL = "countLabel"
-
-        private val EMPTY_HIGHLIGHT_FEATURES: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
     }
 }
