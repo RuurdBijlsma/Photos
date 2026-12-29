@@ -32,10 +32,26 @@ enum class MapStylePreset(
     val storageKey: String,
     val styleUrl: String?,
     val glyphFont: String,
+    val isDark: Boolean,
 ) {
-    LIBERTY("liberty", "https://tiles.openfreemap.org/styles/liberty", "Noto Sans Bold"),
-    DARK_COLORFUL("dark_colorful", "https://tiles.versatiles.org/assets/styles/eclipse/style.json", "noto_sans_bold"),
-    SATELLITE("satellite", null, "Noto Sans Bold"),
+    LIBERTY(
+        storageKey = "liberty",
+        styleUrl = "https://tiles.openfreemap.org/styles/liberty",
+        glyphFont = "Noto Sans Bold",
+        isDark = false,
+    ),
+    DARK_COLORFUL(
+        storageKey = "dark_colorful",
+        styleUrl = "https://tiles.versatiles.org/assets/styles/eclipse/style.json",
+        glyphFont = "noto_sans_bold",
+        isDark = true,
+    ),
+    SATELLITE(
+        storageKey = "satellite",
+        styleUrl = null,
+        glyphFont = "Noto Sans Bold",
+        isDark = true,
+    ),
     ;
 
     companion object {

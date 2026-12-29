@@ -56,6 +56,7 @@ fun registerMapPhotoLayers(
     primaryColorArgb: Int,
     featureCollection: FeatureCollection?,
     density: Float = 1f,
+    badgePrimaryColorArgb: Int = primaryColorArgb,
 ) {
     removeMapPhotoLayers(style)
 
@@ -92,11 +93,11 @@ fun registerMapPhotoLayers(
 
     if (wantsClustered) {
         ensureSource(style, MapLayerIds.MARKERS_DISPLAY_SOURCE)
-        registerBadgePillImage(style, primaryColorArgb, density)
+        registerBadgePillImage(style, badgePrimaryColorArgb, density)
 
         style.addLayer(buildClusterHitLayer())
         style.addLayer(buildUnclusteredHitLayer())
-        style.addLayer(buildMarkersFallbackLayer(primaryColorArgb))
+        style.addLayer(buildMarkersFallbackLayer(badgePrimaryColorArgb))
         style.addLayer(buildMarkerThumbSymbolLayer())
         style.addLayer(buildClusterBadgeLayer(stylePreset.glyphFont))
     } else {

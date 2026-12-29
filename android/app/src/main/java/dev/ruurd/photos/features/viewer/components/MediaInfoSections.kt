@@ -70,6 +70,7 @@ import dev.ruurd.photos.domain.model.MediaInfoUiModel
 import dev.ruurd.photos.domain.model.MediaPersonUi
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.features.people.PersonAvatar
+import dev.ruurd.photos.ui.theme.photosColorScheme
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.delay
 
@@ -436,6 +437,9 @@ private fun MiniMapPreviewCard(
     val context = LocalContext.current
     val density = LocalDensity.current.density
     val isDark = isSystemInDarkTheme()
+    val mapPinColor = photosColorScheme(darkTheme = false).primary
+    val placeholderBg = photosColorScheme(darkTheme = isDark).surfaceContainerHighest
+    val placeholderIconTint = photosColorScheme(darkTheme = isDark).onSurfaceVariant.copy(alpha = 0.5f)
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
     val snapshotKey = remember(latitude, longitude, isDark, cardSize) {
         if (cardSize.width > 0 && cardSize.height > 0) {
@@ -477,7 +481,7 @@ private fun MiniMapPreviewCard(
             .fillMaxWidth()
             .height(MINI_MAP_HEIGHT_DP)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .background(placeholderBg)
             .onSizeChanged { size ->
                 if (size.width > 0 && size.height > 0 && size != cardSize) {
                     cardSize = size
@@ -502,19 +506,20 @@ private fun MiniMapPreviewCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            // Centered pin marker overlaid in Compose so theme color changes never invalidate snapshots.
+            // Centered pin marker overlaid in Compose using light-scheme primary so it stays
+            // saturated and high-contrast against its white border on both light and dark maps.
             Box(
                 modifier = Modifier
                     .size(20.dp)
                     .shadow(elevation = 4.dp, shape = CircleShape)
                     .border(width = 3.dp, color = Color.White, shape = CircleShape)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    .background(mapPinColor, CircleShape),
             )
         } else {
             Icon(
                 imageVector = Icons.Outlined.LocationOn,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                tint = placeholderIconTint,
                 modifier = Modifier.size(32.dp),
             )
         }
