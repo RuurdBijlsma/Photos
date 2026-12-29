@@ -129,10 +129,6 @@ fun LocationPickerDialog(
         }
     }
 
-    BackHandler {
-        if (!state.isSaving) onDismiss()
-    }
-
     LaunchedEffect(mapInstance, styleReady, selectedLatitude, selectedLongitude, coordinatesValid) {
         val map = mapInstance ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
@@ -161,6 +157,10 @@ fun LocationPickerDialog(
             usePlatformDefaultWidth = false,
         ),
     ) {
+        // Inside the Dialog composition so it registers on the dialog's back dispatcher.
+        BackHandler {
+            if (!state.isSaving) onDismiss()
+        }
         Surface(
             shape = RoundedCornerShape(PhotosRadii.Dialog),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
