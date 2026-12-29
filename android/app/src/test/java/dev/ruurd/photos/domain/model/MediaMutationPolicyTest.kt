@@ -470,7 +470,10 @@ class MediaMutationPolicyTest {
     fun `location editing requires owned online details on cloud items and permission-gated writable local photos`() {
         assertTrue(
             MediaMutationPolicy.canEditLocation(
-                item(), photo, localInfo = null, isOnline = true,
+                item(),
+                photo,
+                localInfo = null,
+                isOnline = true,
                 hasLocationPermission = false,
             ),
         )
@@ -485,7 +488,11 @@ class MediaMutationPolicyTest {
         )
         assertFalse(
             MediaMutationPolicy.canEditLocation(
-                item(), photo, null, isOnline = false, hasLocationPermission = true,
+                item(),
+                photo,
+                null,
+                isOnline = false,
+                hasLocationPermission = true,
             ),
         )
         assertFalse(
@@ -499,12 +506,21 @@ class MediaMutationPolicyTest {
         )
         assertFalse(
             MediaMutationPolicy.canEditLocation(
-                item(), details = null, localInfo = null, isOnline = true, hasLocationPermission = true,
+                item(),
+                details = null,
+                localInfo = null,
+                isOnline = true,
+                hasLocationPermission = true,
             ),
         )
         assertFalse(
             MediaMutationPolicy.canEditLocation(
-                item(), photo, null, isOnline = true, isOwned = false, hasLocationPermission = true,
+                item(),
+                photo,
+                null,
+                isOnline = true,
+                isOwned = false,
+                hasLocationPermission = true,
             ),
         )
         assertFalse(
@@ -529,14 +545,22 @@ class MediaMutationPolicyTest {
             assertTrue(
                 mime,
                 MediaMutationPolicy.canEditLocation(
-                    local, null, info, isOnline = false, hasLocationPermission = true,
+                    local,
+                    null,
+                    info,
+                    isOnline = false,
+                    hasLocationPermission = true,
                 ),
             )
             assertTrue(mime, MediaMutationPolicy.isLocalLocationWritable(local, info))
             assertFalse(
                 mime,
                 MediaMutationPolicy.canEditLocation(
-                    local, null, info, isOnline = false, hasLocationPermission = false,
+                    local,
+                    null,
+                    info,
+                    isOnline = false,
+                    hasLocationPermission = false,
                 ),
             )
         }
@@ -544,7 +568,11 @@ class MediaMutationPolicyTest {
             assertFalse(
                 mime,
                 MediaMutationPolicy.canEditLocation(
-                    local, null, LocalMediaInfo(mimeType = mime), true, hasLocationPermission = true,
+                    local,
+                    null,
+                    LocalMediaInfo(mimeType = mime),
+                    true,
+                    hasLocationPermission = true,
                 ),
             )
             assertFalse(mime, MediaMutationPolicy.isLocalLocationWritable(local, LocalMediaInfo(mimeType = mime)))
@@ -552,7 +580,11 @@ class MediaMutationPolicyTest {
         val localVideo = local.copy(isVideo = true)
         assertFalse(
             MediaMutationPolicy.canEditLocation(
-                localVideo, null, LocalMediaInfo(mimeType = "video/mp4"), true, hasLocationPermission = true,
+                localVideo,
+                null,
+                LocalMediaInfo(mimeType = "video/mp4"),
+                true,
+                hasLocationPermission = true,
             ),
         )
         assertFalse(

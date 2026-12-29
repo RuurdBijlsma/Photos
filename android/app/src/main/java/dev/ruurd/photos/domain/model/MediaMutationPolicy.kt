@@ -245,11 +245,10 @@ object MediaMutationPolicy {
         return UpdateMediaItemRequestDto(gps = gps)
     }
 
-    fun isValidCoordinates(latitude: Double, longitude: Double): Boolean =
-        latitude.isFinite() &&
-            longitude.isFinite() &&
-            latitude in -90.0..90.0 &&
-            longitude in -180.0..180.0
+    fun isValidCoordinates(latitude: Double, longitude: Double): Boolean = latitude.isFinite() &&
+        longitude.isFinite() &&
+        latitude in -90.0..90.0 &&
+        longitude in -180.0..180.0
 
     /** Matches `EditLocationCard.vue`: `52.3676° N, 4.9041° E`. */
     fun formatCardinalCoordinates(latitude: Double, longitude: Double): String? {

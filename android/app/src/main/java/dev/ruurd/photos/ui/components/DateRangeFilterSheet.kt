@@ -474,6 +474,7 @@ private fun HistogramRangeSlider(
                                         }
 
                                         dStart < dEnd -> HistogramDragTarget.START
+
                                         else -> HistogramDragTarget.END
                                     }
                                     activeTarget = dragTarget
