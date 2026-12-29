@@ -1,9 +1,20 @@
 package dev.ruurd.photos.features.map
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -11,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,14 +45,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.MyLocation
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,7 +63,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -68,6 +78,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +89,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -86,6 +100,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -114,6 +129,7 @@ import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.ui.components.DateRangeFilterHelpers
 import dev.ruurd.photos.ui.components.DateRangeFilterSheet
 import dev.ruurd.photos.ui.theme.PhotosRadii
+import dev.ruurd.photos.ui.theme.photosColorScheme
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -122,9 +138,17 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.LocationComponentOptions
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import java.text.NumberFormat
+import kotlin.math.abs
 
 @Stable
 class PendingMapFocusSignal {
@@ -169,7 +193,10 @@ fun MapScreen(
 
     val isDarkTheme = isSystemInDarkTheme()
     val resolvedStylePreset = resolveMapStylePreset(uiState.preferredStylePreset, isDarkTheme)
-    val primaryColorArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val mapColorScheme = photosColorScheme(darkTheme = resolvedStylePreset.isDark)
+    val mapLightColorScheme = photosColorScheme(darkTheme = false)
+    val dotsPrimaryColorArgb = mapColorScheme.primary.toArgb()
+    val badgePrimaryColorArgb = mapLightColorScheme.primary.toArgb()
     val context = LocalContext.current
     val density = LocalDensity.current.density
 
@@ -198,6 +225,39 @@ fun MapScreen(
     var lastPushedFeatureGen by remember { mutableLongStateOf(-1L) }
     var lastRegisteredLayerMode by remember { mutableStateOf<MapLayerMode?>(null) }
     var pendingViewerLaunchJob by remember { mutableStateOf<Job?>(null) }
+    var cameraBearing by remember { mutableDoubleStateOf(0.0) }
+    var hasLocationPermission by remember { mutableStateOf(hasMapLocationPermission(context)) }
+    var pendingZoomToLocation by remember { mutableStateOf(false) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasMapLocationPermission(context)
+        hasLocationPermission = granted
+        if (granted) {
+            val map = mapInstance
+            val style = activeStyle
+            if (map != null && style != null && style.isFullyLoaded) {
+                enableUserLocationDot(context, map, style)
+                if (pendingZoomToLocation) {
+                    pendingZoomToLocation = false
+                    zoomToUserLocation(
+                        context = context,
+                        map = map,
+                        onUnavailable = {
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Current location unavailable")
+                            }
+                        },
+                    )
+                }
+            }
+        } else {
+            pendingZoomToLocation = false
+        }
+    }
 
     val latestServerUrl by rememberUpdatedState(uiState.serverUrl)
     val markerController = remember(context, viewModel, density) {
@@ -263,8 +323,8 @@ fun MapScreen(
         }
     }
 
-    // Re-register GL source and layers when active style, layer mode, or theme colors change.
-    LaunchedEffect(activeStyle, uiState.layerMode, primaryColorArgb) {
+    // Re-register GL source and layers when active style, layer mode, or map-style colors change.
+    LaunchedEffect(activeStyle, uiState.layerMode, dotsPrimaryColorArgb, badgePrimaryColorArgb) {
         val style = activeStyle ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
         val previousMode = lastRegisteredLayerMode
@@ -272,9 +332,10 @@ fun MapScreen(
             style = style,
             stylePreset = resolvedStylePreset,
             layerMode = uiState.layerMode,
-            primaryColorArgb = primaryColorArgb,
+            primaryColorArgb = dotsPrimaryColorArgb,
             featureCollection = featureData.featureCollection,
             density = density,
+            badgePrimaryColorArgb = badgePrimaryColorArgb,
         )
         lastPushedFeatureGen = featureData.generation
         lastRegisteredLayerMode = uiState.layerMode
@@ -291,6 +352,14 @@ fun MapScreen(
         } else if (previousMode == MapLayerMode.MARKERS) {
             markerController.detachFromStyle(style)
         }
+    }
+
+    // Activate Google-Maps-style blue dot whenever style is ready and location permission is granted.
+    LaunchedEffect(mapInstance, activeStyle, hasLocationPermission) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val style = activeStyle ?: return@LaunchedEffect
+        if (!style.isFullyLoaded || !hasLocationPermission) return@LaunchedEffect
+        enableUserLocationDot(context, map, style)
     }
 
     // Update GeoJSON source only when the filtered dataset changes (never on pan/zoom).
@@ -451,6 +520,9 @@ fun MapScreen(
                         onCameraIdle = { bounds, _ ->
                             viewModel.onCameraIdle(bounds)
                         },
+                        onBearingChanged = { bearing ->
+                            cameraBearing = bearing
+                        },
                         onMapIdle = {
                             val map = mapInstance
                             val style = activeStyle
@@ -496,73 +568,124 @@ fun MapScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    MapFloatingTopBar(
-                        totalCount = uiState.totalCount,
-                        filteredCount = uiState.filteredCount,
-                        isLoading = uiState.isLoading || uiState.isRefreshing,
-                        hasDateFilter = !uiState.dateRange.isEmpty,
-                        onBack = onBack,
-                        onRefresh = viewModel::refresh,
-                        onOpenDateFilter = { showDateFilterSheet = true },
-                        onOpenLayers = { showLayersSheet = true },
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(
-                                top = statusBarHeight + 8.dp,
-                                start = 12.dp,
-                                end = 12.dp,
-                            ),
-                    )
-
-                    AnimatedVisibility(
-                        visible = !isSheetExpanded && uiState.filteredCount > 0,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = sheetPeekHeight + 16.dp),
-                    ) {
-                        SmallFloatingActionButton(
-                            onClick = viewModel::fitAll,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            shape = CircleShape,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MyLocation,
-                                contentDescription = "Fit all photos",
+                    // Overlay controls follow the map style's lightness (light vs dark),
+                    // independent of the app's system theme.
+                    MaterialTheme(colorScheme = mapColorScheme) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            MapFloatingTopBar(
+                                hasDateFilter = !uiState.dateRange.isEmpty,
+                                onBack = onBack,
+                                onOpenDateFilter = { showDateFilterSheet = true },
+                                onOpenLayers = { showLayersSheet = true },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .padding(
+                                        top = statusBarHeight + 12.dp,
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                    ),
                             )
-                        }
-                    }
 
-                    AnimatedVisibility(
-                        visible = uiState.isLoading && uiState.totalCount == 0,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(bottom = sheetPeekHeight / 2),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(PhotosRadii.Card),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shadowElevation = 4.dp,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            AnimatedVisibility(
+                                visible = !isSheetExpanded,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 16.dp, bottom = sheetPeekHeight + 16.dp),
                             ) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Text(
-                                    text = "Loading map…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    AnimatedVisibility(
+                                        visible = abs(cameraBearing) > 0.5 && abs(cameraBearing - 360.0) > 0.5,
+                                        enter = fadeIn() + scaleIn(),
+                                        exit = fadeOut() + scaleOut(),
+                                    ) {
+                                        MapCompassButton(
+                                            bearingDegrees = cameraBearing,
+                                            onClick = {
+                                                val map = mapInstance ?: return@MapCompassButton
+                                                val reset = CameraPosition.Builder(map.cameraPosition)
+                                                    .bearing(0.0)
+                                                    .tilt(0.0)
+                                                    .build()
+                                                map.animateCamera(CameraUpdateFactory.newCameraPosition(reset))
+                                            },
+                                        )
+                                    }
+
+                                    MapControlCircleButton(
+                                        onClick = {
+                                            val map = mapInstance ?: return@MapControlCircleButton
+                                            val style = activeStyle
+                                            if (hasMapLocationPermission(context)) {
+                                                hasLocationPermission = true
+                                                if (style != null && style.isFullyLoaded) {
+                                                    enableUserLocationDot(context, map, style)
+                                                }
+                                                zoomToUserLocation(
+                                                    context = context,
+                                                    map = map,
+                                                    onUnavailable = {
+                                                        coroutineScope.launch {
+                                                            snackbarHostState.showSnackbar(
+                                                                "Current location unavailable",
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            } else {
+                                                pendingZoomToLocation = true
+                                                locationPermissionLauncher.launch(
+                                                    arrayOf(
+                                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MyLocation,
+                                            contentDescription = "My location",
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = uiState.isLoading && uiState.totalCount == 0,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(bottom = sheetPeekHeight / 2),
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(PhotosRadii.Card),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shadowElevation = 4.dp,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = "Loading map…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -621,6 +744,7 @@ fun MapScreen(
             initialSelection = uiState.dateRange,
             availableMonths = uiState.availableMonths,
             monthCounts = uiState.monthCounts,
+            onPreview = viewModel::applyDateRange,
             onApply = { selection ->
                 viewModel.applyDateRange(selection)
                 showDateFilterSheet = false
@@ -664,138 +788,213 @@ fun MapScreen(
 
 @Composable
 private fun MapFloatingTopBar(
-    totalCount: Int,
-    filteredCount: Int,
-    isLoading: Boolean,
     hasDateFilter: Boolean,
     onBack: () -> Unit,
-    onRefresh: () -> Unit,
     onOpenDateFilter: () -> Unit,
     onOpenLayers: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val countLabel = remember(totalCount, filteredCount, isLoading) {
-        val nf = NumberFormat.getIntegerInstance()
-        when {
-            isLoading && totalCount == 0 -> "Loading…"
-            totalCount == 0 -> "Map"
-            filteredCount != totalCount -> "${nf.format(filteredCount)} of ${nf.format(totalCount)}"
-            totalCount == 1 -> "1 item"
-            else -> "${nf.format(totalCount)} items"
-        }
-    }
-
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 2.dp,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
+        MapControlCircleButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                modifier = Modifier.size(22.dp),
+            )
         }
 
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 2.dp,
-            modifier = Modifier.weight(1f, fill = false),
-        ) {
-            Row(
-                modifier = Modifier
-                    .height(44.dp)
-                    .padding(start = 16.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                Text(
-                    text = countLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !isLoading,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "Refresh map",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        Surface(
-            shape = CircleShape,
-            color = if (hasDateFilter) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            shadowElevation = 2.dp,
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box {
-                IconButton(onClick = onOpenDateFilter, modifier = Modifier.size(44.dp)) {
+                MapControlCircleButton(
+                    onClick = onOpenDateFilter,
+                    containerColor = if (hasDateFilter) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (hasDateFilter) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                ) {
                     Icon(
-                        imageVector = Icons.Outlined.CalendarMonth,
+                        imageVector = Icons.Outlined.DateRange,
                         contentDescription = "Date range filter",
-                        tint = if (hasDateFilter) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        modifier = Modifier.size(22.dp),
                     )
                 }
                 if (hasDateFilter) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 8.dp)
-                            .size(8.dp)
+                            .padding(top = 6.dp, end = 6.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary),
                     )
                 }
             }
-        }
 
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 2.dp,
-        ) {
-            IconButton(onClick = onOpenLayers, modifier = Modifier.size(44.dp)) {
+            MapControlCircleButton(onClick = onOpenLayers) {
                 Icon(
                     imageVector = Icons.Outlined.Layers,
                     contentDescription = "Map layers and style",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
     }
 }
+
+@Composable
+private fun MapControlCircleButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor.copy(alpha = 0.94f),
+        contentColor = contentColor,
+        shadowElevation = 4.dp,
+        modifier = modifier.size(48.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun MapCompassButton(
+    bearingDegrees: Double,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MapControlCircleButton(
+        onClick = onClick,
+        modifier = modifier,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer { rotationZ = -bearingDegrees.toFloat() },
+        ) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val halfWidth = size.width * 0.16f
+            val tipMargin = size.height * 0.08f
+            val northPath = Path().apply {
+                moveTo(cx, tipMargin)
+                lineTo(cx + halfWidth, cy)
+                lineTo(cx - halfWidth, cy)
+                close()
+            }
+            val southPath = Path().apply {
+                moveTo(cx, size.height - tipMargin)
+                lineTo(cx + halfWidth, cy)
+                lineTo(cx - halfWidth, cy)
+                close()
+            }
+            drawPath(path = northPath, color = COMPASS_NORTH_COLOR)
+            drawPath(path = southPath, color = COMPASS_SOUTH_COLOR)
+        }
+    }
+}
+
+private fun hasMapLocationPermission(context: Context): Boolean {
+    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
+}
+
+@SuppressLint("MissingPermission")
+private fun enableUserLocationDot(
+    context: Context,
+    map: MapLibreMap,
+    style: Style,
+) {
+    if (!hasMapLocationPermission(context) || !style.isFullyLoaded) return
+    val locationComponent = map.locationComponent
+    if (!locationComponent.isLocationComponentActivated) {
+        val options = LocationComponentOptions.builder(context)
+            .foregroundTintColor(USER_LOCATION_DOT_COLOR)
+            .backgroundTintColor(android.graphics.Color.WHITE)
+            .accuracyColor(USER_LOCATION_ACCURACY_COLOR)
+            .accuracyAlpha(0.2f)
+            .elevation(4f)
+            .pulseEnabled(false)
+            .build()
+        val activationOptions = LocationComponentActivationOptions.builder(context, style)
+            .locationComponentOptions(options)
+            .useDefaultLocationEngine(true)
+            .build()
+        runCatching {
+            locationComponent.activateLocationComponent(activationOptions)
+        }
+    }
+    if (locationComponent.isLocationComponentActivated) {
+        locationComponent.isLocationComponentEnabled = true
+        locationComponent.cameraMode = CameraMode.NONE
+        locationComponent.renderMode = RenderMode.NORMAL
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun zoomToUserLocation(
+    context: Context,
+    map: MapLibreMap,
+    onUnavailable: () -> Unit,
+) {
+    if (!hasMapLocationPermission(context)) return
+    val componentLocation = runCatching {
+        if (map.locationComponent.isLocationComponentActivated) {
+            map.locationComponent.lastKnownLocation
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    val location: Location? = componentLocation ?: runCatching {
+        val lm = context.getSystemService(LocationManager::class.java) ?: return@runCatching null
+        listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER,
+        ).mapNotNull { provider ->
+            runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time }
+    }.getOrNull()
+
+    if (location == null) {
+        onUnavailable()
+        return
+    }
+    val update = CameraUpdateFactory.newCameraPosition(
+        CameraPosition.Builder()
+            .target(LatLng(location.latitude, location.longitude))
+            .zoom(USER_LOCATION_ZOOM)
+            .build(),
+    )
+    map.animateCamera(update)
+}
+
+private val COMPASS_NORTH_COLOR = Color(0xFFEF4444)
+private val COMPASS_SOUTH_COLOR = Color(0xFF94A3B8)
+private const val USER_LOCATION_DOT_COLOR = 0xFF1A73E8.toInt()
+private const val USER_LOCATION_ACCURACY_COLOR = 0xFF1A73E8.toInt()
+private const val USER_LOCATION_ZOOM = 14.0
 
 @Composable
 private fun MapSheetContent(
@@ -1106,7 +1305,10 @@ private fun MapLayersSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     FilterChip(
                         selected = preferredStylePreset == null,
                         onClick = { onStylePresetSelected(null) },

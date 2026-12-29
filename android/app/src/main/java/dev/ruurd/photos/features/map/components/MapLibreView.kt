@@ -45,6 +45,7 @@ fun MapLibreView(
     onMapReady: (MapLibreMap) -> Unit = {},
     onStyleLoaded: (Style) -> Unit = {},
     onCameraIdle: (bounds: MapBounds, zoom: Double) -> Unit = { _, _ -> },
+    onBearingChanged: (bearing: Double) -> Unit = {},
     onMapIdle: () -> Unit = {},
     onMapClick: (LatLng) -> Unit = {},
     onLowMemory: () -> Unit = {},
@@ -55,6 +56,7 @@ fun MapLibreView(
     val currentOnMapReady by rememberUpdatedState(onMapReady)
     val currentOnStyleLoaded by rememberUpdatedState(onStyleLoaded)
     val currentOnCameraIdle by rememberUpdatedState(onCameraIdle)
+    val currentOnBearingChanged by rememberUpdatedState(onBearingChanged)
     val currentOnMapIdle by rememberUpdatedState(onMapIdle)
     val currentOnMapClick by rememberUpdatedState(onMapClick)
     val currentOnLowMemory by rememberUpdatedState(onLowMemory)
@@ -128,8 +130,14 @@ fun MapLibreView(
                     ),
                     currentMap.cameraPosition.zoom,
                 )
+                currentOnBearingChanged(currentMap.cameraPosition.bearing)
+            }
+            val moveListener = MapLibreMap.OnCameraMoveListener {
+                if (!handle.isActive) return@OnCameraMoveListener
+                currentOnBearingChanged(currentMap.cameraPosition.bearing)
             }
             currentMap.addOnCameraIdleListener(listener)
+            currentMap.addOnCameraMoveListener(moveListener)
             val clickListener = MapLibreMap.OnMapClickListener { point ->
                 if (handle.isActive) {
                     currentOnMapClick(point)
@@ -139,6 +147,7 @@ fun MapLibreView(
             currentMap.addOnMapClickListener(clickListener)
             onDispose {
                 currentMap.removeOnCameraIdleListener(listener)
+                currentMap.removeOnCameraMoveListener(moveListener)
                 currentMap.removeOnMapClickListener(clickListener)
             }
         }
@@ -164,6 +173,7 @@ fun MapLibreView(
         val currentMap = map ?: return@LaunchedEffect
         if (!handle.isActive) return@LaunchedEffect
         val ui = currentMap.uiSettings
+        ui.isCompassEnabled = false
         ui.isAttributionEnabled = true
         ui.isLogoEnabled = true
         ui.setAttributionMargins(
