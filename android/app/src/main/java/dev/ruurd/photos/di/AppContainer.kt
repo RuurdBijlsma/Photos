@@ -89,6 +89,7 @@ import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EditMediaLocationUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.FreeUpSpaceUseCase
 import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
@@ -546,6 +547,18 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
 
     private val editMediaDateTimeUseCase: EditMediaDateTimeUseCase by lazy {
         EditMediaDateTimeUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            localFileOverwriteHelper = storage.localFileOverwriteHelper,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            mediaDetailsRepository = mediaDetailsRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+        )
+    }
+
+    private val editMediaLocationUseCase: EditMediaLocationUseCase by lazy {
+        EditMediaLocationUseCase(
             mediaRepository = mediaRepository,
             mediaMutationRepository = mediaMutationRepository,
             localFileOverwriteHelper = storage.localFileOverwriteHelper,
@@ -1087,6 +1100,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaMutationRepository = mediaMutationRepository,
                 rotateMediaUseCase = rotateMediaUseCase,
                 editMediaDateTimeUseCase = editMediaDateTimeUseCase,
+                editMediaLocationUseCase = editMediaLocationUseCase,
+                hasLocationPermissionProvider = { MediaPermissions.hasLocationAccess(context) },
                 mediaWriteConsent = mediaWriteConsent,
                 imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,

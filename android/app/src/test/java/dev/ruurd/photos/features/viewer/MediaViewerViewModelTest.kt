@@ -14,6 +14,7 @@ import dev.ruurd.photos.core.database.entity.UploadStatus
 import dev.ruurd.photos.core.image.FullResFileStore
 import dev.ruurd.photos.core.image.MediaImageRevisions
 import dev.ruurd.photos.core.image.MemoryCacheKeyRegistry
+import dev.ruurd.photos.core.network.dto.GpsEditDto
 import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.data.datasource.local.LocalFileOverwriteHelper
@@ -23,6 +24,7 @@ import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.domain.model.LocalMediaInfo
 import dev.ruurd.photos.domain.model.MediaDetails
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
+import dev.ruurd.photos.domain.model.PlaceDetails
 import dev.ruurd.photos.domain.model.VideoQuality
 import dev.ruurd.photos.domain.model.VideoUnavailableReason
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -34,6 +36,7 @@ import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EditMediaLocationUseCase
 import dev.ruurd.photos.domain.usecase.PassTwoReconciler
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
@@ -57,8 +60,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1910,6 +1915,539 @@ class MediaViewerViewModelTest {
     }
 
     @Test
+    fun `openLocationEditor uses server place for cloud items and sets initial coords`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    place = PlaceDetails(52.3676, 4.9041, name = "Amsterdam"),
+                ),
+            ),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        val editState = viewModel.uiState.value.locationEditState
+        assertNotNull(editState)
+        assertEquals("cloud_c1", editState!!.mediaId)
+        assertEquals(52.3676, editState.initialLatitude!!, 0.0)
+        assertEquals(4.9041, editState.initialLongitude!!, 0.0)
+        assertFalse(editState.isSaving)
+
+        viewModel.onPageChanged("anything")
+        assertNull(viewModel.uiState.value.locationEditState)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveLocationEdit on cloud-only item updates details and closes picker`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMutableMediaDetailsRepository(
+            mutableMapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    place = PlaceDetails(52.0, 4.0, name = "Amsterdam"),
+                ),
+            ),
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val useCase = EditMediaLocationUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+            fullResFileCache = FakeFullResFileStore(),
+            mediaDetailsRepository = detailsRepo,
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaMutationRepository = mutations,
+            editMediaLocationUseCase = useCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        assertEquals(52.0, viewModel.uiState.value.locationEditState?.initialLatitude!!, 0.0)
+        assertEquals(4.0, viewModel.uiState.value.locationEditState?.initialLongitude!!, 0.0)
+
+        detailsRepo.store["c1"] = MediaDetails(
+            cloudId = "c1",
+            place = PlaceDetails(53.0, 5.0, name = "Utrecht"),
+        )
+        viewModel.saveLocationEdit(53.0, 5.0)
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.locationEditState)
+        assertEquals(53.0, viewModel.uiState.value.detailsById["cloud_c1"]?.place?.latitude!!, 0.0)
+        assertFalse("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        assertEquals(
+            PatchField.Value(GpsEditDto(53.0, 5.0)),
+            mutations.updatedRequests.single().gps,
+        )
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveLocationEdit on local-only item updates localInfo immediately`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                sizeBytes = 100L,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val source = FakeLocalMediaInfoSource(
+            LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+        )
+        val overwrite = FakeRotationOverwriteHelper(writeGpsSize = 2048L)
+        val useCase = EditMediaLocationUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = FakeRotationMutationRepository(),
+            localFileOverwriteHelper = overwrite,
+            fullResFileCache = FakeFullResFileStore(),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = source,
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            editMediaLocationUseCase = useCase,
+            hasLocationPermissionProvider = { true },
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        assertNotNull(viewModel.uiState.value.locationEditState)
+        viewModel.saveLocationEdit(52.3676, 4.9041)
+        runCurrent()
+
+        assertEquals(
+            listOf(Triple("content://media/external/images/media/1", 52.3676, 4.9041)),
+            overwrite.writtenGps,
+        )
+        assertEquals(2048L, repo.getById("local_1")?.sizeBytes)
+        val localInfo = viewModel.uiState.value.localInfoById["local_1"]
+        assertEquals(52.3676, localInfo?.latitude!!, 0.0)
+        assertEquals(4.9041, localInfo.longitude!!, 0.0)
+        assertEquals(2048L, localInfo.sizeBytes)
+        assertNull(viewModel.uiState.value.locationEditState)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveLocationEdit remove clears localInfo coordinates`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val source = FakeLocalMediaInfoSource(
+            LocalMediaInfo(
+                fileName = "local.jpg",
+                mimeType = "image/jpeg",
+                latitude = 52.0,
+                longitude = 4.0,
+            ),
+        )
+        val overwrite = FakeRotationOverwriteHelper()
+        val useCase = EditMediaLocationUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = FakeRotationMutationRepository(),
+            localFileOverwriteHelper = overwrite,
+            fullResFileCache = FakeFullResFileStore(),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = source,
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            editMediaLocationUseCase = useCase,
+            hasLocationPermissionProvider = { true },
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        assertEquals(52.0, viewModel.uiState.value.locationEditState?.initialLatitude!!, 0.0)
+        assertEquals(4.0, viewModel.uiState.value.locationEditState?.initialLongitude!!, 0.0)
+        viewModel.saveLocationEdit(null, null)
+        runCurrent()
+
+        assertEquals(
+            listOf("content://media/external/images/media/1"),
+            overwrite.removedGpsUris,
+        )
+        val localInfo = viewModel.uiState.value.localInfoById["local_1"]
+        assertNull(localInfo?.latitude)
+        assertNull(localInfo?.longitude)
+        assertNull(viewModel.uiState.value.locationEditState)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveLocationEdit rejects active upload checked directly against Room even before flow updates`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val uploadQueue = FakeUploadQueueStore(emitFlowUpdates = false)
+        uploadQueue.upsert(
+            UploadQueueEntity(
+                mediaId = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                status = UploadStatus.QUEUED,
+            ),
+        )
+        val overwrite = FakeRotationOverwriteHelper()
+        val useCase = EditMediaLocationUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = FakeRotationMutationRepository(),
+            localFileOverwriteHelper = overwrite,
+            fullResFileCache = FakeFullResFileStore(),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            editMediaLocationUseCase = useCase,
+            hasLocationPermissionProvider = { true },
+            uploadQueueStore = uploadQueue,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        assertNotNull(viewModel.uiState.value.locationEditState)
+        uploadQueue.upsert(
+            UploadQueueEntity(
+                mediaId = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                status = UploadStatus.HASHING,
+            ),
+        )
+        assertFalse("local_1" in viewModel.uiState.value.activeTransferIds)
+
+        viewModel.saveLocationEdit(52.0, 4.0)
+        runCurrent()
+
+        val editState = viewModel.uiState.value.locationEditState
+        assertNotNull(editState)
+        assertFalse(editState!!.isSaving)
+        assertTrue(editState.errorMessage!!.contains("upload", ignoreCase = true))
+        assertTrue(overwrite.writtenGps.isEmpty())
+        assertTrue(viewModel.uiState.value.mutatingIds.isEmpty())
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `saveLocationEdit no-op closes picker without calling use case`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val detailsRepo = FakeMediaDetailsRepository(
+            mapOf(
+                "c1" to MediaDetails(
+                    cloudId = "c1",
+                    place = PlaceDetails(52.0, 4.0, name = "Amsterdam"),
+                ),
+            ),
+        )
+        val mutations = FakeRotationMutationRepository(newCloudId = "c1")
+        val useCase = EditMediaLocationUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+            fullResFileCache = FakeFullResFileStore(),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepo,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaMutationRepository = mutations,
+            editMediaLocationUseCase = useCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        assertNotNull(viewModel.uiState.value.locationEditState)
+        viewModel.saveLocationEdit(52.0, 4.0)
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.locationEditState)
+        assertEquals(0, mutations.updateCalls)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `openLocationEditor blocks local-only without ACCESS_MEDIA_LOCATION`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(
+                LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+            ),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            hasLocationPermissionProvider = { false },
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        val messages = mutableListOf<String>()
+        val collectJob = backgroundScope.launch {
+            viewModel.messages.collect { messages += it }
+        }
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        runCurrent()
+
+        assertNull(viewModel.uiState.value.locationEditState)
+        assertEquals(listOf("Allow location access to edit location"), messages)
+
+        collectJob.cancel()
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `onLocationPermissionGranted reloads local info and publishes coordinates`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "local_1",
+                localContentUri = "content://media/external/images/media/1",
+                sortTimestamp = 1000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.LOCAL_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val source = FakeLocalMediaInfoSource(
+            LocalMediaInfo(fileName = "local.jpg", mimeType = "image/jpeg"),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "local_1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = source,
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+        viewModel.onSettledPage("local_1")
+        runCurrent()
+        assertNull(viewModel.uiState.value.localInfoById["local_1"]?.latitude)
+
+        source.response = LocalMediaInfo(
+            fileName = "local.jpg",
+            mimeType = "image/jpeg",
+            latitude = 52.0,
+            longitude = 4.0,
+        )
+        viewModel.onLocationPermissionGranted()
+        runCurrent()
+
+        assertEquals(52.0, viewModel.uiState.value.localInfoById["local_1"]?.latitude!!, 0.0)
+        assertTrue(source.requestedUris.size >= 2)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
+    fun `openLocationEditor is ignored while a location commit holds mutatingIds`() = testScope.runTest {
+        val repo = FakeMediaRepository()
+        repo.upsert(
+            MediaEntity(
+                id = "cloud_c1",
+                cloudId = "c1",
+                sortTimestamp = 2000L,
+                yearMonth = 202611,
+                syncStatus = SyncStatus.CLOUD_ONLY,
+            ),
+        )
+        val store = TimelineProjectionStore(repo, backgroundScope, dispatchers)
+        runCurrent()
+
+        val gate = CompletableDeferred<String?>()
+        val mutations = FakeRotationMutationRepository(gate = gate)
+        val useCase = EditMediaLocationUseCase(
+            mediaRepository = repo,
+            mediaMutationRepository = mutations,
+            localFileOverwriteHelper = FakeRotationOverwriteHelper(),
+            fullResFileCache = FakeFullResFileStore(),
+        )
+        val viewModel = MediaViewerViewModel(
+            initialMediaId = "cloud_c1",
+            timelineProjectionStore = store,
+            mediaRepository = repo,
+            mediaDetailsRepository = detailsRepository,
+            fullResFileCache = FakeFullResFileStore(),
+            localMediaInfoReader = FakeLocalMediaInfoSource(),
+            mediaFileSharer = FakeMediaFileSharer(),
+            dispatchers = dispatchers,
+            mediaMutationRepository = mutations,
+            editMediaLocationUseCase = useCase,
+            appScope = backgroundScope,
+        )
+        runCurrent()
+
+        viewModel.openLocationEditor()
+        viewModel.saveLocationEdit(52.0, 4.0)
+        runCurrent()
+
+        assertTrue("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        val savingState = viewModel.uiState.value.locationEditState
+        assertNotNull(savingState)
+        assertTrue(savingState!!.isSaving)
+        viewModel.openLocationEditor()
+        assertEquals(savingState, viewModel.uiState.value.locationEditState)
+
+        gate.complete("c1")
+        runCurrent()
+
+        assertFalse("cloud_c1" in viewModel.uiState.value.mutatingIds)
+        assertNull(viewModel.uiState.value.locationEditState)
+        assertEquals(1, mutations.updateCalls)
+
+        viewModel.viewModelScope.cancel()
+        store.stop()
+    }
+
+    @Test
     fun `saveCaptionEdit trims text, clears blanks, patches details in place, and skips no-ops`() = testScope.runTest {
         val repo = FakeMediaRepository()
         repo.upsert(
@@ -3020,7 +3558,7 @@ private class FakeFullResFileStore(
 }
 
 private class FakeLocalMediaInfoSource(
-    private val response: LocalMediaInfo? = null,
+    var response: LocalMediaInfo? = null,
 ) : LocalMediaInfoSource {
     val requestedUris = mutableListOf<String>()
 
@@ -3097,9 +3635,13 @@ private class FakeRotationMutationRepository(
 
 private class FakeRotationOverwriteHelper(
     var overwriteResult: Long? = 100L,
+    var writeGpsSize: Long? = 100L,
+    var removeGpsSize: Long? = 100L,
 ) : LocalFileOverwriteHelper {
     val writtenOrientations = mutableListOf<Int>()
     val writtenDateTimes = mutableListOf<String>()
+    val writtenGps = mutableListOf<Triple<String, Double, Double>>()
+    val removedGpsUris = mutableListOf<String>()
 
     override suspend fun writeOrientation(contentUri: String, orientation: Int): Long {
         writtenOrientations += orientation
@@ -3113,6 +3655,16 @@ private class FakeRotationOverwriteHelper(
     ): Long {
         writtenDateTimes += exifDateTime
         return 100L
+    }
+
+    override suspend fun writeGps(contentUri: String, latitude: Double, longitude: Double): Long? {
+        writtenGps += Triple(contentUri, latitude, longitude)
+        return writeGpsSize
+    }
+
+    override suspend fun removeGps(contentUri: String): Long? {
+        removedGpsUris += contentUri
+        return removeGpsSize
     }
 
     override suspend fun overwriteFromCloud(
