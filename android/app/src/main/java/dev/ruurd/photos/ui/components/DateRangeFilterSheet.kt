@@ -25,10 +25,15 @@ import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -63,8 +68,14 @@ fun DateRangeFilterSheet(
     monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
     isRangesLoading: Boolean = false,
     onRetryLoadRanges: (() -> Unit)? = null,
+    onPreview: ((DateRangeSelection) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    val originalSelection = remember { initialSelection }
+    val latestOnPreview by rememberUpdatedState(onPreview)
+    var lastPreviewTimeMs by remember { mutableLongStateOf(0L) }
+    var trailingPreviewJob by remember { mutableStateOf<Job?>(null) }
     var activeGranularity by remember {
         mutableStateOf(
             when {
@@ -105,12 +116,51 @@ fun DateRangeFilterSheet(
     }
     var monthRange by remember(timelineBoundsKey) { mutableStateOf(initialMonthRange) }
 
+    fun monthRangeToSelection(range: ClosedFloatingPointRange<Float>): DateRangeSelection {
+        if (monthTimeline.isEmpty()) return DateRangeSelection()
+        val startIdx = range.start.roundToInt().coerceIn(0, monthTimeline.lastIndex)
+        val endIdx = range.endInclusive.roundToInt().coerceIn(startIdx, monthTimeline.lastIndex)
+        val startMonth = monthTimeline[startIdx].month
+        val endMonth = monthTimeline[endIdx].month
+        return DateRangeSelection(
+            startDate = startMonth.atDay(1),
+            endDate = endMonth.atEndOfMonth(),
+            startGranularity = DateFilterGranularity.MONTH,
+            endGranularity = DateFilterGranularity.MONTH,
+        )
+    }
+
+    fun emitThrottledPreview(range: ClosedFloatingPointRange<Float>, immediate: Boolean = false) {
+        val callback = latestOnPreview ?: return
+        val selection = monthRangeToSelection(range)
+        val now = System.currentTimeMillis()
+        if (immediate || now - lastPreviewTimeMs >= PREVIEW_THROTTLE_MS) {
+            trailingPreviewJob?.cancel()
+            trailingPreviewJob = null
+            lastPreviewTimeMs = now
+            callback(selection)
+        } else {
+            trailingPreviewJob?.cancel()
+            trailingPreviewJob = coroutineScope.launch {
+                delay(PREVIEW_THROTTLE_MS - (now - lastPreviewTimeMs))
+                lastPreviewTimeMs = System.currentTimeMillis()
+                latestOnPreview?.invoke(selection)
+            }
+        }
+    }
+
     val dayPickerState = rememberDateRangePickerState(
         initialSelectedStartDateMillis = initialSelection.startDate
             ?.let(DateRangeFilterHelpers::localDateToUtcEpochMillis),
         initialSelectedEndDateMillis = initialSelection.endDate
             ?.let(DateRangeFilterHelpers::localDateToUtcEpochMillis),
     )
+
+    val cancelAndRestore = {
+        trailingPreviewJob?.cancel()
+        latestOnPreview?.invoke(originalSelection)
+        onDismiss()
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -156,7 +206,13 @@ fun DateRangeFilterSheet(
                         monthTimeline = monthTimeline,
                         hasCountData = hasCountData,
                         sliderRange = monthRange,
-                        onSliderRangeChange = { monthRange = it },
+                        onSliderRangeChange = { newRange ->
+                            monthRange = newRange
+                            emitThrottledPreview(newRange, immediate = false)
+                        },
+                        onSliderRangeCommit = { finalRange ->
+                            emitThrottledPreview(finalRange, immediate = true)
+                        },
                         isRangesLoading = isRangesLoading,
                         onRetryLoadRanges = onRetryLoadRanges,
                         onSwitchToDayPicker = { activeGranularity = DateFilterGranularity.DAY },
@@ -195,31 +251,15 @@ fun DateRangeFilterSheet(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = cancelAndRestore) {
                         Text("Cancel")
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
+                            trailingPreviewJob?.cancel()
                             val result = when (activeGranularity) {
-                                DateFilterGranularity.MONTH -> {
-                                    if (monthTimeline.isEmpty()) {
-                                        DateRangeSelection()
-                                    } else {
-                                        val startIdx = monthRange.start.roundToInt()
-                                            .coerceIn(0, monthTimeline.lastIndex)
-                                        val endIdx = monthRange.endInclusive.roundToInt()
-                                            .coerceIn(startIdx, monthTimeline.lastIndex)
-                                        val startMonth = monthTimeline[startIdx].month
-                                        val endMonth = monthTimeline[endIdx].month
-                                        DateRangeSelection(
-                                            startDate = startMonth.atDay(1),
-                                            endDate = endMonth.atEndOfMonth(),
-                                            startGranularity = DateFilterGranularity.MONTH,
-                                            endGranularity = DateFilterGranularity.MONTH,
-                                        )
-                                    }
-                                }
+                                DateFilterGranularity.MONTH -> monthRangeToSelection(monthRange)
 
                                 DateFilterGranularity.DAY -> {
                                     val start = dayPickerState.selectedStartDateMillis
@@ -262,6 +302,7 @@ private fun MonthRangeSelectorContent(
     onRetryLoadRanges: (() -> Unit)?,
     onSwitchToDayPicker: () -> Unit,
     modifier: Modifier = Modifier,
+    onSliderRangeCommit: (ClosedFloatingPointRange<Float>) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         if (monthTimeline.isEmpty()) {
@@ -330,6 +371,9 @@ private fun MonthRangeSelectorContent(
             onRangeChange = { newStart, newEnd ->
                 onSliderRangeChange(newStart.toFloat()..newEnd.toFloat())
             },
+            onRangeCommit = { finalStart, finalEnd ->
+                onSliderRangeCommit(finalStart.toFloat()..finalEnd.toFloat())
+            },
         )
 
         Spacer(modifier = Modifier.height(4.dp))
@@ -361,6 +405,7 @@ private fun HistogramRangeSlider(
     endIdx: Int,
     onRangeChange: (startIdx: Int, endIdx: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onRangeCommit: (startIdx: Int, endIdx: Int) -> Unit = { _, _ -> },
 ) {
     val activeBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
     val inactiveBarColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
@@ -379,6 +424,7 @@ private fun HistogramRangeSlider(
     val latestStartIdx by rememberUpdatedState(startIdx)
     val latestEndIdx by rememberUpdatedState(endIdx)
     val latestOnRangeChange by rememberUpdatedState(onRangeChange)
+    val latestOnRangeCommit by rememberUpdatedState(onRangeCommit)
     var activeTarget by remember { mutableStateOf<HistogramDragTarget?>(null) }
 
     Canvas(
@@ -486,6 +532,7 @@ private fun HistogramRangeSlider(
                                 onDragEnd = {
                                     dragTarget = null
                                     activeTarget = null
+                                    latestOnRangeCommit(latestStartIdx, latestEndIdx)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     val currentTarget = dragTarget ?: return@detectHorizontalDragGestures
@@ -697,3 +744,4 @@ private val HANDLE_INSET_DP = 10.dp
 private val HANDLE_RADIUS_DP = 7.dp
 private val HANDLE_STICK_WIDTH_DP = 2.dp
 private val HANDLE_GRAB_RADIUS_DP = 28.dp
+private const val PREVIEW_THROTTLE_MS = 100L
