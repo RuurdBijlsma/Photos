@@ -215,7 +215,20 @@ class MapMarkerController(
                 displaySignature.add(DisplayFeatureSignature(key = key, pointCount = pointCount, thumbId = thumbId))
             }
 
-            // 2. Resolve unclustered points.
+            // 2. Resolve unclustered points with screen-space collapsing and a display cap so
+            // densely packed spots never flood MARKERS_DISPLAY_SOURCE or thrash the bitmap LRU.
+            val cellSizePx = (COLLAPSE_CELL_DP * density).coerceAtLeast(16f)
+            val occupiedCells = HashMap<Long, Int>()
+            var emittedCount = displayFeatures.size
+            for (feature in displayFeatures) {
+                val pt = feature.geometry() as? Point ?: continue
+                val screen = map.projection.toScreenLocation(LatLng(pt.latitude(), pt.longitude()))
+                val cellKey = screenCellKey(screen.x, screen.y, cellSizePx)
+                occupiedCells[cellKey] = -1 // Already occupied by a cluster.
+            }
+
+            val unclusteredGroups = ArrayList<UnclusteredDisplayGroup>()
+            val unclusteredGroupByCell = HashMap<Long, Int>()
             for (feature in allPointFeatures) {
                 val cloudId = feature.getStringProperty(PROP_ID) ?: continue
                 val isVideo = feature.getBooleanProperty(PROP_IS_VIDEO) ?: false
@@ -224,33 +237,76 @@ class MapMarkerController(
                 val key = "photo_$cloudId"
                 if (!seenKeys.add(key)) continue
 
-                val shape = resolveMarkerShape(isCluster = false, isVideo = isVideo)
-                val thumbId = markerImageId(shape, cloudId)
-                displayThumbIds.add(thumbId)
-                if (bitmapCache.get(thumbId) == null && thumbId !in pendingFetches) {
-                    val info = lookupThumbnail(cloudId) ?: MapMarkerThumbnailInfo(
+                val screen = map.projection.toScreenLocation(LatLng(point.latitude(), point.longitude()))
+                val cellKey = screenCellKey(screen.x, screen.y, cellSizePx)
+                if (occupiedCells[cellKey] == -1) {
+                    // Already visually covered by a cluster badge at the same screen cell.
+                    continue
+                }
+                val existingGroupIdx = unclusteredGroupByCell[cellKey]
+                if (existingGroupIdx != null) {
+                    unclusteredGroups[existingGroupIdx].count++
+                    continue
+                }
+                if (emittedCount >= MAX_DISPLAY_MARKERS) {
+                    break
+                }
+
+                unclusteredGroupByCell[cellKey] = unclusteredGroups.size
+                unclusteredGroups.add(
+                    UnclusteredDisplayGroup(
                         cloudId = cloudId,
-                        localContentUri = null,
                         isVideo = isVideo,
                         hasThumbnails = hasThumbnails,
+                        point = point,
+                        key = key,
+                        count = 1,
+                    ),
+                )
+                emittedCount++
+            }
+
+            for (group in unclusteredGroups) {
+                val isStack = group.count > 1
+                val shape = resolveMarkerShape(isCluster = isStack, isVideo = group.isVideo)
+                val thumbId = markerImageId(shape, group.cloudId)
+                displayThumbIds.add(thumbId)
+                if (bitmapCache.get(thumbId) == null && thumbId !in pendingFetches) {
+                    val info = lookupThumbnail(group.cloudId) ?: MapMarkerThumbnailInfo(
+                        cloudId = group.cloudId,
+                        localContentUri = null,
+                        isVideo = group.isVideo,
+                        hasThumbnails = group.hasThumbnails,
                     )
                     pendingFetches[thumbId] = shape to info
                 }
 
                 displayFeatures.add(
-                    Feature.fromGeometry(point).apply {
-                        addStringProperty(PROP_KEY, key)
+                    Feature.fromGeometry(group.point).apply {
+                        addStringProperty(PROP_KEY, group.key)
                         addStringProperty(PROP_THUMB_ID, thumbId)
-                        addStringProperty(PROP_CLOUD_ID, cloudId)
-                        addBooleanProperty(PROP_IS_CLUSTER, false)
-                        addBooleanProperty(PROP_IS_VIDEO, isVideo)
-                        addNumberProperty(PROP_POINT_COUNT, 1)
+                        addStringProperty(PROP_CLOUD_ID, group.cloudId)
+                        addBooleanProperty(PROP_IS_CLUSTER, isStack)
+                        addBooleanProperty(PROP_IS_VIDEO, !isStack && group.isVideo)
+                        addNumberProperty(PROP_POINT_COUNT, group.count)
+                        if (isStack) {
+                            addStringProperty(PROP_COUNT_LABEL, formatClusterCount(group.count))
+                        }
                     },
                 )
-                displaySignature.add(DisplayFeatureSignature(key = key, pointCount = 1, thumbId = thumbId))
+                displaySignature.add(
+                    DisplayFeatureSignature(key = group.key, pointCount = group.count, thumbId = thumbId),
+                )
             }
 
             if (!isStyleUsable(style, generation)) return@launch
+
+            // Cancel thumbnail fetches for markers that are no longer on screen so panning or
+            // zooming stops wasting decode permits on stale thumbnails.
+            val staleJobIds = thumbnailJobs.keys.filter { it !in displayThumbIds }
+            for (staleId in staleJobIds) {
+                thumbnailJobs.remove(staleId)?.cancel()
+            }
 
             if (displaySignature != lastDisplaySignature) {
                 lastDisplayFeatures = displayFeatures
@@ -347,6 +403,7 @@ class MapMarkerController(
         val pointCount = clusterHit.numberProperty(PROP_POINT_COUNT)?.toInt() ?: 0
         val clusterPoint = clusterHit.geometry() as? Point ?: return
         val currentZoom = map.cameraPosition.zoom
+        val maxExpandZoom = minOf(map.maxZoomLevel, CLUSTER_MAX_EXPAND_ZOOM)
         val hasFullLeaves = pointCount <= MAX_CLUSTER_LEAVES_FOR_BOUNDS
         val fetchLimit = pointCount.coerceIn(1, MAX_CLUSTER_LEAVES_FOR_BOUNDS)
 
@@ -358,7 +415,7 @@ class MapMarkerController(
         }
         val sampledCoLocated = coords.isNotEmpty() && areMapCoordinatesCoLocated(coords)
 
-        if (hasFullLeaves && (sampledCoLocated || currentZoom >= CLUSTER_MAX_EXPAND_ZOOM - 0.1)) {
+        if (hasFullLeaves && (sampledCoLocated || currentZoom >= maxExpandZoom - 0.1)) {
             val leafIds = leaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
             if (leafIds.isNotEmpty()) {
                 onOpenStack(leafIds)
@@ -366,7 +423,7 @@ class MapMarkerController(
             }
         }
 
-        if (!hasFullLeaves && (sampledCoLocated || currentZoom >= CLUSTER_MAX_EXPAND_ZOOM - 0.1)) {
+        if (!hasFullLeaves && (sampledCoLocated || currentZoom >= maxExpandZoom - 0.1)) {
             val allLeaves = runCatching {
                 source.getClusterLeaves(clusterHit, pointCount.toLong(), 0L).features()
             }.getOrNull().orEmpty()
@@ -374,7 +431,7 @@ class MapMarkerController(
                 (leaf.geometry() as? Point)?.let { it.latitude() to it.longitude() }
             }
             if ((allCoords.isNotEmpty() && areMapCoordinatesCoLocated(allCoords)) ||
-                currentZoom >= CLUSTER_MAX_EXPAND_ZOOM - 0.1
+                currentZoom >= maxExpandZoom - 0.1
             ) {
                 val leafIds = allLeaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
                 if (leafIds.isNotEmpty()) {
@@ -386,8 +443,8 @@ class MapMarkerController(
 
         val expansionZoom = runCatching {
             source.getClusterExpansionZoom(clusterHit).toDouble()
-        }.getOrElse { (currentZoom + 2.0).coerceAtMost(CLUSTER_MAX_EXPAND_ZOOM) }
-            .coerceAtMost(CLUSTER_MAX_EXPAND_ZOOM)
+        }.getOrElse { (currentZoom + 2.0).coerceAtMost(maxExpandZoom) }
+            .coerceAtMost(maxExpandZoom)
 
         if (hasFullLeaves && coords.size >= 2) {
             val minLat = coords.minOf { it.first }
@@ -395,7 +452,7 @@ class MapMarkerController(
             val minLon = coords.minOf { it.second }
             val maxLon = coords.maxOf { it.second }
             if (maxLon - minLon <= 180.0) {
-                if (currentZoom + 0.1 >= expansionZoom && expansionZoom >= CLUSTER_MAX_EXPAND_ZOOM) {
+                if (currentZoom + 0.1 >= expansionZoom && expansionZoom >= maxExpandZoom) {
                     val leafIds = leaves.mapNotNullTo(LinkedHashSet()) { it.getStringProperty(PROP_ID) }
                     if (leafIds.isNotEmpty()) {
                         onOpenStack(leafIds)
@@ -406,7 +463,7 @@ class MapMarkerController(
                     MapInitialCamera.FitBounds(
                         bounds = MapBounds(west = minLon, south = minLat, east = maxLon, north = maxLat),
                         paddingPx = CLUSTER_FIT_PADDING_PX,
-                        maxZoom = CLUSTER_MAX_EXPAND_ZOOM,
+                        maxZoom = maxExpandZoom,
                     ),
                 )
                 return
@@ -417,7 +474,7 @@ class MapMarkerController(
             MapInitialCamera.Center(
                 latitude = clusterPoint.latitude(),
                 longitude = clusterPoint.longitude(),
-                zoom = maxOf(expansionZoom, (currentZoom + 1.0).coerceAtMost(CLUSTER_MAX_EXPAND_ZOOM)),
+                zoom = maxOf(expansionZoom, (currentZoom + 1.0).coerceAtMost(maxExpandZoom)),
             ),
         )
     }
@@ -688,6 +745,21 @@ class MapMarkerController(
         val thumbId: String?,
     )
 
+    private class UnclusteredDisplayGroup(
+        val cloudId: String,
+        val isVideo: Boolean,
+        val hasThumbnails: Boolean,
+        val point: Point,
+        val key: String,
+        var count: Int,
+    )
+
+    private fun screenCellKey(x: Float, y: Float, cellSizePx: Float): Long {
+        val cx = (x / cellSizePx).toInt()
+        val cy = (y / cellSizePx).toInt()
+        return (cx.toLong() shl 32) or (cy.toLong() and 0xffffffffL)
+    }
+
     companion object {
         const val MARKER_FETCH_HEIGHT_PX = 144
         private const val LOG_TAG = "MapMarkerController"
@@ -705,6 +777,9 @@ class MapMarkerController(
         private const val MARKER_CORNER_DP = 8f
         private const val TAP_TARGET_PADDING_DP = 26f
         private const val STACK_OVERLAP_DISTANCE_DP = 16f
+        private const val COLLAPSE_CELL_DP = 24f
+        // Keep visible display markers safely below the bitmap LRU capacity (~150-180 bitmaps).
+        private const val MAX_DISPLAY_MARKERS = 150
         private const val CLUSTER_FIT_PADDING_PX = 80
         internal const val MAX_CLUSTER_LEAVES_FOR_BOUNDS = 500
         private const val CLUSTER_MAX_EXPAND_ZOOM = CLUSTER_MAX_ZOOM + 1.0

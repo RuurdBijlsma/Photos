@@ -369,13 +369,14 @@ private val MANAGED_LAYER_IDS = listOf(
 private val EMPTY_FEATURES: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
 private val HEATMAP_POINT_COLOR = Color.rgb(80, 30, 120)
 private val FALLBACK_PHOTO_FILL_COLOR = Color.argb(180, 36, 36, 42)
-internal const val CLUSTER_MAX_ZOOM = 17
+internal const val CLUSTER_MAX_ZOOM = 22
 private const val CLUSTER_RADIUS_PX = 48
 private const val CLUSTER_HIT_RADIUS_DP = 28f
 private const val UNCLUSTERED_HIT_RADIUS_DP = 22f
 
-// MapLibre excludes fully transparent layers from queryRenderedFeatures.
-private const val HIT_LAYER_OPACITY = 0.01f
+// MapLibre excludes fully transparent layers from queryRenderedFeatures, so keep a tiny non-zero
+// opacity that stays invisible even when several hit circles overlap.
+private const val HIT_LAYER_OPACITY = 0.001f
 private const val CLUSTER_FALLBACK_RADIUS_DP = 20f
 private const val PHOTO_FALLBACK_RADIUS_DP = 14f
 private const val BADGE_PILL_WIDTH_DP = 26f
