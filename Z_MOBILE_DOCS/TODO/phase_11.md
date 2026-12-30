@@ -7,7 +7,8 @@
     * **11B:** Android Explore/Places DTOs, Retrofit API, repository, domain models & grid scale.
     * **11C:** Visited Places carousel (`Collections → Places`), `SearchSuggestionKind.LOCATION` routing & optional overview note.
     * **11D:** `LocationDetailScreen` (`LocationDetailRoute`, MapLibre dots header with drill-down, `BY_MONTH` grid & `ViewerSource.Location`).
-    * **11E:** Explore tab (`MainDestination.EXPLORE`: Map card, Activity Histograms, Explore Browser & `ViewerSource.Explore`) & verification.
+    * **11E:** Explore tab shell (`MainDestination.EXPLORE`: Map card, `ExploreViewModel` & Activity Histograms).
+    * **11F:** Explore Browser, metric sort/pagination, 3-way `ViewerSource.Explore` wiring & end-to-end verification.
 
 ---
 
@@ -37,9 +38,10 @@
     * Select the exact same timestamp/offset SQL expressions used in `common_services/src/api/timeline/sync.rs` (safe and non-null given `CHECK (width > 0)`, `CHECK (height > 0)`, `sort_timestamp TIMESTAMPTZ NOT NULL`, and `taken_at_local TIMESTAMP NOT NULL` in `20251004204735_init.sql`):
         * `(EXTRACT(EPOCH FROM m.sort_timestamp) * 1000)::BIGINT AS "sort_timestamp!"` → `Some(r.sort_timestamp)`
         * `ROUND(EXTRACT(EPOCH FROM (m.taken_at_local - (m.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT AS "timezone_offset_minutes!"` → `Some(r.timezone_offset_minutes)`
-    * `ORDER BY m.sort_timestamp, m.id` is currently ascending. Recommended: update to `ORDER BY m.sort_timestamp DESC, m.id DESC` so Web's `LocationView.vue` also shows newest-first and the sort matches the `DESC` ordering of `idx_media_item_geo_lookup` (`20261207205200_geo_lookup_include_taken_at_local.sql`).
+    * `ORDER BY m.sort_timestamp, m.id` is currently ascending. Recommended: update to `ORDER BY m.sort_timestamp DESC, m.id DESC` so Web's `LocationView.vue` also shows newest-first (note: unlike `find_all_geo_by_user_id`, `idx_media_item_geo_lookup` stores `id` in `INCLUDE` rather than as a key column, so adding `, m.id DESC` will insert a `Sort` node; either accept that sort for scoped `get_location` queries or order by `m.sort_timestamp DESC` only and let Android's hydrator tie-break by `id DESC`).
     * In `get_visited_places`'s `recent_destinations_raw` query, it currently orders by `MIN(m.sort_timestamp) DESC` (first photo at that location). Recommended: change to `MAX(m.sort_timestamp) DESC` so recent destinations reflects most recently visited places.
-    * **backend perf follow-up:** `get_visited_places` runs 3 separate `GROUP BY` aggregations and calls `get_representative_thumbnail` up to 12 times sequentially (each call re-fetches `global_centroid` and scans `VECTOR(768)` embeddings in `visual_analysis` for all items in `ANY($1)`, or falls back to `ORDER BY random() LIMIT 1000` if `global_centroid` is missing). `get_location` also passes every item ID in a broad `country:` / `admin1:` scope to `get_representative_thumbnail`. Follow-up wins: fetch `global_centroid` once, cap candidate IDs per location (e.g. 200–500 items), and combine the 3 aggregations into one CTE.
+    * Note on `resolve_locations`: `admin1` and `admin2` are non-null DB strings wrapped unconditionally as `Some(loc.admin1)` / `Some(loc.admin2)`, so missing values arrive as `Some("")` rather than `None` (handled with `.ifBlank { null }` on Android).
+    * **backend perf follow-up (deferred out of 11A):** `get_visited_places` runs 3 separate `GROUP BY` aggregations and calls `get_representative_thumbnail` up to 12 times sequentially (each call re-fetches `global_centroid` and scans `VECTOR(768)` embeddings in `visual_analysis` for all items in `ANY($1)`, or falls back to `ORDER BY random() LIMIT 1000` if `global_centroid` is missing). `get_location` also passes every item ID in a broad `country:` / `admin1:` scope to `get_representative_thumbnail`. Follow-up wins: fetch `global_centroid` once, cap candidate IDs per location (e.g. 200–500 items), and combine the 3 aggregations into one CTE.
 * **Backend `get_explore_table` updates (`common_services/src/api/explore/{interfaces.rs,service.rs}` & `web/src/scripts/types/api/explore.ts`):**
     * Add three fields to `ExploreMediaItem` (keeping `camelCase` via serde):
         * `pub ratio: f32` (`(m.width::REAL / m.height::REAL) AS ratio`)
@@ -47,7 +49,7 @@
         * `pub timezone_offset_minutes: i32` (`ROUND(EXTRACT(EPOCH FROM (m.taken_at_local - (m.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT AS timezone_offset_minutes`)
     * Because `get_explore_table` uses runtime `sqlx::QueryBuilder` + `FromRow` (not compile-time `sqlx::query!`), verify the exact SQL column aliases (`ratio`, `sort_timestamp`, `timezone_offset_minutes`) against a live DB / integration test.
     * Update `web/src/scripts/types/api/explore.ts` (`ExploreMediaItem`) to match, and optionally pass `item.ratio` instead of hardcoded `ratio: 1` in `web/src/vues/components/explore/ExploreTable.vue`. (Existing quirks in `ExploreTable.vue`: header key `'relative_humidity'` works since backend accepts both snake_case and camelCase; `relativeHumidity` and `snow` are formatted with `.toFixed(1)` despite being `Option<i32>` — leave alone unless cleaning up.)
-    * **Deterministic pagination tie-breaker (`service.rs::get_explore_table`):** Currently user-supplied `sort=...` clauses have no tie-breaker. Append `, m.id DESC` when none of the parsed sorts target `m.id` so `LIMIT/OFFSET` pagination across ties (e.g., `snow`, `precipitation`, `iso`, `aperture`, `NULLS LAST`) never duplicates or skips items across pages. Note that `NULLS LAST` is unnecessary on non-null columns (`m.taken_at_local`, `m.id`) and can hinder index ordering in Postgres.
+    * **Deterministic pagination tie-breaker (`service.rs::get_explore_table`):** Currently user-supplied `sort=...` clauses have no tie-breaker. Append `, m.id DESC` when `!sorts.iter().any(|s| s.column == "m.id")` (covering both `id:asc` and `id:desc`) so `LIMIT/OFFSET` pagination across ties (e.g., `snow`, `precipitation`, `iso`, `aperture`, `NULLS LAST`) never duplicates or skips items across pages. Note that `NULLS LAST` is unnecessary on non-null columns (`m.taken_at_local`, `m.id`) and can hinder index ordering in Postgres.
 * **Backend contract reference (no schema, migration, or router changes):**
     * All endpoints live under `explore_protected_router` (authenticated via session cookies):
         * `GET /api/explore/locations` → **`Json<Vec<VisitedLocation>>`** (not protobuf; `fastrand::shuffle` returns up to 12 distinct places: 3 common from top 10, 3 rare from ranks 11–30, 3 legendary with `5..=20` items, 3 recent destinations with `>= 3` items). Treat as a discovery strip rather than a deterministically paginated list.
@@ -76,7 +78,7 @@
     * `@GET("api/explore/table") suspend fun getExploreTable(@Query("limit") limit: Int? = null, @Query("offset") offset: Int? = null, @Query("sort") sort: List<String>? = null): Response<PaginatedExploreTableResponseDto>`
     * Verify converter ordering (`Scalars` → `Proto` → `kotlinx-serialization`) routes `LocationDetailsResponse` through `ProtoConverterFactory` and the three JSON endpoints through kotlinx-serialization (extend `PhotosApiConvertersTest.kt`).
 * **Domain models & pure helpers (`domain/model/ExploreModels.kt`):**
-    * `@Immutable VisitedPlace(id, name, admin1, admin2, countryCode, countryName, photoCount, thumbnailId)` + helper `secondaryLabel()` matching `ExploreLocationRow.vue` (`admin1` for US/CA when distinct from `name`, else `countryName` or `admin1`).
+    * `@Immutable VisitedPlace(id, name, admin1, admin2, countryCode, countryName, photoCount, thumbnailId)` + helper `secondaryLabel()` matching `ExploreLocationRow.vue` (`admin1` for US/CA when distinct from `name`, else `countryName` or `admin1`). Normalize `admin1` / `admin2` with `.ifBlank { null }` when mapping DTO/proto → domain since `locations.rs` sends `Some("")` for missing strings.
     * **Location scope helpers (matching `LocationScope::parse`):**
         * `isPlaceScope(locationKey: String): Boolean = locationKey.startsWith("place:") || (locationKey.isNotEmpty() && locationKey.all(Char::isDigit))` (safer than `LocationView.vue`'s `!includes(':')`).
         * `locationContextLinks(place: VisitedPlace): ImmutableList<LocationContextLink>`: generates `admin1:<UPPER_COUNTRY>:<admin1>` (when `admin1` non-blank and `!= name`) and `country:<UPPER_COUNTRY>` (when `countryName` non-blank and `!= name`).
@@ -85,7 +87,7 @@
     * `ExploreMediaItem` + `toRemoteMediaSeed(): RemoteMediaSeed` (converting `durationMs?.toInt()` safely, e.g. `coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()`).
     * **Explore sort fields enum (`ExploreSortField`):** `DATE("takenAtLocal", DESC)`, `TEMPERATURE("temperature", DESC)`, `WIND("windSpeed", DESC)`, `HUMIDITY("relativeHumidity", DESC)`, `PRECIPITATION("precipitation", DESC)`, `SNOW("snow", DESC)`, `ISO("iso", DESC)`, `SHUTTER("exposureTime", ASC)`, `APERTURE("aperture", ASC)`, `FOCAL_LENGTH("focalLength", DESC)`, `ALTITUDE("altitude", DESC)`, `FILE_SIZE("sizeBytes", DESC)` — with pure metric formatting helpers matching `ExploreTable.vue` (temperature `°C`, wind `km/h`, humidity `%`, precipitation/snow `mm`, ISO, shutter `1/Ns` or `Xs`, aperture `f/X.X`, focal `Nmm`, altitude `Nm`, file size bytes). Note `aperture` is supported by the backend even though Web's `ExploreTable.vue` omitted it.
     * **Histogram normalization helpers (`normalizeHistograms(dto)`):**
-        * `dayOfWeek`: reorder Mon–Sun (`[1, 2, 3, 4, 5, 6, 0]`), filling missing days with `0`.
+        * `dayOfWeek`: reorder Mon–Sun (`[1, 2, 3, 4, 5, 6, 0]`), filling missing days with `0`. Use a static weekday name map (`0 = "Sunday"`, …, `6 = "Saturday"`) instead of echoing `bucket?.label` so zero-count days never fall back to `"Unknown"` (unlike `ExploreHistograms.vue`).
         * `hourOfDay`: `0..23`, filling missing hours with `0`.
         * `weekOfYear`: `1..52`, merging ISO week `53` into week `52` (matching `ExploreHistograms.vue`), filling missing weeks with `0`.
         * Precompute `maxCount` per chart (minimum `1` to avoid divide-by-zero).
@@ -114,20 +116,20 @@
 * **Route definition (`core/navigation/NavRoutes.kt`):**
     * Add `@Serializable data class LocationDetailRoute(val locationKey: String)`.
     * `ViewerSource.Location(val locationKey: String)` and `ViewerSource.Explore` already exist in `NavRoutes.kt`, and `AppContainer.kt::projectionSourceFor` already returns `EmptyTimelineProjectionSource` for both (since `ViewerHost` supplies `projectionSourceOverride`).
-    * Confirm `ViewerStackState` persists `ViewerSource.Location(locationKey)` across process death (route-reconstructible, matching `Person`/`Camera`/`Album`) and drops `ViewerSource.Explore` (ephemeral, matching `Search`/`Map`).
+    * Harden `decodeViewerSource` in `AuthenticatedSession.kt`: add `.takeIf { it.isNotBlank() }` to the `location:` branch (matching `person:`; colons inside `admin1:NL:Noord-Holland` already survive because `removePrefix("location:")` strips only the leading prefix). Confirm `ViewerSource.Location(locationKey)` persists across process death (route-reconstructible) and `ViewerSource.Explore` stays dropped (already asserted in `ViewerStackStateTest.kt:38`).
 * **`CollectionsTabContent.kt` (`places_section` already exists):**
     * Keep the **Map** `CollectionNavigationCard` first inside `places_section`.
     * Directly below it, render the **Visited Places** horizontal `LazyRow` (circular `82.dp` avatar cards with ladder-snapped `heightPx = 144` thumbnails, `MediaImageRequests.previewModel(..., bypassPlatformThumbnail = false)`, `name` + `secondaryLabel()`, and fallback `Icons.Outlined.Place` placeholder when `thumbnailId == null` — matching `ExploreLocationRow.vue`).
     * Include clean loading skeleton, offline (`"Connect to load visited places."`), error retry, and empty states matching `people_section`.
     * Trigger `ensureVisitedPlacesLoaded()` lazily when `MainDestination.COLLECTIONS` opens (alongside `onEnsurePeopleLoaded()` in `MainScreen.kt`), and note `get_visited_places` shuffles results so treat the carousel as a discovery strip (optionally offering a refresh icon on the subheader).
-    * **Optional "View all" note:** Only add a dedicated `VisitedPlacesOverviewScreen` if desired beyond the ~12 shuffled server discovery items. If added, reuse `ui/components/CollectionOverviewComponents.kt` (`Style_and_Layout.md §6.8`: clean top bar + inline search, sort dropdown, grid/list toggle, `COLLECTION_GRID_THUMB_HEIGHT_PX = 480` / `COLLECTION_LIST_THUMB_HEIGHT_PX = 240`).
+    * **Optional "View all" note (deferred out of 11C):** Only add a dedicated `VisitedPlacesOverviewScreen` later if desired beyond the ~12 shuffled server discovery items. If added, reuse `ui/components/CollectionOverviewComponents.kt` (`Style_and_Layout.md §6.8`: clean top bar + inline search, sort dropdown, grid/list toggle, `COLLECTION_GRID_THUMB_HEIGHT_PX = 480` / `COLLECTION_LIST_THUMB_HEIGHT_PX = 240`).
 * **Wire Search `LOCATION` suggestions (`SearchViewModel.kt`, `SearchScreen.kt`, `AuthenticatedSession.kt`):**
     * In `SearchViewModel.kt`, add `data class OpenLocation(val locationKey: String) : SearchEvent`.
     * Update `SearchSuggestionKind.LOCATION` in `onSuggestionClicked` (replacing the Phase 11 fallback comment): emit `SearchEvent.OpenLocation(id)` when `suggestion.id` is non-blank (falling back to `submitSearch(suggestion.text)` if `id` is null/blank).
     * Handle `SearchEvent.OpenLocation` in `SearchScreen.kt` → `onOpenLocation` → `navController.navigate(LocationDetailRoute(locationKey))` in `AuthenticatedSession.kt` (both `MainRoute` and `SimilarSearchRoute`).
 * **Verification (11C):**
     * `SearchViewModelTest`: `LOCATION` suggestion with `id` emits `OpenLocation(locationKey)`, blank/null `id` falls back to text search.
-    * `ViewerStackState` test confirming `ViewerSource.Location` persists on restore and `ViewerSource.Explore` is dropped.
+    * `ViewerStackStateTest`: confirm `ViewerSource.Location` round-trips keys containing colons (`place:123`, `admin1:NL:Noord-Holland`, `country:NL`) and rejects blank `"location:"` (`ViewerSource.Explore` drop is already covered on line 38).
 
 ---
 
@@ -138,7 +140,7 @@
 * **ViewModel (`features/places/LocationDetailViewModel.kt`):**
     * Entry-scoped per `backStackEntry.id` (`"${userKey}_location_$entryId"`).
     * Owns a screen-owned `RemoteTimelineProjectionSource(groupingMode = TimelineGroupingMode.BY_MONTH, linkLocalCopies = true, removeOnCloudDelete = true, scope = viewModelScope)`.
-    * Loads `exploreRepository.getLocationDetails(locationKey)` (with pull-to-refresh `force = true` and `ON_RESUME` dirty check so GPS edits / deletions made from the viewer refresh cleanly).
+    * Loads `exploreRepository.getLocationDetails(locationKey)` (with pull-to-refresh `force = true` and `ON_RESUME` dirty check so GPS edits / deletions made from the viewer refresh cleanly). Keep existing items visible during background dirty refreshes (no full-screen spinner flash), and transition cleanly to the `404` empty state if the edited item was the last remaining photo at that location.
     * Hydrates `LocationDetailsResponse.items` via `projectionSource.hydrateAndSetSeeds(items.map(LocationMediaItem::toRemoteMediaSeed))` so items link local `SYNCED` copies for fast thumbnails/playback and sort cleanly by `(yearMonth, sortTimestamp, id) DESC`.
     * Reuses `CalculateTimelineLayoutUseCase` (`BY_MONTH`, `GridScaleViewer.LOCATION`), `MediaSelectionController`, and `MediaSelectionUseCase` (matching `CameraDetailViewModel` / `PersonDetailViewModel`).
     * Exposes `mapPoints: ImmutableList<LocationMapPoint>` (compact `{ cloudId, locationId, lat, lon }` list derived once on `dispatchers.default` from items with valid coordinates) and `isPlace: Boolean` (`isPlaceScope(locationKey)`).
@@ -147,8 +149,8 @@
     * **Top bar:** Back button, location title (collapsed title when scrolled past header), optional overflow / refresh or **"Open on Map"** button launching `MapRoute` centered on the location bounds.
     * **Header inside `JustifiedMediaGrid`'s `leadingContent` (matching `LocationView.vue`):**
         * Rounded tonal card (`PhotosRadii.Card` / `PhotosRadii.NestedCard`, `~260–300.dp` height) combining:
-            * **When `mapPoints.isNotEmpty()`:** `MapLibreView` (`textureMode(true)`, matching current app light/dark `MapStylePreset`, `CircleLayer` dots matching `LocationMediaMap.vue` — zoom-interpolated radius `1→4`, `10→6`, `15→9`, theme `primary` fill, white `1.5dp` stroke, `0.85` opacity — fitted to bounds with padding & `maxZoom = 15`).
-                * **Nested-scroll gesture safety:** Because the map sits inside `JustifiedMediaGrid`'s vertical `LazyColumn`, disable map pan/scroll/rotate gestures by default (`uiSettings.setAllGesturesEnabled(false)` with an optional explicit fullscreen/interactive map action) — OR only enable single-tap hit detection via `queryRenderedFeatures` — so vertical timeline scrolling never gets hijacked by the map!
+            * **When `mapPoints.isNotEmpty()`:** `MapLibreView` (`textureMode(true)`, matching current app light/dark `MapStylePreset`, `CircleLayer` dots with zoom-interpolated radius `1→4`, `10→6`, `15→9`, theme `primary` fill — intentionally using theme `primary` rather than `LocationMediaMap.vue`'s hardcoded `rgb(80, 30, 120)` — white `1.5dp` stroke, `0.85` opacity, fitted to bounds with padding & `maxZoom = 15`).
+                * **Nested-scroll gesture safety:** Keep the header map strictly non-interactive in 11D (`uiSettings.setAllGesturesEnabled(false)`, defer any fullscreen interactive map toggle) so vertical scrolling inside `JustifiedMediaGrid`'s `LazyColumn` never gets hijacked; handle only single-tap hit detection via `queryRenderedFeatures` (or tap-to-open-`MapRoute` when `isPlace`).
                 * **Sub-location drill-down:** On map tap when `!isPlace`, query `queryRenderedFeatures` against the dots `CircleLayer`; read numeric `locationId`, map to `placeKeyFromLocationId(locationId)` (`"place:$locationId"`), and navigate to `LocationDetailRoute("place:$locationId")` (e.g., tapping a Lelystad dot while viewing Flevoland opens Lelystad). When `isPlace`, tapping the map card can open `MapRoute(focusLat, focusLon)` centered on the place (or remain static).
             * **When `mapPoints.isEmpty()`:** Fall back to the location's `thumbnailId` (`heightPx = 720`/`1080`) or a tonal `Icons.Outlined.Place` placeholder.
             * **Bottom gradient scrim overlay** with `name` (headline), clickable secondary context links (`admin1:<UPPER_COUNTRY>:<name>`, `country:<UPPER_COUNTRY>` navigating to `LocationDetailRoute`), and formatted item count (`"128 items"`).
@@ -165,20 +167,15 @@
 
 ---
 
-### 11E: Explore Tab (`MainDestination.EXPLORE`), Histograms, Explore Browser & Verification
+### 11E: Explore Tab Shell & Activity Histograms
 
-**Goal:** Replace the temporary `ExploreTabContent` placeholder in `MainScreen.kt` with the full scrollable Explore screen (Map entry card, Activity Histograms, and sortable Explore Browser wired to `ViewerSource.Explore`), then verify end-to-end.
+**Goal:** Replace the temporary `ExploreTabContent` placeholder in `MainScreen.kt` with the edge-to-edge scrollable Explore shell, session-scoped `ExploreViewModel`, Map entry card, and Activity Histograms (leaving the sortable Explore Browser and 3-way `ViewerHost` refactor for 11F).
 
 * **Explore ViewModel (`features/explore/ExploreViewModel.kt`):**
-    * Session-scoped in `AuthenticatedSession` (`key = "${userKey}_explore"`, matching `searchViewModel` and `timelineViewModel` so tab switches keep scroll/sort state and sign-out clears it).
-    * Owns a screen-owned `RemoteTimelineProjectionSource(groupingMode = TimelineGroupingMode.FLAT, linkLocalCopies = true, removeOnCloudDelete = true, scope = viewModelScope)` keeping `Explore` viewer order strictly synced with the active metric sort order.
-    * **No eager startup work:** Keep `ExploreViewModel.init` free of network calls. Load `histograms` and the first Explore table page (`limit = 50`, `offset = 0`) lazily the first time `MainDestination.EXPLORE` opens (plus pull-to-refresh `force = true` and `ON_RESUME` dirty check).
-    * **Metric sort & pagination:**
-        * Track `sortField: ExploreSortField` (default `DATE`) and `sortDirection: SortDirection` (default field direction). Tapping the active chip flips `ASC` ↔ `DESC`; tapping a new chip switches to that chip's default direction.
-        * Cancel superseded table requests and gate writes with a monotonic `requestGeneration` counter (matching `SearchViewModel`).
-        * On `loadMore()` (near end of `LazyColumn`, guarded by `!isLoading && !isLoadingMore && hasMore && isOnline`), advance `nextOffset += rawPage.data.size` before dedupe, hydrate **only** the new page via `remoteMediaHydrator.hydrateSeeds(...)`, and commit through `projectionSource.appendHydratedPage(hydrated, expectedToken)` (reusing the 9C infrastructure!).
-        * Keep `tableItems: ImmutableList<ExploreMediaItem>` in sync with `MediaRefreshCoordinator` deletions so removed items vanish immediately from the browser list as well as from `projectionSource`.
-* **Explore UI (`features/explore/ExploreScreen.kt`, `ExploreHistogramsSection.kt`, `ExploreBrowserRow.kt`):**
+    * Session-scoped in `AuthenticatedSession` (`key = "${userKey}_explore"`, matching `searchViewModel` and `timelineViewModel` so tab switches keep state and sign-out clears it).
+    * **No eager startup work:** Keep `ExploreViewModel.init` free of network calls. Load `histograms` lazily the first time `MainDestination.EXPLORE` opens (plus pull-to-refresh `force = true` and `ON_RESUME` dirty check).
+    * Expose histogram loading/offline/error state isolated cleanly so histogram failures never block the Map card (or 11F's Explore Browser).
+* **Explore UI (`features/explore/ExploreScreen.kt`, `ExploreHistogramsSection.kt`):**
     * Replace `ExploreTabContent` in `MainScreen.kt`. Render a single scrollable `LazyColumn` with `contentPadding = PaddingValues(top = topInset, bottom = bottomInset)` (instead of `Modifier.padding(top = topInset, bottom = bottomInset)` so content scrolls edge-to-edge behind the floating top bar and bottom nav, matching `CollectionsTabContent`). Add pull-to-refresh wired to `exploreViewModel.refresh()`.
     * **1. Entry card(s):**
         * **Map** entry card (`MapRoute()`) styled consistently with `ExploreTabContent`'s current card (leaving clean room for Phase 13's **Endless Location Estimatr** entry card right below/beside it).
@@ -188,16 +185,38 @@
             * **Daily Rhythm** (`hourOfDay`, `0h`–`23h`, 24 bars, label every 6h to avoid mobile collisions).
             * **Seasonal Trends** (`weekOfYear`, weeks `1`–`52` with week 53 merged into 52, alternate month labels `Jan`, `Mar`, `May`, `Jul`, `Sep`, `Nov` matching `ExploreHistograms.vue`).
         * Draw lightweight pure Compose bars (no heavy charting library dependency) with animated heights and tap-to-inspect readout (highlighting the selected bar and showing e.g. `"Saturday: 1,420 items"`, `"14:00 – 15:00: 890 items"`, `"Week 28: 612 items"` — mobile equivalent of Web's hover `title` tooltip).
-        * Show clean inline skeleton/offline/retry states inside the section without blocking the Map card or Explore Browser.
-    * **3. Explore Browser (`ExploreBrowserRow.kt`):**
-        * Section header `"Media Catalog"` (with total item count).
-        * Horizontal scrollable `LazyRow` of Material 3 `FilterChip`s for every `ExploreSortField` (`Date`, `Temp`, `Wind`, `Humidity`, `Downfall`, `Snow`, `ISO`, `Shutter`, `Aperture`, `Focal`, `Altitude`, `Size`) showing a compact up/down arrow icon on the active chip.
-        * Keyed `LazyColumn` items (`key = { it.id }`) — compact rounded rows/cards (`~72–80.dp` height) showing:
-            * Square/rounded ladder-snapped **`heightPx = 240`** thumbnail (`MediaImageRequests.previewModel(..., bypassPlatformThumbnail = false)`), with a tiny video icon/duration badge when `isVideo`.
-            * Prominent active-metric pill/value formatted cleanly (e.g. `34.2°C`, `125.0 km/h`, `ISO 12800`, `1/4000s`, `f/1.4`, `4,120 m`, `1.8 GB`, or `—` when null).
-            * Secondary metadata line (local date from `takenAtLocal` + compact context chips like temp/ISO/size or coordinates icon when available).
-        * Tapping any row opens `MediaViewerScreen` (`ViewerSource.Explore`, `TimelineGroupingMode.FLAT`, preserving metric sort order). Register row thumbnail bounds with `TimelineTileBoundsRegistry` (optional — matching `TimelineTile` keys for crisp hero transitions) or open cleanly with `sourceRect = null`.
-        * Trailing spinner when `isLoadingMore`, plus clean offline/error/empty states matching `SearchScreen`.
+        * Show clean inline skeleton/offline/retry states inside the section without blocking the Map card.
+* **Verification (11E):**
+    * `ExploreViewModelTest` (histogram slice): lazy load on first Explore open (zero work in `init`), `ON_RESUME` dirty check, pull-to-refresh `force = true`, and histogram offline/error isolation.
+    * On-device check of Explore shell scrolling edge-to-edge behind floating bars, Map card navigation, and all three histograms + tap-to-inspect labels.
+
+---
+
+### 11F: Explore Browser, Metric Pagination, `ViewerSource.Explore` & Verification
+
+**Goal:** Add the sortable Explore Browser with incremental pagination and `MediaRefreshCoordinator` sync to `ExploreViewModel` / `ExploreScreen`, wire `MainRoute`'s 3-way `ViewerHost` routing for `ViewerSource.Explore`, and run full end-to-end verification.
+
+* **Extend `ExploreViewModel` (`features/explore/ExploreViewModel.kt`):**
+    * Own a screen-owned `RemoteTimelineProjectionSource(groupingMode = TimelineGroupingMode.FLAT, linkLocalCopies = true, removeOnCloudDelete = true, scope = viewModelScope)` keeping `Explore` viewer order strictly synced with the active metric sort order.
+    * Load the first Explore table page (`limit = 50`, `offset = 0`) lazily alongside histograms on first `MainDestination.EXPLORE` open.
+    * **Metric sort & pagination:**
+        * Track `sortField: ExploreSortField` (default `DATE`) and `sortDirection: SortDirection` (default field direction). Tapping the active chip flips `ASC` ↔ `DESC`; tapping a new chip switches to that chip's default direction.
+        * Cancel superseded table requests and gate writes with a monotonic `requestGeneration` counter (matching `SearchViewModel`).
+        * On `loadMore()` (near end of `LazyColumn`, guarded by `!isLoading && !isLoadingMore && hasMore && isOnline`), advance `nextOffset += rawPage.data.size` before dedupe, hydrate **only** the new page via `remoteMediaHydrator.hydrateSeeds(...)`, and commit through `projectionSource.appendHydratedPage(hydrated, expectedToken)` (reusing the 9C infrastructure!).
+        * **Dedupe `tableItems` by `id`** before emitting to Compose so offset pagination skew (e.g. an item deleted mid-scroll) never duplicates a key and crashes `LazyColumn(key = { it.id })`.
+    * **`MediaRefreshCoordinator` sync on `tableItems`:**
+        * Prune `cloudItemsChanges.deleted` IDs immediately so removed items vanish from the browser list as well as `projectionSource`.
+        * Rewrite `redirectedMediaIds` when both IDs carry the `"cloud_"` prefix (e.g. `"cloud_<old>"` → `"cloud_<new>"` on `CLOUD_ONLY` rotation) so `tableItems` never retains stale `cloudId`s that disagree with `projectionSource`.
+    * **`cloudId → projectionId` resolution:** `ExploreMediaItem.id` is a bare `cloudId`, whereas `TimelineMediaProjection.id` is `"cloud_<cloudId>"` for `CLOUD_ONLY` items or Room's surrogate ID for `SYNCED` items. Expose a lookup from `projectionSource.state.value` when opening the viewer and when matching `hiddenMediaId` / `pendingScrollSignal` so `SYNCED` rows open and hero-hide properly.
+* **Explore Browser UI (`features/explore/ExploreBrowserRow.kt`, `ExploreScreen.kt`):**
+    * Section header `"Media Catalog"` (with total item count).
+    * Horizontal scrollable `LazyRow` of Material 3 `FilterChip`s for every `ExploreSortField` (`Date`, `Temp`, `Wind`, `Humidity`, `Downfall`, `Snow`, `ISO`, `Shutter`, `Aperture`, `Focal`, `Altitude`, `Size`) showing a compact up/down arrow icon on the active chip.
+    * Keyed `LazyColumn` items (`key = { it.id }`) — compact rounded rows/cards (`~72–80.dp` height) showing:
+        * Square/rounded ladder-snapped **`heightPx = 240`** thumbnail (`MediaImageRequests.previewModel(..., bypassPlatformThumbnail = false)`), with a tiny video icon/duration badge when `isVideo`.
+        * Prominent active-metric pill/value formatted cleanly (e.g. `34.2°C`, `125.0 km/h`, `ISO 12800`, `1/4000s`, `f/1.4`, `4,120 m`, `1.8 GB`, or `—` when null).
+        * Secondary metadata line (local date from `takenAtLocal` + compact context chips like temp/ISO/size or coordinates icon when available).
+    * Tapping any row resolves its `projectionId` and opens `MediaViewerScreen` (`ViewerSource.Explore`, `TimelineGroupingMode.FLAT`, preserving metric sort order). Register row thumbnail bounds with `TimelineTileBoundsRegistry` (optional — matching `TimelineTile` keys for crisp hero transitions) or open cleanly with `sourceRect = null`.
+    * Trailing spinner when `isLoadingMore`, plus clean offline/error/empty states matching `SearchScreen`.
 * **`MainRoute` `ViewerHost` 3-way routing (`AuthenticatedSession.kt`, `MainScreen.kt`):**
     * Generalize `MainRoute`'s current `isMainSearchViewer` boolean to handle `Timeline`, `Search`, and `Explore`:
         * `projectionSourceOverride`:
@@ -207,16 +226,16 @@
         * Route `hiddenMediaId` and `pendingScrollSignal` to `TimelineScreen`, `SearchScreen`, or `ExploreScreen` (adding `ExplorePendingScrollEffect` if `ExploreListState` is hoisted like `searchListState`, clearing pending scroll signals on tab switch in `MainScreen.kt`).
         * Keep `allowJumpToTimeline = true` for `ViewerSource.Explore`, and clear `exploreViewModel` state cleanly on `jumpToTimeline` / sign-out.
         * Keep `onOpenAlbum`, `onOpenPerson`, `onOpenCamera`, `onOpenMap`, and `onFindSimilar` active when viewing items from `ViewerSource.Explore` or `ViewerSource.Location`.
-* **Verification (11E):**
+* **Verification (11F & Phase 11 end-to-end):**
     * **JVM unit tests:**
-        * `ExploreViewModelTest`: lazy load on first Explore open (zero work in `init`), sort chip switching & direction toggle, `requestGeneration` race cancellation, incremental `loadMore()` hydration (only new page hits Room), `FLAT` order preserved in `projectionSource`, histogram loading/error isolation, and `MediaRefreshCoordinator` deletion updates.
-        * Combined with 11B/11C/11D tests (`ExploreDtosTest`, `ExploreModelsTest`, `ExploreRepositoryImplTest`, `LocationDetailViewModelTest`, `SearchViewModelTest` `LOCATION` dispatch, `GridScalePreferencesTest`, `PhotosApiConvertersTest`, `ViewerStackState`).
+        * `ExploreViewModelTest` (table slice): sort chip switching & direction toggle, `requestGeneration` race cancellation, incremental `loadMore()` hydration (only new page hits Room), `tableItems` dedupe across page boundaries, `FLAT` order preserved in `projectionSource`, `cloudId → projectionId` lookup for `SYNCED` vs. `CLOUD_ONLY`, and `MediaRefreshCoordinator` deletion + `redirectedMediaIds` rewrite updates.
+        * Combined with 11B/11C/11D/11E tests (`ExploreDtosTest`, `ExploreModelsTest`, `ExploreRepositoryImplTest`, `LocationDetailViewModelTest`, `SearchViewModelTest` `LOCATION` dispatch, `GridScalePreferencesTest`, `PhotosApiConvertersTest`, `ViewerStackStateTest`).
     * **Quality gate (`android/`):** `./gradlew qualityCheck` (Spotless, Android Lint + `compose-lint-checks`, JVM unit tests, debug/release/benchmark builds).
     * **On-device verification matrix:**
         * `Collections → Places`: Map card first, Visited Places carousel loads below with circular `144px` thumbnails, offline/empty/retry states clean, tapping a place opens `LocationDetailRoute("place:<id>")`.
         * Search `LOCATION` suggestion navigates directly to `LocationDetailRoute` (including `admin1:<code>:<name>` with spaces/accents and `country:<code>`).
         * `LocationDetailScreen`: MapLibre header renders dots cleanly without hijacking vertical scroll; tapping a dot on a `country:` / `admin1:` page drills into `place:<id>`; tapping context links navigates to `admin1:` / `country:`; `BY_MONTH` grid + scrubber + `GridScaleViewer.LOCATION` + `SelectionChrome` + `ViewerSource.Location` open/dismiss & **Jump to Timeline** all work smoothly; locations with no coordinates fall back to `thumbnailId`.
-        * `Explore` tab: Map card opens `MapRoute`; Activity Histograms render Mon–Sun, 0h–23h, and 52-week bars (week 53 merged) with tap-to-inspect labels; Explore Browser sorts by every metric (`ASC`/`DESC`, incl. `Aperture` & `NULLS LAST` pagination past 50 items without duplicates), tapping a row opens `MediaViewerScreen` (`ViewerSource.Explore`) in exact metric sort order with Next/Prev + **Jump to Timeline**.
+        * `Explore` tab: Map card opens `MapRoute`; Activity Histograms render Mon–Sun, 0h–23h, and 52-week bars (week 53 merged) with tap-to-inspect labels; Explore Browser sorts by every metric (`ASC`/`DESC`, incl. `Aperture` & `NULLS LAST` pagination past 50 items without duplicates), tapping both `CLOUD_ONLY` and `SYNCED` rows opens `MediaViewerScreen` (`ViewerSource.Explore`) in exact metric sort order with Next/Prev + **Jump to Timeline**.
         * Offline behavior (no-cache prompts, retry recovery) and sign-out cleanup (`exploreRepository` in-memory state wiped).
     * **Backend / Web gates (from 11A):**
         * `server/`: `cargo fmt --all -- --check`, `cargo clippy --all-features`, `just test` (release profile), plus `./scripts/update_sqlx.ps1` before the MR (because `locations.rs` modifies a compile-time `sqlx::query!`).
