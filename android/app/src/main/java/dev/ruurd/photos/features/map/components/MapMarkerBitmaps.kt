@@ -151,6 +151,18 @@ class MapMarkerBitmapCache(
         lru.evictAll()
     }
 
+    /**
+     * Called before MapLibre's on-demand image manager drops an unused style image. Allowing it
+     * keeps MapLibre's requested-image cache bounded; clearing registration makes the next sync
+     * re-upload the bitmap from the LRU. Images still referenced by the active display stay put.
+     */
+    fun canRemoveUnusedStyleImage(id: String): Boolean {
+        if (id in activeDisplayIds) return false
+        registeredIds.remove(id)
+        pendingGpuEvictions.remove(id)
+        return true
+    }
+
     private fun removeFromActiveStyle(id: String) {
         val style = activeStyle ?: return
         if (style.isFullyLoaded) {

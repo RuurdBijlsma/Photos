@@ -565,6 +565,7 @@ fun MapScreen(
                             }
                         },
                         onLowMemory = markerController::clearCache,
+                        onCanRemoveUnusedStyleImage = markerController::canRemoveUnusedStyleImage,
                         modifier = Modifier.fillMaxSize(),
                     )
 

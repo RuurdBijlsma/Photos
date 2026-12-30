@@ -549,6 +549,8 @@ class MapMarkerController(
         return best ?: features.firstOrNull()
     }
 
+    fun canRemoveUnusedStyleImage(id: String): Boolean = bitmapCache.canRemoveUnusedStyleImage(id)
+
     /**
      * Releases GPU marker textures registered on [style] when leaving `MARKERS` mode while
      * keeping decoded bitmaps in the LRU for instant re-entry.
@@ -778,6 +780,7 @@ class MapMarkerController(
         private const val TAP_TARGET_PADDING_DP = 26f
         private const val STACK_OVERLAP_DISTANCE_DP = 16f
         private const val COLLAPSE_CELL_DP = 24f
+
         // Keep visible display markers safely below the bitmap LRU capacity (~150-180 bitmaps).
         private const val MAX_DISPLAY_MARKERS = 150
         private const val CLUSTER_FIT_PADDING_PX = 80

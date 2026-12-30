@@ -49,6 +49,7 @@ fun MapLibreView(
     onMapIdle: () -> Unit = {},
     onMapClick: (LatLng) -> Unit = {},
     onLowMemory: () -> Unit = {},
+    onCanRemoveUnusedStyleImage: (String) -> Boolean = { true },
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -60,6 +61,7 @@ fun MapLibreView(
     val currentOnMapIdle by rememberUpdatedState(onMapIdle)
     val currentOnMapClick by rememberUpdatedState(onMapClick)
     val currentOnLowMemory by rememberUpdatedState(onLowMemory)
+    val currentOnCanRemoveUnusedStyleImage by rememberUpdatedState(onCanRemoveUnusedStyleImage)
     val handle = remember { MapLibreViewHandle() }
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -161,9 +163,14 @@ fun MapLibreView(
             val listener = MapView.OnDidBecomeIdleListener {
                 if (handle.isActive) currentOnMapIdle()
             }
+            val unusedImageListener = MapView.OnCanRemoveUnusedStyleImageListener { id ->
+                currentOnCanRemoveUnusedStyleImage(id)
+            }
             view.addOnDidBecomeIdleListener(listener)
+            view.addOnCanRemoveUnusedStyleImageListener(unusedImageListener)
             onDispose {
                 view.removeOnDidBecomeIdleListener(listener)
+                view.removeOnCanRemoveUnusedStyleImageListener(unusedImageListener)
             }
         }
     }
