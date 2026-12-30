@@ -55,6 +55,7 @@ import dev.ruurd.photos.data.repository.BinRepositoryImpl
 import dev.ruurd.photos.data.repository.CameraRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
+import dev.ruurd.photos.data.repository.ExploreRepositoryImpl
 import dev.ruurd.photos.data.repository.MapRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
@@ -74,6 +75,7 @@ import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.BinRepository
 import dev.ruurd.photos.domain.repository.CameraRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
+import dev.ruurd.photos.domain.repository.ExploreRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
 import dev.ruurd.photos.domain.repository.MapRepository
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
@@ -187,6 +189,7 @@ interface AppContainer {
     val binRepository: BinRepository
     val searchRepository: SearchRepository
     val mapRepository: MapRepository
+    val exploreRepository: ExploreRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
     val searchPreferencesSource: SearchPreferencesSource
@@ -688,6 +691,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
     override val mapRepository: MapRepository by mapRepositoryLazy
 
+    private val exploreRepositoryLazy = lazy {
+        ExploreRepositoryImpl(
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val exploreRepository: ExploreRepository by exploreRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -713,6 +726,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
         if (mapRepositoryLazy.isInitialized()) {
             mapRepository.clearInMemoryState()
+        }
+        if (exploreRepositoryLazy.isInitialized()) {
+            exploreRepository.clearInMemoryState()
         }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
