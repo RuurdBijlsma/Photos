@@ -96,6 +96,12 @@ pub async fn get_explore_table(
             direction: "DESC",
         });
     }
+    if !sorts.iter().any(|s| s.column == "m.id") {
+        sorts.push(ExploreSort {
+            column: "m.id",
+            direction: "DESC",
+        });
+    }
 
     // 2. Pagination limits
     let limit = query.limit.unwrap_or(50).clamp(1, 100);
@@ -137,7 +143,10 @@ pub async fn get_explore_table(
             c.exposure_time, \
             c.aperture, \
             c.focal_length, \
-            f.size_bytes \
+            f.size_bytes, \
+            (m.width::REAL / m.height::REAL) AS ratio, \
+            (EXTRACT(EPOCH FROM m.sort_timestamp) * 1000)::BIGINT AS sort_timestamp, \
+            ROUND(EXTRACT(EPOCH FROM (m.taken_at_local - (m.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT AS timezone_offset_minutes \
          FROM media_item m \
          LEFT JOIN gps g ON m.id = g.media_item_id \
          LEFT JOIN weather w ON m.id = w.media_item_id \

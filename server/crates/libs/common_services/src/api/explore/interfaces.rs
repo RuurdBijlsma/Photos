@@ -43,6 +43,11 @@ pub struct ExploreMediaItem {
 
     // Media features
     pub size_bytes: Option<i64>,
+
+    // Timeline parity
+    pub ratio: f32,
+    pub sort_timestamp: i64,
+    pub timezone_offset_minutes: i32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

@@ -175,7 +175,7 @@ pub async fn get_visited_places(
         WHERE m.user_id = $1 AND m.deleted = false
         GROUP BY l.id, l.name, l.admin1, l.admin2, l.country_code, l.country_name
         HAVING COUNT(*) >= 3
-        ORDER BY MIN(m.sort_timestamp) DESC, l.id DESC
+        ORDER BY MAX(m.sort_timestamp) DESC, l.id DESC
         LIMIT 3
         "#,
         user_id
@@ -208,6 +208,7 @@ pub async fn get_visited_places(
     Ok(all_locations)
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn get_location(
     pool: &PgPool,
     user_id: i32,
@@ -241,7 +242,11 @@ pub async fn get_location(
             l.admin1 as "admin1!",
             l.admin2 as "admin2!",
             l.country_code as "country_code!",
-            l.country_name as "country_name!"
+            l.country_name as "country_name!",
+            (EXTRACT(EPOCH FROM m.sort_timestamp) * 1000)::BIGINT AS "sort_timestamp!",
+            ROUND(
+                EXTRACT(EPOCH FROM (m.taken_at_local - (m.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0
+            )::INT AS "timezone_offset_minutes!"
         FROM media_item m
         JOIN gps g ON m.id = g.media_item_id
         JOIN location l ON g.location_id = l.id
@@ -250,7 +255,7 @@ pub async fn get_location(
           AND ($2::int IS NULL OR l.id = $2)
           AND ($3::text IS NULL OR l.country_code = $3)
           AND ($4::text IS NULL OR l.admin1 = $4)
-        ORDER BY m.sort_timestamp, m.id
+        ORDER BY m.sort_timestamp DESC, m.id DESC
         "#,
         user_id,
         place_id,
@@ -288,6 +293,8 @@ pub async fn get_location(
             ratio: r.ratio,
             latitude: r.latitude,
             longitude: r.longitude,
+            sort_timestamp: Some(r.sort_timestamp),
+            timezone_offset_minutes: Some(r.timezone_offset_minutes),
         })
         .collect();
 

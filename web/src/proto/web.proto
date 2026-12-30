@@ -59,31 +59,3 @@ message StorageSummaryResponse {
   int64 media_folder_size_bytes = 5;
   int64 app_data_folder_size_bytes = 6;
 }
-
-// --- Explore & Location Specific ---
-message VisitedLocation {
-  string id = 1;
-  string name = 2;
-  optional string admin1 = 3;
-  optional string admin2 = 4;
-  string country_code = 5;
-  string country_name = 6;
-  int64 photo_count = 7;
-  optional string thumbnail_id = 8;
-}
-
-message LocationMediaItem {
-  string id = 1;
-  int32 location_id = 2;
-  bool is_video = 3;
-  bool has_thumbnails = 4;
-  optional int32 duration_ms = 5;
-  float ratio = 6;
-  optional double latitude = 7;
-  optional double longitude = 8;
-}
-
-message LocationDetailsResponse {
-  VisitedLocation location = 1;
-  repeated LocationMediaItem items = 2;
-}
