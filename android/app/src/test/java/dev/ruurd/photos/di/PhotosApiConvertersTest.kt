@@ -279,14 +279,17 @@ class PhotosApiConvertersTest {
                 val body = when (url.encodedPath) {
                     "/api/explore/locations" ->
                         """[{"id":"place:1","name":"Amsterdam","countryCode":"NL","countryName":"Netherlands","photoCount":2}]"""
+
                     "/api/explore/histograms" ->
                         """{"dayOfWeek":[{"day":1,"label":"Monday","count":2}],"weekOfYear":[],"hourOfDay":[{"hour":14,"count":9}]}"""
+
                     "/api/explore/table" -> {
                         limit = url.queryParameter("limit")
                         offset = url.queryParameter("offset")
                         sort = url.queryParameterValues("sort")
                         """{"data":[{"id":"abc","takenAtLocal":"2025-03-04T05:06:07","ratio":1.5,"sortTimestamp":123,"timezoneOffsetMinutes":60}],"total":1,"limit":50,"offset":100}"""
                     }
+
                     else -> error("unexpected path ${url.encodedPath}")
                 }
                 Response.Builder()

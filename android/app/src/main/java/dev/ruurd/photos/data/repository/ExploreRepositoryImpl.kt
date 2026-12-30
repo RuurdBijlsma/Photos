@@ -14,7 +14,6 @@ import dev.ruurd.photos.domain.model.VisitedPlace
 import dev.ruurd.photos.domain.model.normalizeHistograms
 import dev.ruurd.photos.domain.model.toDomain
 import dev.ruurd.photos.domain.repository.ExploreRepository
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
@@ -24,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ExploreRepositoryImpl(
     private val apiService: PhotosApiService,

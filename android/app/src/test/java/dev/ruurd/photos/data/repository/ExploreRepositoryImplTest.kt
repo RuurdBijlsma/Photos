@@ -111,8 +111,7 @@ class ExploreRepositoryImplTest {
             .build(),
     )
 
-    private fun <T> httpError(code: Int): Response<T> =
-        Response.error(code, "".toResponseBody("text/plain".toMediaType()))
+    private fun <T> httpError(code: Int): Response<T> = Response.error(code, "".toResponseBody("text/plain".toMediaType()))
 
     @Test
     fun `ensureVisitedPlacesLoaded single-flights concurrent calls and reuses cache`() = runTest {

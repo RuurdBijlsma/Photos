@@ -8,10 +8,10 @@ import dev.ruurd.photos.core.network.dto.VisitedLocationDto
 import dev.ruurd.photos.core.network.proto.LocationMediaItem
 import dev.ruurd.photos.core.network.proto.VisitedLocation
 import dev.ruurd.photos.data.repository.RemoteMediaSeed
-import java.util.Locale
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import java.util.Locale
 
 @Immutable
 data class VisitedPlace(
@@ -70,8 +70,7 @@ data class ExploreTablePage(
     val offset: Int,
 )
 
-class LocationNotFoundException(locationKey: String) :
-    Exception("Location not found: $locationKey")
+class LocationNotFoundException(locationKey: String) : Exception("Location not found: $locationKey")
 
 internal fun VisitedLocationDto.toDomain(): VisitedPlace = VisitedPlace(
     id = id,
@@ -131,9 +130,8 @@ fun VisitedPlace.secondaryLabel(): String {
     return countryName.ifBlank { admin1.orEmpty() }
 }
 
-fun isPlaceScope(locationKey: String): Boolean =
-    locationKey.startsWith("place:") ||
-        (locationKey.isNotEmpty() && locationKey.all(Char::isDigit))
+fun isPlaceScope(locationKey: String): Boolean = locationKey.startsWith("place:") ||
+    (locationKey.isNotEmpty() && locationKey.all(Char::isDigit))
 
 fun placeKeyFromLocationId(locationId: Int): String = "place:$locationId"
 
@@ -191,23 +189,17 @@ enum class ExploreSortField(
     fun wireSort(direction: SortDirection): String = "$wireField:${direction.wireValue}"
 }
 
-fun formatDate(takenAtLocal: String): String =
-    takenAtLocal.substringBefore('T').ifBlank { "-" }
+fun formatDate(takenAtLocal: String): String = takenAtLocal.substringBefore('T').ifBlank { "-" }
 
-fun formatTemperature(value: Float?): String =
-    if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "%.1f°C", value)
+fun formatTemperature(value: Float?): String = if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "%.1f°C", value)
 
-fun formatWindSpeed(value: Float?): String =
-    if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "%.1f km/h", value)
+fun formatWindSpeed(value: Float?): String = if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "%.1f km/h", value)
 
-fun formatHumidity(value: Int?): String =
-    if (value == null) "-" else String.format(Locale.US, "%.1f%%", value.toDouble())
+fun formatHumidity(value: Int?): String = if (value == null) "-" else String.format(Locale.US, "%.1f%%", value.toDouble())
 
-fun formatPrecipitation(value: Float?): String =
-    if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "%.1f mm", value)
+fun formatPrecipitation(value: Float?): String = if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "%.1f mm", value)
 
-fun formatSnow(value: Int?): String =
-    if (value == null) "-" else String.format(Locale.US, "%.1f mm", value.toDouble())
+fun formatSnow(value: Int?): String = if (value == null) "-" else String.format(Locale.US, "%.1f mm", value.toDouble())
 
 fun formatIso(value: Int?): String = value?.toString() ?: "-"
 
@@ -220,17 +212,13 @@ fun formatShutterSpeed(seconds: Float?): String {
     }
 }
 
-fun formatAperture(value: Float?): String =
-    if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "f/%.1f", value)
+fun formatAperture(value: Float?): String = if (value == null || !value.isFinite()) "-" else String.format(Locale.US, "f/%.1f", value)
 
-fun formatFocalLength(mm: Float?): String =
-    if (mm == null || !mm.isFinite()) "-" else "${Math.round(mm)}mm"
+fun formatFocalLength(mm: Float?): String = if (mm == null || !mm.isFinite()) "-" else "${Math.round(mm)}mm"
 
-fun formatAltitude(meters: Double?): String =
-    if (meters == null || !meters.isFinite()) "-" else "${Math.round(meters)}m"
+fun formatAltitude(meters: Double?): String = if (meters == null || !meters.isFinite()) "-" else "${Math.round(meters)}m"
 
-fun formatFileSize(bytes: Long?): String =
-    if (bytes == null || bytes < 0L) "-" else prettyBytes(bytes)
+fun formatFileSize(bytes: Long?): String = if (bytes == null || bytes < 0L) "-" else prettyBytes(bytes)
 
 fun formatExploreMetric(field: ExploreSortField, item: ExploreMediaItem): String = when (field) {
     ExploreSortField.DATE -> formatDate(item.takenAtLocal)
