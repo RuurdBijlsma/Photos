@@ -10,8 +10,10 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.HistogramResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
+import dev.ruurd.photos.core.network.dto.PaginatedExploreTableResponseDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SearchFilterRangesDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
@@ -23,11 +25,13 @@ import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.dto.VisitedLocationDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.LocationDetailsResponse
 import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.SearchResponse
@@ -183,4 +187,16 @@ open class StubPhotosApiService : PhotosApiService {
     ): Response<SearchSuggestionsResponse> = Response.success(SearchSuggestionsResponse.getDefaultInstance())
 
     override suspend fun getRandomSearchSuggestion(): Response<String> = Response.success("")
+
+    override suspend fun getVisitedPlaces(): Response<List<VisitedLocationDto>> = Response.success(emptyList())
+
+    override suspend fun getLocationDetails(locationKey: String): Response<LocationDetailsResponse> = Response.success(LocationDetailsResponse.getDefaultInstance())
+
+    override suspend fun getExploreHistograms(): Response<HistogramResponseDto> = Response.success(HistogramResponseDto())
+
+    override suspend fun getExploreTable(
+        limit: Int?,
+        offset: Int?,
+        sort: List<String>?,
+    ): Response<PaginatedExploreTableResponseDto> = Response.success(PaginatedExploreTableResponseDto())
 }

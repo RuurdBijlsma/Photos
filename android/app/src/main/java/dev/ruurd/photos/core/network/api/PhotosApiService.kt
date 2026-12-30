@@ -9,8 +9,10 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.HistogramResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
+import dev.ruurd.photos.core.network.dto.PaginatedExploreTableResponseDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SearchFilterRangesDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
@@ -22,11 +24,13 @@ import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.dto.VisitedLocationDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.LocationDetailsResponse
 import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.SearchResponse
@@ -281,4 +285,22 @@ interface PhotosApiService {
     /** Plain `text/plain` body (not JSON-quoted), decoded by `ScalarsConverterFactory`. */
     @GET("api/search/suggestions/random")
     suspend fun getRandomSearchSuggestion(): Response<String>
+
+    @GET("api/explore/locations")
+    suspend fun getVisitedPlaces(): Response<List<VisitedLocationDto>>
+
+    @GET("api/explore/locations/{locationKey}")
+    suspend fun getLocationDetails(
+        @Path("locationKey") locationKey: String,
+    ): Response<LocationDetailsResponse>
+
+    @GET("api/explore/histograms")
+    suspend fun getExploreHistograms(): Response<HistogramResponseDto>
+
+    @GET("api/explore/table")
+    suspend fun getExploreTable(
+        @Query("limit") limit: Int? = null,
+        @Query("offset") offset: Int? = null,
+        @Query("sort") sort: List<String>? = null,
+    ): Response<PaginatedExploreTableResponseDto>
 }

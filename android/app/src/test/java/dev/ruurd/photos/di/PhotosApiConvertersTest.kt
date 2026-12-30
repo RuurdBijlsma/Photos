@@ -6,6 +6,8 @@ import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.LocationDetailsResponse
+import dev.ruurd.photos.core.network.proto.LocationMediaItem
 import dev.ruurd.photos.core.network.proto.MapPhotoItem
 import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.PersonInfo
@@ -15,6 +17,7 @@ import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.core.network.proto.SuggestionType
 import dev.ruurd.photos.core.network.proto.TimelineSyncResponse
+import dev.ruurd.photos.core.network.proto.VisitedLocation
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -234,6 +237,87 @@ class PhotosApiConvertersTest {
         assertEquals("cloud-1", item?.item?.id)
         assertEquals(true, item?.item?.hasThumbnails)
         assertEquals(1234L, item?.item?.sortTimestamp)
+    }
+
+    @Test
+    fun `explore location details decodes as protobuf and routes colons in path`() = runBlocking {
+        val payload = LocationDetailsResponse.newBuilder()
+            .setLocation(VisitedLocation.newBuilder().setId("place:1").setName("Amsterdam").setCountryCode("NL"))
+            .addItems(LocationMediaItem.newBuilder().setId("cloud-a").setRatio(1.5f))
+            .build()
+            .toByteArray()
+        var seenPathSegment = ""
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                seenPathSegment = chain.request().url.pathSegments.last()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/x-protobuf".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = createService(client)
+
+        val response = service.getLocationDetails("admin1:NL:Noord-Holland")
+
+        assertEquals("admin1:NL:Noord-Holland", seenPathSegment)
+        assertEquals("Amsterdam", response.body()?.location?.name)
+        assertEquals("cloud-a", response.body()?.itemsList?.single()?.id)
+    }
+
+    @Test
+    fun `explore json endpoints decode as json and encode repeated sort params`() = runBlocking {
+        var limit: String? = null
+        var offset: String? = null
+        var sort: List<String?>? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url
+                val body = when (url.encodedPath) {
+                    "/api/explore/locations" ->
+                        """[{"id":"place:1","name":"Amsterdam","countryCode":"NL","countryName":"Netherlands","photoCount":2}]"""
+                    "/api/explore/histograms" ->
+                        """{"dayOfWeek":[{"day":1,"label":"Monday","count":2}],"weekOfYear":[],"hourOfDay":[{"hour":14,"count":9}]}"""
+                    "/api/explore/table" -> {
+                        limit = url.queryParameter("limit")
+                        offset = url.queryParameter("offset")
+                        sort = url.queryParameterValues("sort")
+                        """{"data":[{"id":"abc","takenAtLocal":"2025-03-04T05:06:07","ratio":1.5,"sortTimestamp":123,"timezoneOffsetMinutes":60}],"total":1,"limit":50,"offset":100}"""
+                    }
+                    else -> error("unexpected path ${url.encodedPath}")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = createService(client)
+
+        val locations = service.getVisitedPlaces().body()
+        val histograms = service.getExploreHistograms().body()
+        val table = service.getExploreTable(
+            limit = 50,
+            offset = 100,
+            sort = listOf("temperature:desc", "iso:asc"),
+        ).body()
+
+        assertEquals("Amsterdam", locations?.single()?.name)
+        assertEquals(2L, locations?.single()?.photoCount)
+        assertEquals(2L, histograms?.dayOfWeek?.single()?.count)
+        assertEquals(9L, histograms?.hourOfDay?.single()?.count)
+        assertEquals("50", limit)
+        assertEquals("100", offset)
+        assertEquals(listOf("temperature:desc", "iso:asc"), sort)
+        assertEquals("abc", table?.data?.single()?.id)
+        assertEquals(1.5f, table?.data?.single()?.ratio)
+        assertEquals(123L, table?.data?.single()?.sortTimestamp)
     }
 
     private fun createService(client: OkHttpClient): PhotosApiService = Retrofit.Builder()
