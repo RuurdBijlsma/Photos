@@ -118,6 +118,7 @@ import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.map.MapViewModel
 import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.people.PersonDetailViewModel
+import dev.ruurd.photos.features.places.LocationDetailViewModel
 import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
@@ -224,6 +225,7 @@ interface AppContainer {
     fun binViewModelFactory(): ViewModelProvider.Factory
     fun peopleViewModelFactory(): ViewModelProvider.Factory
     fun personDetailViewModelFactory(personId: String): ViewModelProvider.Factory
+    fun locationDetailViewModelFactory(locationKey: String): ViewModelProvider.Factory
     fun searchViewModelFactory(initialSimilarIds: List<String> = emptyList()): ViewModelProvider.Factory
     fun mapViewModelFactory(
         focusLat: Double? = null,
@@ -989,6 +991,30 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 gridScalePreferencesSource = gridScalePreferencesSource,
+            )
+        }
+    }
+
+    override fun locationDetailViewModelFactory(locationKey: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            LocationDetailViewModel(
+                locationKey = locationKey,
+                exploreRepository = exploreRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
+                mapPreferencesSource = mapPreferencesSource,
             )
         }
     }
