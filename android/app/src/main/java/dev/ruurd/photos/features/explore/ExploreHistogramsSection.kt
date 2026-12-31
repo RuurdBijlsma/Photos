@@ -127,7 +127,10 @@ fun ExploreHistogramsSection(
 }
 
 @Composable
-private fun ExploreHistogramsCards(histograms: ExploreHistograms) {
+private fun ExploreHistogramsCards(
+    histograms: ExploreHistograms,
+    modifier: Modifier = Modifier,
+) {
     var selectedDayIndex by remember(histograms) { mutableStateOf<Int?>(null) }
     var selectedHourIndex by remember(histograms) { mutableStateOf<Int?>(null) }
     var selectedWeekIndex by remember(histograms) { mutableStateOf<Int?>(null) }
@@ -155,87 +158,92 @@ private fun ExploreHistogramsCards(histograms: ExploreHistograms) {
         }
     }
 
-    HistogramCard(
-        icon = Icons.Outlined.DateRange,
-        title = "Weekly Habits",
-        subtitle = "Media volume captured across days of the week",
-        readout = selectedDayReadout,
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        InteractiveBarChart(
-            bars = histograms.dayOfWeek,
-            maxCount = histograms.maxDayCount,
-            selectedIndex = selectedDayIndex,
-            barSpacing = 6.dp,
-            barCornerRadius = 8.dp,
-            chartHeight = DAY_CHART_HEIGHT,
-            onBarTap = { index ->
-                selectedDayIndex = if (selectedDayIndex == index) null else index
-            },
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        HistogramCard(
+            icon = Icons.Outlined.DateRange,
+            title = "Weekly Habits",
+            subtitle = "Media volume captured across days of the week",
+            readout = selectedDayReadout,
         ) {
-            DAY_LABELS_SHORT.forEach { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
+            InteractiveBarChart(
+                bars = histograms.dayOfWeek,
+                maxCount = histograms.maxDayCount,
+                selectedIndex = selectedDayIndex,
+                barSpacing = 6.dp,
+                barCornerRadius = 8.dp,
+                chartHeight = DAY_CHART_HEIGHT,
+                onBarTap = { index ->
+                    selectedDayIndex = if (selectedDayIndex == index) null else index
+                },
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                DAY_LABELS_SHORT.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
-    }
 
-    HistogramCard(
-        icon = Icons.Outlined.Schedule,
-        title = "Daily Rhythm",
-        subtitle = "Activity trends mapped by hour of the day",
-        readout = selectedHourReadout,
-    ) {
-        InteractiveBarChart(
-            bars = histograms.hourOfDay,
-            maxCount = histograms.maxHourCount,
-            selectedIndex = selectedHourIndex,
-            barSpacing = 2.dp,
-            barCornerRadius = 3.dp,
-            chartHeight = HOUR_CHART_HEIGHT,
-            onBarTap = { index ->
-                selectedHourIndex = if (selectedHourIndex == index) null else index
-            },
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        AxisLabelsRow(
-            totalSlots = histograms.hourOfDay.size,
-            labels = HOUR_AXIS_LABELS,
-        )
-    }
+        HistogramCard(
+            icon = Icons.Outlined.Schedule,
+            title = "Daily Rhythm",
+            subtitle = "Activity trends mapped by hour of the day",
+            readout = selectedHourReadout,
+        ) {
+            InteractiveBarChart(
+                bars = histograms.hourOfDay,
+                maxCount = histograms.maxHourCount,
+                selectedIndex = selectedHourIndex,
+                barSpacing = 2.dp,
+                barCornerRadius = 3.dp,
+                chartHeight = HOUR_CHART_HEIGHT,
+                onBarTap = { index ->
+                    selectedHourIndex = if (selectedHourIndex == index) null else index
+                },
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            AxisLabelsRow(
+                totalSlots = histograms.hourOfDay.size,
+                labels = HOUR_AXIS_LABELS,
+            )
+        }
 
-    HistogramCard(
-        icon = Icons.Outlined.CalendarMonth,
-        title = "Seasonal Trends",
-        subtitle = "Distribution of photos and videos over 52 weeks of the year",
-        readout = selectedWeekReadout,
-    ) {
-        InteractiveBarChart(
-            bars = histograms.weekOfYear,
-            maxCount = histograms.maxWeekCount,
-            selectedIndex = selectedWeekIndex,
-            barSpacing = 1.dp,
-            barCornerRadius = 2.dp,
-            chartHeight = WEEK_CHART_HEIGHT,
-            onBarTap = { index ->
-                selectedWeekIndex = if (selectedWeekIndex == index) null else index
-            },
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        AxisLabelsRow(
-            totalSlots = histograms.weekOfYear.size,
-            labels = SEASONAL_MONTH_LABELS,
-        )
+        HistogramCard(
+            icon = Icons.Outlined.CalendarMonth,
+            title = "Seasonal Trends",
+            subtitle = "Distribution of photos and videos over 52 weeks of the year",
+            readout = selectedWeekReadout,
+        ) {
+            InteractiveBarChart(
+                bars = histograms.weekOfYear,
+                maxCount = histograms.maxWeekCount,
+                selectedIndex = selectedWeekIndex,
+                barSpacing = 1.dp,
+                barCornerRadius = 2.dp,
+                chartHeight = WEEK_CHART_HEIGHT,
+                onBarTap = { index ->
+                    selectedWeekIndex = if (selectedWeekIndex == index) null else index
+                },
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            AxisLabelsRow(
+                totalSlots = histograms.weekOfYear.size,
+                labels = SEASONAL_MONTH_LABELS,
+            )
+        }
     }
 }
 
