@@ -175,7 +175,10 @@ pub async fn get_visited_places(
                 l.country_code,
                 l.country_name,
                 COUNT(*)::bigint AS photo_count,
-                MAX(m.sort_timestamp) AS latest_sort_timestamp
+                -- Intentionally MIN (not MAX): Explore is for discoverability, so the
+                -- recent bucket surfaces newly visited first-time destinations instead
+                -- of repeating everyday/home locations already covered by `common`.
+                MIN(m.sort_timestamp) AS first_sort_timestamp
             FROM media_item m
             JOIN gps g ON m.id = g.media_item_id
             JOIN location l ON g.location_id = l.id
@@ -207,7 +210,7 @@ pub async fn get_visited_places(
             SELECT id, name, admin1, admin2, country_code, country_name, photo_count
             FROM loc_stats
             WHERE photo_count >= 3
-            ORDER BY latest_sort_timestamp DESC, id DESC
+            ORDER BY first_sort_timestamp DESC, id DESC
             LIMIT 3
         )
         SELECT
