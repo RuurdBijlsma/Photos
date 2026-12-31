@@ -465,7 +465,7 @@ private fun LocationHeaderCard(
         val formatted = NumberFormat.getIntegerInstance().format(itemCount)
         if (itemCount == 1) "$formatted item" else "$formatted items"
     }
-    val overlayColors = remember { photosColorScheme(darkTheme = true) }
+    val overlayColors = photosColorScheme(darkTheme = true)
 
     Surface(
         shape = RoundedCornerShape(PhotosRadii.Card),
@@ -629,9 +629,7 @@ private fun LocationDotsMap(
     val mapTopPaddingPx = with(density) { LOCATION_MAP_FIT_TOP_PADDING.roundToPx() }
     val mapBottomPaddingPx = with(density) { LOCATION_MAP_FIT_BOTTOM_PADDING.roundToPx() }
     val tapTargetRadiusPx = with(density) { LOCATION_MAP_TAP_RADIUS.toPx() }
-    val dotColorArgb = remember(stylePreset.isDark) {
-        photosColorScheme(darkTheme = stylePreset.isDark).primary.toArgb()
-    }
+    val dotColorArgb = photosColorScheme(darkTheme = stylePreset.isDark).primary.toArgb()
     val initialCamera = remember(mapPoints, mapPaddingPx) {
         computeLocationMapCamera(mapPoints, paddingPx = mapPaddingPx)
     }
