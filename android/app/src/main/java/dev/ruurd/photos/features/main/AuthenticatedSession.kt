@@ -108,6 +108,7 @@ import dev.ruurd.photos.features.cameras.CameraDetailScreen
 import dev.ruurd.photos.features.cameras.CameraDetailViewModel
 import dev.ruurd.photos.features.cameras.CamerasOverviewScreen
 import dev.ruurd.photos.features.cameras.CamerasViewModel
+import dev.ruurd.photos.features.explore.ExploreViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailScreen
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersOverviewScreen
@@ -216,6 +217,10 @@ internal fun AuthenticatedSession(
         val searchViewModel: SearchViewModel = viewModel(
             key = "${userKey}_search",
             factory = container.searchViewModelFactory(),
+        )
+        val exploreViewModel: ExploreViewModel = viewModel(
+            key = "${userKey}_explore",
+            factory = container.exploreViewModelFactory(),
         )
         val peopleEditActions = remember(peopleViewModel) {
             PeopleEditActions(
@@ -623,6 +628,7 @@ internal fun AuthenticatedSession(
                             timelineListState = timelineListState,
                             searchViewModel = searchViewModel,
                             searchListState = searchListState,
+                            exploreViewModel = exploreViewModel,
                             deviceFolders = deviceFoldersUiState.folders,
                             albums = albumsUiState.albums,
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,

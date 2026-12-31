@@ -1,6 +1,5 @@
 package dev.ruurd.photos.features.places
 
-import android.graphics.Color as AndroidColor
 import android.graphics.PointF
 import android.graphics.RectF
 import android.view.Gravity
@@ -113,6 +112,7 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.Point
 import java.text.NumberFormat
 import kotlin.math.hypot
+import android.graphics.Color as AndroidColor
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

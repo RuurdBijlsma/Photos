@@ -112,6 +112,7 @@ import dev.ruurd.photos.features.backup.UploadActivityViewModel
 import dev.ruurd.photos.features.bin.BinViewModel
 import dev.ruurd.photos.features.cameras.CameraDetailViewModel
 import dev.ruurd.photos.features.cameras.CamerasViewModel
+import dev.ruurd.photos.features.explore.ExploreViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
@@ -225,6 +226,7 @@ interface AppContainer {
     fun binViewModelFactory(): ViewModelProvider.Factory
     fun peopleViewModelFactory(): ViewModelProvider.Factory
     fun personDetailViewModelFactory(personId: String): ViewModelProvider.Factory
+    fun exploreViewModelFactory(): ViewModelProvider.Factory
     fun locationDetailViewModelFactory(locationKey: String): ViewModelProvider.Factory
     fun searchViewModelFactory(initialSimilarIds: List<String> = emptyList()): ViewModelProvider.Factory
     fun mapViewModelFactory(
@@ -991,6 +993,16 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 gridScalePreferencesSource = gridScalePreferencesSource,
+            )
+        }
+    }
+
+    override fun exploreViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            ExploreViewModel(
+                exploreRepository = exploreRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                isOnlineFlow = networkMonitor.isOnline,
             )
         }
     }
