@@ -21,17 +21,26 @@ impl LocationScope {
                 .map_err(|_| AppError::BadRequest("Invalid place ID format".to_owned()))?;
             Ok(Self::Place(id))
         } else if let Some(rest) = key.strip_prefix("country:") {
+            if rest.is_empty() {
+                return Err(AppError::BadRequest(
+                    "Invalid country key. Expected country:code".to_owned(),
+                ));
+            }
             Ok(Self::Country(rest.to_string()))
         } else if let Some(rest) = key.strip_prefix("admin1:") {
-            let parts: Vec<&str> = rest.splitn(2, ':').collect();
-            if parts.len() != 2 {
+            let Some((country_code, admin1)) = rest.split_once(':') else {
+                return Err(AppError::BadRequest(
+                    "Invalid admin1 key. Expected admin1:country_code:name".to_owned(),
+                ));
+            };
+            if country_code.is_empty() || admin1.is_empty() {
                 return Err(AppError::BadRequest(
                     "Invalid admin1 key. Expected admin1:country_code:name".to_owned(),
                 ));
             }
             Ok(Self::Admin1 {
-                country_code: parts[0].to_string(),
-                admin1: parts[1].to_string(),
+                country_code: country_code.to_string(),
+                admin1: admin1.to_string(),
             })
         } else {
             // Backward-compatible fallback for plain numerical IDs

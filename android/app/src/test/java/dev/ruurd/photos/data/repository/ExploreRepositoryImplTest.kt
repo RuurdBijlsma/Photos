@@ -17,6 +17,7 @@ import dev.ruurd.photos.domain.model.LocationNotFoundException
 import dev.ruurd.photos.domain.repository.ExploreRepository
 import dev.ruurd.photos.testing.StubPhotosApiService
 import dev.ruurd.photos.testing.TestAppDispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -87,6 +88,7 @@ class ExploreRepositoryImplTest {
     private fun detailsResponse(
         locationKey: String,
         itemIds: List<String> = listOf("cloud-a"),
+        thumbnailId: String? = null,
     ): Response<LocationDetailsResponse> = Response.success(
         LocationDetailsResponse.newBuilder()
             .setLocation(
@@ -96,6 +98,7 @@ class ExploreRepositoryImplTest {
                     .setCountryCode("NL")
                     .setCountryName("Netherlands")
                     .setPhotoCount(itemIds.size.toLong())
+                    .apply { if (thumbnailId != null) setThumbnailId(thumbnailId) }
                     .build(),
             )
             .addAllItems(
@@ -383,6 +386,7 @@ class ExploreRepositoryImplTest {
         failDetails = true
         val pruned = repo.getLocationDetails("place:1").getOrThrow()
         assertEquals(listOf("b"), pruned.items.map { it.id })
+        assertEquals(1L, pruned.location.photoCount)
         assertEquals(2, detailsCalls.get())
 
         assertEquals(1, repo.ensureVisitedPlacesLoaded().getOrThrow().size)
@@ -401,6 +405,7 @@ class ExploreRepositoryImplTest {
                 return detailsResponse(
                     locationKey,
                     itemIds = listOf("old", "cloud_nested", "local-1", "keep"),
+                    thumbnailId = "old",
                 )
             }
         }
@@ -418,6 +423,88 @@ class ExploreRepositoryImplTest {
         val result = repo.getLocationDetails("place:1").getOrThrow()
         assertEquals(1, calls.get())
         assertEquals(listOf("new", "cloud_renamed", "local-1", "keep"), result.items.map { it.id })
+        assertEquals("new", result.location.thumbnailId)
+    }
+
+    @Test
+    fun `mid-flight cloud change keeps dirty state and does not resurrect deleted items`() = runTest {
+        val detailsCalls = AtomicInteger(0)
+        val visitedCalls = AtomicInteger(0)
+        val histogramCalls = AtomicInteger(0)
+        val releaseStale = CompletableDeferred<Unit>()
+        var blockStaleRefresh = false
+        var failDetails = false
+        val coordinator = FakeRefreshCoordinator()
+        val api = object : StubPhotosApiService() {
+            override suspend fun getLocationDetails(locationKey: String): Response<LocationDetailsResponse> {
+                val call = detailsCalls.incrementAndGet()
+                if (failDetails) return httpError(503)
+                if (blockStaleRefresh && call == 2) {
+                    releaseStale.await()
+                    return detailsResponse(locationKey, itemIds = listOf("a", "b"))
+                }
+                return detailsResponse(
+                    locationKey,
+                    itemIds = if (call == 1) listOf("a", "b") else listOf("b"),
+                )
+            }
+
+            override suspend fun getVisitedPlaces(): Response<List<VisitedLocationDto>> {
+                val call = visitedCalls.incrementAndGet()
+                if (blockStaleRefresh && call == 2) {
+                    releaseStale.await()
+                    return Response.success(listOf(visitedDto(id = "place:stale", name = "Stale")))
+                }
+                return Response.success(listOf(visitedDto(id = "place:$call", name = "Place $call")))
+            }
+
+            override suspend fun getExploreHistograms(): Response<HistogramResponseDto> {
+                val call = histogramCalls.incrementAndGet()
+                if (blockStaleRefresh && call == 2) {
+                    releaseStale.await()
+                    return Response.success(
+                        HistogramResponseDto(dayOfWeek = listOf(DayOfWeekBucketDto(day = 1, count = 99))),
+                    )
+                }
+                return Response.success(
+                    HistogramResponseDto(dayOfWeek = listOf(DayOfWeekBucketDto(day = 1, count = call.toLong()))),
+                )
+            }
+        }
+        val repo = createRepo(this, api, coordinator)
+
+        val initialPlaces = repo.ensureVisitedPlacesLoaded().getOrThrow()
+        val initialHistograms = repo.ensureHistogramsLoaded().getOrThrow()
+        repo.getLocationDetails("place:1").getOrThrow()
+
+        blockStaleRefresh = true
+        val stalePlaces = async { repo.ensureVisitedPlacesLoaded(force = true) }
+        val staleHistograms = async { repo.ensureHistogramsLoaded(force = true) }
+        val staleDetails = async { repo.getLocationDetails("place:1", force = true) }
+        runCurrent()
+
+        coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = setOf("a"))
+        advanceUntilIdle()
+
+        releaseStale.complete(Unit)
+        stalePlaces.await().getOrThrow()
+        staleHistograms.await().getOrThrow()
+        staleDetails.await().getOrThrow()
+
+        assertEquals(initialPlaces, repo.visitedPlaces.value)
+        assertEquals(initialHistograms, repo.histograms.value)
+
+        blockStaleRefresh = false
+        failDetails = true
+        val fallback = repo.getLocationDetails("place:1").getOrThrow()
+        assertEquals(listOf("b"), fallback.items.map { it.id })
+        assertEquals(1L, fallback.location.photoCount)
+        assertEquals(3, detailsCalls.get())
+
+        assertEquals("Place 3", repo.ensureVisitedPlacesLoaded().getOrThrow().single().name)
+        assertEquals(3, visitedCalls.get())
+        assertEquals(3L, repo.ensureHistogramsLoaded().getOrThrow().dayOfWeek.first().count)
+        assertEquals(3, histogramCalls.get())
     }
 
     @Test

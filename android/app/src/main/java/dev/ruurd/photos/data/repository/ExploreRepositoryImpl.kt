@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 
 class ExploreRepositoryImpl(
     private val apiService: PhotosApiService,
@@ -45,35 +44,41 @@ class ExploreRepositoryImpl(
     private val _histograms = MutableStateFlow<ExploreHistograms?>(null)
     override val histograms: StateFlow<ExploreHistograms?> = _histograms.asStateFlow()
 
-    private val visitedPlacesDirty = AtomicBoolean(false)
-    private val histogramsDirty = AtomicBoolean(false)
-
     private val cacheLock = Any()
+    private var visitedPlacesDirty = false
+    private var histogramsDirty = false
+    private var visitedPlacesVersion = 0L
+    private var histogramsVersion = 0L
+    private var detailsChangeVersion = 0L
     private val detailsCache = LinkedHashMap<String, LocationDetails>(16, 0.75f, true)
     private val dirtyLocationKeys = mutableSetOf<String>()
 
     init {
         scope.launch(dispatchers.default) {
             mediaRefreshCoordinator.cloudItemsChanges.collect { change ->
+                if (change.isEmpty) return@collect
                 val deleted = change.deleted
-                if (deleted.isNotEmpty()) {
-                    synchronized(cacheLock) {
+                synchronized(cacheLock) {
+                    visitedPlacesDirty = true
+                    histogramsDirty = true
+                    visitedPlacesVersion++
+                    histogramsVersion++
+                    detailsChangeVersion++
+                    if (deleted.isNotEmpty()) {
                         val updates = mutableListOf<Pair<String, LocationDetails>>()
                         for ((key, details) in detailsCache) {
                             val filtered = details.items.filterNot { it.id in deleted }
                             if (filtered.size != details.items.size) {
-                                updates += key to details.copy(items = filtered.toImmutableList())
+                                val updatedItems = filtered.toImmutableList()
+                                updates += key to details.copy(
+                                    location = details.location.copy(photoCount = updatedItems.size.toLong()),
+                                    items = updatedItems,
+                                )
                             }
                         }
                         updates.forEach { (key, details) -> detailsCache[key] = details }
                     }
-                }
-                if (change.all.isNotEmpty()) {
-                    visitedPlacesDirty.set(true)
-                    histogramsDirty.set(true)
-                    synchronized(cacheLock) {
-                        dirtyLocationKeys += detailsCache.keys
-                    }
+                    dirtyLocationKeys += detailsCache.keys
                 }
             }
         }
@@ -93,7 +98,7 @@ class ExploreRepositoryImpl(
                     val updates = mutableListOf<Pair<String, LocationDetails>>()
                     for ((key, details) in detailsCache) {
                         var changed = false
-                        val updated = details.items.map { item ->
+                        val updatedItems = details.items.map { item ->
                             if (item.id == oldId) {
                                 changed = true
                                 item.toBuilder().setId(newId).build()
@@ -101,8 +106,17 @@ class ExploreRepositoryImpl(
                                 item
                             }
                         }
+                        val updatedLocation = if (details.location.thumbnailId == oldId) {
+                            changed = true
+                            details.location.copy(thumbnailId = newId)
+                        } else {
+                            details.location
+                        }
                         if (changed) {
-                            updates += key to details.copy(items = updated.toImmutableList())
+                            updates += key to details.copy(
+                                location = updatedLocation,
+                                items = updatedItems.toImmutableList(),
+                            )
                         }
                     }
                     updates.forEach { (key, details) -> detailsCache[key] = details }
@@ -112,9 +126,13 @@ class ExploreRepositoryImpl(
     }
 
     override suspend fun ensureVisitedPlacesLoaded(force: Boolean): Result<ImmutableList<VisitedPlace>> {
-        val cached = _visitedPlaces.value
-        if (!force && !visitedPlacesDirty.get() && cached != null) {
-            return Result.success(cached)
+        if (!force) {
+            synchronized(cacheLock) {
+                val cached = _visitedPlaces.value
+                if (!visitedPlacesDirty && cached != null) {
+                    return Result.success(cached)
+                }
+            }
         }
         val result = visitedPlacesFetches.load(Unit) { _, isCurrent ->
             fetchVisitedPlaces(isCurrent)
@@ -131,9 +149,13 @@ class ExploreRepositoryImpl(
     }
 
     override suspend fun ensureHistogramsLoaded(force: Boolean): Result<ExploreHistograms> {
-        val cached = _histograms.value
-        if (!force && !histogramsDirty.get() && cached != null) {
-            return Result.success(cached)
+        if (!force) {
+            synchronized(cacheLock) {
+                val cached = _histograms.value
+                if (!histogramsDirty && cached != null) {
+                    return Result.success(cached)
+                }
+            }
         }
         val result = histogramFetches.load(Unit) { _, isCurrent ->
             fetchHistograms(isCurrent)
@@ -195,8 +217,8 @@ class ExploreRepositoryImpl(
                 ExploreTablePage(
                     items = body.data.map { it.toDomain() }.toImmutableList(),
                     total = body.total,
-                    limit = body.limit.toInt(),
-                    offset = body.offset.toInt(),
+                    limit = body.limit.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                    offset = body.offset.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                 )
             }
             Result.success(page)
@@ -208,14 +230,17 @@ class ExploreRepositoryImpl(
     }
 
     override fun clearInMemoryState() {
-        visitedPlacesFetches.clear()
-        histogramFetches.clear()
-        locationFetches.clear()
-        _visitedPlaces.value = null
-        _histograms.value = null
-        visitedPlacesDirty.set(false)
-        histogramsDirty.set(false)
         synchronized(cacheLock) {
+            visitedPlacesFetches.clear()
+            histogramFetches.clear()
+            locationFetches.clear()
+            _visitedPlaces.value = null
+            _histograms.value = null
+            visitedPlacesDirty = false
+            histogramsDirty = false
+            visitedPlacesVersion++
+            histogramsVersion++
+            detailsChangeVersion++
             detailsCache.clear()
             dirtyLocationKeys.clear()
         }
@@ -224,6 +249,7 @@ class ExploreRepositoryImpl(
     private suspend fun fetchVisitedPlaces(
         isCurrent: () -> Boolean,
     ): Result<ImmutableList<VisitedPlace>> = try {
+        val expectedVersion = synchronized(cacheLock) { visitedPlacesVersion }
         val response = apiService.getVisitedPlaces()
         val body = response.body()
         if (!response.isSuccessful || body == null) {
@@ -234,9 +260,11 @@ class ExploreRepositoryImpl(
             val places = withContext(dispatchers.default) {
                 body.map { it.toDomain() }.toImmutableList()
             }
-            if (isCurrent()) {
-                _visitedPlaces.value = places
-                visitedPlacesDirty.set(false)
+            synchronized(cacheLock) {
+                if (isCurrent() && visitedPlacesVersion == expectedVersion) {
+                    _visitedPlaces.value = places
+                    visitedPlacesDirty = false
+                }
             }
             Result.success(places)
         }
@@ -249,6 +277,7 @@ class ExploreRepositoryImpl(
     private suspend fun fetchHistograms(
         isCurrent: () -> Boolean,
     ): Result<ExploreHistograms> = try {
+        val expectedVersion = synchronized(cacheLock) { histogramsVersion }
         val response = apiService.getExploreHistograms()
         val body = response.body()
         if (!response.isSuccessful || body == null) {
@@ -259,9 +288,11 @@ class ExploreRepositoryImpl(
             val histograms = withContext(dispatchers.default) {
                 normalizeHistograms(body)
             }
-            if (isCurrent()) {
-                _histograms.value = histograms
-                histogramsDirty.set(false)
+            synchronized(cacheLock) {
+                if (isCurrent() && histogramsVersion == expectedVersion) {
+                    _histograms.value = histograms
+                    histogramsDirty = false
+                }
             }
             Result.success(histograms)
         }
@@ -275,12 +306,15 @@ class ExploreRepositoryImpl(
         locationKey: String,
         isCurrent: () -> Boolean,
     ): Result<LocationDetails> = try {
+        val expectedVersion = synchronized(cacheLock) { detailsChangeVersion }
         val response = apiService.getLocationDetails(locationKey)
         if (response.code() == 404) {
-            if (isCurrent()) {
-                synchronized(cacheLock) {
+            synchronized(cacheLock) {
+                if (isCurrent()) {
                     detailsCache.remove(locationKey)
-                    dirtyLocationKeys.remove(locationKey)
+                    if (detailsChangeVersion == expectedVersion) {
+                        dirtyLocationKeys.remove(locationKey)
+                    }
                 }
             }
             Result.failure(LocationNotFoundException(locationKey))
@@ -301,13 +335,15 @@ class ExploreRepositoryImpl(
                         items = body.itemsList.toImmutableList(),
                     )
                 }
-                if (isCurrent()) {
-                    synchronized(cacheLock) {
+                synchronized(cacheLock) {
+                    if (isCurrent() && detailsChangeVersion == expectedVersion) {
                         detailsCache[locationKey] = details
                         while (detailsCache.size > ExploreRepository.MAX_CACHED_LOCATIONS &&
                             detailsCache.isNotEmpty()
                         ) {
-                            detailsCache.remove(detailsCache.keys.first())
+                            val evictedKey = detailsCache.keys.first()
+                            detailsCache.remove(evictedKey)
+                            dirtyLocationKeys.remove(evictedKey)
                         }
                         dirtyLocationKeys.remove(locationKey)
                     }

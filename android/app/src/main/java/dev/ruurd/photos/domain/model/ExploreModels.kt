@@ -163,7 +163,7 @@ fun ExploreMediaItem.toRemoteMediaSeed(): RemoteMediaSeed = RemoteMediaSeed(
     isVideo = isVideo,
     hasThumbnails = hasThumbnails,
     durationMs = durationMs?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt(),
-    ratio = ratio,
+    ratio = if (ratio > 0f && ratio.isFinite()) ratio else 1f,
     sortTimestamp = sortTimestamp,
     timezoneOffsetMinutes = timezoneOffsetMinutes,
 )
@@ -208,7 +208,8 @@ fun formatShutterSpeed(seconds: Float?): String {
     return if (seconds >= 1f) {
         String.format(Locale.US, "%.1fs", seconds)
     } else {
-        "1/${Math.round(1f / seconds)}s"
+        val fraction = 1f / seconds
+        if (!fraction.isFinite()) "-" else "1/${Math.round(fraction)}s"
     }
 }
 

@@ -91,10 +91,6 @@ pub async fn get_explore_table(
             column: "m.taken_at_local",
             direction: "DESC",
         });
-        sorts.push(ExploreSort {
-            column: "m.id",
-            direction: "DESC",
-        });
     }
     if !sorts.iter().any(|s| s.column == "m.id") {
         sorts.push(ExploreSort {
@@ -164,7 +160,10 @@ pub async fn get_explore_table(
             select_builder.push(", ");
         }
         select_builder.push(sort.column);
-        if sort.direction == "DESC" {
+        if matches!(sort.column, "m.taken_at_local" | "m.id") {
+            select_builder.push(" ");
+            select_builder.push(sort.direction);
+        } else if sort.direction == "DESC" {
             select_builder.push(" DESC NULLS LAST");
         } else {
             select_builder.push(" ASC NULLS LAST");
