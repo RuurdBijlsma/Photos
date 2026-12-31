@@ -32,6 +32,17 @@ class ViewerStackStateTest {
     }
 
     @Test
+    fun `location source round-trips keys containing colons and rejects blank payloads`() {
+        val keys = listOf("place:123", "admin1:NL:Noord-Holland", "country:NL")
+        for (key in keys) {
+            val source = ViewerSource.Location(locationKey = key)
+            assertEquals(source, decodeViewerSource(source.encode()))
+        }
+        assertNull(decodeViewerSource("location:"))
+        assertNull(decodeViewerSource("location:   "))
+    }
+
+    @Test
     fun `ephemeral session sources and malformed camera payloads decode to null`() {
         assertNull(decodeViewerSource(ViewerSource.Search.encode()))
         assertNull(decodeViewerSource(ViewerSource.Map.encode()))

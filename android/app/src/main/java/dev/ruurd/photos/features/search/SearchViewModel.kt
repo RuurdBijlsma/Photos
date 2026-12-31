@@ -130,6 +130,7 @@ data class SearchUiState(
 sealed interface SearchEvent {
     data class OpenAlbum(val albumId: String) : SearchEvent
     data class OpenPerson(val personId: String) : SearchEvent
+    data class OpenLocation(val locationKey: String) : SearchEvent
     data class ShowMessage(val message: String) : SearchEvent
 }
 
@@ -594,8 +595,17 @@ class SearchViewModel(
                 }
             }
 
-            // Phase 11 fallback: LocationDetailRoute does not exist yet, so run a text search.
-            SearchSuggestionKind.LOCATION,
+            SearchSuggestionKind.LOCATION -> {
+                val id = suggestion.id?.takeIf { it.isNotBlank() }
+                isSuggestionsFocusedState.value = false
+                suggestionsJob?.cancel()
+                if (id != null) {
+                    _events.trySend(SearchEvent.OpenLocation(id))
+                } else {
+                    submitSearch(suggestion.text)
+                }
+            }
+
             SearchSuggestionKind.SEARCH,
             SearchSuggestionKind.HISTORY,
             -> {

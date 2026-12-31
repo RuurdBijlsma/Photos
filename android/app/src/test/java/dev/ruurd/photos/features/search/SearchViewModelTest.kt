@@ -193,7 +193,15 @@ class SearchViewModelTest {
             SearchSuggestionUiItem(SearchSuggestionItem("Amsterdam", SearchSuggestionKind.LOCATION, id = "place:1")),
         )
         runCurrent()
-        assertEquals("Amsterdam", repo.searchCalls.last().request.text)
+        assertEquals(
+            listOf(
+                SearchEvent.OpenAlbum("a1"),
+                SearchEvent.OpenPerson("p1"),
+                SearchEvent.OpenLocation("place:1"),
+            ),
+            events,
+        )
+        assertEquals(0, repo.searchCalls.size)
 
         vm.onSuggestionClicked(
             SearchSuggestionUiItem(SearchSuggestionItem("sunset", SearchSuggestionKind.SEARCH)),
@@ -206,6 +214,32 @@ class SearchViewModelTest {
         )
         runCurrent()
         assertEquals("dog", repo.searchCalls.last().request.text)
+
+        eventJob.cancel()
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `location suggestion without id falls back to text search`() = testScope.runTest {
+        val repo = FakeSearchRepository()
+        val vm = createViewModel(searchRepository = repo)
+        val events = mutableListOf<SearchEvent>()
+        val eventJob = launch { vm.events.collect(events::add) }
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onSuggestionClicked(
+            SearchSuggestionUiItem(SearchSuggestionItem("Amsterdam", SearchSuggestionKind.LOCATION)),
+        )
+        runCurrent()
+        assertEquals("Amsterdam", repo.searchCalls.last().request.text)
+
+        vm.onSuggestionClicked(
+            SearchSuggestionUiItem(SearchSuggestionItem("Utrecht", SearchSuggestionKind.LOCATION, id = "   ")),
+        )
+        runCurrent()
+        assertEquals("Utrecht", repo.searchCalls.last().request.text)
+        assertTrue(events.isEmpty())
 
         eventJob.cancel()
         stateJob.cancel()

@@ -1,6 +1,7 @@
 package dev.ruurd.photos.features.folders
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +32,9 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +68,8 @@ import dev.ruurd.photos.domain.model.AlbumSummary
 import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.DEFAULT_NEW_ALBUM_NAME
 import dev.ruurd.photos.domain.model.Person
+import dev.ruurd.photos.domain.model.VisitedPlace
+import dev.ruurd.photos.domain.model.secondaryLabel
 import dev.ruurd.photos.features.albums.AlbumCoverImage
 import dev.ruurd.photos.features.people.PersonCollectionCard
 import dev.ruurd.photos.features.people.PersonCollectionSkeletonCard
@@ -108,10 +113,16 @@ fun CollectionsTabContent(
     onPersonClick: (personId: String) -> Unit = {},
     onViewAllPeopleClick: () -> Unit = {},
     onRefreshPeople: () -> Unit = {},
+    visitedPlaces: ImmutableList<VisitedPlace>? = null,
+    visitedPlacesLoading: Boolean = false,
+    visitedPlacesError: Boolean = false,
+    onPlaceClick: (locationKey: String) -> Unit = {},
+    onRefreshVisitedPlaces: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var isCreatingAlbum by remember { mutableStateOf(false) }
     var showPeopleSkeleton by remember { mutableStateOf(false) }
+    var showVisitedPlacesSkeleton by remember { mutableStateOf(false) }
 
     LaunchedEffect(peopleLoading, people.isEmpty()) {
         if (peopleLoading && people.isEmpty()) {
@@ -119,6 +130,15 @@ fun CollectionsTabContent(
             showPeopleSkeleton = true
         } else {
             showPeopleSkeleton = false
+        }
+    }
+
+    LaunchedEffect(visitedPlacesLoading, visitedPlaces.isNullOrEmpty()) {
+        if (visitedPlacesLoading && visitedPlaces.isNullOrEmpty()) {
+            delay(PLACES_SKELETON_DELAY_MS)
+            showVisitedPlacesSkeleton = true
+        } else {
+            showVisitedPlacesSkeleton = false
         }
     }
 
@@ -385,6 +405,96 @@ fun CollectionsTabContent(
                     onClick = onMapClick,
                 )
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Visited places",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!visitedPlaces.isNullOrEmpty()) {
+                    IconButton(
+                        onClick = onRefreshVisitedPlaces,
+                        enabled = isOnline && !visitedPlacesLoading,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "Refresh visited places",
+                            tint = if (isOnline) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            },
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(CarouselCardHeight),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                when {
+                    !visitedPlaces.isNullOrEmpty() -> LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = visitedPlaces,
+                            key = { it.id },
+                            contentType = { "visited_place_card" },
+                        ) { place ->
+                            VisitedPlaceCollectionCard(
+                                place = place,
+                                baseUrl = baseUrl,
+                                onClick = { onPlaceClick(place.id) },
+                            )
+                        }
+                    }
+
+                    showVisitedPlacesSkeleton -> LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(count = PLACES_SKELETON_COUNT, key = { "place_skeleton_$it" }) {
+                            VisitedPlaceCollectionSkeletonCard()
+                        }
+                    }
+
+                    visitedPlacesLoading ||
+                        (visitedPlaces == null && isOnline && !visitedPlacesError) -> {
+                        Spacer(modifier = Modifier.height(CarouselCardHeight))
+                    }
+
+                    visitedPlacesError -> PlaceholderSectionCard(
+                        icon = Icons.Outlined.CloudOff,
+                        text = if (isOnline) {
+                            "Couldn't load visited places. Tap to retry."
+                        } else {
+                            "Connect to load visited places."
+                        },
+                        onClick = onRefreshVisitedPlaces,
+                    )
+
+                    !isOnline -> PlaceholderSectionCard(
+                        icon = Icons.Outlined.CloudOff,
+                        text = "Connect to load visited places.",
+                        onClick = onRefreshVisitedPlaces,
+                    )
+
+                    else -> PlaceholderSectionCard(
+                        icon = Icons.Outlined.Place,
+                        text = "Visited places will appear here after geotagged photos are processed on the server.",
+                    )
+                }
+            }
         }
         item(key = "library_section") {
             Spacer(modifier = Modifier.height(12.dp))
@@ -566,6 +676,142 @@ private fun AlbumCollectionCard(
 }
 
 private const val ALBUM_COLLECTION_THUMB_HEIGHT_PX = 360
+
+@Composable
+private fun VisitedPlaceCollectionCard(
+    place: VisitedPlace,
+    baseUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(PhotosRadii.NestedCard)
+    val model = remember(place.thumbnailId, baseUrl) {
+        place.thumbnailId?.let { thumbnailId ->
+            MediaImageRequests.previewModel(
+                localContentUri = null,
+                cloudId = thumbnailId,
+                isVideo = false,
+                hasThumbnails = false,
+                baseUrl = baseUrl,
+                heightPx = PLACE_AVATAR_THUMB_HEIGHT_PX,
+                bypassPlatformThumbnail = false,
+            )
+        }
+    }
+    var hasLoadError by remember(model) { mutableStateOf(false) }
+    val secondary = place.secondaryLabel()
+
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .width(CarouselCardWidth)
+            .height(CarouselCardHeight)
+            .clip(shape)
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(PLACE_AVATAR_SIZE)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (model != null && !hasLoadError) {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = place.name,
+                        contentScale = ContentScale.Crop,
+                        onError = { hasLoadError = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Place,
+                        contentDescription = place.name,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = place.name,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (secondary.isNotBlank()) {
+                Text(
+                    text = secondary,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisitedPlaceCollectionSkeletonCard(modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(PhotosRadii.NestedCard)
+    val placeholderColor = MaterialTheme.colorScheme.surfaceContainerHighest
+
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+            .width(CarouselCardWidth)
+            .height(CarouselCardHeight),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(PLACE_AVATAR_SIZE)
+                    .clip(CircleShape)
+                    .background(placeholderColor),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .width(64.dp)
+                    .height(12.dp)
+                    .clip(CircleShape)
+                    .background(placeholderColor),
+            )
+        }
+    }
+}
 
 @Composable
 private fun SectionHeader(
@@ -758,3 +1004,7 @@ private fun DeviceFolderCard(
 private const val FOLDER_CARD_THUMB_HEIGHT_PX = COLLECTION_GRID_THUMB_HEIGHT_PX
 private const val PEOPLE_SKELETON_DELAY_MS = 150L
 private const val PEOPLE_SKELETON_COUNT = 4
+private val PLACE_AVATAR_SIZE = 82.dp
+private const val PLACE_AVATAR_THUMB_HEIGHT_PX = 144
+private const val PLACES_SKELETON_DELAY_MS = 150L
+private const val PLACES_SKELETON_COUNT = 4

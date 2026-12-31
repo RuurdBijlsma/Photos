@@ -72,6 +72,7 @@ import dev.ruurd.photos.core.navigation.CamerasRoute
 import dev.ruurd.photos.core.navigation.DeviceFolderDetailRoute
 import dev.ruurd.photos.core.navigation.DeviceFoldersRoute
 import dev.ruurd.photos.core.navigation.FreeUpSpaceRoute
+import dev.ruurd.photos.core.navigation.LocationDetailRoute
 import dev.ruurd.photos.core.navigation.MainRoute
 import dev.ruurd.photos.core.navigation.MapRoute
 import dev.ruurd.photos.core.navigation.PeopleRoute
@@ -129,6 +130,7 @@ import dev.ruurd.photos.features.timeline.components.rememberTimelineLazyListSta
 import dev.ruurd.photos.features.timeline.components.scrollToMediaIfNeeded
 import dev.ruurd.photos.features.viewer.MediaViewerScreen
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -229,6 +231,27 @@ internal fun AuthenticatedSession(
         val albumPickerActions = rememberAlbumPickerActions(albumPickerViewModel)
         val coroutineScope = rememberCoroutineScope()
         val undoSnackbarHostState = remember { SnackbarHostState() }
+
+        val exploreRepository = container.exploreRepository
+        val visitedPlaces by exploreRepository.visitedPlaces.collectAsState()
+        var visitedPlacesLoading by remember { mutableStateOf(false) }
+        var visitedPlacesError by remember { mutableStateOf(false) }
+
+        fun loadVisitedPlaces(force: Boolean) {
+            if (visitedPlacesLoading) return
+            visitedPlacesLoading = true
+            visitedPlacesError = false
+            coroutineScope.launch {
+                try {
+                    exploreRepository.ensureVisitedPlacesLoaded(force = force).onFailure { error ->
+                        if (error is CancellationException) throw error
+                        visitedPlacesError = true
+                    }
+                } finally {
+                    visitedPlacesLoading = false
+                }
+            }
+        }
 
         fun showSessionMessage(message: String) {
             coroutineScope.launch {
@@ -656,6 +679,14 @@ internal fun AuthenticatedSession(
                             onViewAllPeopleClick = { navController.navigate(PeopleRoute) },
                             onRefreshPeople = peopleViewModel::refreshPeople,
                             onEnsurePeopleLoaded = peopleViewModel::ensureLoaded,
+                            visitedPlaces = visitedPlaces,
+                            visitedPlacesLoading = visitedPlacesLoading,
+                            visitedPlacesError = visitedPlacesError,
+                            onOpenLocation = { locationKey ->
+                                navController.navigate(LocationDetailRoute(locationKey))
+                            },
+                            onRefreshVisitedPlaces = { loadVisitedPlaces(force = true) },
+                            onEnsureVisitedPlacesLoaded = { loadVisitedPlaces(force = false) },
                         )
                     }
                 }
@@ -1346,6 +1377,9 @@ internal fun AuthenticatedSession(
                             onOpenPerson = { personId ->
                                 navController.navigate(PersonDetailRoute(personId))
                             },
+                            onOpenLocation = { locationKey ->
+                                navController.navigate(LocationDetailRoute(locationKey))
+                            },
                             onAlbumCreated = ::openNewAlbum,
                             onUndoAvailable = ::offerUndo,
                             onFindSimilar = ::navigateToSimilarSearch,
@@ -1734,7 +1768,7 @@ internal fun decodeViewerSource(encoded: String): ViewerSource? = when {
     encoded.startsWith("camera:") -> decodeCameraSource(encoded.removePrefix("camera:"))
     encoded == "bin" -> ViewerSource.Bin
     encoded.startsWith("person:") -> encoded.removePrefix("person:").takeIf { it.isNotBlank() }?.let(ViewerSource::Person)
-    encoded.startsWith("location:") -> ViewerSource.Location(encoded.removePrefix("location:"))
+    encoded.startsWith("location:") -> encoded.removePrefix("location:").takeIf { it.isNotBlank() }?.let(ViewerSource::Location)
     encoded == "search" || encoded == "map" || encoded == "explore" -> null
     else -> null
 }

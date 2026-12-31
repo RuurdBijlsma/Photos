@@ -83,6 +83,7 @@ import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.domain.model.VisitedPlace
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
@@ -164,6 +165,12 @@ fun MainScreen(
     onViewAllPeopleClick: () -> Unit = {},
     onRefreshPeople: () -> Unit = {},
     onEnsurePeopleLoaded: () -> Unit = onRefreshPeople,
+    visitedPlaces: ImmutableList<VisitedPlace>? = null,
+    visitedPlacesLoading: Boolean = false,
+    visitedPlacesError: Boolean = false,
+    onOpenLocation: (locationKey: String) -> Unit = {},
+    onRefreshVisitedPlaces: () -> Unit = {},
+    onEnsureVisitedPlacesLoaded: () -> Unit = onRefreshVisitedPlaces,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -242,6 +249,7 @@ fun MainScreen(
         searchPendingScrollSignal?.clear()
         if (uiState.destination == MainDestination.COLLECTIONS) {
             onEnsurePeopleLoaded()
+            onEnsureVisitedPlacesLoaded()
         }
     }
 
@@ -382,6 +390,11 @@ fun MainScreen(
                     onPersonClick = onPersonClick,
                     onViewAllPeopleClick = onViewAllPeopleClick,
                     onRefreshPeople = onRefreshPeople,
+                    visitedPlaces = visitedPlaces,
+                    visitedPlacesLoading = visitedPlacesLoading,
+                    visitedPlacesError = visitedPlacesError,
+                    onPlaceClick = onOpenLocation,
+                    onRefreshVisitedPlaces = onRefreshVisitedPlaces,
                 )
             }
 
@@ -408,6 +421,7 @@ fun MainScreen(
                     onMediaClick = onSearchMediaClick,
                     onOpenAlbum = onAlbumClick,
                     onOpenPerson = onPersonClick,
+                    onOpenLocation = onOpenLocation,
                     onAlbumCreated = onAlbumCreated,
                     onUndoAvailable = onUndoAvailable,
                     onFindSimilar = onFindSimilar,

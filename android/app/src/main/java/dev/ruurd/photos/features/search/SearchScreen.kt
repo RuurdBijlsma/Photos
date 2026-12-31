@@ -75,6 +75,7 @@ fun SearchScreen(
     ) -> Unit,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
+    onOpenLocation: (locationKey: String) -> Unit,
     onAlbumCreated: (albumId: String) -> Unit,
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit,
     modifier: Modifier = Modifier,
@@ -97,6 +98,7 @@ fun SearchScreen(
             when (event) {
                 is SearchEvent.OpenAlbum -> onOpenAlbum(event.albumId)
                 is SearchEvent.OpenPerson -> onOpenPerson(event.personId)
+                is SearchEvent.OpenLocation -> onOpenLocation(event.locationKey)
                 is SearchEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
             }
         }

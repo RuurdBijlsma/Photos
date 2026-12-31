@@ -54,6 +54,9 @@ data object PeopleRoute
 data class PersonDetailRoute(val personId: String)
 
 @Serializable
+data class LocationDetailRoute(val locationKey: String)
+
+@Serializable
 data class SimilarSearchRoute(val mediaItemIds: String)
 
 @Serializable
