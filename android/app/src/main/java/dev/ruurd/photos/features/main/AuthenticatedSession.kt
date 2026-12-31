@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -235,6 +236,7 @@ internal fun AuthenticatedSession(
         val navController = rememberNavController()
         val timelineListState = rememberTimelineLazyListState()
         val searchListState = rememberTimelineLazyListState()
+        val exploreListState = rememberLazyListState()
         val albumPickerActions = rememberAlbumPickerActions(albumPickerViewModel)
         val coroutineScope = rememberCoroutineScope()
         val undoSnackbarHostState = remember { SnackbarHostState() }
@@ -567,7 +569,9 @@ internal fun AuthenticatedSession(
                     val albumPickerState by albumPickerViewModel.uiState.collectAsState()
                     val peopleUiState by peopleViewModel.uiState.collectAsState()
                     val activeMainLaunch = viewerStack[entryId]
-                    val isMainSearchViewer = activeMainLaunch?.source == ViewerSource.Search
+                    val mainViewerSource = activeMainLaunch?.source
+                    val isMainSearchViewer = mainViewerSource == ViewerSource.Search
+                    val isMainExploreViewer = mainViewerSource == ViewerSource.Explore
                     ViewerHost(
                         entryId = entryId,
                         isTopEntry = entryId == currentTopEntryId,
@@ -584,10 +588,10 @@ internal fun AuthenticatedSession(
                         deleteScope = coroutineScope,
                         albumPickerState = albumPickerState,
                         albumPickerActions = albumPickerActions,
-                        projectionSourceOverride = if (isMainSearchViewer) {
-                            searchViewModel.projectionSource
-                        } else {
-                            null
+                        projectionSourceOverride = when (mainViewerSource) {
+                            ViewerSource.Search -> searchViewModel.projectionSource
+                            ViewerSource.Explore -> exploreViewModel.projectionSource
+                            else -> null
                         },
                         onHiddenMediaChanged = { mediaId ->
                             if (mediaId != null) {
@@ -629,13 +633,16 @@ internal fun AuthenticatedSession(
                             searchViewModel = searchViewModel,
                             searchListState = searchListState,
                             exploreViewModel = exploreViewModel,
+                            exploreListState = exploreListState,
                             deviceFolders = deviceFoldersUiState.folders,
                             albums = albumsUiState.albums,
                             isAutoBackupEnabled = deviceFoldersUiState.isAutoBackupEnabled,
-                            hiddenTimelineMediaId = if (isMainSearchViewer) null else entryHiddenMediaId,
+                            hiddenTimelineMediaId = if (!isMainSearchViewer && !isMainExploreViewer) entryHiddenMediaId else null,
                             hiddenSearchMediaId = if (isMainSearchViewer) entryHiddenMediaId else null,
-                            pendingScrollSignal = if (isMainSearchViewer) null else pendingScrollSignal,
+                            hiddenExploreMediaId = if (isMainExploreViewer) entryHiddenMediaId else null,
+                            pendingScrollSignal = if (!isMainSearchViewer && !isMainExploreViewer) pendingScrollSignal else null,
                             searchPendingScrollSignal = if (isMainSearchViewer) pendingScrollSignal else null,
+                            explorePendingScrollSignal = if (isMainExploreViewer) pendingScrollSignal else null,
                             pendingTimelineScrollMediaId = pendingTimelineScrollMediaId,
                             mainProjectionStateFlow = container.timelineProjectionStore.state,
                             onPendingTimelineScrollHandled = { pendingTimelineScrollMediaId = null },
@@ -655,6 +662,15 @@ internal fun AuthenticatedSession(
                                     sourceRect,
                                     sourceCorners,
                                     ViewerSource.Search,
+                                )
+                            },
+                            onExploreMediaClick = { mediaId, sourceRect, sourceCorners ->
+                                openViewer(
+                                    entryId,
+                                    mediaId,
+                                    sourceRect,
+                                    sourceCorners,
+                                    ViewerSource.Explore,
                                 )
                             },
                             onOpenFolder = { bucketId ->

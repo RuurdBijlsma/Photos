@@ -1001,8 +1001,12 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         initializer {
             ExploreViewModel(
                 exploreRepository = exploreRepository,
+                mediaRepository = mediaRepository,
                 mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                dispatchers = dispatchers,
                 isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
             )
         }
     }

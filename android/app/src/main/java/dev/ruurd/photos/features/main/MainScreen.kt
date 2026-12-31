@@ -68,6 +68,7 @@ import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
+import dev.ruurd.photos.features.explore.EXPLORE_BROWSER_LEADING_ITEM_COUNT
 import dev.ruurd.photos.features.explore.ExploreScreen
 import dev.ruurd.photos.features.explore.ExploreViewModel
 import dev.ruurd.photos.features.folders.CollectionsTabContent
@@ -103,6 +104,7 @@ fun MainScreen(
     searchViewModel: SearchViewModel,
     searchListState: LazyListState,
     exploreViewModel: ExploreViewModel,
+    exploreListState: LazyListState,
     deviceFolders: ImmutableList<DeviceFolderSummary>,
     albums: ImmutableList<AlbumSummary>,
     albumPickerState: AlbumPickerUiState,
@@ -111,8 +113,10 @@ fun MainScreen(
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
     hiddenSearchMediaId: String? = null,
+    hiddenExploreMediaId: String? = null,
     pendingScrollSignal: PendingScrollSignal? = null,
     searchPendingScrollSignal: PendingScrollSignal? = null,
+    explorePendingScrollSignal: PendingScrollSignal? = null,
     pendingTimelineScrollMediaId: String? = null,
     mainProjectionStateFlow: StateFlow<TimelineProjectionState>? = null,
     onPendingTimelineScrollHandled: () -> Unit = {},
@@ -122,6 +126,11 @@ fun MainScreen(
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
     onSearchMediaClick: (
+        mediaId: String,
+        sourceRect: Rect?,
+        sourceCorners: TileCornerRadii,
+    ) -> Unit = { _, _, _ -> },
+    onExploreMediaClick: (
         mediaId: String,
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
@@ -225,10 +234,20 @@ fun MainScreen(
         )
     }
 
+    if (explorePendingScrollSignal != null) {
+        ExplorePendingScrollEffect(
+            exploreViewModel = exploreViewModel,
+            exploreListState = exploreListState,
+            isExploreDestination = uiState.destination == MainDestination.EXPLORE,
+            pendingScrollSignal = explorePendingScrollSignal,
+        )
+    }
+
     LaunchedEffect(uiState.destination) {
         // Clear pending scroll signals on tab switch so a replayed request never fires on the new tab.
         pendingScrollSignal?.clear()
         searchPendingScrollSignal?.clear()
+        explorePendingScrollSignal?.clear()
         if (uiState.destination == MainDestination.COLLECTIONS) {
             onEnsurePeopleLoaded()
             onEnsureVisitedPlacesLoaded()
@@ -385,8 +404,11 @@ fun MainScreen(
             MainDestination.EXPLORE -> {
                 ExploreScreen(
                     viewModel = exploreViewModel,
+                    listState = exploreListState,
                     onOpenMap = onOpenMap,
+                    onMediaClick = onExploreMediaClick,
                     contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
+                    hiddenMediaId = hiddenExploreMediaId,
                     snackbarHostState = snackbarHostState,
                 )
             }
@@ -574,6 +596,32 @@ private fun SearchPendingScrollEffect(
                 mediaId = mediaId,
                 layout = latestLayout,
             )
+            pendingScrollSignal.clear()
+        }
+    }
+}
+
+@Composable
+private fun ExplorePendingScrollEffect(
+    exploreViewModel: ExploreViewModel,
+    exploreListState: LazyListState,
+    isExploreDestination: Boolean,
+    pendingScrollSignal: PendingScrollSignal,
+) {
+    val exploreUiState by exploreViewModel.uiState.collectAsState()
+    val latestItems by rememberUpdatedState(exploreUiState.tableItems)
+    LaunchedEffect(pendingScrollSignal, isExploreDestination, exploreUiState.isTableLoading) {
+        if (!isExploreDestination || exploreUiState.isTableLoading) return@LaunchedEffect
+        pendingScrollSignal.requests.collect { mediaId ->
+            val cloudId = exploreViewModel.resolveCloudId(mediaId) ?: mediaId
+            val rowIndex = latestItems.indexOfFirst { it.id == cloudId }
+            if (rowIndex >= 0) {
+                val targetIndex = EXPLORE_BROWSER_LEADING_ITEM_COUNT + rowIndex
+                val isVisible = exploreListState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                if (!isVisible) {
+                    exploreListState.scrollToItem(targetIndex)
+                }
+            }
             pendingScrollSignal.clear()
         }
     }
