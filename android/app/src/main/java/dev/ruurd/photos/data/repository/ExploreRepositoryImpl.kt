@@ -67,14 +67,12 @@ class ExploreRepositoryImpl(
                     if (deleted.isNotEmpty()) {
                         val updates = mutableListOf<Pair<String, LocationDetails>>()
                         for ((key, details) in detailsCache) {
-                            val filtered = details.items.filterNot { it.id in deleted }
-                            if (filtered.size != details.items.size) {
-                                val updatedItems = filtered.toImmutableList()
-                                updates += key to details.copy(
-                                    location = details.location.copy(photoCount = updatedItems.size.toLong()),
-                                    items = updatedItems,
-                                )
-                            }
+                            if (details.items.none { it.id in deleted }) continue
+                            val updatedItems = details.items.filterNot { it.id in deleted }.toImmutableList()
+                            updates += key to details.copy(
+                                location = details.location.copy(photoCount = updatedItems.size.toLong()),
+                                items = updatedItems,
+                            )
                         }
                         updates.forEach { (key, details) -> detailsCache[key] = details }
                     }
@@ -97,27 +95,25 @@ class ExploreRepositoryImpl(
                 synchronized(cacheLock) {
                     val updates = mutableListOf<Pair<String, LocationDetails>>()
                     for ((key, details) in detailsCache) {
-                        var changed = false
-                        val updatedItems = details.items.map { item ->
-                            if (item.id == oldId) {
-                                changed = true
-                                item.toBuilder().setId(newId).build()
-                            } else {
-                                item
-                            }
+                        val hasThumbnailMatch = details.location.thumbnailId == oldId
+                        val hasItemMatch = details.items.any { it.id == oldId }
+                        if (!hasThumbnailMatch && !hasItemMatch) continue
+                        val updatedItems = if (hasItemMatch) {
+                            details.items.map { item ->
+                                if (item.id == oldId) item.toBuilder().setId(newId).build() else item
+                            }.toImmutableList()
+                        } else {
+                            details.items
                         }
-                        val updatedLocation = if (details.location.thumbnailId == oldId) {
-                            changed = true
+                        val updatedLocation = if (hasThumbnailMatch) {
                             details.location.copy(thumbnailId = newId)
                         } else {
                             details.location
                         }
-                        if (changed) {
-                            updates += key to details.copy(
-                                location = updatedLocation,
-                                items = updatedItems.toImmutableList(),
-                            )
-                        }
+                        updates += key to details.copy(
+                            location = updatedLocation,
+                            items = updatedItems,
+                        )
                     }
                     updates.forEach { (key, details) -> detailsCache[key] = details }
                 }
