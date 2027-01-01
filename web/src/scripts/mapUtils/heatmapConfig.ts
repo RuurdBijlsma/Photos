@@ -7,44 +7,44 @@ export const HEATMAP_CONFIG = {
   // Heatmap Intensity: global density multiplier by zoom.
   // Kept low so dense clusters don't saturate into flat plateaus; ramped up as points separate.
   intensity: [
-    [0, 0.018], // World view – preserves broad density gradients
-    [4, 0.028], // Continent scale
-    [6, 0.045], // Country scale
-    [8, 0.08], // Regional scale
-    [10, 0.15], // Metro scale
-    [12, 0.28], // City scale
-    [14, 0.55], // Local peaks stand out clearly
+    [0, 0.01], // World view – preserves broad density gradients
+    [4, 0.015], // Continent scale
+    [6, 0.028], // Country scale
+    [8, 0.055], // Regional scale
+    [10, 0.11], // Metro scale
+    [12, 0.22], // City scale
+    [14, 0.45], // Local peaks stand out clearly
   ],
 
   // Heatmap Radius: blending radius in pixels per zoom.
-  // Tighter radii keep neighboring cities distinct instead of merging into one plateau.
+  // Wide, soft radii create Google Photos' long translucent falloff.
   radius: [
-    [0, 10], // Tight at global level to avoid ocean smearing
-    [5, 16], // Distinct regional hotspots
-    [8, 20], // Natural separation of towns
-    [11, 24], // Natural separation of neighbourhoods
+    [0, 12], // Soft global glow
+    [4, 16], // Long falloff across regions
+    [6, 19], // Smooth country-level corridors
+    [8, 22], // Soft town blending
+    [11, 24], // Neighbourhood clusters
     [16, 20], // Crisp individual hotspots before fading
   ],
 
   // Heatmap Opacity: seamless crossover from heatmap to point markers.
   opacity: [
-    [0, 0.88],
-    [12, 0.85],
+    [0, 0.95],
+    [12, 0.92],
     [16, 0],
   ],
 
-  // Color Stops: Google Photos-inspired translucent ramp.
-  // Front-loaded so sparse points remain softly visible as lavender while dense clusters
-  // transition smoothly through cyan, yellow, and coral to soft magenta-pink.
+  // Color Stops: Google Photos-inspired pastel ramp with wide violet outer falloff and smooth
+  // translucent transitions through periwinkle, sky teal, warm yellow, peach, and dusty rose.
   colorStops: [
     [0, 'rgba(0, 0, 0, 0)'], // fully invisible boundary
-    [0.012, 'rgba(135, 98, 240, 0.40)'], // soft translucent lavender for lowest density
-    [0.05, 'rgba(102, 132, 248, 0.48)'], // periwinkle blue
-    [0.13, 'rgba(80, 200, 236, 0.54)'], // soft sky cyan
-    [0.27, 'rgba(158, 234, 128, 0.58)'], // soft mint-lime
-    [0.46, 'rgba(255, 224, 78, 0.62)'], // warm yellow
-    [0.7, 'rgba(255, 138, 108, 0.68)'], // soft coral orange
-    [1, 'rgba(226, 86, 178, 0.72)'], // soft magenta-pink for extreme peaks
+    [0.015, 'rgba(145, 102, 242, 0.46)'], // wide, soft violet outer falloff
+    [0.06, 'rgba(104, 138, 248, 0.54)'], // soft periwinkle
+    [0.16, 'rgba(88, 202, 232, 0.58)'], // sky teal
+    [0.34, 'rgba(242, 224, 96, 0.62)'], // warm yellow
+    [0.58, 'rgba(246, 150, 128, 0.66)'], // soft peach/coral
+    [0.82, 'rgba(222, 108, 182, 0.70)'], // soft dusty rose
+    [1, 'rgba(196, 94, 178, 0.74)'], // muted mauve-pink peak
   ],
 
   // Point markers – subtle circles at high zoom to show exact location.

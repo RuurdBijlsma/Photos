@@ -289,37 +289,38 @@ class MapModelsTest {
         assertEquals(16, MapHeatmapConfig.heatmapMaxZoom)
         assertEquals(
             listOf(
-                0.0 to 0.018,
-                4.0 to 0.028,
-                6.0 to 0.045,
-                8.0 to 0.08,
-                10.0 to 0.15,
-                12.0 to 0.28,
-                14.0 to 0.55,
+                0.0 to 0.010,
+                4.0 to 0.015,
+                6.0 to 0.028,
+                8.0 to 0.055,
+                10.0 to 0.11,
+                12.0 to 0.22,
+                14.0 to 0.45,
             ),
             MapHeatmapConfig.intensity,
         )
         assertEquals(
             listOf(
-                0.0 to 10.0,
-                5.0 to 16.0,
-                8.0 to 20.0,
+                0.0 to 12.0,
+                4.0 to 16.0,
+                6.0 to 19.0,
+                8.0 to 22.0,
                 11.0 to 24.0,
                 16.0 to 20.0,
             ),
             MapHeatmapConfig.radius,
         )
-        assertEquals(listOf(0.0 to 0.88, 12.0 to 0.85, 16.0 to 0.0), MapHeatmapConfig.opacity)
+        assertEquals(listOf(0.0 to 0.95, 12.0 to 0.92, 16.0 to 0.0), MapHeatmapConfig.opacity)
         assertEquals(
             listOf(
                 0.0 to "rgba(0, 0, 0, 0)",
-                0.012 to "rgba(135, 98, 240, 0.40)",
-                0.05 to "rgba(102, 132, 248, 0.48)",
-                0.13 to "rgba(80, 200, 236, 0.54)",
-                0.27 to "rgba(158, 234, 128, 0.58)",
-                0.46 to "rgba(255, 224, 78, 0.62)",
-                0.70 to "rgba(255, 138, 108, 0.68)",
-                1.0 to "rgba(226, 86, 178, 0.72)",
+                0.015 to "rgba(145, 102, 242, 0.46)",
+                0.06 to "rgba(104, 138, 248, 0.54)",
+                0.16 to "rgba(88, 202, 232, 0.58)",
+                0.34 to "rgba(242, 224, 96, 0.62)",
+                0.58 to "rgba(246, 150, 128, 0.66)",
+                0.82 to "rgba(222, 108, 182, 0.70)",
+                1.0 to "rgba(196, 94, 178, 0.74)",
             ),
             MapHeatmapConfig.colorStops,
         )
