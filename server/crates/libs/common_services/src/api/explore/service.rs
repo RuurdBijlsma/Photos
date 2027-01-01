@@ -125,7 +125,7 @@ pub async fn get_explore_table(
     let needs_camera = sorts.iter().any(|s| s.column.starts_with("c."));
     let needs_features = sorts.iter().any(|s| s.column.starts_with("f."));
 
-    let push_order_by = |builder: &mut QueryBuilder<'_, Postgres>| {
+    let push_order_by = |builder: &mut QueryBuilder<Postgres>| {
         builder.push(" ORDER BY ");
         for (i, sort) in sorts.iter().enumerate() {
             if i > 0 {
