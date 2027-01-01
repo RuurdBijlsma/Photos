@@ -77,6 +77,7 @@ fun SearchBottomBar(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp,
+            shadowElevation = 3.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp),
