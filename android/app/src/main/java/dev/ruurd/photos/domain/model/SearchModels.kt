@@ -21,6 +21,20 @@ enum class DateFilterGranularity {
     DAY,
 }
 
+enum class SearchDatePreset(val label: String) {
+    THIS_YEAR("This year"),
+    LAST_YEAR("Last year"),
+    ;
+
+    fun range(today: LocalDate): Pair<LocalDate, LocalDate> {
+        val year = when (this) {
+            THIS_YEAR -> today.year
+            LAST_YEAR -> today.year - 1
+        }
+        return LocalDate.of(year, 1, 1) to LocalDate.of(year, 12, 31)
+    }
+}
+
 @Immutable
 data class SearchPersonFilter(
     val id: String,
