@@ -4,6 +4,7 @@ use crate::api::album::service::{
 use crate::api::app_error::AppError;
 use crate::database::key_vector_store::KeyVectorStore;
 use common_types::pb::api::{LocationDetailsResponse, LocationMediaItem, VisitedLocation};
+use pgvector::Vector;
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use std::collections::{HashMap, HashSet};
 
@@ -70,6 +71,12 @@ struct RawLocation {
 }
 
 #[derive(sqlx::FromRow)]
+struct LocationMediaMapping {
+    location_id: i32,
+    media_id: String,
+}
+
+#[derive(sqlx::FromRow)]
 struct LocationMediaRow {
     location_id: i32,
     media_item_id: String,
@@ -98,31 +105,42 @@ async fn resolve_locations(
     }
 
     let loc_ids: Vec<i32> = raw_locs.iter().map(|l| l.id).collect();
-    let cached_global_centroid = KeyVectorStore::get_vector(&mut **tx, "global_centroid").await?;
+    // Compute the random sample fallback once when no cached global centroid exists so
+    // the loop below never triggers a separate full-table random sort per location.
+    let cached_global_centroid =
+        match KeyVectorStore::get_vector(&mut **tx, "global_centroid").await? {
+            Some(vec) => Some(vec),
+            None => sqlx::query_scalar::<_, Option<Vector>>(
+                "SELECT avg(embedding)::vector FROM ( \
+                    SELECT embedding \
+                    FROM visual_analysis \
+                    WHERE deleted = false \
+                    ORDER BY random() \
+                    LIMIT 1000 \
+                ) AS sample",
+            )
+            .fetch_one(&mut **tx)
+            .await?
+            .map(Vector::to_vec),
+        };
 
-    // Fetch at most MAX_THUMBNAIL_CANDIDATES recent items per location so large home cities
-    // never ship tens of thousands of IDs or scan all their 768-dim embeddings.
-    let mappings = sqlx::query!(
-        r#"
-        SELECT location_id AS "location_id!", media_id AS "media_id!"
-        FROM (
-            SELECT
-                g.location_id,
-                m.id AS media_id,
-                ROW_NUMBER() OVER (
-                    PARTITION BY g.location_id
-                    ORDER BY m.sort_timestamp DESC, m.id DESC
-                ) AS rn
-            FROM media_item m
-            JOIN gps g ON m.id = g.media_item_id
-            WHERE m.user_id = $1 AND g.location_id = ANY($2) AND m.deleted = false
-        ) ranked
-        WHERE rn <= $3
-        "#,
-        user_id,
-        &loc_ids,
-        MAX_THUMBNAIL_CANDIDATES
+    // Fetch at most MAX_THUMBNAIL_CANDIDATES recent items per location via LATERAL LIMIT so
+    // large home cities do not rank entire partitions before truncating.
+    let mappings = sqlx::query_as::<_, LocationMediaMapping>(
+        "SELECT loc.location_id, top.media_id \
+         FROM unnest($2::int[]) AS loc(location_id) \
+         CROSS JOIN LATERAL ( \
+             SELECT m.id AS media_id \
+             FROM media_item m \
+             JOIN gps g ON m.id = g.media_item_id \
+             WHERE m.user_id = $1 AND g.location_id = loc.location_id AND m.deleted = false \
+             ORDER BY m.sort_timestamp DESC, m.id DESC \
+             LIMIT $3 \
+         ) AS top",
     )
+    .bind(user_id)
+    .bind(&loc_ids)
+    .bind(MAX_THUMBNAIL_CANDIDATES)
     .fetch_all(&mut **tx)
     .await?;
 

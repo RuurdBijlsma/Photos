@@ -109,14 +109,18 @@ pub async fn get_explore_table(
         0
     };
 
-    // 3. Count matching active media items (highly selective, no joins needed for count)
-    let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM media_item m");
-    count_builder.push(" WHERE m.user_id = ");
-    count_builder.push_bind(user_id);
-    count_builder.push(" AND m.deleted = false");
+    // 3. Count matching active media items (skip when client already has total from page 0)
+    let total = if query.include_total.unwrap_or(true) {
+        let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM media_item m");
+        count_builder.push(" WHERE m.user_id = ");
+        count_builder.push_bind(user_id);
+        count_builder.push(" AND m.deleted = false");
 
-    let count_query = count_builder.build_query_scalar::<i64>();
-    let total = count_query.fetch_one(pool).await?;
+        let count_query = count_builder.build_query_scalar::<i64>();
+        count_query.fetch_one(pool).await?
+    } else {
+        0
+    };
 
     // 4. Paginate IDs first using only the satellite tables referenced by ORDER BY,
     // then join all satellite tables only for the winning page rows.

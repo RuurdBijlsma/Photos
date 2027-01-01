@@ -11,6 +11,9 @@ pub struct ExploreTableQuery {
     /// Sorting params, e.g. `sort=temperature:desc&sort=iso:asc`
     #[serde(default)]
     pub sort: Vec<String>,
+
+    /// Set to `false` on subsequent pages (`offset > 0`) to skip the full library `COUNT(*)`.
+    pub include_total: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, sqlx::FromRow)]
