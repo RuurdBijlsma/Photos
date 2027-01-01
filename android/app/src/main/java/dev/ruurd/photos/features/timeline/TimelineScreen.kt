@@ -10,6 +10,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -19,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.features.main.components.PullToRefreshState
+import dev.ruurd.photos.features.timeline.components.DailyCardsCarousel
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
 import dev.ruurd.photos.features.timeline.components.TimelineTopPinEffect
 
@@ -44,6 +47,7 @@ fun TimelineScreen(
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
+    onDailyCardClick: (cardId: Int) -> Unit = {},
     selection: State<MediaSelectionState>? = null,
     isSelectionMode: Boolean = false,
     onSelectionStart: (mediaId: String) -> Unit = {},
@@ -53,12 +57,21 @@ fun TimelineScreen(
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
     val uploadStates by viewModel.uploadStates.collectAsState()
+    val dailyCards by viewModel.dailyCards.collectAsState()
+    val hasDailyCards = dailyCards.isNotEmpty()
     val layout = uiState.layout
 
     TimelineTopPinEffect(
         listState = listState,
         layout = layout,
+        hasLeadingContent = hasDailyCards,
     )
+
+    // Load daily cards strictly after Frame 1 so cold-start TTID is unaffected.
+    LaunchedEffect(viewModel) {
+        withFrameNanos { }
+        viewModel.ensureDailyCardsLoaded()
+    }
 
     val activity = LocalActivity.current
     val hasContent = !uiState.isLoading && layout.rows.isNotEmpty()
@@ -66,6 +79,25 @@ fun TimelineScreen(
         if (hasContent) {
             withFrameNanos { }
             activity?.reportFullyDrawn()
+        }
+    }
+
+    val currentBaseUrl by rememberUpdatedState(baseUrl)
+    val currentIsSelectionMode by rememberUpdatedState(isSelectionMode)
+    val currentOnDailyCardClick by rememberUpdatedState(onDailyCardClick)
+    val leadingContent: (@Composable () -> Unit)? = remember(hasDailyCards, viewModel) {
+        if (!hasDailyCards) {
+            null
+        } else {
+            {
+                val latestCards by viewModel.dailyCards.collectAsState()
+                DailyCardsCarousel(
+                    cards = latestCards,
+                    baseUrl = currentBaseUrl,
+                    isSelectionMode = currentIsSelectionMode,
+                    onCardClick = currentOnDailyCardClick,
+                )
+            }
         }
     }
 
@@ -91,6 +123,7 @@ fun TimelineScreen(
         enablePullCascade = true,
         listTestTag = "timeline_list",
         scrubberTestTag = "timeline_scrubber",
+        leadingContent = leadingContent,
         selection = selection,
         isSelectionMode = isSelectionMode,
         onSelectionStart = onSelectionStart,

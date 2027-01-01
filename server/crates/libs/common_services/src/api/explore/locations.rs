@@ -121,7 +121,7 @@ async fn resolve_locations(
             )
             .fetch_one(&mut **tx)
             .await?
-            .map(Vector::to_vec),
+            .map(|v| v.to_vec()),
         };
 
     // Fetch at most MAX_THUMBNAIL_CANDIDATES recent items per location via LATERAL LIMIT so

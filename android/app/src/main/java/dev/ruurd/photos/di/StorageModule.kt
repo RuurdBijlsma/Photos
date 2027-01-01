@@ -7,6 +7,7 @@ import dev.ruurd.photos.core.common.Blake3Hasher
 import dev.ruurd.photos.core.common.ContentResolverBlake3Hasher
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.AlbumDao
+import dev.ruurd.photos.core.database.dao.DailyCardDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
 import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
@@ -76,6 +77,10 @@ internal class StorageModule(
 
     val pendingAlbumAdditionDao: PendingAlbumAdditionDao by lazy {
         database.pendingAlbumAdditionDao()
+    }
+
+    val dailyCardDao: DailyCardDao by lazy {
+        database.dailyCardDao()
     }
 
     val localMediaStore: LocalMediaStore by lazy {

@@ -18,6 +18,7 @@ import dev.ruurd.photos.core.common.MediaFileSharer
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.AlbumDao
+import dev.ruurd.photos.core.database.dao.DailyCardDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
 import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
@@ -53,6 +54,7 @@ import dev.ruurd.photos.data.repository.AlbumRepositoryImpl
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
 import dev.ruurd.photos.data.repository.BinRepositoryImpl
 import dev.ruurd.photos.data.repository.CameraRepositoryImpl
+import dev.ruurd.photos.data.repository.DailyCardRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
 import dev.ruurd.photos.data.repository.ExploreRepositoryImpl
@@ -75,6 +77,7 @@ import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.BinRepository
 import dev.ruurd.photos.domain.repository.CameraRepository
+import dev.ruurd.photos.domain.repository.DailyCardRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
 import dev.ruurd.photos.domain.repository.ExploreRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
@@ -154,6 +157,7 @@ interface AppContainer {
     val uploadHistoryDao: UploadHistoryDao
     val albumDao: AlbumDao
     val pendingAlbumAdditionDao: PendingAlbumAdditionDao
+    val dailyCardDao: DailyCardDao
     val sessionManager: SessionManager
     val cookieJar: PersistentCookieJar
     val okHttpClient: OkHttpClient
@@ -193,6 +197,7 @@ interface AppContainer {
     val searchRepository: SearchRepository
     val mapRepository: MapRepository
     val exploreRepository: ExploreRepository
+    val dailyCardRepository: DailyCardRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
     val searchPreferencesSource: SearchPreferencesSource
@@ -289,6 +294,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val albumDao: AlbumDao get() = storage.albumDao
     override val pendingAlbumAdditionDao: PendingAlbumAdditionDao
         get() = storage.pendingAlbumAdditionDao
+    override val dailyCardDao: DailyCardDao get() = storage.dailyCardDao
     override val sessionManager: SessionManager get() = network.sessionManager
     override val cookieJar: PersistentCookieJar get() = network.cookieJar
     override val okHttpClient: OkHttpClient get() = network.okHttpClient
@@ -707,6 +713,19 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
     override val exploreRepository: ExploreRepository by exploreRepositoryLazy
 
+    private val dailyCardRepositoryLazy = lazy {
+        DailyCardRepositoryImpl(
+            dailyCardDao = dailyCardDao,
+            mediaRepository = mediaRepository,
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            isOnline = { networkMonitor.isOnline.value },
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val dailyCardRepository: DailyCardRepository by dailyCardRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -736,6 +755,9 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         if (exploreRepositoryLazy.isInitialized()) {
             exploreRepository.clearInMemoryState()
         }
+        if (dailyCardRepositoryLazy.isInitialized()) {
+            dailyCardRepository.clearInMemoryState()
+        }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
         }
@@ -751,6 +773,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             }
             albumRepository.clearAll()
             mediaRepository.clearAll()
+            dailyCardDao.clearAll()
             uploadQueueStore.clearAll()
             uploadHistoryStore.clearAll()
             imageLoader.memoryCache?.clear()
@@ -824,6 +847,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialDensity = metrics.density,
                 selectionUseCase = mediaSelectionUseCase,
                 gridScalePreferencesSource = gridScalePreferencesSource,
+                dailyCardRepository = dailyCardRepository,
             )
         }
     }
@@ -855,6 +879,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 enqueueBackupUseCase = enqueueBackupUseCase,
                 selectionUseCase = mediaSelectionUseCase,
                 gridScalePreferencesSource = gridScalePreferencesSource,
+                dailyCardRepository = dailyCardRepository,
             )
         }
     }

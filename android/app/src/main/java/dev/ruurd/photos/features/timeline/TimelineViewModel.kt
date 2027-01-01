@@ -10,11 +10,13 @@ import dev.ruurd.photos.core.common.selectedAnalyzedCloudIdsOf
 import dev.ruurd.photos.core.common.selectionSummaryOf
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.InMemoryGridScalePreferencesSource
+import dev.ruurd.photos.domain.model.DailyCardSummary
 import dev.ruurd.photos.domain.model.GridScaleViewer
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
 import dev.ruurd.photos.domain.model.uploadTileStates
+import dev.ruurd.photos.domain.repository.DailyCardRepository
 import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
@@ -22,7 +24,9 @@ import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
 import dev.ruurd.photos.domain.usecase.ObserveTimelineUseCase
 import dev.ruurd.photos.domain.usecase.TimelineLayoutParams
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
@@ -58,6 +62,7 @@ class TimelineViewModel(
     initialDensity: Float = 1f,
     private val selectionUseCase: MediaSelectionUseCase? = null,
     private val gridScalePreferencesSource: GridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
+    private val dailyCardRepository: DailyCardRepository? = null,
 ) : ViewModel() {
 
     private val viewport = MutableStateFlow(
@@ -128,6 +133,29 @@ class TimelineViewModel(
         .map(::uploadTileStates)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), persistentMapOf())
+
+    /**
+     * Daily cards live beside [uiState] so card loads or validation never re-run the timeline
+     * layout pass.
+     */
+    val dailyCards: StateFlow<ImmutableList<DailyCardSummary>> =
+        dailyCardRepository?.todayCards ?: MutableStateFlow(persistentListOf())
+
+    fun ensureDailyCardsLoaded() {
+        val repo = dailyCardRepository ?: return
+        viewModelScope.launch {
+            repo.ensureLoadedForDate()
+            repo.validateTodayCardsIfOnline()
+        }
+    }
+
+    fun refreshDailyCards() {
+        val repo = dailyCardRepository ?: return
+        viewModelScope.launch {
+            repo.ensureLoadedForDate(forceRefresh = true)
+            repo.validateTodayCardsIfOnline()
+        }
+    }
 
     suspend fun shareSelection(): Intent? = selectionUseCase?.share(selection.state.value.selectedIds.toList())
 

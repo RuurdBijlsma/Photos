@@ -9,6 +9,7 @@ import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import dev.ruurd.photos.core.database.dao.AlbumDao
+import dev.ruurd.photos.core.database.dao.DailyCardDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
 import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
@@ -16,6 +17,7 @@ import dev.ruurd.photos.core.database.dao.UploadHistoryDao
 import dev.ruurd.photos.core.database.dao.UploadQueueDao
 import dev.ruurd.photos.core.database.entity.AlbumEntity
 import dev.ruurd.photos.core.database.entity.AlbumMediaItemEntity
+import dev.ruurd.photos.core.database.entity.DailyCardEntity
 import dev.ruurd.photos.core.database.entity.DeviceFolderEntity
 import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.PendingAlbumAdditionEntity
@@ -32,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
         AlbumEntity::class,
         AlbumMediaItemEntity::class,
         PendingAlbumAdditionEntity::class,
+        DailyCardEntity::class,
     ],
     version = AppDatabase.VERSION,
     exportSchema = true,
@@ -44,10 +47,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun uploadHistoryDao(): UploadHistoryDao
     abstract fun albumDao(): AlbumDao
     abstract fun pendingAlbumAdditionDao(): PendingAlbumAdditionDao
+    abstract fun dailyCardDao(): DailyCardDao
 
     companion object {
         /** Bumping this drops every table, so callers caching derived state include it. */
-        const val VERSION = 7
+        const val VERSION = 8
 
         private const val DATABASE_NAME = "photos.db"
 
@@ -299,13 +303,48 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `daily_card` (
+                        `id` INTEGER NOT NULL,
+                        `cache_date` TEXT NOT NULL,
+                        `server_card_date` TEXT,
+                        `card_type` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subtitle` TEXT,
+                        `thumbnail_media_item_id` TEXT,
+                        `payload_json` TEXT NOT NULL,
+                        `sort_order` INTEGER NOT NULL,
+                        `fetched_at_ms` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                connection.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_daily_card_cache_date`
+                    ON `daily_card` (`cache_date`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun create(context: Context): AppDatabase = Room.databaseBuilder(
             context.applicationContext,
             AppDatabase::class.java,
             DATABASE_NAME,
         )
             .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(
+                MIGRATION_2_3,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+                MIGRATION_6_7,
+                MIGRATION_7_8,
+            )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)

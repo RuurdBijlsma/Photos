@@ -4,6 +4,7 @@ import dev.ruurd.photos.core.network.api.PhotosApiService
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
 import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
+import dev.ruurd.photos.core.network.dto.ValidateMediaRequestDto
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
 import dev.ruurd.photos.core.network.proto.LocationDetailsResponse
@@ -321,6 +322,50 @@ class PhotosApiConvertersTest {
         assertEquals("abc", table?.data?.single()?.id)
         assertEquals(1.5f, table?.data?.single()?.ratio)
         assertEquals(123L, table?.data?.single()?.sortTimestamp)
+    }
+
+    @Test
+    fun `daily card endpoints route through json converter`() = runBlocking {
+        var seenDate: String? = null
+        var seenValidateBody = ""
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url
+                val body = when (url.encodedPath) {
+                    "/api/daily-cards" -> {
+                        seenDate = url.queryParameter("date")
+                        """[{"id":7,"cardDate":"2026-12-30","cardType":"on_this_day","title":"1 year ago","subtitle":"Dec 30","thumbnailMediaItemId":"m1","payload":{"mediaItems":[{"id":"m1","ratio":1.5,"durationMs":null,"hasThumbnails":true,"isVideo":false,"width":3000,"height":2000,"usePanoramaViewer":false,"takenAtLocal":"2025-12-30T12:00:00"}]}}]"""
+                    }
+
+                    "/api/daily-cards/validate-media" -> {
+                        val buffer = Buffer()
+                        chain.request().body?.writeTo(buffer)
+                        seenValidateBody = buffer.readUtf8()
+                        """["m1"]"""
+                    }
+
+                    else -> error("unexpected path ${url.encodedPath}")
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = createService(client)
+
+        val cards = service.getDailyCards(date = "2026-12-30").body()
+        val valid = service.validateDailyCardMedia(ValidateMediaRequestDto(listOf("m1", "m2"))).body()
+
+        assertEquals("2026-12-30", seenDate)
+        assertEquals(1, cards?.size)
+        assertEquals(7, cards?.single()?.id)
+        assertEquals("on_this_day", cards?.single()?.cardType)
+        assertEquals("""{"mediaItemIds":["m1","m2"]}""", seenValidateBody)
+        assertEquals(listOf("m1"), valid)
     }
 
     private fun createService(client: OkHttpClient): PhotosApiService = Retrofit.Builder()

@@ -9,6 +9,7 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.DailyCardResponseDto
 import dev.ruurd.photos.core.network.dto.HistogramResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
@@ -24,6 +25,7 @@ import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.dto.ValidateMediaRequestDto
 import dev.ruurd.photos.core.network.dto.VisitedLocationDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
@@ -304,4 +306,15 @@ interface PhotosApiService {
         @Query("sort") sort: List<String>? = null,
         @Query("includeTotal") includeTotal: Boolean? = null,
     ): Response<PaginatedExploreTableResponseDto>
+
+    @GET("api/daily-cards")
+    suspend fun getDailyCards(
+        @Query("date") date: String? = null,
+    ): Response<List<DailyCardResponseDto>>
+
+    @Headers("Content-Type: application/json")
+    @POST("api/daily-cards/validate-media")
+    suspend fun validateDailyCardMedia(
+        @Body request: ValidateMediaRequestDto,
+    ): Response<List<String>>
 }

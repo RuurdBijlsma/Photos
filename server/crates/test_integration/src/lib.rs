@@ -24,6 +24,10 @@ mod test_runner {
     use crate::tests::test_auth::{
         test_login, test_logout, test_refresh, test_register, test_second_register_attempt,
     };
+    use crate::tests::test_daily_cards::{
+        test_daily_cards_chance_miss_and_validate_media,
+        test_daily_cards_concurrent_claim_and_order,
+    };
     use crate::tests::test_jobs::{
         test_bulk_enqueue_sorts_paths, test_cancel_pending_ingest_jobs,
         test_cancelled_job_not_overwritten, test_clean_thumbnail_orphans,
@@ -135,6 +139,9 @@ mod test_runner {
                 test_get_full_item_people,
                 test_person_store_soft_delete_counts,
                 test_people_api_semantics,
+                // -- Daily Cards --
+                test_daily_cards_concurrent_claim_and_order,
+                test_daily_cards_chance_miss_and_validate_media,
             ]
         );
 
