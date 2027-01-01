@@ -24,7 +24,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -205,6 +205,7 @@ class DailyCardRepositoryImplTest {
         gate.complete(Unit)
         a.await()
         b.await()
+        runCurrent()
 
         assertEquals(1, calls.get())
         assertEquals(1, repo.todayCards.value.size)
@@ -224,9 +225,11 @@ class DailyCardRepositoryImplTest {
         val repo = createRepo(this, dao, api, initialDate = LocalDate.of(2026, 12, 30))
 
         repo.ensureLoadedForDate(LocalDate.of(2026, 12, 30))
+        runCurrent()
         assertEquals(listOf(1), repo.todayCards.value.map { it.id })
 
         repo.ensureLoadedForDate(LocalDate.of(2026, 12, 31))
+        runCurrent()
         assertEquals(listOf(2), repo.todayCards.value.map { it.id })
         assertEquals(listOf("2026-12-30", "2026-12-31"), fetchedDates)
         assertEquals(listOf("2026-12-30", "2026-12-31"), dao.deleteBeforeCalls)
@@ -246,7 +249,7 @@ class DailyCardRepositoryImplTest {
 
         repo.ensureLoadedForDate(LocalDate.of(2026, 12, 30))
         repo.validateTodayCardsIfOnline()
-        advanceUntilIdle()
+        runCurrent()
 
         val summary = repo.todayCards.value.single()
         assertEquals("m2", summary.thumbnailMediaItemId)
@@ -271,9 +274,98 @@ class DailyCardRepositoryImplTest {
 
         repo.ensureLoadedForDate(LocalDate.of(2026, 12, 30))
         repo.validateTodayCardsIfOnline()
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(1, repo.todayCards.value.size)
+    }
+
+    @Test
+    fun `fetch failure retains cached cards and does not mark the date fetched`() = runTest {
+        var shouldFail = true
+        var calls = 0
+        val dao = FakeDailyCardDao()
+        val api = object : StubPhotosApiService() {
+            override suspend fun getDailyCards(date: String?): Response<List<DailyCardResponseDto>> {
+                calls++
+                if (shouldFail) {
+                    return Response.error(500, "boom".toResponseBody("text/plain".toMediaType()))
+                }
+                return Response.success(listOf(cardDto(10)))
+            }
+        }
+        val repo = createRepo(this, dao, api)
+        val date = LocalDate.of(2026, 12, 30)
+
+        // Failing fetch with an empty cache must not set lastFetchedDate: the next plain call retries.
+        repo.ensureLoadedForDate(date)
+        assertEquals(1, calls)
+        assertTrue(repo.todayCards.value.isEmpty())
+
+        shouldFail = false
+        repo.ensureLoadedForDate(date)
+        runCurrent()
+        assertEquals(2, calls)
+        assertEquals(1, repo.todayCards.value.size)
+
+        // A later failing forced fetch keeps the cached rows.
+        shouldFail = true
+        repo.ensureLoadedForDate(date, forceRefresh = true)
+        assertEquals(3, calls)
+        assertEquals(1, repo.todayCards.value.size)
+    }
+
+    @Test
+    fun `offline fetch is skipped and cached cards are retained`() = runTest {
+        var online = true
+        var calls = 0
+        val dao = FakeDailyCardDao()
+        val api = object : StubPhotosApiService() {
+            override suspend fun getDailyCards(date: String?): Response<List<DailyCardResponseDto>> {
+                calls++
+                return Response.success(listOf(cardDto(10)))
+            }
+        }
+        val repo = createRepo(this, dao, api, online = { online })
+        val date = LocalDate.of(2026, 12, 30)
+
+        repo.ensureLoadedForDate(date)
+        runCurrent()
+        assertEquals(1, calls)
+
+        online = false
+        repo.ensureLoadedForDate(date, forceRefresh = true)
+        assertEquals(1, calls)
+        assertEquals(1, repo.todayCards.value.size)
+
+        online = true
+        repo.ensureLoadedForDate(date, forceRefresh = true)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `clearInMemoryState resets the fetch and prune gates`() = runTest {
+        var calls = 0
+        val dao = FakeDailyCardDao()
+        val api = object : StubPhotosApiService() {
+            override suspend fun getDailyCards(date: String?): Response<List<DailyCardResponseDto>> {
+                calls++
+                return Response.success(listOf(cardDto(10)))
+            }
+        }
+        val repo = createRepo(this, dao, api)
+        val date = LocalDate.of(2026, 12, 30)
+
+        repo.ensureLoadedForDate(date)
+        repo.ensureLoadedForDate(date)
+        assertEquals(1, calls)
+        assertEquals(1, dao.deleteBeforeCalls.size)
+
+        repo.clearInMemoryState()
+        // Sign-out also wipes the Room rows (AppContainer.clearSessionData); both gates must reopen.
+        dao.clearAll()
+        repo.ensureLoadedForDate(date)
+        assertEquals(2, calls)
+        assertEquals(2, dao.deleteBeforeCalls.size)
     }
 
     @Test
@@ -286,10 +378,11 @@ class DailyCardRepositoryImplTest {
         val repo = createRepo(this, dao, api, coordinator = coordinator)
 
         repo.ensureLoadedForDate(LocalDate.of(2026, 12, 30))
+        runCurrent()
         assertEquals(1, repo.todayCards.value.size)
 
         coordinator.onCloudItemsChanged(upserted = emptyList(), deleted = listOf("m1"))
-        advanceUntilIdle()
+        runCurrent()
 
         assertTrue(repo.todayCards.value.isEmpty())
         assertNull(repo.getCardById(10))

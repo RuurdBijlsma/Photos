@@ -124,6 +124,32 @@ class DailyCardModelsTest {
     }
 
     @Test
+    fun `toRemoteMediaSeed clamps durationMs and parses takenAtLocal`() {
+        val item = DailyCardMediaItem(
+            id = "m1",
+            ratio = 1.5f,
+            durationMs = 5_000_000_000L, // exceeds Int range; a video longer than ~24 days
+            hasThumbnails = true,
+            isVideo = true,
+            width = 100,
+            height = 200,
+            usePanoramaViewer = false,
+            takenAtLocal = "2026-12-30T10:15:30",
+        )
+        val seed = item.toRemoteMediaSeed()
+        assertEquals("m1", seed.cloudId)
+        assertEquals(Int.MAX_VALUE, seed.durationMs)
+        assertTrue(seed.sortTimestamp > 0L)
+
+        val clamped = item.copy(durationMs = -5L, takenAtLocal = null)
+        val negativeSeed = clamped.toRemoteMediaSeed()
+        assertEquals(0, negativeSeed.durationMs)
+        assertEquals(0L, negativeSeed.sortTimestamp)
+
+        assertNull(item.copy(durationMs = null).toRemoteMediaSeed().durationMs)
+    }
+
+    @Test
     fun `preferredMediaRowsByCloudId prefers row with localContentUri`() {
         val rows = listOf(
             mediaRow("cloud_m1", "m1", localUri = null, syncStatus = SyncStatus.CLOUD_ONLY),

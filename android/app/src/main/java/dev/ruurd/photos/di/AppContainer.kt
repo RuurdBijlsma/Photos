@@ -879,7 +879,6 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 enqueueBackupUseCase = enqueueBackupUseCase,
                 selectionUseCase = mediaSelectionUseCase,
                 gridScalePreferencesSource = gridScalePreferencesSource,
-                dailyCardRepository = dailyCardRepository,
             )
         }
     }
