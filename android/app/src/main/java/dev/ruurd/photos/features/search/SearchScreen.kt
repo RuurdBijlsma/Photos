@@ -236,6 +236,7 @@ fun SearchScreen(
                 baseUrl = uiState.serverUrl,
                 topPadding = statusBarHeight + SearchTopBarHeight,
                 bottomPadding = SearchBottomBarHeight,
+                onSearchSubmit = viewModel::submitSearch,
                 onSuggestionClick = viewModel::onSuggestionClicked,
                 onHistoryClick = viewModel::onHistoryChipClicked,
                 onRemoveHistoryItem = viewModel::removeHistoryItem,
