@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
@@ -134,8 +135,7 @@ fun SearchScreen(
         },
     )
 
-    val showFilterChipsRow = !uiState.isSuggestionsFocused &&
-        (uiState.filters.hasActiveFilters || uiState.hasSearched)
+    val showFilterChipsRow = !uiState.isSuggestionsFocused && uiState.filters.hasActiveFilters
     val showSeedStrip = uiState.isSimilarMode && !uiState.isSuggestionsFocused
     val chromeBarHeight = SearchTopBarHeight +
         (if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp) +
@@ -159,6 +159,16 @@ fun SearchScreen(
             onViewportChanged = viewModel::onViewportChanged,
             onMediaClick = onMediaClick,
             contentPadding = PaddingValues(top = topContentPadding, bottom = bottomInset),
+            leadingContent = if (uiState.hasSearched && !uiState.isFilterOnlyBrowse) {
+                {
+                    SearchSortHeader(
+                        effectiveSortBy = uiState.effectiveSortBy,
+                        onSortByChange = viewModel::setSortBy,
+                    )
+                }
+            } else {
+                null
+            },
             topBarHeight = chromeBarHeight,
             topBarVisible = true,
             datePillTopPadding = topContentPadding,
@@ -250,10 +260,6 @@ fun SearchScreen(
                 SearchFilterChipsRow(
                     filters = uiState.filters,
                     filterRanges = uiState.filterRanges,
-                    effectiveSortBy = uiState.effectiveSortBy,
-                    isFilterOnlyBrowse = uiState.isFilterOnlyBrowse,
-                    showSortToggle = uiState.hasSearched || uiState.filters.hasActiveFilters,
-                    onSortByChange = viewModel::setSortBy,
                     onClearDateFilter = viewModel::clearDateFilter,
                     onClearMediaTypeFilter = viewModel::clearMediaTypeFilter,
                     onClearPeopleFilter = viewModel::clearPeopleFilter,
@@ -262,6 +268,10 @@ fun SearchScreen(
                     onClearAllFilters = viewModel::clearAllFilters,
                     onOpenFilters = openFilters,
                 )
+            }
+
+            if (uiState.isLoading && uiState.itemCount > 0) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
 
