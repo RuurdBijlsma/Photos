@@ -334,16 +334,22 @@ private fun SuggestionLeadingIcon(
     }
     val containerColor = when (suggestion.type) {
         SearchSuggestionKind.ALBUM -> MaterialTheme.colorScheme.secondaryContainer
+
         SearchSuggestionKind.LOCATION -> MaterialTheme.colorScheme.tertiaryContainer
+
         SearchSuggestionKind.SEARCH -> MaterialTheme.colorScheme.primaryContainer
+
         SearchSuggestionKind.HISTORY,
         SearchSuggestionKind.PERSON,
         -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = when (suggestion.type) {
         SearchSuggestionKind.ALBUM -> MaterialTheme.colorScheme.onSecondaryContainer
+
         SearchSuggestionKind.LOCATION -> MaterialTheme.colorScheme.onTertiaryContainer
+
         SearchSuggestionKind.SEARCH -> MaterialTheme.colorScheme.onPrimaryContainer
+
         SearchSuggestionKind.HISTORY,
         SearchSuggestionKind.PERSON,
         -> MaterialTheme.colorScheme.onSurfaceVariant

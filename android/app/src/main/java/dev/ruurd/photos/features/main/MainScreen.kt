@@ -325,7 +325,9 @@ fun MainScreen(
     val bottomInset = navBarBottom + when {
         uiState.destination == MainDestination.SEARCH ->
             if (isSearchSelectionMode) SelectionBottomSheetPeekHeight else SearchBottomBarHeight
+
         isAnySelectionMode -> SelectionBottomSheetPeekHeight
+
         else -> FloatingBottomNavHeight
     }
 

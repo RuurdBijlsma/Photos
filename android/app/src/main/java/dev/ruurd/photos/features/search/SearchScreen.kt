@@ -165,67 +165,67 @@ fun SearchScreen(
             )
         } else {
             JustifiedMediaGrid(
-            layout = uiState.layout,
-            listState = listState,
-            baseUrl = uiState.serverUrl,
-            isLoading = false,
-            imageRevisions = imageRevisions,
-            uploadStates = uploadStates,
-            onViewportChanged = viewModel::onViewportChanged,
-            onMediaClick = onMediaClick,
-            contentPadding = PaddingValues(top = topContentPadding, bottom = bottomInset),
-            leadingContent = if (uiState.hasSearched && !uiState.isFilterOnlyBrowse) {
-                {
-                    SearchSortHeader(
-                        effectiveSortBy = uiState.effectiveSortBy,
-                        onSortByChange = viewModel::setSortBy,
-                    )
-                }
-            } else {
-                null
-            },
-            topBarHeight = chromeBarHeight,
-            topBarVisible = true,
-            datePillTopPadding = topContentPadding,
-            isOnline = uiState.isOnline,
-            hiddenMediaId = hiddenMediaId,
-            pullToRefreshState = pullToRefreshState,
-            selection = selectionState,
-            isSelectionMode = isSelectionMode,
-            onSelectionStart = viewModel::startSelection,
-            onSelectionExtend = viewModel::extendSelectionTo,
-            onToggleSelection = viewModel::toggleSelection,
-            gridScale = uiState.layout.gridScale,
-            onGridScaleChange = viewModel::previewGridScale,
-            onGridScaleCommit = viewModel::commitGridScale,
-            onNearEnd = viewModel::loadMore,
-            trailingContent = if (uiState.isLoadingMore) {
-                {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 20.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                layout = uiState.layout,
+                listState = listState,
+                baseUrl = uiState.serverUrl,
+                isLoading = false,
+                imageRevisions = imageRevisions,
+                uploadStates = uploadStates,
+                onViewportChanged = viewModel::onViewportChanged,
+                onMediaClick = onMediaClick,
+                contentPadding = PaddingValues(top = topContentPadding, bottom = bottomInset),
+                leadingContent = if (uiState.hasSearched && !uiState.isFilterOnlyBrowse) {
+                    {
+                        SearchSortHeader(
+                            effectiveSortBy = uiState.effectiveSortBy,
+                            onSortByChange = viewModel::setSortBy,
+                        )
                     }
-                }
-            } else {
-                null
-            },
-            emptyContent = {
-                SearchEmptyOrStatusContent(
-                    contentState = uiState.contentState,
-                    activeQuery = uiState.activeQuery,
-                    isSimilarMode = uiState.isSimilarMode,
-                    hasActiveFilters = uiState.filters.hasActiveFilters,
-                    errorMessage = uiState.errorMessage,
-                    onRetry = viewModel::retry,
-                    onClearFilters = viewModel::clearAllFilters,
-                    onAdjustSearch = { focusRequester.requestFocus() },
-                )
-            },
-        )
+                } else {
+                    null
+                },
+                topBarHeight = chromeBarHeight,
+                topBarVisible = true,
+                datePillTopPadding = topContentPadding,
+                isOnline = uiState.isOnline,
+                hiddenMediaId = hiddenMediaId,
+                pullToRefreshState = pullToRefreshState,
+                selection = selectionState,
+                isSelectionMode = isSelectionMode,
+                onSelectionStart = viewModel::startSelection,
+                onSelectionExtend = viewModel::extendSelectionTo,
+                onToggleSelection = viewModel::toggleSelection,
+                gridScale = uiState.layout.gridScale,
+                onGridScaleChange = viewModel::previewGridScale,
+                onGridScaleCommit = viewModel::commitGridScale,
+                onNearEnd = viewModel::loadMore,
+                trailingContent = if (uiState.isLoadingMore) {
+                    {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                        }
+                    }
+                } else {
+                    null
+                },
+                emptyContent = {
+                    SearchEmptyOrStatusContent(
+                        contentState = uiState.contentState,
+                        activeQuery = uiState.activeQuery,
+                        isSimilarMode = uiState.isSimilarMode,
+                        hasActiveFilters = uiState.filters.hasActiveFilters,
+                        errorMessage = uiState.errorMessage,
+                        onRetry = viewModel::retry,
+                        onClearFilters = viewModel::clearAllFilters,
+                        onAdjustSearch = { focusRequester.requestFocus() },
+                    )
+                },
+            )
         }
 
         if (uiState.isSuggestionsFocused) {
