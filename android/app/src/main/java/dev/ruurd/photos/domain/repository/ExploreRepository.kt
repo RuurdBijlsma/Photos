@@ -24,6 +24,7 @@ interface ExploreRepository {
         direction: SortDirection = sortField.defaultDirection,
         limit: Int = DEFAULT_EXPLORE_TABLE_LIMIT,
         offset: Int = 0,
+        includeTotal: Boolean = offset == 0,
     ): Result<ExploreTablePage>
 
     fun clearInMemoryState()

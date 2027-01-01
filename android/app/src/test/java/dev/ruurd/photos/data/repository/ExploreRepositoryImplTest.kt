@@ -533,16 +533,19 @@ class ExploreRepositoryImplTest {
         var capturedLimit: Int? = null
         var capturedOffset: Int? = null
         var capturedSort: List<String>? = null
+        var capturedIncludeTotal: Boolean? = null
         var fail = false
         val api = object : StubPhotosApiService() {
             override suspend fun getExploreTable(
                 limit: Int?,
                 offset: Int?,
                 sort: List<String>?,
+                includeTotal: Boolean?,
             ): Response<PaginatedExploreTableResponseDto> {
                 capturedLimit = limit
                 capturedOffset = offset
                 capturedSort = sort
+                capturedIncludeTotal = includeTotal
                 if (fail) return httpError(500)
                 return Response.success(
                     PaginatedExploreTableResponseDto(
@@ -575,6 +578,7 @@ class ExploreRepositoryImplTest {
         assertEquals(50, capturedLimit)
         assertEquals(100, capturedOffset)
         assertEquals(listOf("temperature:desc"), capturedSort)
+        assertEquals(false, capturedIncludeTotal)
         assertEquals(1500L, page.items.single().durationMs)
         assertEquals(1.5f, page.items.single().ratio)
         assertEquals(123L, page.items.single().sortTimestamp)
@@ -587,6 +591,7 @@ class ExploreRepositoryImplTest {
         assertEquals(50, capturedLimit)
         assertEquals(0, capturedOffset)
         assertEquals(listOf("takenAtLocal:desc"), capturedSort)
+        assertNull(capturedIncludeTotal)
 
         fail = true
         assertTrue(repo.getExploreTable().isFailure)

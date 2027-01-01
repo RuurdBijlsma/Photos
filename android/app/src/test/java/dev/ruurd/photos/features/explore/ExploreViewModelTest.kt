@@ -667,6 +667,7 @@ class ExploreViewModelTest {
             direction: SortDirection,
             limit: Int,
             offset: Int,
+            includeTotal: Boolean,
         ): Result<ExploreTablePage> {
             tableCalls += TableCall(sortField, direction, limit, offset)
             return tableHandler(sortField, direction, limit, offset)

@@ -190,12 +190,14 @@ class ExploreRepositoryImpl(
         direction: SortDirection,
         limit: Int,
         offset: Int,
+        includeTotal: Boolean,
     ): Result<ExploreTablePage> = try {
         val response = withContext(dispatchers.io) {
             apiService.getExploreTable(
                 limit = limit,
                 offset = offset,
                 sort = listOf(sortField.wireSort(direction)),
+                includeTotal = if (includeTotal) null else false,
             )
         }
         val body = response.body()

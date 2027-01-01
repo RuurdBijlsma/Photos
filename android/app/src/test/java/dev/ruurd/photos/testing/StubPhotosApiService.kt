@@ -198,5 +198,6 @@ open class StubPhotosApiService : PhotosApiService {
         limit: Int?,
         offset: Int?,
         sort: List<String>?,
+        includeTotal: Boolean?,
     ): Response<PaginatedExploreTableResponseDto> = Response.success(PaginatedExploreTableResponseDto())
 }

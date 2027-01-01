@@ -133,26 +133,65 @@ fun computeLocationMapCamera(
             zoom = LOCATION_MAP_SINGLE_POINT_ZOOM,
         )
     }
+    val bounds = computeLocationMapBounds(points) ?: return null
     return MapInitialCamera.FitBounds(
-        bounds = MapBounds(
-            west = points.minOf { it.longitude },
-            south = points.minOf { it.latitude },
-            east = points.maxOf { it.longitude },
-            north = points.maxOf { it.latitude },
-        ),
+        bounds = bounds,
         paddingPx = paddingPx,
         maxZoom = LOCATION_MAP_MAX_ZOOM,
     )
 }
 
+fun computeLocationMapCamera(
+    bounds: MapBounds?,
+    singlePoint: LocationMapPoint?,
+    paddingPx: Int = 96,
+): MapInitialCamera? = when {
+    singlePoint != null -> MapInitialCamera.Center(
+        latitude = singlePoint.latitude,
+        longitude = singlePoint.longitude,
+        zoom = LOCATION_MAP_SINGLE_POINT_ZOOM,
+    )
+
+    bounds != null -> MapInitialCamera.FitBounds(
+        bounds = bounds,
+        paddingPx = paddingPx,
+        maxZoom = LOCATION_MAP_MAX_ZOOM,
+    )
+
+    else -> null
+}
+
 fun computeLocationMapBounds(points: List<LocationMapPoint>): MapBounds? {
     if (points.isEmpty()) return null
+    var minLat = Double.POSITIVE_INFINITY
+    var maxLat = Double.NEGATIVE_INFINITY
+    var minLon = Double.POSITIVE_INFINITY
+    var maxLon = Double.NEGATIVE_INFINITY
+    for (point in points) {
+        if (point.latitude < minLat) minLat = point.latitude
+        if (point.latitude > maxLat) maxLat = point.latitude
+        if (point.longitude < minLon) minLon = point.longitude
+        if (point.longitude > maxLon) maxLon = point.longitude
+    }
     return MapBounds(
-        west = points.minOf { it.longitude },
-        south = points.minOf { it.latitude },
-        east = points.maxOf { it.longitude },
-        north = points.maxOf { it.latitude },
+        west = minLon,
+        south = minLat,
+        east = maxLon,
+        north = maxLat,
     )
+}
+
+/** Losslessly collapses exact duplicate `(locationId, latitude, longitude)` dots for non-place headers. */
+internal fun dedupeExactLocationMapPoints(points: List<LocationMapPoint>): List<LocationMapPoint> {
+    if (points.size <= 1) return points
+    val seen = HashSet<Triple<Int, Double, Double>>((points.size * 4) / 3 + 1)
+    val result = ArrayList<LocationMapPoint>(points.size)
+    for (point in points) {
+        if (seen.add(Triple(point.locationId, point.latitude, point.longitude))) {
+            result += point
+        }
+    }
+    return result
 }
 
 fun computeLocationMapFocusPoint(points: List<LocationMapPoint>): Pair<Double, Double>? {

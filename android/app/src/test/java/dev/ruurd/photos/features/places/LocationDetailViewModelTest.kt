@@ -442,6 +442,7 @@ class LocationDetailViewModelTest {
             direction: SortDirection,
             limit: Int,
             offset: Int,
+            includeTotal: Boolean,
         ): Result<ExploreTablePage> = Result.failure(UnsupportedOperationException())
 
         override fun clearInMemoryState() = Unit

@@ -302,5 +302,6 @@ interface PhotosApiService {
         @Query("limit") limit: Int? = null,
         @Query("offset") offset: Int? = null,
         @Query("sort") sort: List<String>? = null,
+        @Query("includeTotal") includeTotal: Boolean? = null,
     ): Response<PaginatedExploreTableResponseDto>
 }

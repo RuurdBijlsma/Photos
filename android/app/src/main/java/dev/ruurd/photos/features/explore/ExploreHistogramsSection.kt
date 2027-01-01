@@ -3,6 +3,7 @@ package dev.ruurd.photos.features.explore
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -347,13 +351,21 @@ private fun InteractiveBarChart(
         animatedIn = true
     }
 
+    val progress by animateFloatAsState(
+        targetValue = if (animatedIn) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = BAR_ANIMATION_MS,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "histogram_progress",
+    )
+
     val safeMax = maxCount.coerceAtLeast(1L).toFloat()
     val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
     val barColor = MaterialTheme.colorScheme.primary
     val hasSelection = selectedIndex != null
-    val shape = RoundedCornerShape(barCornerRadius)
 
-    Row(
+    Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(chartHeight)
@@ -369,43 +381,41 @@ private fun InteractiveBarChart(
                     currentOnBarTap(tappedIndex)
                 }
             },
-        horizontalArrangement = Arrangement.spacedBy(barSpacing),
-        verticalAlignment = Alignment.Bottom,
     ) {
-        bars.forEachIndexed { index, bar ->
-            val targetFraction = if (animatedIn) (bar.count.toFloat() / safeMax).coerceIn(0f, 1f) else 0f
-            val fraction by animateFloatAsState(
-                targetValue = targetFraction,
-                animationSpec = tween(
-                    durationMillis = BAR_ANIMATION_MS,
-                    easing = FastOutSlowInEasing,
-                ),
-                label = "histogram_bar_$index",
+        val barCount = bars.size
+        val spacingPx = barSpacing.toPx()
+        val totalSpacing = spacingPx * (barCount - 1)
+        val barWidth = ((size.width - totalSpacing) / barCount).coerceAtLeast(1f)
+        val radius = minOf(barCornerRadius.toPx(), barWidth / 2f)
+        val trackCorner = CornerRadius(radius, radius)
+        val trackSize = Size(barWidth, size.height)
+
+        for (index in 0 until barCount) {
+            val x = index * (barWidth + spacingPx)
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(x, 0f),
+                size = trackSize,
+                cornerRadius = trackCorner,
             )
+
+            val count = bars[index].count
+            if (count <= 0L || progress <= 0f) continue
+            val fraction = ((count.toFloat() / safeMax) * progress).coerceIn(0f, 1f)
+            val barHeight = size.height * fraction
+            if (barHeight <= 0f) continue
             val fillAlpha = when {
                 selectedIndex == index -> 1f
                 hasSelection -> 0.35f
                 else -> 0.78f
             }
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(shape)
-                    .background(trackColor),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                if (fraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(fraction)
-                            .clip(shape)
-                            .background(barColor.copy(alpha = fillAlpha)),
-                    )
-                }
-            }
+            val barRadius = minOf(radius, barHeight / 2f)
+            drawRoundRect(
+                color = barColor.copy(alpha = fillAlpha),
+                topLeft = Offset(x, size.height - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barRadius, barRadius),
+            )
         }
     }
 }

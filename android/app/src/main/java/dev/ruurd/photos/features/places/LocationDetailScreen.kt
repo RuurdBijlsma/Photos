@@ -53,6 +53,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -108,7 +109,10 @@ import org.maplibre.android.style.expressions.Expression.zoom
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
 import java.text.NumberFormat
 import kotlin.math.hypot
@@ -277,6 +281,7 @@ fun LocationDetailScreen(
                         contextLinks = uiState.contextLinks,
                         itemCount = uiState.itemCount,
                         mapPoints = uiState.mapPoints,
+                        focusBounds = focusBounds,
                         isPlace = uiState.isPlace,
                         stylePreset = resolvedStylePreset,
                         serverUrl = uiState.serverUrl,
@@ -442,6 +447,7 @@ private fun LocationHeaderCard(
     contextLinks: ImmutableList<LocationContextLink>,
     itemCount: Int,
     mapPoints: ImmutableList<LocationMapPoint>,
+    focusBounds: MapBounds?,
     isPlace: Boolean,
     stylePreset: MapStylePreset,
     serverUrl: String,
@@ -466,6 +472,7 @@ private fun LocationHeaderCard(
             if (mapPoints.isNotEmpty()) {
                 LocationDotsMap(
                     mapPoints = mapPoints,
+                    focusBounds = focusBounds,
                     isPlace = isPlace,
                     stylePreset = stylePreset,
                     onSelectLocation = onOpenLocation,
@@ -611,6 +618,7 @@ private fun LocationHeaderPlaceholder(
 @Composable
 private fun LocationDotsMap(
     mapPoints: ImmutableList<LocationMapPoint>,
+    focusBounds: MapBounds?,
     isPlace: Boolean,
     stylePreset: MapStylePreset,
     onSelectLocation: (locationKey: String) -> Unit,
@@ -623,21 +631,57 @@ private fun LocationDotsMap(
     val mapBottomPaddingPx = with(density) { LOCATION_MAP_FIT_BOTTOM_PADDING.roundToPx() }
     val tapTargetRadiusPx = with(density) { LOCATION_MAP_TAP_RADIUS.toPx() }
     val dotColorArgb = photosColorScheme(darkTheme = stylePreset.isDark).primary.toArgb()
-    val initialCamera = remember(mapPoints, mapPaddingPx) {
-        computeLocationMapCamera(mapPoints, paddingPx = mapPaddingPx)
+    val currentDotColorArgb by rememberUpdatedState(dotColorArgb)
+    val singlePoint = if (mapPoints.size == 1) mapPoints.first() else null
+    val initialCamera = remember(focusBounds, singlePoint, mapPaddingPx) {
+        computeLocationMapCamera(
+            bounds = focusBounds,
+            singlePoint = singlePoint,
+            paddingPx = mapPaddingPx,
+        )
+    }
+
+    // Build GeoJSON off the main thread once per point list change (deduping exact duplicate dots
+    // for broad scopes) so large country/region headers never stutter on open.
+    val featureCollection by produceState<FeatureCollection?>(
+        initialValue = null,
+        key1 = mapPoints,
+        key2 = isPlace,
+    ) {
+        value = if (mapPoints.isEmpty()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                val pointsForMap = if (isPlace) {
+                    mapPoints
+                } else {
+                    dedupeExactLocationMapPoints(mapPoints)
+                }
+                buildLocationMapFeatureCollection(pointsForMap)
+            }
+        }
     }
 
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var activeStyle by remember { mutableStateOf<Style?>(null) }
 
-    LaunchedEffect(activeStyle, mapPoints, dotColorArgb) {
+    LaunchedEffect(activeStyle, featureCollection) {
         val style = activeStyle ?: return@LaunchedEffect
+        val collection = featureCollection ?: return@LaunchedEffect
         if (!style.isFullyLoaded) return@LaunchedEffect
         registerLocationDotsLayer(
             style = style,
-            mapPoints = mapPoints,
-            primaryColorArgb = dotColorArgb,
+            featureCollection = collection,
+            primaryColorArgb = currentDotColorArgb,
         )
+    }
+
+    // Update dot color independently so light/dark theme switches never rebuild GeoJsonSource.
+    LaunchedEffect(activeStyle, dotColorArgb) {
+        val style = activeStyle ?: return@LaunchedEffect
+        if (!style.isFullyLoaded) return@LaunchedEffect
+        style.getLayerAs<CircleLayer>(LOCATION_DOTS_LAYER_ID)
+            ?.setProperties(PropertyFactory.circleColor(dotColorArgb))
     }
 
     MapLibreView(
@@ -658,11 +702,6 @@ private fun LocationDotsMap(
         },
         onStyleLoaded = { style ->
             activeStyle = style
-            registerLocationDotsLayer(
-                style = style,
-                mapPoints = mapPoints,
-                primaryColorArgb = dotColorArgb,
-            )
         },
         onMapClick = { latLng ->
             if (isPlace) {
@@ -689,10 +728,9 @@ private fun LocationDotsMap(
 
 private fun registerLocationDotsLayer(
     style: Style,
-    mapPoints: List<LocationMapPoint>,
+    featureCollection: FeatureCollection,
     primaryColorArgb: Int,
 ) {
-    val featureCollection = buildLocationMapFeatureCollection(mapPoints)
     val existingSource = style.getSourceAs<GeoJsonSource>(LOCATION_DOTS_SOURCE_ID)
     if (existingSource == null) {
         style.addSource(GeoJsonSource(LOCATION_DOTS_SOURCE_ID, featureCollection))

@@ -461,6 +461,7 @@ class ExploreViewModel(
                     direction = sortDirection,
                     limit = pageSize,
                     offset = offsetToFetch,
+                    includeTotal = false,
                 ).fold(
                     onSuccess = { page ->
                         if (generation != requestGeneration) return@fold
@@ -479,12 +480,13 @@ class ExploreViewModel(
                         }
                         // Advance offset by raw server page size before deduping, only after commit.
                         nextOffset += page.items.size
-                        val hasMore = page.items.isNotEmpty() && nextOffset < page.total
                         val latest = tableMetaState.value
+                        val effectiveTotal = if (page.total > 0L) page.total else latest.total
+                        val hasMore = page.items.isNotEmpty() && nextOffset < effectiveTotal
                         val merged = dedupeExploreItems(latest.items, page.items)
                         tableMetaState.value = latest.copy(
                             items = merged,
-                            total = page.total,
+                            total = effectiveTotal,
                             hasMore = hasMore,
                             hasLoadedOnce = true,
                         )
