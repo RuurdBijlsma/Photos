@@ -100,7 +100,14 @@ class ExploreRepositoryImpl(
                         if (!hasThumbnailMatch && !hasItemMatch) continue
                         val updatedItems = if (hasItemMatch) {
                             details.items.map { item ->
-                                if (item.id == oldId) item.toBuilder().setId(newId).build() else item
+                                if (item.id == oldId) {
+                                    item.toBuilder()
+                                        .setId(newId)
+                                        .setHasThumbnails(false)
+                                        .build()
+                                } else {
+                                    item
+                                }
                             }.toImmutableList()
                         } else {
                             details.items
@@ -134,11 +141,7 @@ class ExploreRepositoryImpl(
             fetchVisitedPlaces(isCurrent)
         }
         if (result != null) {
-            return if (result.isSuccess) {
-                result
-            } else {
-                _visitedPlaces.value?.let { Result.success(it) } ?: result
-            }
+            return result
         }
         return _visitedPlaces.value?.let { Result.success(it) }
             ?: Result.failure(CancellationException("Visited places load cancelled"))
@@ -157,11 +160,7 @@ class ExploreRepositoryImpl(
             fetchHistograms(isCurrent)
         }
         if (result != null) {
-            return if (result.isSuccess) {
-                result
-            } else {
-                _histograms.value?.let { Result.success(it) } ?: result
-            }
+            return result
         }
         return _histograms.value?.let { Result.success(it) }
             ?: Result.failure(CancellationException("Explore histograms load cancelled"))
@@ -179,10 +178,6 @@ class ExploreRepositoryImpl(
             fetchLocationDetails(key, isCurrent)
         }
         if (result != null) {
-            if (result.isSuccess) return result
-            if (result.exceptionOrNull() is LocationNotFoundException) return result
-            val cached = synchronized(cacheLock) { detailsCache[locationKey] }
-            if (cached != null) return Result.success(cached)
             return result
         }
         val cached = synchronized(cacheLock) { detailsCache[locationKey] }

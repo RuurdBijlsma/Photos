@@ -257,6 +257,18 @@ fun MainScreen(
         }
     }
 
+    var wasOnlineForPlaces by remember { mutableStateOf(uiState.isOnline) }
+    LaunchedEffect(uiState.isOnline, uiState.destination) {
+        val reconnected = uiState.isOnline && !wasOnlineForPlaces
+        wasOnlineForPlaces = uiState.isOnline
+        if (reconnected &&
+            uiState.destination == MainDestination.COLLECTIONS &&
+            (visitedPlaces == null || visitedPlacesError)
+        ) {
+            onEnsureVisitedPlacesLoaded()
+        }
+    }
+
     LaunchedEffect(Unit) {
         if (!mediaAccess.hasAnyAccess && !hasRequestedPermissions) {
             hasRequestedPermissions = true

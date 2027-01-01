@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -89,6 +90,7 @@ class ExploreRepositoryImplTest {
         locationKey: String,
         itemIds: List<String> = listOf("cloud-a"),
         thumbnailId: String? = null,
+        hasThumbnails: Boolean = false,
     ): Response<LocationDetailsResponse> = Response.success(
         LocationDetailsResponse.newBuilder()
             .setLocation(
@@ -106,6 +108,7 @@ class ExploreRepositoryImplTest {
                     LocationMediaItem.newBuilder()
                         .setId(id)
                         .setRatio(1.5f)
+                        .setHasThumbnails(hasThumbnails)
                         .setSortTimestamp(123L)
                         .setTimezoneOffsetMinutes(60)
                         .build()
@@ -219,12 +222,16 @@ class ExploreRepositoryImplTest {
         advanceUntilIdle()
 
         shouldFail = true
-        assertEquals(initialPlaces, repo.ensureVisitedPlacesLoaded().getOrThrow())
-        assertEquals(initialHistograms, repo.ensureHistogramsLoaded().getOrThrow())
+        assertTrue(repo.ensureVisitedPlacesLoaded().isFailure)
+        assertTrue(repo.ensureHistogramsLoaded().isFailure)
+        assertEquals(initialPlaces, repo.visitedPlaces.value)
+        assertEquals(initialHistograms, repo.histograms.value)
         assertEquals(2, visitedCalls.get())
         assertEquals(2, histogramCalls.get())
-        assertEquals(initialPlaces, repo.ensureVisitedPlacesLoaded(force = true).getOrThrow())
-        assertEquals(initialHistograms, repo.ensureHistogramsLoaded(force = true).getOrThrow())
+        assertTrue(repo.ensureVisitedPlacesLoaded(force = true).isFailure)
+        assertTrue(repo.ensureHistogramsLoaded(force = true).isFailure)
+        assertEquals(initialPlaces, repo.visitedPlaces.value)
+        assertEquals(initialHistograms, repo.histograms.value)
         assertEquals(3, visitedCalls.get())
         assertEquals(3, histogramCalls.get())
 
@@ -333,8 +340,11 @@ class ExploreRepositoryImplTest {
         assertEquals(1, calls.get())
 
         status = 503
-        val fallback = repo.getLocationDetails("place:1", force = true).getOrThrow()
-        assertEquals("place:1", fallback.location.id)
+        assertTrue(repo.getLocationDetails("place:1", force = true).isFailure)
+        assertEquals(2, calls.get())
+        // Cached entry survives non-404 failure.
+        status = 200
+        assertEquals("place:1", repo.getLocationDetails("place:1").getOrThrow().location.id)
         assertEquals(2, calls.get())
 
         status = 404
@@ -384,10 +394,13 @@ class ExploreRepositoryImplTest {
         advanceUntilIdle()
 
         failDetails = true
+        assertTrue(repo.getLocationDetails("place:1").isFailure)
+        assertEquals(2, detailsCalls.get())
+        failDetails = false
         val pruned = repo.getLocationDetails("place:1").getOrThrow()
         assertEquals(listOf("b"), pruned.items.map { it.id })
         assertEquals(1L, pruned.location.photoCount)
-        assertEquals(2, detailsCalls.get())
+        assertEquals(3, detailsCalls.get())
 
         assertEquals(1, repo.ensureVisitedPlacesLoaded().getOrThrow().size)
         assertEquals(7, repo.ensureHistogramsLoaded().getOrThrow().dayOfWeek.size)
@@ -396,7 +409,7 @@ class ExploreRepositoryImplTest {
     }
 
     @Test
-    fun `redirectedMediaIds rewrites cloud_ pairs without marking dirty`() = runTest {
+    fun `redirectedMediaIds rewrites cloud_ pairs clears hasThumbnails without marking dirty`() = runTest {
         val calls = AtomicInteger(0)
         val coordinator = FakeRefreshCoordinator()
         val api = object : StubPhotosApiService() {
@@ -406,6 +419,7 @@ class ExploreRepositoryImplTest {
                     locationKey,
                     itemIds = listOf("old", "cloud_nested", "local-1", "keep"),
                     thumbnailId = "old",
+                    hasThumbnails = true,
                 )
             }
         }
@@ -423,6 +437,10 @@ class ExploreRepositoryImplTest {
         val result = repo.getLocationDetails("place:1").getOrThrow()
         assertEquals(1, calls.get())
         assertEquals(listOf("new", "cloud_renamed", "local-1", "keep"), result.items.map { it.id })
+        assertFalse(result.items[0].hasThumbnails)
+        assertFalse(result.items[1].hasThumbnails)
+        assertTrue(result.items[2].hasThumbnails)
+        assertTrue(result.items[3].hasThumbnails)
         assertEquals("new", result.location.thumbnailId)
     }
 
@@ -496,10 +514,13 @@ class ExploreRepositoryImplTest {
 
         blockStaleRefresh = false
         failDetails = true
-        val fallback = repo.getLocationDetails("place:1").getOrThrow()
-        assertEquals(listOf("b"), fallback.items.map { it.id })
-        assertEquals(1L, fallback.location.photoCount)
+        assertTrue(repo.getLocationDetails("place:1").isFailure)
         assertEquals(3, detailsCalls.get())
+        failDetails = false
+        val refreshed = repo.getLocationDetails("place:1").getOrThrow()
+        assertEquals(listOf("b"), refreshed.items.map { it.id })
+        assertEquals(1L, refreshed.location.photoCount)
+        assertEquals(4, detailsCalls.get())
 
         assertEquals("Place 3", repo.ensureVisitedPlacesLoaded().getOrThrow().single().name)
         assertEquals(3, visitedCalls.get())

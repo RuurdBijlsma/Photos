@@ -482,18 +482,20 @@ private fun LocationHeaderCard(
                             localContentUri = null,
                             cloudId = thumbnailId,
                             isVideo = false,
-                            hasThumbnails = true,
+                            hasThumbnails = false,
                             baseUrl = serverUrl,
                             heightPx = LOCATION_HEADER_THUMB_HEIGHT_PX,
                             bypassPlatformThumbnail = false,
                         )
                     }
                 }
-                if (model != null) {
+                var hasThumbError by remember(model) { mutableStateOf(false) }
+                if (model != null && !hasThumbError) {
                     AsyncImage(
                         model = model,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        onError = { hasThumbError = true },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -545,7 +547,8 @@ private fun LocationHeaderCard(
                 if (contextLinks.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         contextLinks.forEachIndexed { index, link ->
                             Text(
@@ -554,9 +557,11 @@ private fun LocationHeaderCard(
                                     fontWeight = FontWeight.Medium,
                                 ),
                                 color = overlayColors.primary,
-                                modifier = Modifier.clickable {
-                                    onOpenLocation(link.locationKey)
-                                },
+                                modifier = Modifier
+                                    .clickable {
+                                        onOpenLocation(link.locationKey)
+                                    }
+                                    .padding(vertical = 4.dp),
                             )
                             if (index < contextLinks.lastIndex) {
                                 Text(

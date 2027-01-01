@@ -144,6 +144,7 @@ class ExploreViewModel(
     private var tableDirty = false
     private var nextOffset = 0
     private var requestGeneration = 0L
+    private var pendingSortRollback: SortRollback? = null
     private var tableLoadJob: Job? = null
 
     private val uiSharingStarted = SharingStarted { subscriptionCount ->
@@ -394,20 +395,30 @@ class ExploreViewModel(
         }
         tableLoadJob?.cancel()
         requestGeneration++
-        nextOffset = 0
         tableErrorState.value = null
         isTableLoadingMoreState.value = false
         isTableRefreshingState.value = false
-        // Keep existing rows visible while fetching the new sort order so the LazyColumn
-        // does not collapse and force scroll back up toward the histograms.
+        // Keep existing rows visible (and projectionSource Loaded) while fetching the new sort
+        // order so the LazyColumn does not collapse and a failed request can roll back cleanly.
         val keepExistingItems = current.items.isNotEmpty()
-        tableMetaState.value = if (keepExistingItems) {
-            current.copy(
+        if (keepExistingItems) {
+            if (pendingSortRollback == null) {
+                pendingSortRollback = SortRollback(
+                    sortField = current.sortField,
+                    sortDirection = current.sortDirection,
+                    offset = nextOffset,
+                    hasMore = current.hasMore,
+                    tableDirty = tableDirty,
+                )
+            }
+            tableMetaState.value = current.copy(
                 sortField = field,
                 sortDirection = nextDirection,
             )
         } else {
-            ExploreTableMeta(
+            pendingSortRollback = null
+            nextOffset = 0
+            tableMetaState.value = ExploreTableMeta(
                 sortField = field,
                 sortDirection = nextDirection,
                 items = persistentListOf(),
@@ -416,12 +427,12 @@ class ExploreViewModel(
                 hasLoadedOnce = false,
             )
         }
-        projectionSource.setLoading()
         launchTableFirstPage(
             sortField = field,
             sortDirection = nextDirection,
             userTriggered = keepExistingItems,
-            clearOnLoading = true,
+            clearOnLoading = !keepExistingItems,
+            showLoading = true,
         )
     }
 
@@ -453,9 +464,6 @@ class ExploreViewModel(
                 ).fold(
                     onSuccess = { page ->
                         if (generation != requestGeneration) return@fold
-                        // Advance offset by raw server page size before deduping.
-                        nextOffset += page.items.size
-                        val hasMore = page.items.isNotEmpty() && nextOffset < page.total
                         if (page.items.isNotEmpty()) {
                             val hydrated = remoteMediaHydrator.hydrateSeeds(
                                 items = page.items.map(ExploreMediaItem::toRemoteMediaSeed),
@@ -469,6 +477,9 @@ class ExploreViewModel(
                             )
                             if (!appended) return@fold
                         }
+                        // Advance offset by raw server page size before deduping, only after commit.
+                        nextOffset += page.items.size
+                        val hasMore = page.items.isNotEmpty() && nextOffset < page.total
                         val latest = tableMetaState.value
                         val merged = dedupeExploreItems(latest.items, page.items)
                         tableMetaState.value = latest.copy(
@@ -530,6 +541,7 @@ class ExploreViewModel(
         sortDirection: SortDirection,
         userTriggered: Boolean,
         clearOnLoading: Boolean,
+        showLoading: Boolean = clearOnLoading,
     ) {
         tableLoadJob?.cancel()
         val generation = ++requestGeneration
@@ -539,6 +551,9 @@ class ExploreViewModel(
             isTableLoadingState.value = true
             isTableRefreshingState.value = false
             projectionSource.setLoading()
+        } else if (showLoading) {
+            isTableLoadingState.value = true
+            isTableRefreshingState.value = false
         } else if (userTriggered) {
             isTableRefreshingState.value = true
         } else if (tableMetaState.value.items.isEmpty()) {
@@ -562,6 +577,7 @@ class ExploreViewModel(
                             deduped.map(ExploreMediaItem::toRemoteMediaSeed),
                         )
                         if (generation != requestGeneration) return@fold
+                        pendingSortRollback = null
                         nextOffset = loadedOffset
                         tableDirty = false
                         tableErrorState.value = null
@@ -577,6 +593,18 @@ class ExploreViewModel(
                     onFailure = { error ->
                         if (generation != requestGeneration) return@fold
                         if (error is CancellationException) throw error
+                        val rollback = pendingSortRollback
+                        pendingSortRollback = null
+                        if (rollback != null) {
+                            val latest = tableMetaState.value
+                            nextOffset = rollback.offset
+                            tableDirty = rollback.tableDirty
+                            tableMetaState.value = latest.copy(
+                                sortField = rollback.sortField,
+                                sortDirection = rollback.sortDirection,
+                                hasMore = rollback.hasMore && latest.items.size < latest.total,
+                            )
+                        }
                         val message = if (error is IOException) {
                             TABLE_SERVER_UNREACHABLE_MESSAGE
                         } else {
@@ -605,6 +633,9 @@ class ExploreViewModel(
         val removedCount = current.items.size - updated.size
         if (removedCount == 0) return
         nextOffset = (nextOffset - removedCount).coerceAtLeast(0)
+        pendingSortRollback = pendingSortRollback?.let { rollback ->
+            rollback.copy(offset = (rollback.offset - removedCount).coerceAtLeast(0))
+        }
         val updatedTotal = (current.total - removedCount).coerceAtLeast(updated.size.toLong())
         tableMetaState.value = current.copy(
             items = updated.toImmutableList(),
@@ -702,6 +733,14 @@ class ExploreViewModel(
         }
         return result.toImmutableList()
     }
+
+    private data class SortRollback(
+        val sortField: ExploreSortField,
+        val sortDirection: SortDirection,
+        val offset: Int,
+        val hasMore: Boolean,
+        val tableDirty: Boolean,
+    )
 
     companion object {
         private const val CLOUD_ID_PREFIX = "cloud_"

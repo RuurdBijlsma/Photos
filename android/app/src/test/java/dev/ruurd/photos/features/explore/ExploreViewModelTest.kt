@@ -491,6 +491,56 @@ class ExploreViewModelTest {
         assertEquals(listOf(ExploreViewModel.TABLE_LOAD_MORE_OFFLINE_MESSAGE), messages)
     }
 
+    @Test
+    fun `failed sort change rolls back sort state offset and keeps projectionSource clickable`() = testScope.runTest {
+        var failTemp = true
+        val repo = FakeExploreRepository(
+            tableHandler = { field, _, limit, offset ->
+                when {
+                    field == ExploreSortField.TEMPERATURE && failTemp -> Result.failure(IOException("timeout"))
+
+                    field == ExploreSortField.DATE && offset == 0 ->
+                        Result.success(samplePage(listOf("d1", "d2"), total = 4L, limit = limit, offset = 0))
+
+                    field == ExploreSortField.DATE && offset == 2 ->
+                        Result.success(samplePage(listOf("d3", "d4"), total = 4L, limit = limit, offset = 2))
+
+                    else -> Result.success(samplePage(emptyList(), total = 0L, limit = limit, offset = offset))
+                }
+            },
+        )
+        val viewModel = createViewModel(repo, pageSize = 2)
+        val messages = mutableListOf<String>()
+        backgroundScope.launch { viewModel.uiState.collect {} }
+        backgroundScope.launch { viewModel.messages.collect { messages += it } }
+        runCurrent()
+
+        viewModel.ensureLoaded()
+        runCurrent()
+        assertEquals(ExploreSortField.DATE, viewModel.uiState.value.sortField)
+        assertEquals("cloud_d1", viewModel.resolveProjectionId("d1"))
+
+        viewModel.onSortFieldClicked(ExploreSortField.TEMPERATURE)
+        runCurrent()
+
+        assertEquals(ExploreSortField.DATE, viewModel.uiState.value.sortField)
+        assertEquals(SortDirection.Desc, viewModel.uiState.value.sortDirection)
+        assertEquals(listOf("d1", "d2"), viewModel.uiState.value.tableItems.map { it.id })
+        assertFalse(viewModel.uiState.value.isTableLoading)
+        assertTrue(viewModel.uiState.value.hasMoreTableItems)
+        assertEquals("cloud_d1", viewModel.resolveProjectionId("d1"))
+        assertFlatProjectionOrder(viewModel, listOf("d1", "d2"))
+        assertEquals(listOf(ExploreViewModel.TABLE_SERVER_UNREACHABLE_MESSAGE), messages)
+
+        // Scrolling down after rollback continues loading DATE at offset 2.
+        viewModel.loadMore()
+        runCurrent()
+        assertEquals(ExploreSortField.DATE, repo.tableCalls.last().sortField)
+        assertEquals(2, repo.tableCalls.last().offset)
+        assertEquals(listOf("d1", "d2", "d3", "d4"), viewModel.uiState.value.tableItems.map { it.id })
+        assertFlatProjectionOrder(viewModel, listOf("d1", "d2", "d3", "d4"))
+    }
+
     private fun assertFlatProjectionOrder(
         viewModel: ExploreViewModel,
         expectedCloudIds: List<String>,
