@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO media_item (\n            id, user_id, remote_user_id, hash, relative_path, filename,\n            width, height, is_video, duration_ms, orientation,\n            taken_at_local, taken_at_utc, sort_timestamp,\n            timezone_name, timezone_offset_seconds,\n            use_panorama_viewer, deleted, missing_since\n        )\n        SELECT $2, user_id, remote_user_id, hash, $3, regexp_replace($3, '^.*/', ''),\n               width, height, is_video, duration_ms, orientation,\n               taken_at_local, taken_at_utc, sort_timestamp,\n               timezone_name, timezone_offset_seconds,\n               use_panorama_viewer, false, NULL\n        FROM media_item WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Varchar",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e35eabaae26c27d7e304da6742d24368a7836c41332e46695138faaf2e1a232"
+}

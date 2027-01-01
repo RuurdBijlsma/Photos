@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(id) FROM jobs WHERE job_type = 'ingest_thumbnails' AND status = 'done'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4fc3b82ecefbf4b3e4ab0d380a30e895a0ec46e8bff10b0a762345e992e36f01"
+}

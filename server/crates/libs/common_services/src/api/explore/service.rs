@@ -69,6 +69,7 @@ pub fn parse_explore_sort(sort_str: &str) -> Result<ExploreSort, AppError> {
     Ok(ExploreSort { column, direction })
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn get_explore_table(
     pool: &PgPool,
     user_id: i32,

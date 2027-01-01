@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT id, relative_path\n        FROM media_item mi\n        WHERE mi.deleted = false\n          AND mi.is_video = false\n          AND mi.has_thumbnails = true\n          AND EXISTS (\n              SELECT 1 FROM visual_analysis va WHERE va.media_item_id = mi.id\n          )\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "relative_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "0e32652b5f41818a3ff23959a43c0a5e6a164dce51f0bb7362f530915af1f604"
+}

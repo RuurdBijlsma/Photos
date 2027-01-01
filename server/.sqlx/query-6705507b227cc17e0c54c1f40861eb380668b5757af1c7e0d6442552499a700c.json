@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT id, card_date, card_type, title, subtitle, thumbnail_media_item_id, payload\n                FROM daily_card\n                WHERE user_id = $1 AND card_type = $2 AND card_date IS NULL AND shown = false\n                ORDER BY created_at\n                LIMIT $3\n                ",
+  "query": "\n                UPDATE daily_card\n                SET card_date = $4, shown = true, updated_at = now()\n                WHERE id IN (\n                    SELECT id FROM daily_card\n                    WHERE user_id = $1\n                      AND card_type = $2\n                      AND card_date IS NULL\n                      AND shown = false\n                    ORDER BY created_at\n                    LIMIT $3\n                    FOR UPDATE SKIP LOCKED\n                )\n                RETURNING id, card_date, card_type, title, subtitle, thumbnail_media_item_id, payload\n                ",
   "describe": {
     "columns": [
       {
@@ -85,7 +85,8 @@
       "Left": [
         "Int4",
         "Text",
-        "Int8"
+        "Int8",
+        "Date"
       ]
     },
     "nullable": [
@@ -98,5 +99,5 @@
       false
     ]
   },
-  "hash": "fa193d48055ad6a3518fd12531f4a9d5d7d0478e5918261ff1d6c8ee9fdcb57a"
+  "hash": "6705507b227cc17e0c54c1f40861eb380668b5757af1c7e0d6442552499a700c"
 }

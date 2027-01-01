@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rank FROM album_media_item WHERE album_id = $1 ORDER BY rank",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rank",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "album_media_item",
+            "name": "rank"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "42323ec2ab30c24fb34ec5befd8e225b32f33d60db951357fb94740581080871"
+}

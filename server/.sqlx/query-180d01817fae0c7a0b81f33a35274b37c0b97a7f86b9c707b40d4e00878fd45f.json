@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM daily_card WHERE user_id = $1 AND card_type = 'cluster' AND card_date IS NULL AND shown = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "180d01817fae0c7a0b81f33a35274b37c0b97a7f86b9c707b40d4e00878fd45f"
+}

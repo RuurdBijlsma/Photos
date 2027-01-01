@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT media_item_id FROM deleted_media_item",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "media_item_id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "deleted_media_item",
+            "name": "media_item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7da737bcbc202edd514acc2d61c2532a9674b7534fb2f4c5062d8b264562cd13"
+}

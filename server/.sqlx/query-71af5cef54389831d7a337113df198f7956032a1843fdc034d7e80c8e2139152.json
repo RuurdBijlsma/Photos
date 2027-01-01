@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO media_item (\n                id, user_id, hash, relative_path, filename, width, height, is_video,\n                taken_at_local, sort_timestamp, use_panorama_viewer\n            )\n            VALUES ($1, $2, $3, $4, $5, 1, 1, false, now()::timestamp, now(), false)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Varchar",
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "71af5cef54389831d7a337113df198f7956032a1843fdc034d7e80c8e2139152"
+}

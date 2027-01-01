@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE jobs SET status = 'cancelled'::job_status\n        WHERE job_type = 'scan'::job_type\n          AND user_id = $1\n          AND status = 'queued'::job_status\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bdcd22aee1aa323214d774b819e02e1bcc4d1908d51b2e63ded8017ddbd22b5a"
+}

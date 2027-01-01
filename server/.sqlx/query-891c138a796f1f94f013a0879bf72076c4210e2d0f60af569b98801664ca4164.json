@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COUNT(*) AS \"count!\" FROM jobs\n        WHERE job_type = 'scan'::job_type\n          AND user_id = $1\n          AND status IN ('queued'::job_status, 'running'::job_status)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "891c138a796f1f94f013a0879bf72076c4210e2d0f60af569b98801664ca4164"
+}

@@ -47,6 +47,7 @@ async fn clear_user_daily_cards(context: &TestContext, user_id: i32) -> Result<(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn test_daily_cards_concurrent_claim_and_order(context: &TestContext) -> Result<()> {
     login(context).await?;
     let user_id = test_user_id(context).await?;

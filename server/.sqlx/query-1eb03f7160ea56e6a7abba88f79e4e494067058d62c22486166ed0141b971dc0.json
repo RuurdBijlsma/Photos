@@ -1,0 +1,117 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            f.id,\n            va.media_item_id,\n            f.position_x,\n            f.position_y,\n            f.width,\n            f.height,\n            f.embedding as \"embedding: pgvector::Vector\",\n            mi.relative_path\n        FROM face f\n        JOIN visual_analysis va ON f.visual_analysis_id = va.id\n        JOIN media_item mi ON va.media_item_id = mi.id\n        WHERE mi.user_id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "face",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "media_item_id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "visual_analysis",
+            "name": "media_item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "position_x",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "face",
+            "name": "position_x"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "position_y",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "face",
+            "name": "position_y"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "width",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "face",
+            "name": "width"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "height",
+        "type_info": "Float4",
+        "origin": {
+          "Table": {
+            "table": "face",
+            "name": "height"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "embedding: pgvector::Vector",
+        "type_info": {
+          "Custom": {
+            "name": "vector",
+            "kind": "Simple"
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "face",
+            "name": "embedding"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "relative_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1eb03f7160ea56e6a7abba88f79e4e494067058d62c22486166ed0141b971dc0"
+}

@@ -1,0 +1,73 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            (mi.width::REAL / mi.height::REAL) AS \"ratio!\",\n            mi.is_video,\n            mi.has_thumbnails AS \"has_thumbnails!\",\n            mf.size_bytes,\n            (EXTRACT(EPOCH FROM mi.sort_timestamp) * 1000)::BIGINT AS \"sort_timestamp!\",\n            ROUND(\n                EXTRACT(EPOCH FROM (mi.taken_at_local - (mi.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0\n            )::INT AS \"timezone_offset_minutes!\"\n        FROM media_item mi\n        JOIN media_features mf ON mf.media_item_id = mi.id\n        WHERE mi.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ratio!",
+        "type_info": "Float4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_video",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "is_video"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "has_thumbnails!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "has_thumbnails"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "size_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "media_features",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sort_timestamp!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "timezone_offset_minutes!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "209ddd235ea7a2b0daff36b5241440b6e28407d2ec4fe410977ac1a60e511ea9"
+}

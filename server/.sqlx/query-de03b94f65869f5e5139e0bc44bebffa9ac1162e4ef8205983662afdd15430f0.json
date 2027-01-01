@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sort_mode::text AS \"sort_mode!\" FROM album WHERE id = ANY($1::TEXT[])",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sort_mode!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "de03b94f65869f5e5139e0bc44bebffa9ac1162e4ef8205983662afdd15430f0"
+}

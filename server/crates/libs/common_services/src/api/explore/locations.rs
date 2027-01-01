@@ -176,6 +176,7 @@ async fn resolve_locations(
     Ok(resolved)
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn get_visited_places(
     pool: &PgPool,
     user_id: i32,
