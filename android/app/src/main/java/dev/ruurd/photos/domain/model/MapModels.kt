@@ -251,32 +251,41 @@ object MapHeatmapConfig {
     val heatmapMaxZoom: Int = 16
 
     val intensity: List<Pair<Double, Double>> = listOf(
-        0.0 to 0.2,
-        5.0 to 0.35,
-        10.0 to 0.7,
-        14.0 to 1.0,
+        0.0 to 0.018,
+        4.0 to 0.028,
+        6.0 to 0.045,
+        8.0 to 0.08,
+        10.0 to 0.15,
+        12.0 to 0.28,
+        14.0 to 0.55,
     )
 
     val radius: List<Pair<Double, Double>> = listOf(
-        0.0 to 12.0,
-        5.0 to 18.0,
-        10.0 to 30.0,
-        16.0 to 25.0,
+        0.0 to 10.0,
+        5.0 to 16.0,
+        8.0 to 20.0,
+        11.0 to 24.0,
+        16.0 to 20.0,
     )
 
     val opacity: List<Pair<Double, Double>> = listOf(
-        12.0 to 0.75,
+        0.0 to 0.88,
+        12.0 to 0.85,
         16.0 to 0.0,
     )
 
+    // Google Photos-inspired ramp: front-loaded so sparse points remain softly visible as
+    // translucent lavender while dense clusters transition smoothly through cyan, yellow,
+    // and coral to soft magenta-pink without saturating into flat red plateaus.
     val colorStops: List<Pair<Double, String>> = listOf(
         0.0 to "rgba(0, 0, 0, 0)",
-        0.05 to "rgb(76 70 184 / 0.7)",
-        0.2 to "rgba(0, 140, 200, 0.7)",
-        0.4 to "rgba(40, 200, 100, 0.7)",
-        0.6 to "rgba(240, 220, 40, 0.7)",
-        0.8 to "rgb(214 116 49 / 0.7)",
-        1.0 to "rgb(213 75 75 / 0.7)",
+        0.012 to "rgba(135, 98, 240, 0.40)",
+        0.05 to "rgba(102, 132, 248, 0.48)",
+        0.13 to "rgba(80, 200, 236, 0.54)",
+        0.27 to "rgba(158, 234, 128, 0.58)",
+        0.46 to "rgba(255, 224, 78, 0.62)",
+        0.70 to "rgba(255, 138, 108, 0.68)",
+        1.0 to "rgba(226, 86, 178, 0.72)",
     )
 }
 
