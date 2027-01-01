@@ -8,13 +8,13 @@ export const HEATMAP_CONFIG = {
   // Decoupled from Android (MapModels.kt) because MapLibre GL JS accumulates lower density
   // than MapLibre Native at identical stops on desktop DPR / WebGL2 framebuffers.
   intensity: [
-    [0, 0.045], // World view – preserves broad density gradients
-    [4, 0.075], // Continent scale
-    [6, 0.12], // Country scale
-    [8, 0.18], // Regional scale
-    [10, 0.3], // Metro scale
-    [12, 0.5], // City scale
-    [14, 0.9], // Local peaks stand out clearly
+    [0, 0.022], // World view – preserves broad density gradients
+    [4, 0.038], // Continent scale (halved with front-loaded stops for 2× top-end headroom)
+    [6, 0.06], // Country scale
+    [8, 0.09], // Regional scale
+    [10, 0.15], // Metro scale
+    [12, 0.25], // City scale
+    [14, 0.45], // Local peaks stand out clearly
   ],
 
   // Heatmap Radius: blending radius in pixels per zoom.
@@ -36,17 +36,18 @@ export const HEATMAP_CONFIG = {
     [16, 0],
   ],
 
-  // Color Stops: Google Photos-inspired pastel ramp with wide violet outer falloff and smooth
-  // translucent transitions through periwinkle, sky teal, warm yellow, peach, and dusty rose.
+  // Color Stops: Google Photos-inspired pastel ramp with a wide, soft violet outer falloff.
+  // Low/mid stops are shifted down proportionally with the lower intensity so sparse areas keep
+  // the exact same color while the top end stretches out for 2× less flat pink blotchiness.
   colorStops: [
     [0, 'rgba(0, 0, 0, 0)'], // fully invisible boundary
-    [0.015, 'rgba(145, 102, 242, 0.46)'], // wide, soft violet outer falloff
-    [0.06, 'rgba(104, 138, 248, 0.54)'], // soft periwinkle
-    [0.16, 'rgba(88, 202, 232, 0.58)'], // sky teal
-    [0.34, 'rgba(242, 224, 96, 0.62)'], // warm yellow
-    [0.58, 'rgba(246, 150, 128, 0.66)'], // soft peach/coral
-    [0.82, 'rgba(222, 108, 182, 0.70)'], // soft dusty rose
-    [1, 'rgba(196, 94, 178, 0.74)'], // muted mauve-pink peak
+    [0.008, 'rgba(145, 102, 242, 0.46)'], // wide, soft violet outer falloff
+    [0.03, 'rgba(104, 138, 248, 0.54)'], // soft periwinkle
+    [0.08, 'rgba(88, 202, 232, 0.58)'], // sky teal
+    [0.17, 'rgba(242, 224, 96, 0.62)'], // warm yellow
+    [0.32, 'rgba(246, 150, 128, 0.66)'], // soft peach/coral
+    [0.62, 'rgba(222, 108, 182, 0.70)'], // stretched dusty rose
+    [1, 'rgba(196, 94, 178, 0.74)'], // muted mauve-pink peak (2× denser threshold)
   ],
 
   // Point markers – subtle circles at high zoom to show exact location.
