@@ -752,6 +752,10 @@ class SearchViewModel(
         val normalized = filters.copy(
             allFacesRequired = if (filters.personIds.size >= 2) filters.allFacesRequired else false,
         )
+        // Landing shortcuts can apply filters while the auto-focused empty input is still focused;
+        // dismiss suggestions so the active-filter chips row is not hidden underneath them.
+        isSuggestionsFocusedState.value = false
+        suggestionsJob?.cancel()
         filtersState.value = normalized
         val textToUse = activeQueryState.value.ifBlank { queryTextState.value.trim() }
         val request = buildRequest(text = textToUse)

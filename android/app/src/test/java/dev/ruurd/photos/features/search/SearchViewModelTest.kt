@@ -177,6 +177,21 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `applyFilters dismisses suggestion focus so active filter chips stay visible`() = testScope.runTest {
+        val vm = createViewModel()
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onSuggestionsFocusChanged(true)
+        vm.applyFilters(SearchFilters(personIds = persistentListOf("p1")))
+        runCurrent()
+
+        assertFalse(vm.uiState.value.isSuggestionsFocused)
+        assertTrue(vm.uiState.value.filters.hasActiveFilters)
+        stateJob.cancel()
+    }
+
+    @Test
     fun `returning to search resets query filters and results to the fresh idle page`() = testScope.runTest {
         val vm = createViewModel()
         val stateJob = launch { vm.uiState.collect {} }
