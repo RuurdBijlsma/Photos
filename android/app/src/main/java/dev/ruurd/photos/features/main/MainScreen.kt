@@ -81,6 +81,7 @@ import dev.ruurd.photos.features.main.components.PhotosTopBarHeight
 import dev.ruurd.photos.features.main.components.TopBarVisibilityState
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
+import dev.ruurd.photos.features.search.SearchBottomBarHeight
 import dev.ruurd.photos.features.search.SearchScreen
 import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineScreen
@@ -321,8 +322,12 @@ fun MainScreen(
         .calculateTopPadding()
     val topInset = statusBarHeight + PhotosTopBarHeight
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomInset = navBarBottom +
-        if (isAnySelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
+    val bottomInset = navBarBottom + when {
+        uiState.destination == MainDestination.SEARCH ->
+            if (isSearchSelectionMode) SelectionBottomSheetPeekHeight else SearchBottomBarHeight
+        isAnySelectionMode -> SelectionBottomSheetPeekHeight
+        else -> FloatingBottomNavHeight
+    }
 
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
     val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
@@ -480,22 +485,20 @@ fun MainScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(
-                    bottom = if (isAnySelectionMode) {
-                        SelectionBottomSheetPeekHeight + 4.dp
-                    } else if (isImeVisible) {
-                        8.dp
-                    } else {
-                        FloatingBottomNavHeight + 4.dp
+                    bottom = when {
+                        isAnySelectionMode -> SelectionBottomSheetPeekHeight + 4.dp
+                        isImeVisible -> 8.dp
+                        uiState.destination == MainDestination.SEARCH -> SearchBottomBarHeight + 4.dp
+                        else -> FloatingBottomNavHeight + 4.dp
                     },
                     start = 16.dp,
                     end = 16.dp,
                 ),
         )
 
-        if (!isAnySelectionMode && !isImeVisible) {
+        if (!isAnySelectionMode && !isImeVisible && uiState.destination != MainDestination.SEARCH) {
             FloatingBottomNav(
                 selectedTab = uiState.destination.asNavTabOrNull(),
-                showSearchButton = uiState.destination != MainDestination.SEARCH,
                 onTabSelected = { tab ->
                     if (tab == MainNavTab.PHOTOS && uiState.destination == MainDestination.PHOTOS) {
                         topBarVisibility.reveal()

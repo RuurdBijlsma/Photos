@@ -8,11 +8,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
@@ -130,7 +137,7 @@ fun SearchScreen(
     val showFilterChipsRow = !uiState.isSuggestionsFocused &&
         (uiState.filters.hasActiveFilters || uiState.hasSearched)
     val showSeedStrip = uiState.isSimilarMode && !uiState.isSuggestionsFocused
-    val chromeBarHeight = SearchBarContentHeight +
+    val chromeBarHeight = SearchTopBarHeight +
         (if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp) +
         (if (showSeedStrip) SimilarSeedStripHeight else 0.dp)
     val topContentPadding = statusBarHeight + chromeBarHeight
@@ -203,8 +210,8 @@ fun SearchScreen(
                 suggestions = uiState.suggestions,
                 recentHistory = uiState.recentHistory,
                 baseUrl = uiState.serverUrl,
-                topPadding = statusBarHeight + SearchBarContentHeight,
-                bottomPadding = bottomInset,
+                topPadding = statusBarHeight + SearchTopBarHeight,
+                bottomPadding = SearchBottomBarHeight,
                 onSuggestionClick = viewModel::onSuggestionClicked,
                 onHistoryClick = viewModel::onHistoryChipClicked,
                 onRemoveHistoryItem = viewModel::removeHistoryItem,
@@ -212,32 +219,25 @@ fun SearchScreen(
             )
         }
 
+        SearchTopBar(
+            title = uiState.activeQuery.takeIf { !uiState.isSuggestionsFocused && it.isNotBlank() },
+            statusBarHeight = statusBarHeight,
+            onBack = {
+                if (uiState.isSuggestionsFocused) {
+                    viewModel.dismissSuggestions()
+                } else {
+                    onBack()
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = statusBarHeight + SearchTopBarHeight)
                 .align(Alignment.TopCenter),
         ) {
-            SearchBarHeader(
-                query = uiState.queryText,
-                placeholderSuggestion = uiState.placeholderSuggestion,
-                statusBarHeight = statusBarHeight,
-                isFocused = uiState.isSuggestionsFocused,
-                focusRequester = focusRequester,
-                onQueryChange = viewModel::onQueryChanged,
-                onFocusChange = viewModel::onSuggestionsFocusChanged,
-                onSearchSubmit = viewModel::submitSearch,
-                onClearQuery = viewModel::clearQuery,
-                onBack = {
-                    if (uiState.isSuggestionsFocused) {
-                        viewModel.dismissSuggestions()
-                    } else {
-                        onBack()
-                    }
-                },
-                activeFilterCount = uiState.filters.activeFilterCount,
-                onOpenFilters = openFilters,
-            )
-
             if (showSeedStrip) {
                 SimilarSeedStrip(
                     seedIds = uiState.similarIds,
@@ -263,6 +263,26 @@ fun SearchScreen(
                     onOpenFilters = openFilters,
                 )
             }
+        }
+
+        if (!isSelectionMode) {
+            SearchBottomBar(
+                query = uiState.queryText,
+                placeholderSuggestion = uiState.placeholderSuggestion,
+                isFocused = uiState.isSuggestionsFocused,
+                focusRequester = focusRequester,
+                onQueryChange = viewModel::onQueryChanged,
+                onFocusChange = viewModel::onSuggestionsFocusChanged,
+                onSearchSubmit = viewModel::submitSearch,
+                onClearQuery = viewModel::clearQuery,
+                activeFilterCount = uiState.filters.activeFilterCount,
+                onOpenFilters = openFilters,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(
+                        WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
+                    ),
+            )
         }
 
         if (showFilterSheet) {
