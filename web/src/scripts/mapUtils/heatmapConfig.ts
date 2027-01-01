@@ -5,15 +5,16 @@ export const HEATMAP_CONFIG = {
   heatmapMaxZoom: 16,
 
   // Heatmap Intensity: global density multiplier by zoom.
-  // Kept low so dense clusters don't saturate into flat plateaus; ramped up as points separate.
+  // Decoupled from Android (MapModels.kt) because MapLibre GL JS accumulates lower density
+  // than MapLibre Native at identical stops on desktop DPR / WebGL2 framebuffers.
   intensity: [
-    [0, 0.01], // World view – preserves broad density gradients
-    [4, 0.015], // Continent scale
-    [6, 0.028], // Country scale
-    [8, 0.055], // Regional scale
-    [10, 0.11], // Metro scale
-    [12, 0.22], // City scale
-    [14, 0.45], // Local peaks stand out clearly
+    [0, 0.028], // World view – preserves broad density gradients
+    [4, 0.045], // Continent scale
+    [6, 0.08], // Country scale
+    [8, 0.14], // Regional scale
+    [10, 0.26], // Metro scale
+    [12, 0.48], // City scale
+    [14, 0.9], // Local peaks stand out clearly
   ],
 
   // Heatmap Radius: blending radius in pixels per zoom.

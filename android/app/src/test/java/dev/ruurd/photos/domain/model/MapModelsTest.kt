@@ -284,7 +284,7 @@ class MapModelsTest {
     }
 
     @Test
-    fun `heatmap constants match web configuration`() {
+    fun `heatmap constants match configured values`() {
         assertEquals(13, MapHeatmapConfig.pointMinZoom)
         assertEquals(16, MapHeatmapConfig.heatmapMaxZoom)
         assertEquals(
