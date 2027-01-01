@@ -57,7 +57,8 @@ fun TimelineScreen(
     val uiState by viewModel.uiState.collectAsState()
     val imageRevisions by viewModel.imageRevisions.collectAsState()
     val uploadStates by viewModel.uploadStates.collectAsState()
-    val dailyCards by viewModel.dailyCards.collectAsState()
+    val dailyCardsFlow = viewModel.dailyCards
+    val dailyCards by dailyCardsFlow.collectAsState()
     val hasDailyCards = dailyCards.isNotEmpty()
     val layout = uiState.layout
 
@@ -85,12 +86,12 @@ fun TimelineScreen(
     val currentBaseUrl by rememberUpdatedState(baseUrl)
     val currentIsSelectionMode by rememberUpdatedState(isSelectionMode)
     val currentOnDailyCardClick by rememberUpdatedState(onDailyCardClick)
-    val leadingContent: (@Composable () -> Unit)? = remember(hasDailyCards, viewModel) {
+    val leadingContent: (@Composable () -> Unit)? = remember(hasDailyCards) {
         if (!hasDailyCards) {
             null
         } else {
             {
-                val latestCards by viewModel.dailyCards.collectAsState()
+                val latestCards by dailyCardsFlow.collectAsState()
                 DailyCardsCarousel(
                     cards = latestCards,
                     baseUrl = currentBaseUrl,

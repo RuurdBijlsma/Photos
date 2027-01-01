@@ -205,7 +205,10 @@ fun MainScreen(
     val pullToRefreshState = rememberPullToRefreshState(
         isOnline = uiState.isOnline,
         isRefreshing = uiState.syncState == SyncState.SYNCING,
-        onRefresh = { viewModel.refreshTimeline(MediaPermissions.read(context)) },
+        onRefresh = {
+            viewModel.refreshTimeline(MediaPermissions.read(context))
+            timelineViewModel.refreshDailyCards()
+        },
         onOfflineRefresh = { viewModel.refreshTimeline(MediaPermissions.read(context)) },
     )
 
@@ -257,15 +260,19 @@ fun MainScreen(
         }
     }
 
-    var wasOnlineForPlaces by remember { mutableStateOf(uiState.isOnline) }
+    var wasOnline by remember { mutableStateOf(uiState.isOnline) }
     LaunchedEffect(uiState.isOnline, uiState.destination) {
-        val reconnected = uiState.isOnline && !wasOnlineForPlaces
-        wasOnlineForPlaces = uiState.isOnline
+        val reconnected = uiState.isOnline && !wasOnline
+        wasOnline = uiState.isOnline
         if (reconnected &&
             uiState.destination == MainDestination.COLLECTIONS &&
             (visitedPlaces == null || visitedPlacesError)
         ) {
             onEnsureVisitedPlacesLoaded()
+        }
+        // An offline cold start never fetched daily cards; retry once connectivity returns.
+        if (reconnected && uiState.destination == MainDestination.PHOTOS) {
+            timelineViewModel.ensureDailyCardsLoaded()
         }
     }
 
@@ -585,12 +592,17 @@ private fun TimelinePendingScrollEffect(
 ) {
     val timelineUiState by timelineViewModel.uiState.collectAsState()
     val latestLayout by rememberUpdatedState(timelineUiState.layout)
+    // Read via rememberUpdatedState (not a LaunchedEffect key) so card arrival doesn't restart the
+    // effect and drop a queued scroll signal.
+    val dailyCards by timelineViewModel.dailyCards.collectAsState()
+    val leadingItemCount by rememberUpdatedState(if (dailyCards.isNotEmpty()) 1 else 0)
     LaunchedEffect(pendingScrollSignal, isPhotosDestination, timelineUiState.isLoading) {
         if (!isPhotosDestination || timelineUiState.isLoading) return@LaunchedEffect
         pendingScrollSignal.requests.collect { mediaId ->
             timelineListState.scrollToMediaIfNeeded(
                 mediaId = mediaId,
                 layout = latestLayout,
+                leadingItemCount = leadingItemCount,
             )
             pendingScrollSignal.clear()
         }
@@ -657,6 +669,9 @@ private fun TimelineJumpScrollEffect(
     val timelineUiState by timelineViewModel.uiState.collectAsState()
     val fallbackLoadingFlow = remember { MutableStateFlow(TimelineProjectionState.Loading) }
     val mainProjectionState by (mainProjectionStateFlow ?: fallbackLoadingFlow).collectAsState()
+    // The daily cards carousel occupies list index 0 when present; see TimelinePendingScrollEffect.
+    val dailyCards by timelineViewModel.dailyCards.collectAsState()
+    val leadingItemCount by rememberUpdatedState(if (dailyCards.isNotEmpty()) 1 else 0)
     LaunchedEffect(
         pendingMediaId,
         destination,
@@ -669,6 +684,7 @@ private fun TimelineJumpScrollEffect(
         val scrolled = timelineListState.scrollToMediaIfNeeded(
             mediaId = pendingMediaId,
             layout = timelineUiState.layout,
+            leadingItemCount = leadingItemCount,
         )
         if (scrolled || isPendingTimelineScrollMissing(pendingMediaId, mainProjectionState)) {
             onHandled()
