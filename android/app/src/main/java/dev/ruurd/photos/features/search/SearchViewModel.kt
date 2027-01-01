@@ -466,9 +466,9 @@ class SearchViewModel(
     }
 
     /**
-     * Called when `MainDestination.SEARCH` becomes visible. Lazily refreshes the random
-     * placeholder suggestion at most once per session (skipped for `SimilarSearchRoute`)
-     * and loads filter ranges lazily if not yet cached.
+     * Called when `MainDestination.SEARCH` becomes visible. Resets a previous non-similar search
+     * to the fresh landing page, lazily refreshes the random placeholder suggestion at most once
+     * per session, loads people for the landing strip, and loads filter ranges if not yet cached.
      */
     fun onSearchTabOpened() {
         ensureFilterRangesLoaded(force = false)
@@ -483,6 +483,7 @@ class SearchViewModel(
             }
             return
         }
+        resetForFreshOpen()
         if (peopleRepository != null && !peopleRepository.hasLoadedPeople) {
             viewModelScope.launch {
                 peopleRepository.ensurePeopleLoaded()
@@ -565,7 +566,8 @@ class SearchViewModel(
 
     fun submitSearch(rawQuery: String = queryTextState.value) {
         val trimmed = rawQuery.trim()
-        queryTextState.value = trimmed
+        // Google Photos style: the active query lives in the top bar, the input field clears.
+        queryTextState.value = ""
         isSuggestionsFocusedState.value = false
         suggestionsJob?.cancel()
 
@@ -851,6 +853,18 @@ class SearchViewModel(
         val result = selectionUseCase?.delete(ids, mode)
         selection.clear()
         return result
+    }
+
+    private fun resetForFreshOpen() {
+        queryTextState.value = ""
+        activeQueryState.value = ""
+        suggestionsState.value = persistentListOf()
+        suggestionsJob?.cancel()
+        isSuggestionsFocusedState.value = false
+        filtersState.value = SearchFilters()
+        sortByState.value = initialSortBy
+        selection.clear()
+        clearResultsToIdle()
     }
 
     private fun buildRequest(text: String): SearchQueryRequest = SearchQueryRequest(

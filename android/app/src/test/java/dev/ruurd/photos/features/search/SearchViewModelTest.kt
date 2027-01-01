@@ -157,6 +157,49 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `submitSearch clears the input while the top bar keeps the active query`() = testScope.runTest {
+        val repo = FakeSearchRepository(
+            searchHandler = { _, _, _, _ ->
+                Result.success(SearchPage(persistentListOf(item("sunset1")), hasMore = false))
+            },
+        )
+        val vm = createViewModel(searchRepository = repo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.submitSearch("sunset")
+        runCurrent()
+
+        assertEquals("", vm.uiState.value.queryText)
+        assertEquals("sunset", vm.uiState.value.activeQuery)
+        assertEquals(1, (vm.projectionSource.state.value as? TimelineProjectionState.Loaded)?.items?.size)
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `returning to search resets query filters and results to the fresh idle page`() = testScope.runTest {
+        val vm = createViewModel()
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.submitSearch("sunset")
+        runCurrent()
+        vm.applyFilters(SearchFilters(startDate = LocalDate.of(2025, 1, 1)))
+        runCurrent()
+
+        vm.onSearchTabOpened()
+        runCurrent()
+
+        assertEquals("", vm.uiState.value.queryText)
+        assertEquals("", vm.uiState.value.activeQuery)
+        assertEquals(SearchFilters(), vm.uiState.value.filters)
+        assertFalse(vm.uiState.value.hasSearched)
+        assertEquals(SearchContentState.IDLE, vm.uiState.value.contentState)
+        assertEquals(0, (vm.projectionSource.state.value as? TimelineProjectionState.Loaded)?.items?.size ?: 0)
+        stateJob.cancel()
+    }
+
+    @Test
     fun `similar search surfaces friendly AnalysisNotReady message on 404`() = testScope.runTest {
         val repo = FakeSearchRepository(
             searchHandler = { _, _, _, _ -> Result.failure(SearchException.AnalysisNotReady()) },

@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -96,6 +97,10 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         viewModel.onSearchTabOpened()
+        if (!viewModel.uiState.value.isSimilarMode && !isSelectionMode) {
+            withFrameNanos { }
+            focusRequester.requestFocus()
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -228,7 +233,7 @@ fun SearchScreen(
             )
         }
 
-        if (uiState.isSuggestionsFocused) {
+        if (uiState.isSuggestionsFocused && uiState.queryText.isNotBlank()) {
             SearchSuggestionsPanel(
                 query = uiState.queryText,
                 suggestions = uiState.suggestions,
@@ -254,6 +259,8 @@ fun SearchScreen(
                     onBack()
                 }
             },
+            activeFilterCount = uiState.filters.activeFilterCount,
+            onOpenFilters = if (isSelectionMode) null else openFilters,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -300,8 +307,6 @@ fun SearchScreen(
                 onFocusChange = viewModel::onSuggestionsFocusChanged,
                 onSearchSubmit = viewModel::submitSearch,
                 onClearQuery = viewModel::clearQuery,
-                activeFilterCount = uiState.filters.activeFilterCount,
-                onOpenFilters = openFilters,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(

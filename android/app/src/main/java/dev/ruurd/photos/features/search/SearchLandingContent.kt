@@ -135,7 +135,7 @@ fun SearchLandingContent(
                     )
                     Spacer(modifier = Modifier.size(4.dp))
                     Text(
-                        text = "Say things like “${tipPhrases[0]}” or “${tipPhrases[1]}”",
+                        text = "Try typing “${tipPhrases[0]}” or “${tipPhrases[1]}”",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
