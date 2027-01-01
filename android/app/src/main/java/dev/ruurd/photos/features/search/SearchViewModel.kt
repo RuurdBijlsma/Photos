@@ -29,6 +29,7 @@ import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.domain.model.landingPeopleFrom
 import dev.ruurd.photos.domain.model.uploadTileStates
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PeopleRepository
@@ -99,6 +100,7 @@ data class SearchUiState(
     val isSuggestionsFocused: Boolean = false,
     val suggestions: ImmutableList<SearchSuggestionUiItem> = persistentListOf(),
     val recentHistory: ImmutableList<String> = persistentListOf(),
+    val landingPeople: ImmutableList<Person> = persistentListOf(),
     val filters: SearchFilters = SearchFilters(),
     val sortBy: SearchSortBy = SearchSortBy.Relevancy,
     val similarIds: ImmutableList<String> = persistentListOf(),
@@ -312,17 +314,22 @@ class SearchViewModel(
         )
     }
 
+    private val peopleFlow: Flow<ImmutableList<Person>> =
+        peopleRepository?.people ?: MutableStateFlow<ImmutableList<Person>>(persistentListOf())
+
     private val filterAndSortFlow = combine(
         filtersState,
         sortByState,
         similarIdsState,
         searchPreferencesSource.history.map { it.take(MAX_RECENT_HISTORY_DISPLAY).toImmutableList() },
-    ) { filters, sortBy, similarIds, recentHistory ->
+        peopleFlow,
+    ) { filters, sortBy, similarIds, recentHistory, people ->
         FilterAndSort(
             filters = filters,
             sortBy = sortBy,
             similarIds = similarIds,
             recentHistory = recentHistory,
+            people = people,
         )
     }
 
@@ -375,6 +382,7 @@ class SearchViewModel(
             isSuggestionsFocused = queryMeta.isSuggestionsFocused,
             suggestions = queryMeta.suggestions,
             recentHistory = filterAndSort.recentHistory,
+            landingPeople = landingPeopleFrom(filterAndSort.people),
             filters = filterAndSort.filters,
             sortBy = filterAndSort.sortBy,
             similarIds = filterAndSort.similarIds,
@@ -474,6 +482,11 @@ class SearchViewModel(
                 )
             }
             return
+        }
+        if (peopleRepository != null && !peopleRepository.hasLoadedPeople) {
+            viewModelScope.launch {
+                peopleRepository.ensurePeopleLoaded()
+            }
         }
         if (placeholderRefreshAttempted) return
         placeholderRefreshAttempted = true
@@ -1059,6 +1072,7 @@ class SearchViewModel(
         val sortBy: SearchSortBy,
         val similarIds: ImmutableList<String>,
         val recentHistory: ImmutableList<String>,
+        val people: ImmutableList<Person>,
     )
 
     private data class LoadingStatus(

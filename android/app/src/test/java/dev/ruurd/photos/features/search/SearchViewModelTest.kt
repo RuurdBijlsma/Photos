@@ -9,6 +9,8 @@ import dev.ruurd.photos.core.network.dto.SearchSortBy
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.PeopleLoadState
+import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.SearchCountryFilter
 import dev.ruurd.photos.domain.model.SearchException
 import dev.ruurd.photos.domain.model.SearchFilterRanges
@@ -21,11 +23,13 @@ import dev.ruurd.photos.domain.model.SearchSuggestionKind
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PeopleRepository
 import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakePeopleRepository
 import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.ImmutableList
@@ -107,6 +111,49 @@ class SearchViewModelTest {
         similarVm.onSearchTabOpened()
         runCurrent()
         assertEquals(0, similarRepo.placeholderRefreshCount)
+    }
+
+    @Test
+    fun `onSearchTabOpened loads people once when not yet loaded`() = testScope.runTest {
+        val peopleRepo = FakePeopleRepository()
+        val vm = createViewModel(peopleRepository = peopleRepo)
+        vm.onSearchTabOpened()
+        runCurrent()
+        assertEquals(1, peopleRepo.ensurePeopleLoadedCalls)
+
+        peopleRepo.peopleLoadState.value = PeopleLoadState.Loaded
+        createViewModel(peopleRepository = peopleRepo).onSearchTabOpened()
+        runCurrent()
+        assertEquals(1, peopleRepo.ensurePeopleLoadedCalls)
+    }
+
+    @Test
+    fun `similar mode does not load people`() = testScope.runTest {
+        val peopleRepo = FakePeopleRepository()
+        val vm = createViewModel(
+            searchRepository = FakeSearchRepository(),
+            initialSimilarIds = listOf("seed1"),
+            peopleRepository = peopleRepo,
+        )
+        vm.onSearchTabOpened()
+        runCurrent()
+        assertEquals(0, peopleRepo.ensurePeopleLoadedCalls)
+    }
+
+    @Test
+    fun `landing people exposes named people from repository`() = testScope.runTest {
+        val peopleRepo = FakePeopleRepository()
+        val vm = createViewModel(peopleRepository = peopleRepo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        peopleRepo.people.value = persistentListOf(
+            Person("p1", "Alice", 10, "c1", persistentListOf()),
+            Person("p2", null, 5, "c2", persistentListOf()),
+        )
+        runCurrent()
+        assertEquals(listOf("p1"), vm.uiState.value.landingPeople.map { it.id })
+        stateJob.cancel()
     }
 
     @Test
@@ -548,6 +595,7 @@ class SearchViewModelTest {
         gridScalePreferencesSource: InMemoryGridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
         initialSimilarIds: List<String> = emptyList(),
         pageSize: Int = SearchRepository.DEFAULT_SEARCH_LIMIT,
+        peopleRepository: PeopleRepository? = null,
     ): SearchViewModel = SearchViewModel(
         searchRepository = searchRepository,
         searchPreferencesSource = prefs,
@@ -557,6 +605,7 @@ class SearchViewModelTest {
         calculateTimelineLayoutUseCase = CalculateTimelineLayoutUseCase(),
         uploadQueueStore = FakeUploadQueueStore(),
         dispatchers = dispatchers,
+        peopleRepository = peopleRepository,
         isOnlineFlow = MutableStateFlow(true),
         serverUrlFlow = MutableStateFlow("http://localhost:5272"),
         initialSimilarIds = initialSimilarIds,
