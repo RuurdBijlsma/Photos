@@ -8,24 +8,25 @@ export const HEATMAP_CONFIG = {
   // Decoupled from Android (MapModels.kt) because MapLibre GL JS accumulates lower density
   // than MapLibre Native at identical stops on desktop DPR / WebGL2 framebuffers.
   intensity: [
-    [0, 0.028], // World view – preserves broad density gradients
-    [4, 0.045], // Continent scale
-    [6, 0.08], // Country scale
-    [8, 0.14], // Regional scale
-    [10, 0.26], // Metro scale
-    [12, 0.48], // City scale
+    [0, 0.045], // World view – preserves broad density gradients
+    [4, 0.075], // Continent scale
+    [6, 0.12], // Country scale
+    [8, 0.18], // Regional scale
+    [10, 0.3], // Metro scale
+    [12, 0.5], // City scale
     [14, 0.9], // Local peaks stand out clearly
   ],
 
   // Heatmap Radius: blending radius in pixels per zoom.
-  // Wide, soft radii create Google Photos' long translucent falloff.
+  // Larger than Android (MapModels.kt) so desktop viewports get the same soft, connected falloff
+  // relative to the wider continent framing.
   radius: [
-    [0, 12], // Soft global glow
-    [4, 16], // Long falloff across regions
-    [6, 19], // Smooth country-level corridors
-    [8, 22], // Soft town blending
-    [11, 24], // Neighbourhood clusters
-    [16, 20], // Crisp individual hotspots before fading
+    [0, 18], // Soft global glow
+    [4, 24], // Long falloff across regions
+    [6, 28], // Smooth country-level corridors
+    [8, 30], // Soft town blending
+    [11, 28], // Neighbourhood clusters
+    [16, 22], // Crisp individual hotspots before fading
   ],
 
   // Heatmap Opacity: seamless crossover from heatmap to point markers.
