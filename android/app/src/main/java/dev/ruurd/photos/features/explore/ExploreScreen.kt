@@ -1,5 +1,6 @@
 package dev.ruurd.photos.features.explore
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,21 +14,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
@@ -47,7 +45,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ruurd.photos.R
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import java.text.NumberFormat
@@ -185,14 +189,32 @@ fun ExploreScreen(
             }
 
             item(key = "explore_sort_chips") {
-                ExploreSortChipsRow(
-                    selectedField = uiState.sortField,
-                    direction = uiState.sortDirection,
-                    onChipClick = viewModel::onSortFieldClicked,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ExploreSortChipsRow(
+                        selectedField = uiState.sortField,
+                        direction = uiState.sortDirection,
+                        onChipClick = viewModel::onSortFieldClicked,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        if (uiState.isTableLoading && uiState.tableItems.isNotEmpty()) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .align(Alignment.Center),
+                            )
+                        }
+                    }
+                }
             }
 
             if (uiState.tableItems.isNotEmpty()) {
+                val isReloadingTable = uiState.isTableLoading
                 items(
                     items = uiState.tableItems,
                     key = { it.id },
@@ -207,8 +229,12 @@ fun ExploreScreen(
                         sortField = uiState.sortField,
                         isHidden = hiddenMediaId == projectionId,
                         onClick = { sourceRect, sourceCorners ->
+                            if (isReloadingTable) return@ExploreBrowserRow
                             val resolvedId = viewModel.resolveProjectionId(item.id) ?: return@ExploreBrowserRow
                             onMediaClick(resolvedId, sourceRect, sourceCorners)
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (isReloadingTable) 0.5f else 1f
                         },
                     )
                 }
@@ -341,58 +367,51 @@ private fun ExploreMapCard(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(PhotosRadii.Card)
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .height(132.dp)
             .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Image(
+            painter = painterResource(id = R.drawable.map_preview),
+            contentDescription = "Map",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.4f to Color.Black.copy(alpha = 0.25f),
+                        1.0f to Color.Black.copy(alpha = 0.78f),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Map,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Map",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "Browse geotagged photos on a map",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+            Text(
+                text = "Map",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Browse geotagged photos on a map",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

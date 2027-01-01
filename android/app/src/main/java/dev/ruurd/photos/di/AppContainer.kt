@@ -69,6 +69,7 @@ import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
 import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
 import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
@@ -232,6 +233,7 @@ interface AppContainer {
     fun mapViewModelFactory(
         focusLat: Double? = null,
         focusLon: Double? = null,
+        focusBounds: MapBounds? = null,
     ): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
@@ -1063,12 +1065,14 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override fun mapViewModelFactory(
         focusLat: Double?,
         focusLon: Double?,
+        focusBounds: MapBounds?,
     ): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             val metrics = context.resources.displayMetrics
             MapViewModel(
                 focusLat = focusLat,
                 focusLon = focusLon,
+                focusBounds = focusBounds,
                 mapRepository = mapRepository,
                 mediaRepository = mediaRepository,
                 mediaRefreshCoordinator = mediaRefreshCoordinator,

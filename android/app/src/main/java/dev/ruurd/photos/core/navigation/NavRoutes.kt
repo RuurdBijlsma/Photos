@@ -63,6 +63,10 @@ data class SimilarSearchRoute(val mediaItemIds: String)
 data class MapRoute(
     val focusLat: Double? = null,
     val focusLon: Double? = null,
+    val focusWest: Double? = null,
+    val focusSouth: Double? = null,
+    val focusEast: Double? = null,
+    val focusNorth: Double? = null,
 )
 
 /**

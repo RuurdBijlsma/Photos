@@ -266,6 +266,16 @@ class LocationDetailViewModelTest {
         assertEquals(15.0, fit.maxZoom, 0.0)
         assertEquals(40, fit.paddingPx)
         assertEquals(52.5 to 4.5, computeLocationMapFocusPoint(twoPoints))
+        assertNull(computeLocationMapBounds(emptyList()))
+        assertEquals(
+            dev.ruurd.photos.domain.model.MapBounds(
+                west = 4.0,
+                south = 52.0,
+                east = 5.0,
+                north = 53.0,
+            ),
+            computeLocationMapBounds(twoPoints),
+        )
     }
 
     @Test

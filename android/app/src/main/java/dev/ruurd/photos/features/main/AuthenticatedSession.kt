@@ -82,6 +82,7 @@ import dev.ruurd.photos.core.navigation.SimilarSearchRoute
 import dev.ruurd.photos.core.navigation.UploadActivityRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
+import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.model.User
 import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
@@ -1364,9 +1365,16 @@ internal fun AuthenticatedSession(
                                     navController.navigate(LocationDetailRoute(targetKey))
                                 }
                             },
-                            onOpenMap = { lat, lon ->
+                            onOpenMap = { bounds ->
                                 if (navController.currentBackStackEntry?.id == entryId) {
-                                    navController.navigate(MapRoute(focusLat = lat, focusLon = lon))
+                                    navController.navigate(
+                                        MapRoute(
+                                            focusWest = bounds.west,
+                                            focusSouth = bounds.south,
+                                            focusEast = bounds.east,
+                                            focusNorth = bounds.north,
+                                        ),
+                                    )
                                 }
                             },
                             onBack = { navController.popBackStack() },
@@ -1513,12 +1521,29 @@ internal fun AuthenticatedSession(
                     val route = backStackEntry.toRoute<MapRoute>()
                     val mainUiState by mainViewModel.uiState.collectAsState()
                     val albumPickerState by albumPickerViewModel.uiState.collectAsState()
+                    val focusBounds = remember(
+                        route.focusWest,
+                        route.focusSouth,
+                        route.focusEast,
+                        route.focusNorth,
+                    ) {
+                        val west = route.focusWest
+                        val south = route.focusSouth
+                        val east = route.focusEast
+                        val north = route.focusNorth
+                        if (west != null && south != null && east != null && north != null) {
+                            MapBounds(west = west, south = south, east = east, north = north)
+                        } else {
+                            null
+                        }
+                    }
                     val mapViewModel: MapViewModel = viewModel(
                         viewModelStoreOwner = backStackEntry,
                         key = "${userKey}_map_$entryId",
                         factory = container.mapViewModelFactory(
                             focusLat = route.focusLat,
                             focusLon = route.focusLon,
+                            focusBounds = focusBounds,
                         ),
                     )
                     ViewerHost(

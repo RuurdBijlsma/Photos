@@ -145,6 +145,16 @@ fun computeLocationMapCamera(
     )
 }
 
+fun computeLocationMapBounds(points: List<LocationMapPoint>): MapBounds? {
+    if (points.isEmpty()) return null
+    return MapBounds(
+        west = points.minOf { it.longitude },
+        south = points.minOf { it.latitude },
+        east = points.maxOf { it.longitude },
+        north = points.maxOf { it.latitude },
+    )
+}
+
 fun computeLocationMapFocusPoint(points: List<LocationMapPoint>): Pair<Double, Double>? {
     if (points.isEmpty()) return null
     val minLat = points.minOf { it.latitude }

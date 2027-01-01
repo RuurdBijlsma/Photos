@@ -195,7 +195,11 @@ fun computeInitialMapCamera(
     points: List<MapPhotoPoint>,
     focusLatitude: Double? = null,
     focusLongitude: Double? = null,
+    focusBounds: MapBounds? = null,
 ): MapInitialCamera {
+    if (focusBounds != null) {
+        return MapInitialCamera.FitBounds(bounds = focusBounds)
+    }
     if (focusLatitude != null && focusLongitude != null) {
         return MapInitialCamera.Center(latitude = focusLatitude, longitude = focusLongitude, zoom = 16.0)
     }

@@ -113,5 +113,7 @@ class ViewerStackStateTest {
     fun `map route remains serializable for process-death restore`() {
         val route = MapRoute(focusLat = 52.1, focusLon = 4.9)
         assertEquals(route, Json.decodeFromString<MapRoute>(Json.encodeToString(route)))
+        val boundsRoute = MapRoute(focusWest = 19.9, focusSouth = 36.4, focusEast = 26.6, focusNorth = 40.6)
+        assertEquals(boundsRoute, Json.decodeFromString<MapRoute>(Json.encodeToString(boundsRoute)))
     }
 }

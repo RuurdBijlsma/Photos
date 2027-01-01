@@ -379,30 +379,48 @@ class ExploreViewModel(
         } else {
             field.defaultDirection
         }
+        if (!isOnlineFlow.value) {
+            if (current.items.isEmpty()) {
+                tableMetaState.value = current.copy(
+                    sortField = field,
+                    sortDirection = nextDirection,
+                )
+                isTableLoadingState.value = false
+                tableErrorState.value = TABLE_OFFLINE_LOAD_MESSAGE
+            } else {
+                _messages.tryEmit(OFFLINE_REFRESH_MESSAGE)
+            }
+            return
+        }
         tableLoadJob?.cancel()
         requestGeneration++
         nextOffset = 0
         tableErrorState.value = null
         isTableLoadingMoreState.value = false
         isTableRefreshingState.value = false
-        tableMetaState.value = ExploreTableMeta(
-            sortField = field,
-            sortDirection = nextDirection,
-            items = persistentListOf(),
-            total = 0L,
-            hasMore = false,
-            hasLoadedOnce = false,
-        )
-        projectionSource.setLoading()
-        if (!isOnlineFlow.value) {
-            isTableLoadingState.value = false
-            tableErrorState.value = TABLE_OFFLINE_LOAD_MESSAGE
-            return
+        // Keep existing rows visible while fetching the new sort order so the LazyColumn
+        // does not collapse and force scroll back up toward the histograms.
+        val keepExistingItems = current.items.isNotEmpty()
+        tableMetaState.value = if (keepExistingItems) {
+            current.copy(
+                sortField = field,
+                sortDirection = nextDirection,
+            )
+        } else {
+            ExploreTableMeta(
+                sortField = field,
+                sortDirection = nextDirection,
+                items = persistentListOf(),
+                total = 0L,
+                hasMore = false,
+                hasLoadedOnce = false,
+            )
         }
+        projectionSource.setLoading()
         launchTableFirstPage(
             sortField = field,
             sortDirection = nextDirection,
-            userTriggered = false,
+            userTriggered = keepExistingItems,
             clearOnLoading = true,
         )
     }

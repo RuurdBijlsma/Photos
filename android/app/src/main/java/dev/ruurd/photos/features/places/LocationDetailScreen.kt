@@ -33,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.LocationOff
-import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -80,6 +79,7 @@ import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.image.MediaImageRequests
 import dev.ruurd.photos.core.image.TileCornerRadii
 import dev.ruurd.photos.domain.model.LocationContextLink
+import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.model.MapStylePreset
 import dev.ruurd.photos.domain.model.VisitedPlace
 import dev.ruurd.photos.domain.model.placeKeyFromLocationId
@@ -129,7 +129,7 @@ fun LocationDetailScreen(
     onUndoAvailable: (DeleteMediaUseCase.Outcome) -> Unit = {},
     onOpenAlbum: (albumId: String) -> Unit = {},
     onAlbumCreated: (albumId: String) -> Unit = {},
-    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
+    onOpenMap: ((bounds: MapBounds) -> Unit)? = null,
     onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -195,7 +195,7 @@ fun LocationDetailScreen(
     }
 
     val displayTitle = uiState.location?.name?.takeIf { it.isNotBlank() } ?: "Location"
-    val focusPoint = remember(uiState.mapPoints) { computeLocationMapFocusPoint(uiState.mapPoints) }
+    val focusBounds = remember(uiState.mapPoints) { computeLocationMapBounds(uiState.mapPoints) }
     val resolvedStylePreset = resolveMapStylePreset(
         preferred = uiState.preferredStylePreset,
         isDark = isSystemInDarkTheme(),
@@ -235,8 +235,8 @@ fun LocationDetailScreen(
             onOpenLocation(targetKey)
         }
     }
-    val handleOpenMap: (() -> Unit)? = if (focusPoint != null && onOpenMap != null) {
-        { onOpenMap(focusPoint.first, focusPoint.second) }
+    val handleOpenMap: (() -> Unit)? = if (focusBounds != null && onOpenMap != null) {
+        { onOpenMap(focusBounds) }
     } else {
         null
     }
@@ -346,7 +346,6 @@ fun LocationDetailScreen(
                 title = displayTitle,
                 showTitle = showTopBarTitle,
                 onBack = onBack,
-                onOpenMap = handleOpenMap,
             )
         }
 
@@ -399,7 +398,6 @@ private fun LocationDetailTopBar(
     title: String,
     showTitle: Boolean,
     onBack: () -> Unit,
-    onOpenMap: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     TopAppBar(
@@ -423,16 +421,6 @@ private fun LocationDetailTopBar(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
                 )
-            }
-        },
-        actions = {
-            if (onOpenMap != null) {
-                IconButton(onClick = onOpenMap) {
-                    Icon(
-                        imageVector = Icons.Outlined.Map,
-                        contentDescription = "Open on map",
-                    )
-                }
             }
         },
         windowInsets = WindowInsets.statusBarsIgnoringVisibility,
@@ -685,6 +673,8 @@ private fun LocationDotsMap(
                 )
                 if (targetLocationId != null) {
                     onSelectLocation(placeKeyFromLocationId(targetLocationId))
+                } else {
+                    onOpenMap?.invoke()
                 }
             }
         },
@@ -778,7 +768,6 @@ private fun LocationMissingState(
             title = "Location",
             showTitle = true,
             onBack = onBack,
-            onOpenMap = null,
             modifier = Modifier.align(Alignment.TopCenter),
         )
         Column(
@@ -830,7 +819,6 @@ private fun LocationInitialErrorState(
             title = "Location",
             showTitle = true,
             onBack = onBack,
-            onOpenMap = null,
             modifier = Modifier.align(Alignment.TopCenter),
         )
         Column(

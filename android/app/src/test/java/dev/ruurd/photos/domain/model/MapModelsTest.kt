@@ -193,6 +193,16 @@ class MapModelsTest {
             point("c", latitude = 55.0, longitude = 10.0),
         )
 
+        val focusBounds = MapBounds(west = 19.9, south = 36.4, east = 26.6, north = 40.6)
+        assertEquals(
+            MapInitialCamera.FitBounds(bounds = focusBounds, paddingPx = 80, maxZoom = 14.0),
+            computeInitialMapCamera(
+                points = points,
+                focusLatitude = 52.37,
+                focusLongitude = 4.91,
+                focusBounds = focusBounds,
+            ),
+        )
         assertEquals(
             MapInitialCamera.Center(latitude = 52.37, longitude = 4.91, zoom = 16.0),
             computeInitialMapCamera(points, focusLatitude = 52.37, focusLongitude = 4.91),

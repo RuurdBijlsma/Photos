@@ -131,6 +131,7 @@ data class MapUiState(
 class MapViewModel(
     private val focusLat: Double? = null,
     private val focusLon: Double? = null,
+    private val focusBounds: MapBounds? = null,
     private val mapRepository: MapRepository,
     private val mediaRepository: MediaRepository,
     private val mediaRefreshCoordinator: MediaRefreshCoordinator,
@@ -184,10 +185,10 @@ class MapViewModel(
     private val hasLoadedOnceState = MutableStateFlow(false)
 
     private val initialCameraState = MutableStateFlow<MapInitialCamera?>(
-        if (focusLat != null && focusLon != null) {
-            computeInitialMapCamera(emptyList(), focusLat, focusLon)
-        } else {
-            null
+        when {
+            focusBounds != null -> computeInitialMapCamera(emptyList(), focusBounds = focusBounds)
+            focusLat != null && focusLon != null -> computeInitialMapCamera(emptyList(), focusLat, focusLon)
+            else -> null
         },
     )
 
@@ -498,7 +499,12 @@ class MapViewModel(
                         points.associateBy { it.cloudId }
                     }
                     if (initialCameraState.value == null && points.isNotEmpty()) {
-                        initialCameraState.value = computeInitialMapCamera(points, focusLat, focusLon)
+                        initialCameraState.value = computeInitialMapCamera(
+                            points = points,
+                            focusLatitude = focusLat,
+                            focusLongitude = focusLon,
+                            focusBounds = focusBounds,
+                        )
                     }
                 }
                 if (needsHydration) {
@@ -828,7 +834,12 @@ class MapViewModel(
                         isOfflineNoCacheState.value = false
                         blockingErrorState.value = null
                         if (initialCameraState.value == null && points.isNotEmpty()) {
-                            initialCameraState.value = computeInitialMapCamera(points, focusLat, focusLon)
+                            initialCameraState.value = computeInitialMapCamera(
+                                points = points,
+                                focusLatitude = focusLat,
+                                focusLongitude = focusLon,
+                                focusBounds = focusBounds,
+                            )
                         }
                         if (points.isEmpty()) {
                             projectionMapMutex.withLock {
