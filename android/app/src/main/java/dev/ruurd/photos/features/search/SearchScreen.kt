@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,13 +51,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.common.MediaSelectionState
 import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.domain.model.SearchFilters
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.timeline.components.JustifiedMediaGrid
 import dev.ruurd.photos.features.timeline.components.SelectionChrome
-import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 
 @Composable
@@ -137,6 +134,7 @@ fun SearchScreen(
 
     val showFilterChipsRow = !uiState.isSuggestionsFocused && uiState.filters.hasActiveFilters
     val showSeedStrip = uiState.isSimilarMode && !uiState.isSuggestionsFocused
+    val showLanding = uiState.contentState == SearchContentState.IDLE && !uiState.isSimilarMode
     val chromeBarHeight = SearchTopBarHeight +
         (if (showFilterChipsRow) SearchFilterChipsRowHeight else 0.dp) +
         (if (showSeedStrip) SimilarSeedStripHeight else 0.dp)
@@ -149,7 +147,24 @@ fun SearchScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        JustifiedMediaGrid(
+        if (showLanding) {
+            SearchLandingContent(
+                placeholderSuggestion = uiState.placeholderSuggestion,
+                recentHistory = uiState.recentHistory,
+                people = uiState.landingPeople,
+                availableMonths = uiState.filterRanges?.availableMonths ?: persistentListOf(),
+                baseUrl = uiState.serverUrl,
+                topPadding = statusBarHeight + SearchTopBarHeight,
+                bottomPadding = bottomInset,
+                onPersonClick = { personId ->
+                    viewModel.applyFilters(SearchFilters(personIds = persistentListOf(personId)))
+                },
+                onApplyFilters = viewModel::applyFilters,
+                onHistoryClick = viewModel::onHistoryChipClicked,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            JustifiedMediaGrid(
             layout = uiState.layout,
             listState = listState,
             baseUrl = uiState.serverUrl,
@@ -205,14 +220,13 @@ fun SearchScreen(
                     isSimilarMode = uiState.isSimilarMode,
                     hasActiveFilters = uiState.filters.hasActiveFilters,
                     errorMessage = uiState.errorMessage,
-                    recentHistory = uiState.recentHistory,
-                    onHistoryClick = viewModel::onHistoryChipClicked,
                     onRetry = viewModel::retry,
                     onClearFilters = viewModel::clearAllFilters,
                     onAdjustSearch = { focusRequester.requestFocus() },
                 )
             },
         )
+        }
 
         if (uiState.isSuggestionsFocused) {
             SearchSuggestionsPanel(
@@ -341,7 +355,6 @@ fun SearchScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchEmptyOrStatusContent(
     contentState: SearchContentState,
@@ -349,8 +362,6 @@ private fun SearchEmptyOrStatusContent(
     isSimilarMode: Boolean,
     hasActiveFilters: Boolean,
     errorMessage: String?,
-    recentHistory: ImmutableList<String>,
-    onHistoryClick: (String) -> Unit,
     onRetry: () -> Unit,
     onClearFilters: () -> Unit,
     onAdjustSearch: () -> Unit,
@@ -418,47 +429,7 @@ private fun SearchEmptyOrStatusContent(
 
         SearchContentState.IDLE,
         SearchContentState.RESULTS,
-        -> {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                    modifier = Modifier.size(56.dp),
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "Search your library",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Try describing a scene, person, place, or use filters.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                if (recentHistory.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(20.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        recentHistory.forEach { entry ->
-                            SuggestionChip(
-                                onClick = { onHistoryClick(entry) },
-                                label = { Text(text = entry, maxLines = 1) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        -> Unit
     }
 }
 
