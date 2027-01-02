@@ -945,7 +945,7 @@ if (!timelineStore.isInitialized) timelineStore.initialize()
     </div>
 
     <timeline-scrubber
-      v-if="responsive.isMobile && scrollHeight > containerSize.height"
+      v-if="responsive.isMobile.value && scrollHeight > containerSize.height"
       :fraction="scrollPercentage"
       :label="scrubLabel"
       @seek="onScrubSeek"
