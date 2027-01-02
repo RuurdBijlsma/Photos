@@ -285,6 +285,7 @@ class ExploreModelsTest {
         assertEquals("12800", formatIso(12800))
         assertEquals("1/250s", formatShutterSpeed(0.004f))
         assertEquals("1/2s", formatShutterSpeed(0.5f))
+        assertEquals("1.0s", formatShutterSpeed(0.9999f))
         assertEquals("2.0s", formatShutterSpeed(2f))
         assertEquals("f/1.4", formatAperture(1.4f))
         assertEquals("35mm", formatFocalLength(34.6f))

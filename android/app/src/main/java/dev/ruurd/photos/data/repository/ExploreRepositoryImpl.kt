@@ -67,10 +67,24 @@ class ExploreRepositoryImpl(
                     if (deleted.isNotEmpty()) {
                         val updates = mutableListOf<Pair<String, LocationDetails>>()
                         for ((key, details) in detailsCache) {
-                            if (details.items.none { it.id in deleted }) continue
-                            val updatedItems = details.items.filterNot { it.id in deleted }.toImmutableList()
+                            val hasDeletedThumbnail = details.location.thumbnailId in deleted
+                            val hasDeletedItem = details.items.any { it.id in deleted }
+                            if (!hasDeletedThumbnail && !hasDeletedItem) continue
+                            val updatedItems = if (hasDeletedItem) {
+                                details.items.filterNot { it.id in deleted }.toImmutableList()
+                            } else {
+                                details.items
+                            }
+                            val updatedLocation = details.location.copy(
+                                photoCount = if (hasDeletedItem) {
+                                    updatedItems.size.toLong()
+                                } else {
+                                    details.location.photoCount
+                                },
+                                thumbnailId = if (hasDeletedThumbnail) null else details.location.thumbnailId,
+                            )
                             updates += key to details.copy(
-                                location = details.location.copy(photoCount = updatedItems.size.toLong()),
+                                location = updatedLocation,
                                 items = updatedItems,
                             )
                         }

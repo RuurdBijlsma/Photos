@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -244,12 +245,13 @@ internal fun AuthenticatedSession(
 
         val exploreRepository = container.exploreRepository
         val visitedPlaces by exploreRepository.visitedPlaces.collectAsState()
-        var visitedPlacesLoading by remember { mutableStateOf(false) }
+        var visitedPlacesActiveLoads by remember { mutableIntStateOf(0) }
+        val visitedPlacesLoading = visitedPlacesActiveLoads > 0
         var visitedPlacesError by remember { mutableStateOf(false) }
 
         fun loadVisitedPlaces(force: Boolean) {
-            if (visitedPlacesLoading) return
-            visitedPlacesLoading = true
+            if (visitedPlacesLoading && !force) return
+            visitedPlacesActiveLoads++
             visitedPlacesError = false
             coroutineScope.launch {
                 try {
@@ -258,7 +260,7 @@ internal fun AuthenticatedSession(
                         visitedPlacesError = true
                     }
                 } finally {
-                    visitedPlacesLoading = false
+                    visitedPlacesActiveLoads = (visitedPlacesActiveLoads - 1).coerceAtLeast(0)
                 }
             }
         }
@@ -708,7 +710,9 @@ internal fun AuthenticatedSession(
                             visitedPlacesLoading = visitedPlacesLoading,
                             visitedPlacesError = visitedPlacesError,
                             onOpenLocation = { locationKey ->
-                                navController.navigate(LocationDetailRoute(locationKey))
+                                navController.navigate(LocationDetailRoute(locationKey)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onRefreshVisitedPlaces = { loadVisitedPlaces(force = true) },
                             onEnsureVisitedPlacesLoaded = { loadVisitedPlaces(force = false) },
@@ -1508,7 +1512,9 @@ internal fun AuthenticatedSession(
                                 navController.navigate(PersonDetailRoute(personId))
                             },
                             onOpenLocation = { locationKey ->
-                                navController.navigate(LocationDetailRoute(locationKey))
+                                navController.navigate(LocationDetailRoute(locationKey)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onAlbumCreated = ::openNewAlbum,
                             onUndoAvailable = ::offerUndo,

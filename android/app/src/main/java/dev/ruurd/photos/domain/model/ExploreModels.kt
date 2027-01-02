@@ -209,7 +209,12 @@ fun formatShutterSpeed(seconds: Float?): String {
         String.format(Locale.US, "%.1fs", seconds)
     } else {
         val fraction = 1f / seconds
-        if (!fraction.isFinite()) "-" else "1/${Math.round(fraction)}s"
+        if (!fraction.isFinite()) {
+            "-"
+        } else {
+            val denominator = Math.round(fraction)
+            if (denominator <= 1) String.format(Locale.US, "%.1fs", seconds) else "1/${denominator}s"
+        }
     }
 }
 

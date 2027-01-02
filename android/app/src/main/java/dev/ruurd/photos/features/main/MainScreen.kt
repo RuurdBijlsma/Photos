@@ -315,6 +315,10 @@ fun MainScreen(
         }
     }
 
+    val currentDestination by rememberUpdatedState(uiState.destination)
+    val currentIsOnline by rememberUpdatedState(uiState.isOnline)
+    val currentOnEnsureVisitedPlacesLoaded by rememberUpdatedState(onEnsureVisitedPlacesLoaded)
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -324,6 +328,9 @@ fun MainScreen(
                     viewModel.scanLocalMedia(currentAccess)
                 } else if (hasRequestedPermissions && !isPermissionDialogPending) {
                     viewModel.onMediaAccessDenied()
+                }
+                if (currentDestination == MainDestination.COLLECTIONS && currentIsOnline) {
+                    currentOnEnsureVisitedPlacesLoaded()
                 }
             }
         }

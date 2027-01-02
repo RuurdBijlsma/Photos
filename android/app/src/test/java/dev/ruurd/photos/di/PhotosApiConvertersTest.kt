@@ -274,6 +274,7 @@ class PhotosApiConvertersTest {
         var limit: String? = null
         var offset: String? = null
         var sort: List<String?>? = null
+        var includeTotal: String? = null
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val url = chain.request().url
@@ -288,6 +289,7 @@ class PhotosApiConvertersTest {
                         limit = url.queryParameter("limit")
                         offset = url.queryParameter("offset")
                         sort = url.queryParameterValues("sort")
+                        includeTotal = url.queryParameter("includeTotal")
                         """{"data":[{"id":"abc","takenAtLocal":"2025-03-04T05:06:07","ratio":1.5,"sortTimestamp":123,"timezoneOffsetMinutes":60}],"total":1,"limit":50,"offset":100}"""
                     }
 
@@ -310,6 +312,7 @@ class PhotosApiConvertersTest {
             limit = 50,
             offset = 100,
             sort = listOf("temperature:desc", "iso:asc"),
+            includeTotal = false,
         ).body()
 
         assertEquals("Amsterdam", locations?.single()?.name)
@@ -319,6 +322,7 @@ class PhotosApiConvertersTest {
         assertEquals("50", limit)
         assertEquals("100", offset)
         assertEquals(listOf("temperature:desc", "iso:asc"), sort)
+        assertEquals("false", includeTotal)
         assertEquals("abc", table?.data?.single()?.id)
         assertEquals(1.5f, table?.data?.single()?.ratio)
         assertEquals(123L, table?.data?.single()?.sortTimestamp)

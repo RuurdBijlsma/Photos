@@ -707,20 +707,23 @@ private fun VisitedPlaceCollectionCard(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(PhotosRadii.NestedCard)
-    val model = remember(place.thumbnailId, baseUrl) {
+    // VisitedLocation does not carry hasThumbnails; try the static AVIF first and fall back to
+    // the on-demand endpoint on error (matching web's ThumbnailImg.vue).
+    var useOnDemandThumb by remember(place.thumbnailId, baseUrl) { mutableStateOf(false) }
+    var hasLoadError by remember(place.thumbnailId, baseUrl) { mutableStateOf(false) }
+    val model = remember(place.thumbnailId, baseUrl, useOnDemandThumb) {
         place.thumbnailId?.let { thumbnailId ->
             MediaImageRequests.previewModel(
                 localContentUri = null,
                 cloudId = thumbnailId,
                 isVideo = false,
-                hasThumbnails = false,
+                hasThumbnails = !useOnDemandThumb,
                 baseUrl = baseUrl,
                 heightPx = PLACE_AVATAR_THUMB_HEIGHT_PX,
                 bypassPlatformThumbnail = false,
             )
         }
     }
-    var hasLoadError by remember(model) { mutableStateOf(false) }
     val secondary = place.secondaryLabel()
 
     val thumbShape = RoundedCornerShape(12.dp)
@@ -752,7 +755,13 @@ private fun VisitedPlaceCollectionCard(
                         model = model,
                         contentDescription = place.name,
                         contentScale = ContentScale.Crop,
-                        onError = { hasLoadError = true },
+                        onError = {
+                            if (!useOnDemandThumb) {
+                                useOnDemandThumb = true
+                            } else {
+                                hasLoadError = true
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
