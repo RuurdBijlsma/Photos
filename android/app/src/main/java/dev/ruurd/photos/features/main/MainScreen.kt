@@ -497,6 +497,7 @@ fun MainScreen(
         ) {
             PhotosTopBar(
                 currentUser = uiState.currentUser,
+                serverUrl = uiState.serverUrl,
                 isOnline = uiState.isOnline,
                 syncState = uiState.syncState,
                 hasSyncError = uiState.syncErrorMessage != null,

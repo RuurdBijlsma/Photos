@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import dev.ruurd.photos.R
 import dev.ruurd.photos.domain.model.SyncState
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.features.albums.CollaboratorAvatar
 import kotlinx.coroutines.isActive
 import kotlin.math.ceil
 
@@ -46,6 +47,7 @@ val PhotosTopBarHeight = 56.dp
 @Composable
 fun PhotosTopBar(
     currentUser: User?,
+    serverUrl: String,
     isOnline: Boolean,
     syncState: SyncState,
     onAvatarClick: () -> Unit,
@@ -121,26 +123,41 @@ fun PhotosTopBar(
             modifier = Modifier.align(Alignment.Center),
         )
 
-        val initial = currentUser?.name?.take(1)?.uppercase()
-            ?: currentUser?.email?.take(1)?.uppercase()
-            ?: "U"
+        val avatarId = currentUser?.avatarId
+        if (avatarId.isNullOrBlank()) {
+            // Legacy initial circle when no profile picture is set.
+            val initial = currentUser?.name?.take(1)?.uppercase()
+                ?: currentUser?.email?.take(1)?.uppercase()
+                ?: "U"
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .clickable(onClick = onAvatarClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = initial,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                ),
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable(onClick = onAvatarClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initial,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    ),
+                )
+            }
+        } else {
+            CollaboratorAvatar(
+                name = currentUser.name,
+                avatarId = avatarId,
+                baseUrl = serverUrl,
+                size = 38.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .clip(CircleShape)
+                    .clickable(onClick = onAvatarClick),
             )
         }
     }
