@@ -1,9 +1,6 @@
 package dev.ruurd.photos.features.search
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,23 +8,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -52,20 +46,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import dev.ruurd.photos.core.image.PersonAvatarSize
-import dev.ruurd.photos.core.image.PersonImageRequests
 import dev.ruurd.photos.core.network.dto.SearchMediaType
 import dev.ruurd.photos.domain.model.DateFilterGranularity
-import dev.ruurd.photos.domain.model.SearchCountryFilter
 import dev.ruurd.photos.domain.model.SearchDatePreset
 import dev.ruurd.photos.domain.model.SearchFilterRanges
 import dev.ruurd.photos.domain.model.SearchFilters
-import dev.ruurd.photos.domain.model.SearchPersonFilter
 import dev.ruurd.photos.ui.components.DateRangeFilterHelpers
 import dev.ruurd.photos.ui.components.DateRangeFilterSheet
 import dev.ruurd.photos.ui.components.DateRangeSelection
@@ -101,33 +90,33 @@ fun SearchFilterSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember(initialFilters) { mutableStateOf(initialFilters) }
-    var peopleQuery by remember { mutableStateOf("") }
-    var countriesQuery by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showPeoplePicker by remember { mutableStateOf(false) }
+    var showCountryPicker by remember { mutableStateOf(false) }
     val today = remember { LocalDate.now() }
 
     val availablePeople = filterRanges?.people ?: persistentListOf()
-    val filteredPeople = remember(availablePeople, peopleQuery) {
-        val trimmed = peopleQuery.trim()
-        if (trimmed.isEmpty()) {
-            availablePeople
-        } else {
-            availablePeople.filter { it.name.contains(trimmed, ignoreCase = true) }
-        }
+    val peopleSummary = if (draft.personIds.isEmpty()) {
+        "Any person"
+    } else {
+        formatSelectionSummary(
+            names = draft.personIds.mapNotNull { id -> availablePeople.firstOrNull { it.id == id }?.name },
+            emptyLabel = "${draft.personIds.size} people",
+        )
     }
 
     val availableCountries = filterRanges?.countries ?: persistentListOf()
-    val filteredCountries = remember(availableCountries, countriesQuery) {
-        val trimmed = countriesQuery.trim()
-        if (trimmed.isEmpty()) {
-            availableCountries
-        } else {
-            availableCountries.filter {
-                it.name.contains(trimmed, ignoreCase = true) ||
-                    it.code.contains(trimmed, ignoreCase = true)
-            }
-        }
+    val countrySummary = if (draft.countryCodes.isEmpty()) {
+        "Any country"
+    } else {
+        formatSelectionSummary(
+            names = draft.countryCodes.mapNotNull { code -> availableCountries.firstOrNull { it.code == code }?.name },
+            emptyLabel = "${draft.countryCodes.size} countries",
+        )
     }
+    val firstCountryCode = draft.countryCodes.firstOrNull()
+    val flagCodes = rememberCountryFlagCodes()
+    val firstCountryHasFlag = firstCountryCode != null && firstCountryCode.lowercase() in flagCodes
 
     val dateLabel = remember(
         draft.startDate,
@@ -307,6 +296,8 @@ fun SearchFilterSheet(
                                 Text("Excludes matching visual concepts and text.")
                             },
                             singleLine = true,
+                            // Match the OutlinedCard rows above (M3 card token = 12dp = shapes.small).
+                            shape = MaterialTheme.shapes.small,
                             trailingIcon = if (draft.negativeQuery.isNotEmpty()) {
                                 {
                                     IconButton(onClick = { draft = draft.copy(negativeQuery = "") }) {
@@ -324,8 +315,8 @@ fun SearchFilterSheet(
                     }
                 }
 
-                // People section header + search + AND/OR switch
-                item(key = "section_people_header") {
+                // People section: compact row opening a picker sheet, like the date range above.
+                item(key = "section_people") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -347,6 +338,57 @@ fun SearchFilterSheet(
                             }
                         }
 
+                        if (filterRanges == null) {
+                            RangesUnavailableNote(
+                                isLoading = isRangesLoading,
+                                hasError = rangesError,
+                                label = "people",
+                                onRetry = onRetryLoadRanges,
+                            )
+                        } else if (availablePeople.isNotEmpty()) {
+                            OutlinedCard(
+                                onClick = { showPeoplePicker = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = peopleSummary,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (draft.personIds.isEmpty()) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "No named people available.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
                         if (draft.personIds.size >= 2) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -364,66 +406,11 @@ fun SearchFilterSheet(
                                 )
                             }
                         }
-
-                        if (filterRanges == null) {
-                            RangesUnavailableNote(
-                                isLoading = isRangesLoading,
-                                hasError = rangesError,
-                                label = "people",
-                                onRetry = onRetryLoadRanges,
-                            )
-                        } else if (availablePeople.isNotEmpty()) {
-                            OutlinedTextField(
-                                value = peopleQuery,
-                                onValueChange = { peopleQuery = it },
-                                placeholder = { Text("Search people") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        } else {
-                            Text(
-                                text = "No named people available.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
 
-                // Keyed people rows so hundreds of people compose lazily without firing all avatar loads.
-                items(
-                    items = filteredPeople,
-                    key = { person -> "person_${person.id}" },
-                ) { person ->
-                    val isSelected = person.id in draft.personIds
-                    PersonFilterRow(
-                        person = person,
-                        clusterId = personClusterIds[person.id],
-                        baseUrl = baseUrl,
-                        selected = isSelected,
-                        onToggle = {
-                            val updated = if (isSelected) {
-                                draft.personIds.filterNot { it == person.id }
-                            } else {
-                                draft.personIds + person.id
-                            }.toImmutableList()
-                            draft = draft.copy(
-                                personIds = updated,
-                                allFacesRequired = if (updated.size >= 2) draft.allFacesRequired else false,
-                            )
-                        },
-                    )
-                }
-
-                // Countries section header + search
-                item(key = "section_countries_header") {
+                // Countries section: compact row (flag of the first pick) opening a picker sheet.
+                item(key = "section_countries") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -450,20 +437,52 @@ fun SearchFilterSheet(
                                 onRetry = onRetryLoadRanges,
                             )
                         } else if (availableCountries.isNotEmpty()) {
-                            OutlinedTextField(
-                                value = countriesQuery,
-                                onValueChange = { countriesQuery = it },
-                                placeholder = { Text("Search countries") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                },
-                                singleLine = true,
+                            OutlinedCard(
+                                onClick = { showCountryPicker = true },
                                 modifier = Modifier.fillMaxWidth(),
-                            )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (firstCountryHasFlag && firstCountryCode != null) {
+                                        AsyncImage(
+                                            model = CountryFlags.assetUrl(firstCountryCode),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(width = 24.dp, height = 16.dp)
+                                                .clip(RoundedCornerShape(2.dp)),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Public,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text(
+                                        text = countrySummary,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (draft.countryCodes.isEmpty()) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         } else {
                             Text(
                                 text = "No countries available.",
@@ -472,25 +491,6 @@ fun SearchFilterSheet(
                             )
                         }
                     }
-                }
-
-                items(
-                    items = filteredCountries,
-                    key = { country -> "country_${country.code}" },
-                ) { country ->
-                    val isSelected = country.code in draft.countryCodes
-                    CountryFilterRow(
-                        country = country,
-                        selected = isSelected,
-                        onToggle = {
-                            val updated = if (isSelected) {
-                                draft.countryCodes.filterNot { it == country.code }
-                            } else {
-                                draft.countryCodes + country.code
-                            }.toImmutableList()
-                            draft = draft.copy(countryCodes = updated)
-                        },
-                    )
                 }
             }
 
@@ -554,6 +554,45 @@ fun SearchFilterSheet(
             onDismiss = { showDatePicker = false },
         )
     }
+
+    if (showPeoplePicker) {
+        PeoplePickerSheet(
+            persons = availablePeople,
+            personClusterIds = personClusterIds,
+            baseUrl = baseUrl,
+            selectedIds = draft.personIds,
+            onToggle = { person ->
+                val isSelected = person.id in draft.personIds
+                val updated = if (isSelected) {
+                    draft.personIds.filterNot { it == person.id }
+                } else {
+                    draft.personIds + person.id
+                }.toImmutableList()
+                draft = draft.copy(
+                    personIds = updated,
+                    allFacesRequired = if (updated.size >= 2) draft.allFacesRequired else false,
+                )
+            },
+            onDismiss = { showPeoplePicker = false },
+        )
+    }
+
+    if (showCountryPicker) {
+        CountryPickerSheet(
+            countries = availableCountries,
+            selectedCodes = draft.countryCodes,
+            onToggle = { country ->
+                val isSelected = country.code in draft.countryCodes
+                val updated = if (isSelected) {
+                    draft.countryCodes.filterNot { it == country.code }
+                } else {
+                    draft.countryCodes + country.code
+                }.toImmutableList()
+                draft = draft.copy(countryCodes = updated)
+            },
+            onDismiss = { showCountryPicker = false },
+        )
+    }
 }
 
 @Composable
@@ -592,90 +631,5 @@ private fun RangesUnavailableNote(
                 Text("Retry")
             }
         }
-    }
-}
-
-@Composable
-private fun PersonFilterRow(
-    person: SearchPersonFilter,
-    clusterId: String?,
-    baseUrl: String,
-    selected: Boolean,
-    onToggle: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (baseUrl.isNotBlank()) {
-            val context = LocalContext.current
-            val request = remember(baseUrl, person.id, clusterId) {
-                PersonImageRequests.avatarRequest(
-                    context = context,
-                    baseUrl = baseUrl,
-                    personId = person.id,
-                    clusterId = clusterId,
-                    size = PersonAvatarSize.Compact,
-                )
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = person.name,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Checkbox(
-            checked = selected,
-            onCheckedChange = { onToggle() },
-        )
-    }
-}
-
-@Composable
-private fun CountryFilterRow(
-    country: SearchCountryFilter,
-    selected: Boolean,
-    onToggle: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "${country.code} · ${country.name}",
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Checkbox(
-            checked = selected,
-            onCheckedChange = { onToggle() },
-        )
     }
 }
