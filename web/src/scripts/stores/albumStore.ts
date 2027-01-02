@@ -85,11 +85,23 @@ export const useAlbumStore = defineStore('album', () => {
 
   async function updateAlbumDetails(albumId: string, albumDetails: UpdateAlbumRequest) {
     try {
-      await albumService.updateAlbum(albumId, albumDetails)
-      requestIdleCallback(() => {
-        fetchAlbumMedia(albumId, false)
-        fetchUserAlbums()
-      })
+      const { data: updatedAlbum } = await albumService.updateAlbum(albumId, albumDetails)
+      const cached = albumMedia.value.get(albumId)
+      if (cached?.album) {
+        albumMedia.value.set(albumId, {
+          ...cached,
+          album: {
+            ...cached.album,
+            name: updatedAlbum.name,
+            description: updatedAlbum.description ?? undefined,
+            isPublic: updatedAlbum.isPublic,
+            thumbnailId: updatedAlbum.thumbnailId ?? undefined,
+            sortMode: updatedAlbum.sortMode,
+          },
+        })
+        triggerRef(albumMedia)
+      }
+      requestIdleCallback(() => fetchUserAlbums())
     } catch (e) {
       snackbarStore.error(`Failed to update album.`, e as Error)
     }
