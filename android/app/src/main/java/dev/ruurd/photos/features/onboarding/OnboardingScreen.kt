@@ -109,9 +109,12 @@ fun OnboardingScreen(
     val pagerState = rememberPagerState(pageCount = { PAGE_COUNT })
     var mediaAccess by remember { mutableStateOf(MediaPermissions.read(context)) }
     var notificationsGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
+    // True while the pager auto-advances after a permission grant, so the ON_RESUME observer
+    // doesn't swap the page content mid-scroll (which reads as a jump).
+    var transitioning by remember { mutableStateOf(false) }
 
     fun goToPage(page: Int) {
-        scope.launch { pagerState.animateScrollToPage(page) }
+        scope.launch { pagerState.animateScrollToPage(page, animationSpec = pageScrollAnimation) }
     }
 
     fun finish() {
@@ -125,9 +128,16 @@ fun OnboardingScreen(
     ) {
         MediaPermissions.markMediaAccessPrompted(context)
         MediaPermissions.markLocationAccessPrompted(context)
-        mediaAccess = MediaPermissions.read(context)
-        // Advancing here saves the user a second tap on the same step's button.
-        if (mediaAccess.hasAnyAccess) goToPage(PAGE_BACKUP)
+        if (MediaPermissions.read(context).hasAnyAccess) {
+            // Advancing here saves the user a second tap. Refresh the page content only after
+            // the scroll lands — the granted-state swap is invisible on a page we're leaving.
+            transitioning = true
+            scope.launch {
+                pagerState.animateScrollToPage(PAGE_BACKUP, animationSpec = pageScrollAnimation)
+                mediaAccess = MediaPermissions.read(context)
+                transitioning = false
+            }
+        }
     }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -144,7 +154,9 @@ fun OnboardingScreen(
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                mediaAccess = MediaPermissions.read(context)
+                if (!transitioning) {
+                    mediaAccess = MediaPermissions.read(context)
+                }
                 notificationsGranted = hasNotificationPermission(context)
             }
         }
@@ -561,6 +573,9 @@ private fun HeroIllustration(
 }
 
 private const val INTRO_SPIN_NANOS = 1_200_000_000L
+
+// Slower, eased page transitions; the pager default felt abrupt.
+private val pageScrollAnimation = tween<Float>(durationMillis = 500, easing = FastOutSlowInEasing)
 
 /**
  * Logo that does one intro revolution when the wizard appears, then spins on tap with the same
