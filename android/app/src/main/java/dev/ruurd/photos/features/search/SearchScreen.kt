@@ -307,6 +307,7 @@ fun SearchScreen(
                 onFocusChange = viewModel::onSuggestionsFocusChanged,
                 onSearchSubmit = viewModel::submitSearch,
                 onClearQuery = viewModel::clearQuery,
+                hasResults = uiState.itemCount > 0,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(
