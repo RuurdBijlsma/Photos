@@ -90,8 +90,10 @@ fun SearchLandingContent(
     // The floating search pill rides above the keyboard, so the scroll area must clear the
     // keyboard plus the pill. bottomPadding already covers the nav bar + pill, so only add the
     // part of the ime inset the nav bar doesn't already account for.
-    val imeAboveNavBar = (WindowInsets.ime.asPaddingValues().calculateBottomPadding() -
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(0.dp)
+    val imeAboveNavBar = (
+        WindowInsets.ime.asPaddingValues().calculateBottomPadding() -
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        ).coerceAtLeast(0.dp)
     val tipPhrases = remember(placeholderSuggestion) {
         val suggestion = placeholderSuggestion?.trim()?.takeIf { it.isNotEmpty() }
         val pool = SEARCH_TIP_PHRASES.shuffled()
