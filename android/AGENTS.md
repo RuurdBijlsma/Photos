@@ -130,8 +130,15 @@ when the user uses that feature — never at first startup.
 - Onboarding runs after the first successful login, once per install (`onboarding_completed` in
   `session_prefs`). Existing installs with saved session keys migrate to completed; fresh installs
   persist `false` before login so the wizard appears after `AuthState.Authenticated`.
+- The wizard has 2–3 steps: a combined welcome + gallery-access step, the backup settings, and —
+  only when auto backup is on — notifications. There is no done page: passing the notifications
+  step (or the backup step when notifications are hidden) completes onboarding and goes straight
+  to the timeline.
 - The notification step only appears when auto backup is on in the wizard; it explains the
-  background-upload notification and offers Allow / Not now.
+  background-upload notification and offers Allow / Not now — both finish onboarding.
+- Granting a permission advances or finishes automatically — don't make the user press the step's
+  button a second time. Skip is not a permission bypass: it still asks for gallery access (the
+  app is unusable without it) and only then completes onboarding.
 - Persist completion in `SessionManager.completeOnboarding()` before flipping the in-memory
   `onboardingCompleted` flag. Flipping first swaps `PhotosAppRoot` to `AuthenticatedSession` and
   cancels the onboarding composable's coroutine scope before DataStore finishes writing, so the

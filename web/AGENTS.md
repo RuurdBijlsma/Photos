@@ -34,8 +34,8 @@ newest result on `main`.
 
 Only run `npm run perf` on Ruurd's main PC — the baseline numbers are hardware-specific. That machine is hostname
 `RUURDPC` with an AMD Ryzen 7 5800X3D and 32 GB RAM; check `$env:COMPUTERNAME` and
-`(Get-CimInstance Win32_Processor).Name` before running. On any other machine or agent sandbox, skip the perf run and
-tell Ruurd the perf-gate result file still needs to be recorded on his main PC.
+`(Get-CimInstance Win32_Processor).Name` before running. On any other machine or agent sandbox, skip the perf run. CI
+for perf is optional.
 
 ### Browser testing
 
