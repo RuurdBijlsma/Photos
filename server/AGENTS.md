@@ -112,6 +112,25 @@ queued or running. A later successful ingest or removal deletes the row.
 
 The Android app's upload-confirmation contract built on `IngestMetadata` is documented in the root `../AGENTS.md`.
 
+## Caching
+
+Content-hash caches under `<app_data>/cache/`, gated by `ingest.enable_cache`; helpers in
+`crates/apps/worker/src/handlers/common/cache/`:
+
+- `cache/ingest/<hash>.json` (metadata), `cache/analysis/<hash>.json` (embeddings/faces/objects), and
+  `cache/thumbnails/<hash>/` (pre-generated thumbs/pano, hard-linked). Re-ingesting the same content — the
+  cross-device dedupe case — skips exiftool, inference, and re-encoding. Each is version-gated: bump the version
+  constant when extraction or model output changes, or stale results get served. There is no GC; entries live until
+  a version bump or manual deletion.
+- `cache/on-demand-thumbnails/` — thumbnails rendered on request before the pre-generated one exists; no eviction.
+- The Hugging Face model cache and the tracked tag-vocab cache are covered in Gotchas; neither expires on its own.
+
+In memory: `common_services/src/database/stores/cached_store.rs` (rel-path/user-folder/album-access lookups — call
+its `invalidate_*` helpers when mutations change those rows), two-tier search-embedding caches backed by the
+`text_embedding_cache` / `vision_embedding_cache` DB tables, and `ModelSlot` model residency (idle-unloaded from the
+scaler tick). Album JSON backups under `cache_root/albums/` are durable storage that happens to live in the cache
+folder, not a cache.
+
 ## Build and run
 
 Run all backend commands from `server/` — `config/settings.yaml` and `migrations/` are resolved from the CWD.
