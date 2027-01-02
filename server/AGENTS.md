@@ -20,9 +20,10 @@ Workspace members live under `crates/`:
 - `crates/apps/worker` — job executor. Dispatch table: `src/handlers/mod.rs` (`JobType` → handler module).
 - `crates/apps/worker_scaler` — spawns/retires worker processes from queued job demand and system memory
   (`config/settings.yaml` → `scaler.profiles`). Profiles are the concurrency and routing control: `max_workers` caps
-  each job type (ffmpeg-heavy thumbnails, ML at 1 to avoid ONNX oversubscription), `excluded_jobs` routes demand to the
-  right pool, and `priority` picks which profile spawns first. They are not model memory management — models are shared
-  through `ModelProvider` and idle-unloaded by the scaler tick.
+  each job type (e.g. ffmpeg-heavy thumbnail work), `excluded_jobs` routes demand to the right pool, and `priority`
+  picks which profile spawns first. Effective caps can differ from the yaml: `RP__SCALER__*` env overrides win
+  (`.env` and `example.env` ship different values). They are not model memory management — models are shared through
+  `ModelProvider` and idle-unloaded by the scaler tick.
 - `crates/libs/common_services` — business logic (`src/api/<domain>/service.rs` + `interfaces.rs`), DB tables/stores,
   job queue, `AppError`.
 - `crates/libs/app_state` — settings/constants loading (`config/settings.yaml`, `RP__*` env overrides).
