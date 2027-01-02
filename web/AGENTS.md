@@ -39,7 +39,7 @@ tell Ruurd the perf-gate result file still needs to be recorded on his main PC.
 
 ### Browser testing
 
-If you want to to check a UI change in the actual browser: make sure the backend & vite dev server are running,
+If you want to check a UI change in the actual browser: make sure the backend & vite dev server are running,
 then open `http://localhost:5173`.
 
 - Log in through the form. A `fetch('/api/auth/login')` from the page sets cookies but not the SPA's session, and every
@@ -52,7 +52,7 @@ then open `http://localhost:5173`.
   `[...document.querySelectorAll('.edit-button')].forEach((b) => b.click())`.
 - Screenshots fail unless the tab is focused and its window is visible; call `tabs.focus` first.
 - Deep-link the viewer with `/view/<mediaItemId>`.
-- A freshly started Vite server can re-optimises dependencies and reload once or twice, which drops in-memory auth and
+- A freshly started Vite server can re-optimize dependencies and reload once or twice, which drops in-memory auth and
   logs you out. Load a page, let it settle, then start clicking.
 - There are no `data-testid` attributes: selectors are CSS classes and visible text (`Extra info`, `Remove location`),
   so re-read the DOM before asserting on it.
@@ -75,6 +75,6 @@ access lives in `src/scripts/services/*` (shared axios client with refresh queue
 
 When adding an alert, confirm, prompt style UI feature, use the `dialogStore`. For snackbars, use the `snackbarStore`.
 If something requires a refresh of whatever data is visible on screen, use the `refreshStore`, for example, trashing a
-media item. This requires whatever UI the user is viewing to update incase the media item is there. So you do
+media item. This requires whatever UI the user is viewing to update in case the media item is there. So you do
 refreshStore.counter++. When implementing a browseable UI element that would benefit from the refresh function, make
 sure to use the `useRefreshFunction.ts`.

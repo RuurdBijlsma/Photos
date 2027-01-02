@@ -33,8 +33,9 @@ Workspace members live under `crates/`:
 ## Supporting crates
 
 The heavy media and ML work lives in separate crates, checked out beside this repo (`../media_analyzer_rs`,
-`../open-clip-rs`, `../face_id-rs`, …) and consumed here as published crates.io versions — there are no `path` or `git`
-dependencies. Fix or extend the behavior there, bump the version here, and keep the `crates/libs` wrappers thin.
+`../open-clip-rs`, `../face_id-rs`, …) and consumed here as published crates.io versions — no supporting crate is a
+`path` or `git` dependency (workspace members do use `path` deps among themselves). Fix or extend the behavior there,
+bump the version here, and keep the `crates/libs` wrappers thin.
 
 - `media_analyzer` — metadata/EXIF extraction, resolved timestamps and timezones, offline geolocation, historical
   weather and sun times; shells out to the `exiftool` binary. Used by `common_services` (ingest, `media_item` tables),
@@ -55,32 +56,15 @@ dependencies. Fix or extend the behavior there, bump the version here, and keep 
 - `panorama-tiler` — turns equirectangular/cylindrical panoramas into multi-resolution cubemap tiles
   (`generate_thumbnails/src/pano.rs`).
 
-## Worker job duration reference
-
-These timings are a reference sample from one stall reproduction on 2026-11-02, on a local Windows setup.
-Two new photo files were copied into the media folder to trigger ingest while the existing collection was present.
-The durations below are elapsed wall-clock time recorded from the job start and completion timestamps; jobs could
-overlap, so these are not measurements of isolated CPU time.
-
-| Job                | Scope                 | Observed duration |
-|--------------------|-----------------------|------------------:|
-| `IngestMetadata`   | One media item        |          42–44 ms |
-| `IngestThumbnails` | One media item        |               5 s |
-| `IngestAnalysis`   | One media item        |         94–143 ms |
-| `ClusterFaces`     | One user's face data  |       34.6–35.5 s |
-| `ClusterPhotos`    | One user's photo data |       24.5–25.7 s |
-
-The ingest jobs process an individual item, while clustering jobs can process a user's broader collection. Their
-durations therefore are not directly comparable. Treat these values as observations from that specific dataset,
-hardware, cache state, and concurrent workload, not as normal limits or service-level expectations. When diagnosing a
-current run, use its own job timestamps and dataset size.
-
 ## Job queue and ingest stages
 
 The queue's source of truth is `common_services/src/database/tables/jobs.rs` for `JobType`,
 `JobScope`, phase, and priority; `worker/src/jobs/management.rs` for claiming and lifecycle
 handling; and `job_queue.rs` for enqueue helpers. Dispatch from job type to
 handler is in `worker/src/handlers/mod.rs`.
+
+Historical per-job durations from a 2026-11-02 repro are in `../docs/worker-job-durations.md` — a scale reference
+from one machine, not limits.
 
 ### Reading queue order and status
 
@@ -203,7 +187,7 @@ just clippy  # --all-features --tests --benches, clippy::pedantic + nursery deni
 - **SQLx**: queries are compile-time checked. Before creating a merge request, regenerate the offline cache against a
   live DB (`./scripts/update_sqlx.ps1`, i.e. `cargo sqlx prepare --workspace`) and commit `.sqlx/`; CI builds
   with `SQLX_OFFLINE=true`. Otherwise the CI can't pass. It's not needed to `update_sqlx` more often than that, it'll
-  just waste time to run it for every change/commit. As an AI, generally, you never run this, unless explicitely asked,
+  just waste time to run it for every change/commit. As an AI, generally, you never run this, unless explicitly asked,
   or when asked to prepare for a MR.
 
 ## Adding features
@@ -223,8 +207,8 @@ just clippy  # --all-features --tests --benches, clippy::pedantic + nursery deni
   ONNX inference, and image decoding/processing to `tokio::task::spawn_blocking` or a dedicated bounded pool. Keep
   async database and network operations outside the blocking closure, audit every call site (including scheduled
   jobs), and bound concurrent CPU work when needed to avoid oversubscribing the machine.
-- SQL is compile-time checked: `just` exports `DATABASE_URL`, so queries are validated against the dev DB — after a
-  migration or a new query, a stale schema means the crate won't compile. There is never data worth keeping in the
+- The dev DB backs `just`'s exported `DATABASE_URL`; after a migration or a new query, a stale schema means the crate
+  won't compile (see **SQLx** under Code style). There is never data worth keeping in the
   dev DB; recreate it freely: `./scripts/recreate_db.ps1` drops it, migrates and re-seeds the dev user.
   `./scripts/disconnect_postgres.ps1` clears blocking connections.
 - The integration suite is destructive to the `test_db` database and slow on first run (model downloads).
@@ -253,11 +237,5 @@ just clippy  # --all-features --tests --benches, clippy::pedantic + nursery deni
 - If there's a backend process running that you didn't start, feel free to end it if you need to try changes. The
   host has no `psql`; query the dev database with `podman exec photos-db-dev psql -U photos_user -d photos -c "…"`.
 - `just test` rewrites the tracked model cache `crates/test_integration/assets/static-cache/tag-vocab/*.bin`, so it
-  shows
-  up as a modified binary after every suite run. Drop it from the diff (`git checkout -- <file>`) unless the model
-  actually changed.
-
-# Todo:
-
-* where caching is used, for example in ingest jobs
-* worker scaler logic and different profiles (profiles aren't that useful any more now that i have the model manager)
+  shows up as a modified binary after every suite run. Drop it from the diff (`git checkout -- <file>`) unless the
+  model actually changed.

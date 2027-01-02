@@ -19,7 +19,7 @@ there:
 
 | Path                        | Contents                                                             |
 |-----------------------------|----------------------------------------------------------------------|
-| `server/`                   | Rust workspace (13 crates), migrations, settings, SQLx offline cache |
+| `server/`                   | Rust workspace (12 crates), migrations, settings, SQLx offline cache |
 | `web/`                      | Vue 3 + TypeScript SPA (Vite, Pinia, Vuetify)                        |
 | `android/`                  | Native Android app (Kotlin, Jetpack Compose)                         |
 | `compose.yml`               | Podman/Docker stack for testing container-specific changes           |
@@ -32,12 +32,13 @@ there:
 
 ### Protobuf schemas are copied between stacks — keep them in sync
 
-Three schemas, copied verbatim into every stack that uses them:
+Three schemas, copied into every stack that uses them. Keep the copies content-identical; line endings may differ
+(`web/.gitattributes` forces LF under `web/`, the server/android copies are CRLF — don't churn the EOL diff):
 
-- `common.proto` — shared types; identical copies in `server/crates/libs/common_types/proto/`, `web/src/proto/`, and
+- `common.proto` — shared types; copies in `server/crates/libs/common_types/proto/`, `web/src/proto/`, and
   `android/app/src/main/proto/`.
-- `web.proto` — web API messages; identical copies in `server/crates/libs/common_types/proto/` and `web/src/proto/`.
-- `mobile.proto` — mobile API messages; identical copies in `server/crates/libs/common_types/proto/` and
+- `web.proto` — web API messages; copies in `server/crates/libs/common_types/proto/` and `web/src/proto/`.
+- `mobile.proto` — mobile API messages; copies in `server/crates/libs/common_types/proto/` and
   `android/app/src/main/proto/`.
 
 The server compiles all of them via `common_types`' `build.rs` (protox + prost → `common_types::pb`). The web client
@@ -72,7 +73,8 @@ it also gates `PassTwoReconciler` merging a `LOCAL_ONLY` row into the server ite
 - `docker compose up -d` needs `MEDIA_LOCATION` and `JWT_SECRET` in the root `.env`; the UI is on port 9475.
   Development can also use `podman` instead of docker.
 - To run the optional observability stack alongside it: `docker compose --profile monitoring up -d` (Grafana is on port
-  9476; dev login `admin` / `kibbeling`). The monitoring config is baked into dedicated images (`photos-loki`,
+  9476; default login `admin` / `admin` — set your own `GRAFANA_ADMIN_PASSWORD` before exposing it). The monitoring
+  config is baked into dedicated images (`photos-loki`,
   `photos-alloy`, `photos-grafana`), so no extra files are needed beside `compose.yml`.
 - Compose files are duplicated: the root `compose.yml` bind-mounts `./cloud-compose/monitoring/...` for local testing,
   while `cloud-compose/compose.yml` uses the published `photos-loki`/`photos-alloy`/`photos-grafana` images with config

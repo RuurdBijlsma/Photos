@@ -1,3 +1,8 @@
+# AGENTS.md — android
+
+Kotlin / Jetpack Compose client. Repo layout and cross-cutting rules (protobuf sync, the mobile-upload contract) are
+in the root `../AGENTS.md`.
+
 ## Quality checks & unit tests
 
 Run formatting, Android Lint (including Compose rules), JVM unit tests, and debug/release/benchmark builds:
@@ -92,12 +97,13 @@ changing anything on the startup path. Practical rules:
   gone.
 - `DynamicBaseUrlInterceptor` rewrites scheme/host/port, so absolute URLs built from `sessionManager.getServerUrl()`
   work like relative ones.
-- Full-res and share staging live in `full_res_cache/` / `share_cache/` under the files dir and are cleared on sign-out
-  (`AppContainer.onClearSessionData`). `MediaFilePolicy` decides CLOUD_ONLY vs LOCAL_ONLY per item.
-- The mobile proto schemas (`app/src/main/proto/common.proto`, `mobile.proto`) are verbatim copies of
-  `server/crates/libs/common_types/proto/` — when a schema changes, keep the copies byte-identical (root `../AGENTS.md`
-  has the full protobuf rule). The protobuf Gradle plugin generates the code at build time; nothing generated is
-  committed.
+- Full-res and share staging live in `full_res_cache/` / `share_cache/` under `cacheDir` and are cleared on sign-out
+  via the `onClearSessionData` callback (`AppContainer.clearSessionData`). `MediaFilePolicy` decides CLOUD_ONLY vs
+  LOCAL_ONLY per item.
+- The mobile proto schemas (`app/src/main/proto/common.proto`, `mobile.proto`) are copies of
+  `server/crates/libs/common_types/proto/` — when a schema changes, keep the copies content-identical (root
+  `../AGENTS.md` has the full protobuf rule). The protobuf Gradle plugin generates the code at build time; nothing
+  generated is committed.
 
 ## Compose lazy list/grid gotchas
 
