@@ -450,11 +450,11 @@ private fun NotificationsPage(notificationsGranted: Boolean) {
 
 @Composable
 private fun OnboardingPage(
-    illustrationIcon: ImageVector? = null,
-    illustrationPainter: Painter? = null,
     illustrationBadge: ImageVector?,
     title: String,
     body: String,
+    illustrationIcon: ImageVector? = null,
+    illustrationPainter: Painter? = null,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     Column(
