@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Matches ic_launcher_foreground transform so toggling themed icons doesn't shift size/position.
+         fillAlpha="0.64" gives two-tone themed overlap (64% outer petals, ~87% inner lenses). -->
+    <group
+        android:scaleX="0.018"
+        android:scaleY="0.018"
+        android:translateX="28.26"
+        android:translateY="25.42">
+        <path
+            android:fillAlpha="0.64"
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M426,1639.1C-120.1,1323.8 -7,904.2 49.4,806.4S421.6,405.6 959,715.9s557.1,726.2 465.7,884.5S943.3,1937.8 426,1639.1Z" />
+        <path
+            android:fillAlpha="0.64"
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M956.7,2461.8c-546.1,315.3 -852.9,7.6 -909.4,-90.2s-161,-522.7 376.4,-833 907.4,-119.3 998.8,39S1474.1,2163.1 956.7,2461.8Z" />
+        <path
+            android:fillAlpha="0.64"
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M1962.7,2433.2c0,630.5 -419.9,742.5 -532.8,742.5s-533.2,-121.9 -533.2,-742.5 350.4,-845.5 533.2,-845.5S1962.7,1835.8 1962.7,2433.2Z" />
+        <path
+            android:fillAlpha="0.64"
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M2433.8,1537.3c546,315.3 433,734.9 376.6,832.7s-372.1,400.8 -909.6,90.5 -557.1,-726.2 -465.7,-884.5S1916.5,1238.6 2433.8,1537.3Z" />
+        <path
+            android:fillAlpha="0.64"
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M1903.1,714.6c546,-315.3 852.9,-7.6 909.4,90.2s161,522.7 -376.4,833 -907.4,119.3 -998.8,-39S1385.8,1013.3 1903.1,714.6Z" />
+        <path
+            android:fillAlpha="0.64"
+            android:fillColor="#000000"
+            android:fillType="evenOdd"
+            android:pathData="M897,742.5C897,111.9 1316.9,0 1429.8,0S1963,121.9 1963,742.5 1612.6,1588 1429.8,1588 897,1339.8 897,742.5Z" />
+    </group>
+</vector>
