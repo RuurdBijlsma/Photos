@@ -1,3 +1,8 @@
+# AGENTS.md — android
+
+Kotlin / Jetpack Compose client. Repo layout and cross-cutting rules (protobuf sync, the mobile-upload contract) are
+in the root `../AGENTS.md`.
+
 ## Quality checks & unit tests
 
 Run formatting, Android Lint (including Compose rules), JVM unit tests, and debug/release/benchmark builds:
@@ -92,8 +97,13 @@ changing anything on the startup path. Practical rules:
   gone.
 - `DynamicBaseUrlInterceptor` rewrites scheme/host/port, so absolute URLs built from `sessionManager.getServerUrl()`
   work like relative ones.
-- Full-res and share staging live in `full_res_cache/` / `share_cache/` under the files dir and are cleared on sign-out
-  (`AppContainer.onClearSessionData`). `MediaFilePolicy` decides CLOUD_ONLY vs LOCAL_ONLY per item.
+- Full-res and share staging live in `full_res_cache/` / `share_cache/` under `cacheDir` and are cleared on sign-out
+  via the `onClearSessionData` callback (`AppContainer.clearSessionData`). `MediaFilePolicy` decides CLOUD_ONLY vs
+  LOCAL_ONLY per item.
+- The mobile proto schemas (`app/src/main/proto/common.proto`, `mobile.proto`) are copies of
+  `server/crates/libs/common_types/proto/` — when a schema changes, keep the copies content-identical (root
+  `../AGENTS.md` has the full protobuf rule). The protobuf Gradle plugin generates the code at build time; nothing
+  generated is committed.
 
 ## Compose lazy list/grid gotchas
 
@@ -109,6 +119,46 @@ changing anything on the startup path. Practical rules:
 - Driving a long-press drag from the shell: `adb shell input motionevent DOWN x y`, sleep >500 ms,
   then `motionevent MOVE`/`UP`. `input swipe` starts moving immediately, so the long press never
   fires and the drag never starts.
+
+## Permissions & first-start wizard
+
+Global permissions that affect app-wide behavior (gallery/media access, notifications) belong in the
+first-start onboarding wizard, asked in context with a short explanation. Contextual permissions
+(e.g. location for the map's "my location" button) are entirely skippable and must only be asked
+when the user uses that feature — never at first startup.
+
+- Onboarding runs after the first successful login, once per install (`onboarding_completed` in
+  `session_prefs`). Existing installs with saved session keys migrate to completed; fresh installs
+  persist `false` before login so the wizard appears after `AuthState.Authenticated`.
+- The wizard has 2–3 steps: a combined welcome + gallery-access step, the backup settings, and —
+  only when auto backup is on — notifications. There is no done page: passing the notifications
+  step (or the backup step when notifications are hidden) completes onboarding and goes straight
+  to the timeline.
+- The notification step only appears when auto backup is on in the wizard; it explains the
+  background-upload notification and offers Allow / Not now — both finish onboarding.
+- Granting a permission advances or finishes automatically — don't make the user press the step's
+  button a second time. Skip is not a permission bypass: it still asks for gallery access (the
+  app is unusable without it) and only then completes onboarding.
+- Persist completion in `SessionManager.completeOnboarding()` before flipping the in-memory
+  `onboardingCompleted` flag. Flipping first swaps `PhotosAppRoot` to `AuthenticatedSession` and
+  cancels the onboarding composable's coroutine scope before DataStore finishes writing, so the
+  wizard reappears on every cold start.
+
+## UI automation over adb
+
+- `uiautomator dump` waits for the accessibility event stream to go idle. Compose infinite
+  animations (such as the onboarding hero pulse) never settle, so dump fails with
+  `ERROR: could not get idle state` and `/sdcard/window.xml` still holds the previous stale dump.
+  Disable animations for the session, dump, then restore them:
+  `adb shell settings put global animator_duration_scale 0` (also `transition_animation_scale`,
+  `window_animation_scale`) → dump → put `1` back. Clear or ignore a pre-existing window.xml so a
+  failed dump is not mistaken for the current UI.
+- Parse dumps with PowerShell XML (`$x = [xml](adb shell cat /sdcard/window.xml)`), then read
+  `text` and `bounds` to tap via `adb shell input tap x y`.
+- Never toggle airplane mode on a wireless-adb device — it drops the adb transport.
+- Don't capture binary `adb exec-out` output with PowerShell `>` (it rewrites the stream as UTF-16
+  text). Use `cmd /c "adb exec-out ... > file"` if a binary pull is really needed; `pm clear`
+  deletes the signed-in session and cannot be undone without signing in again.
 
 ## Logging
 

@@ -126,6 +126,13 @@ fun SearchScreen(
         viewModel.dismissSuggestions()
     }
 
+    // A new query, filter set or sort swaps in a wholly different result set; reset to the top so
+    // the sort header and first rows are visible instead of a stale scroll offset. Pull-to-refresh
+    // keeps the same request, so it doesn't retrigger this.
+    LaunchedEffect(uiState.activeQuery, uiState.filters, uiState.sortBy) {
+        listState.scrollToItem(0)
+    }
+
     val pullToRefreshState = rememberPullToRefreshState(
         isOnline = uiState.isOnline,
         isRefreshing = uiState.isRefreshing,
@@ -307,6 +314,7 @@ fun SearchScreen(
                 onFocusChange = viewModel::onSuggestionsFocusChanged,
                 onSearchSubmit = viewModel::submitSearch,
                 onClearQuery = viewModel::clearQuery,
+                hasResults = uiState.itemCount > 0,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(

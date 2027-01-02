@@ -92,6 +92,7 @@ protoc = { group = "com.google.protobuf", name = "protoc", version.ref = "protob
 # Coil 3
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil3" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil3" }
+coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil3" }
 
 # Navigation & Datastore
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }

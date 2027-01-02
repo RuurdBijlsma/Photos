@@ -370,7 +370,7 @@ private fun ExploreMapCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(132.dp)
+            .height(264.dp)
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),

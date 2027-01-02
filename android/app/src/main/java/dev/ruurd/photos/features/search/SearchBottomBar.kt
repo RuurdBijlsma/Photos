@@ -52,6 +52,7 @@ fun SearchBottomBar(
     onFocusChange: (Boolean) -> Unit,
     onSearchSubmit: () -> Unit,
     onClearQuery: () -> Unit,
+    hasResults: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -76,8 +77,8 @@ fun SearchBottomBar(
             onClick = { focusRequester.requestFocus() },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
+            tonalElevation = 6.dp,
+            shadowElevation = if (hasResults) 8.dp else 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp),

@@ -67,10 +67,32 @@ class ExploreRepositoryImpl(
                     if (deleted.isNotEmpty()) {
                         val updates = mutableListOf<Pair<String, LocationDetails>>()
                         for ((key, details) in detailsCache) {
-                            if (details.items.none { it.id in deleted }) continue
-                            val updatedItems = details.items.filterNot { it.id in deleted }.toImmutableList()
+                            val hasDeletedThumbnail = details.location.thumbnailId in deleted
+                            val items = details.items
+                            var filteredItems: ArrayList<dev.ruurd.photos.core.network.proto.LocationMediaItem>? = null
+                            for (i in items.indices) {
+                                val item = items[i]
+                                if (item.id in deleted) {
+                                    if (filteredItems == null) {
+                                        filteredItems = ArrayList(items.size - 1)
+                                        for (j in 0 until i) filteredItems.add(items[j])
+                                    }
+                                } else {
+                                    filteredItems?.add(item)
+                                }
+                            }
+                            if (!hasDeletedThumbnail && filteredItems == null) continue
+                            val updatedItems = filteredItems?.toImmutableList() ?: items
+                            val updatedLocation = details.location.copy(
+                                photoCount = if (filteredItems != null) {
+                                    updatedItems.size.toLong()
+                                } else {
+                                    details.location.photoCount
+                                },
+                                thumbnailId = if (hasDeletedThumbnail) null else details.location.thumbnailId,
+                            )
                             updates += key to details.copy(
-                                location = details.location.copy(photoCount = updatedItems.size.toLong()),
+                                location = updatedLocation,
                                 items = updatedItems,
                             )
                         }
@@ -96,22 +118,27 @@ class ExploreRepositoryImpl(
                     val updates = mutableListOf<Pair<String, LocationDetails>>()
                     for ((key, details) in detailsCache) {
                         val hasThumbnailMatch = details.location.thumbnailId == oldId
-                        val hasItemMatch = details.items.any { it.id == oldId }
-                        if (!hasThumbnailMatch && !hasItemMatch) continue
-                        val updatedItems = if (hasItemMatch) {
-                            details.items.map { item ->
-                                if (item.id == oldId) {
+                        val items = details.items
+                        var rewrittenItems: ArrayList<dev.ruurd.photos.core.network.proto.LocationMediaItem>? = null
+                        for (i in items.indices) {
+                            val item = items[i]
+                            if (item.id == oldId) {
+                                if (rewrittenItems == null) {
+                                    rewrittenItems = ArrayList(items.size)
+                                    for (j in 0 until i) rewrittenItems.add(items[j])
+                                }
+                                rewrittenItems.add(
                                     item.toBuilder()
                                         .setId(newId)
                                         .setHasThumbnails(false)
-                                        .build()
-                                } else {
-                                    item
-                                }
-                            }.toImmutableList()
-                        } else {
-                            details.items
+                                        .build(),
+                                )
+                            } else {
+                                rewrittenItems?.add(item)
+                            }
                         }
+                        if (!hasThumbnailMatch && rewrittenItems == null) continue
+                        val updatedItems = rewrittenItems?.toImmutableList() ?: items
                         val updatedLocation = if (hasThumbnailMatch) {
                             details.location.copy(thumbnailId = newId)
                         } else {
@@ -224,9 +251,6 @@ class ExploreRepositoryImpl(
 
     override fun clearInMemoryState() {
         synchronized(cacheLock) {
-            visitedPlacesFetches.clear()
-            histogramFetches.clear()
-            locationFetches.clear()
             _visitedPlaces.value = null
             _histograms.value = null
             visitedPlacesDirty = false
@@ -237,6 +261,10 @@ class ExploreRepositoryImpl(
             detailsCache.clear()
             dirtyLocationKeys.clear()
         }
+        // Cancel in-flight loads outside cacheLock so completion callbacks never run under the lock.
+        visitedPlacesFetches.clear()
+        histogramFetches.clear()
+        locationFetches.clear()
     }
 
     private suspend fun fetchVisitedPlaces(

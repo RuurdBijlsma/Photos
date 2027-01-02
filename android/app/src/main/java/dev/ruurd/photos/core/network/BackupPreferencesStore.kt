@@ -22,10 +22,10 @@ import kotlinx.coroutines.withContext
 
 private val Context.backupDataStore: DataStore<Preferences> by preferencesDataStore(name = "backup_prefs")
 
-/** Defaults match a phone on Wi-Fi: auto backup on, cellular and roaming left alone. */
+/** Defaults match a phone on Wi-Fi: auto backup off until opted in, cellular and roaming left alone. */
 @Immutable
 data class BackupPreferences(
-    val isAutoBackupEnabled: Boolean = true,
+    val isAutoBackupEnabled: Boolean = false,
     val wifiOnly: Boolean = true,
     val whileChargingOnly: Boolean = false,
     val allowRoaming: Boolean = false,
@@ -62,7 +62,7 @@ class BackupPreferencesStore(
             }
             .onEach { prefs ->
                 _preferences.value = BackupPreferences(
-                    isAutoBackupEnabled = prefs[KEY_AUTO_BACKUP] ?: true,
+                    isAutoBackupEnabled = prefs[KEY_AUTO_BACKUP] ?: false,
                     wifiOnly = prefs[KEY_WIFI_ONLY] ?: true,
                     whileChargingOnly = prefs[KEY_CHARGING_ONLY] ?: false,
                     allowRoaming = prefs[KEY_ALLOW_ROAMING] ?: false,

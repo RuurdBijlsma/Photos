@@ -121,11 +121,3 @@ pub async fn write_thumbnail_cache(
 
     Ok(())
 }
-
-pub async fn delete_thumbnail_cache(cache_root: &Path, hash: &str) -> Result<()> {
-    let dest_folder = cache_root.join(THUMBNAILS_DIR).join(hash);
-    if dest_folder.exists() {
-        fs::remove_dir_all(&dest_folder).await?;
-    }
-    Ok(())
-}

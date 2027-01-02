@@ -71,6 +71,8 @@ const updateAlbumTitleDb = useDebounceFn(updateAlbumTitle, 500)
 const updateAlbumDescriptionDb = useDebounceFn(updateAlbumDescription, 500)
 const albumTitle = ref<string | null>(null)
 const albumDescription = ref<string | null>('')
+const titleDirty = ref(false)
+const descriptionDirty = ref(false)
 const thumbnailId = computed(() => {
   if (album.value !== null) return album.value?.thumbnailId ?? null
   return minimalAlbumInfo.value?.thumbnailId ?? null
@@ -151,7 +153,19 @@ function updateAlbumDescription(albumId: string, description: string) {
   }
 }
 
+function onTitleInput(name: string) {
+  titleDirty.value = true
+  albumTitle.value = name
+}
+
+function onDescriptionInput(e: Event) {
+  descriptionDirty.value = true
+  albumDescription.value = (e.target as HTMLTextAreaElement).value
+  triggerResize()
+}
+
 function setDescription() {
+  descriptionDirty.value = true
   albumDescription.value = ''
   nextTick(() => {
     textarea.value?.focus()
@@ -168,6 +182,7 @@ function blurTextArea() {
 
 function removeDescription() {
   if (!id.value) return
+  descriptionDirty.value = true
   albumStore.updateAlbumDetails(id.value, { description: null })
   albumDescription.value = null
 }
@@ -325,6 +340,8 @@ watch(
     isManualOrderMode.value = false
     albumTitle.value = null
     albumDescription.value = null
+    titleDirty.value = false
+    descriptionDirty.value = false
     console.log('Album ID change', id.value)
     simpleTimelineRef.value?.scrollToTop()
     if (!id.value) return
@@ -341,8 +358,9 @@ watch(
     nextTick(() => {
       if (!id.value) return
       if (!minimalAlbumInfo.value) return
-      if (albumTitle.value === null) albumTitle.value = minimalAlbumInfo.value.name
-      if (albumDescription.value === null)
+      if (albumTitle.value === null && !titleDirty.value)
+        albumTitle.value = minimalAlbumInfo.value.name
+      if (albumDescription.value === null && !descriptionDirty.value)
         albumDescription.value = minimalAlbumInfo.value.description
     })
   },
@@ -364,7 +382,7 @@ watch(
   () => album.value?.name,
   () => {
     const name = album.value?.name ?? null
-    if (name === null) return
+    if (name === null || titleDirty.value) return
     albumTitle.value = name
   },
 )
@@ -410,7 +428,8 @@ useRefreshFunction(() => {
               v-if="albumTitle !== null && isOwner"
               name="album title"
               :autofocus="route.query?.create === '1'"
-              v-model="albumTitle"
+              :model-value="albumTitle"
+              @update:model-value="onTitleInput"
             />
             <h1
               class="non-owner-title"
@@ -511,8 +530,8 @@ useRefreshFunction(() => {
                       ? ''
                       : `inset 0 0 0 1px rgba(var(--v-theme-on-background), 0.3)`,
                 }"
-                v-model="albumDescription"
-                @input="triggerResize"
+                :value="albumDescription ?? ''"
+                @input="onDescriptionInput"
                 @focus="focusTextArea"
                 @blur="blurTextArea"
                 v-if="isOwner"

@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +85,7 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.repository.ExploreRepository
 import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
@@ -243,24 +245,11 @@ internal fun AuthenticatedSession(
         val undoSnackbarHostState = remember { SnackbarHostState() }
 
         val exploreRepository = container.exploreRepository
-        val visitedPlaces by exploreRepository.visitedPlaces.collectAsState()
-        var visitedPlacesLoading by remember { mutableStateOf(false) }
-        var visitedPlacesError by remember { mutableStateOf(false) }
-
-        fun loadVisitedPlaces(force: Boolean) {
-            if (visitedPlacesLoading) return
-            visitedPlacesLoading = true
-            visitedPlacesError = false
-            coroutineScope.launch {
-                try {
-                    exploreRepository.ensureVisitedPlacesLoaded(force = force).onFailure { error ->
-                        if (error is CancellationException) throw error
-                        visitedPlacesError = true
-                    }
-                } finally {
-                    visitedPlacesLoading = false
-                }
-            }
+        val visitedPlacesState = remember(exploreRepository, coroutineScope) {
+            VisitedPlacesLoadState(
+                exploreRepository = exploreRepository,
+                scope = coroutineScope,
+            )
         }
 
         fun showSessionMessage(message: String) {
@@ -704,14 +693,16 @@ internal fun AuthenticatedSession(
                             onViewAllPeopleClick = { navController.navigate(PeopleRoute) },
                             onRefreshPeople = peopleViewModel::refreshPeople,
                             onEnsurePeopleLoaded = peopleViewModel::ensureLoaded,
-                            visitedPlaces = visitedPlaces,
-                            visitedPlacesLoading = visitedPlacesLoading,
-                            visitedPlacesError = visitedPlacesError,
+                            visitedPlaces = exploreRepository.visitedPlaces.collectAsState().value,
+                            visitedPlacesLoading = visitedPlacesState.isLoading,
+                            visitedPlacesError = visitedPlacesState.hasError,
                             onOpenLocation = { locationKey ->
-                                navController.navigate(LocationDetailRoute(locationKey))
+                                navController.navigate(LocationDetailRoute(locationKey)) {
+                                    launchSingleTop = true
+                                }
                             },
-                            onRefreshVisitedPlaces = { loadVisitedPlaces(force = true) },
-                            onEnsureVisitedPlacesLoaded = { loadVisitedPlaces(force = false) },
+                            onRefreshVisitedPlaces = { visitedPlacesState.load(force = true) },
+                            onEnsureVisitedPlacesLoaded = { visitedPlacesState.load(force = false) },
                         )
                     }
                 }
@@ -1508,7 +1499,9 @@ internal fun AuthenticatedSession(
                                 navController.navigate(PersonDetailRoute(personId))
                             },
                             onOpenLocation = { locationKey ->
-                                navController.navigate(LocationDetailRoute(locationKey))
+                                navController.navigate(LocationDetailRoute(locationKey)) {
+                                    launchSingleTop = true
+                                }
                             },
                             onAlbumCreated = ::openNewAlbum,
                             onUndoAvailable = ::offerUndo,
@@ -2018,4 +2011,32 @@ private fun SessionMediaViewer(
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,
         onJumpToTimeline = onJumpToTimeline,
     )
+}
+
+/** Isolates visited-places load/error state from the root [AuthenticatedSession] recomposition scope. */
+@Stable
+private class VisitedPlacesLoadState(
+    private val exploreRepository: ExploreRepository,
+    private val scope: CoroutineScope,
+) {
+    private var activeLoads by mutableIntStateOf(0)
+    val isLoading: Boolean get() = activeLoads > 0
+    var hasError by mutableStateOf(false)
+        private set
+
+    fun load(force: Boolean) {
+        if (isLoading && !force) return
+        activeLoads++
+        hasError = false
+        scope.launch {
+            try {
+                exploreRepository.ensureVisitedPlacesLoaded(force = force).onFailure { error ->
+                    if (error is CancellationException) throw error
+                    hasError = true
+                }
+            } finally {
+                activeLoads = (activeLoads - 1).coerceAtLeast(0)
+            }
+        }
+    }
 }

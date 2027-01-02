@@ -40,7 +40,7 @@ const exploreService = {
    * Fetch unified location metadata and media items encoded as protobuf
    */
   async getLocation(locationId: string): Promise<LocationDetailsResponse> {
-    const response = await apiClient.get(`/explore/locations/${locationId}`, {
+    const response = await apiClient.get(`/explore/locations/${encodeURIComponent(locationId)}`, {
       responseType: 'arraybuffer',
     })
     const buffer = new Uint8Array(response.data)

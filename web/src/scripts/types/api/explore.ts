@@ -45,6 +45,7 @@ export interface ExploreTableParams {
   limit?: number
   offset?: number
   sort?: string[]
+  includeTotal?: boolean
 }
 
 export interface DayOfWeekBucket {

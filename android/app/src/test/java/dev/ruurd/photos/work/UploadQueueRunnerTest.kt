@@ -88,7 +88,11 @@ class UploadQueueRunnerTest {
     }
 
     private class FakeBackupPreferencesSource(
-        var currentPrefs: BackupPreferences = BackupPreferences(wifiOnly = false, allowRoaming = true),
+        var currentPrefs: BackupPreferences = BackupPreferences(
+            isAutoBackupEnabled = true,
+            wifiOnly = false,
+            allowRoaming = true,
+        ),
     ) : BackupPreferencesSource {
         override val preferences: StateFlow<BackupPreferences> = MutableStateFlow(currentPrefs)
 

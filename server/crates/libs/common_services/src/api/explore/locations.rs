@@ -1,6 +1,4 @@
-use crate::api::album::service::{
-    get_representative_thumbnail, get_representative_thumbnail_with_centroid,
-};
+use crate::api::album::service::get_representative_thumbnail;
 use crate::api::app_error::AppError;
 use crate::database::key_vector_store::KeyVectorStore;
 use common_types::pb::api::{LocationDetailsResponse, LocationMediaItem, VisitedLocation};
@@ -71,9 +69,30 @@ struct RawLocation {
 }
 
 #[derive(sqlx::FromRow)]
-struct LocationMediaMapping {
+struct LocationThumbnailRow {
     location_id: i32,
-    media_id: String,
+    thumbnail_id: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct VisitedPlaceRow {
+    bucket: String,
+    id: i32,
+    name: String,
+    admin1: String,
+    admin2: String,
+    country_code: String,
+    country_name: String,
+    photo_count: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct LocationMetadataRow {
+    name: String,
+    admin1: String,
+    admin2: String,
+    country_code: String,
+    country_name: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -86,15 +105,23 @@ struct LocationMediaRow {
     ratio: f32,
     latitude: Option<f64>,
     longitude: Option<f64>,
-    location_name: String,
-    admin1: String,
-    admin2: String,
-    country_code: String,
-    country_name: String,
     sort_timestamp: i64,
     timezone_offset_minutes: i32,
 }
 
+fn location_not_found_error(scope: &LocationScope) -> AppError {
+    let err_msg = match scope {
+        LocationScope::Place(id) => format!("Location {id} not found"),
+        LocationScope::Country(code) => format!("Country {code} not found"),
+        LocationScope::Admin1 {
+            admin1,
+            country_code,
+        } => format!("Region {admin1} in {country_code} not found"),
+    };
+    AppError::NotFound(err_msg)
+}
+
+#[allow(clippy::too_many_lines)]
 async fn resolve_locations(
     tx: &mut sqlx::Transaction<'_, Postgres>,
     user_id: i32,
@@ -106,73 +133,127 @@ async fn resolve_locations(
 
     let loc_ids: Vec<i32> = raw_locs.iter().map(|l| l.id).collect();
     // Compute the random sample fallback once when no cached global centroid exists so
-    // the loop below never triggers a separate full-table random sort per location.
-    let cached_global_centroid =
+    // scoring never triggers a separate full-table random sort per location.
+    let cached_global_centroid: Option<Vector> =
         match KeyVectorStore::get_vector(&mut **tx, "global_centroid").await? {
-            Some(vec) => Some(vec),
-            None => sqlx::query_scalar::<_, Option<Vector>>(
-                "SELECT avg(embedding)::vector FROM ( \
-                    SELECT embedding \
-                    FROM visual_analysis \
-                    WHERE deleted = false \
-                    ORDER BY random() \
-                    LIMIT 1000 \
-                ) AS sample",
-            )
-            .fetch_one(&mut **tx)
-            .await?
-            .map(|v| v.to_vec()),
+            Some(vec) => Some(Vector::from(vec)),
+            None => {
+                sqlx::query_scalar::<_, Option<Vector>>(
+                    "SELECT avg(embedding)::vector FROM ( \
+                        SELECT embedding \
+                        FROM visual_analysis \
+                        WHERE deleted = false \
+                        ORDER BY random() \
+                        LIMIT 1000 \
+                    ) AS sample",
+                )
+                .fetch_one(&mut **tx)
+                .await?
+            }
         };
 
-    // Fetch at most MAX_THUMBNAIL_CANDIDATES recent items per location via LATERAL LIMIT so
-    // large home cities do not rank entire partitions before truncating.
-    let mappings = sqlx::query_as::<_, LocationMediaMapping>(
-        "SELECT loc.location_id, top.media_id \
-         FROM unnest($2::int[]) AS loc(location_id) \
-         CROSS JOIN LATERAL ( \
-             SELECT m.id AS media_id \
-             FROM media_item m \
-             JOIN gps g ON m.id = g.media_item_id \
-             WHERE m.user_id = $1 AND g.location_id = loc.location_id AND m.deleted = false \
-             ORDER BY m.sort_timestamp DESC, m.id DESC \
-             LIMIT $3 \
-         ) AS top",
+    // Sample up to MAX_THUMBNAIL_CANDIDATES recent items per location and run contrastive
+    // scoring + chronological middle-item fallback across all locations in a single query.
+    let thumbnail_rows = sqlx::query_as::<_, LocationThumbnailRow>(
+        "WITH candidates AS ( \
+            SELECT loc.location_id, top.media_id, top.sort_timestamp \
+            FROM unnest($2::int[]) AS loc(location_id) \
+            CROSS JOIN LATERAL ( \
+                SELECT m.id AS media_id, m.sort_timestamp \
+                FROM media_item m \
+                JOIN gps g ON m.id = g.media_item_id \
+                WHERE m.user_id = $1 AND g.location_id = loc.location_id AND m.deleted = false \
+                ORDER BY m.sort_timestamp DESC \
+                LIMIT $3 \
+            ) AS top \
+        ), \
+        candidate_counts AS ( \
+            SELECT location_id, COUNT(*) AS total_count \
+            FROM candidates \
+            GROUP BY location_id \
+        ), \
+        target_embeddings AS ( \
+            SELECT c.location_id, c.media_id, va.embedding \
+            FROM candidates c \
+            JOIN visual_analysis va \
+              ON va.media_item_id = c.media_id AND va.deleted = false \
+        ), \
+        emb_stats AS ( \
+            SELECT location_id, COUNT(*) AS emb_count, avg(embedding)::vector AS center \
+            FROM target_embeddings \
+            GROUP BY location_id \
+        ), \
+        global_centroid_val AS ( \
+            SELECT $4::vector AS center \
+        ), \
+        scored AS ( \
+            SELECT \
+                t.location_id, \
+                t.media_id, \
+                ROW_NUMBER() OVER ( \
+                    PARTITION BY t.location_id \
+                    ORDER BY (t.embedding <=> gc.center) - (t.embedding <=> es.center) DESC \
+                ) AS rn \
+            FROM target_embeddings t \
+            JOIN emb_stats es ON es.location_id = t.location_id \
+            JOIN candidate_counts cc ON cc.location_id = t.location_id \
+            CROSS JOIN global_centroid_val gc \
+            WHERE gc.center IS NOT NULL \
+              AND es.emb_count > (cc.total_count / 2) \
+        ), \
+        best_scored AS ( \
+            SELECT location_id, media_id \
+            FROM scored \
+            WHERE rn = 1 \
+        ), \
+        ordered_fallback AS ( \
+            SELECT \
+                location_id, \
+                media_id, \
+                ROW_NUMBER() OVER (PARTITION BY location_id ORDER BY sort_timestamp) AS rn, \
+                COUNT(*) OVER (PARTITION BY location_id) AS cnt \
+            FROM candidates \
+        ), \
+        middle_fallback AS ( \
+            SELECT location_id, media_id \
+            FROM ordered_fallback \
+            WHERE rn = (cnt / 2) + 1 \
+        ) \
+        SELECT \
+            loc.location_id, \
+            COALESCE(bs.media_id, mf.media_id) AS thumbnail_id \
+        FROM unnest($2::int[]) AS loc(location_id) \
+        LEFT JOIN best_scored bs ON bs.location_id = loc.location_id \
+        LEFT JOIN middle_fallback mf ON mf.location_id = loc.location_id",
     )
     .bind(user_id)
     .bind(&loc_ids)
     .bind(MAX_THUMBNAIL_CANDIDATES)
+    .bind(cached_global_centroid)
     .fetch_all(&mut **tx)
     .await?;
 
-    let mut loc_to_media: HashMap<i32, Vec<String>> = HashMap::new();
-    for row in mappings {
-        loc_to_media
-            .entry(row.location_id)
-            .or_default()
-            .push(row.media_id);
-    }
+    let mut thumbnails: HashMap<i32, Option<String>> = thumbnail_rows
+        .into_iter()
+        .map(|row| (row.location_id, row.thumbnail_id))
+        .collect();
 
-    let mut resolved = Vec::with_capacity(raw_locs.len());
-    for loc in raw_locs {
-        let media_item_ids = loc_to_media.remove(&loc.id).unwrap_or_default();
-        let thumbnail_id = get_representative_thumbnail_with_centroid(
-            tx,
-            &media_item_ids,
-            cached_global_centroid.as_deref(),
-        )
-        .await?;
-
-        resolved.push(VisitedLocation {
-            id: format!("place:{}", loc.id),
-            name: loc.name,
-            admin1: Some(loc.admin1),
-            admin2: Some(loc.admin2),
-            country_code: loc.country_code,
-            country_name: loc.country_name,
-            photo_count: loc.photo_count,
-            thumbnail_id,
-        });
-    }
+    let resolved = raw_locs
+        .into_iter()
+        .map(|loc| {
+            let thumbnail_id = thumbnails.remove(&loc.id).flatten();
+            VisitedLocation {
+                id: format!("place:{}", loc.id),
+                name: loc.name,
+                admin1: Some(loc.admin1),
+                admin2: Some(loc.admin2),
+                country_code: loc.country_code,
+                country_name: loc.country_name,
+                photo_count: loc.photo_count,
+                thumbnail_id,
+            }
+        })
+        .collect();
     Ok(resolved)
 }
 
@@ -183,79 +264,64 @@ pub async fn get_visited_places(
 ) -> Result<Vec<VisitedLocation>, AppError> {
     let mut tx = pool.begin().await?;
 
-    let rows = sqlx::query!(
-        r#"
-        WITH loc_stats AS (
-            SELECT
-                l.id,
-                l.name,
-                l.admin1,
-                l.admin2,
-                l.country_code,
-                l.country_name,
-                COUNT(*)::bigint AS photo_count,
-                -- Intentionally MIN (not MAX): Explore is for discoverability, so the
-                -- recent bucket surfaces newly visited first-time destinations instead
-                -- of repeating everyday/home locations already covered by `common`.
-                MIN(m.sort_timestamp) AS first_sort_timestamp
-            FROM media_item m
-            JOIN gps g ON m.id = g.media_item_id
-            JOIN location l ON g.location_id = l.id
-            WHERE m.user_id = $1 AND m.deleted = false
-            GROUP BY l.id, l.name, l.admin1, l.admin2, l.country_code, l.country_name
-        ),
-        top_locs AS (
-            SELECT
-                id,
-                name,
-                admin1,
-                admin2,
-                country_code,
-                country_name,
-                photo_count,
-                ROW_NUMBER() OVER (ORDER BY photo_count DESC, id DESC) AS rn
-            FROM loc_stats
-            ORDER BY photo_count DESC, id DESC
-            LIMIT 30
-        ),
-        legendary_locs AS (
-            SELECT id, name, admin1, admin2, country_code, country_name, photo_count
-            FROM loc_stats
-            WHERE photo_count >= 5 AND photo_count <= 20
-            ORDER BY photo_count DESC, id DESC
-            LIMIT 50
-        ),
-        recent_locs AS (
-            SELECT id, name, admin1, admin2, country_code, country_name, photo_count
-            FROM loc_stats
-            WHERE photo_count >= 3
-            ORDER BY first_sort_timestamp DESC, id DESC
-            LIMIT 3
-        )
-        SELECT
-            'common'::text AS "bucket!",
-            id AS "id!",
-            name AS "name!",
-            admin1 AS "admin1!",
-            admin2 AS "admin2!",
-            country_code AS "country_code!",
-            country_name AS "country_name!",
-            photo_count AS "photo_count!"
-        FROM top_locs
-        WHERE rn <= 10
-        UNION ALL
-        SELECT 'rare'::text, id, name, admin1, admin2, country_code, country_name, photo_count
-        FROM top_locs
-        WHERE rn > 10
-        UNION ALL
-        SELECT 'legendary'::text, id, name, admin1, admin2, country_code, country_name, photo_count
-        FROM legendary_locs
-        UNION ALL
-        SELECT 'recent'::text, id, name, admin1, admin2, country_code, country_name, photo_count
-        FROM recent_locs
-        "#,
-        user_id
+    // Aggregate by g.location_id alone and join `location` only after UNION ALL so Postgres
+    // does not hash and carry 5 text columns across every geotagged photo.
+    let rows = sqlx::query_as::<_, VisitedPlaceRow>(
+        "WITH loc_stats AS ( \
+            SELECT \
+                g.location_id AS id, \
+                COUNT(*)::bigint AS photo_count, \
+                MIN(m.sort_timestamp) AS first_sort_timestamp \
+            FROM media_item m \
+            JOIN gps g ON m.id = g.media_item_id \
+            WHERE m.user_id = $1 AND m.deleted = false AND g.location_id IS NOT NULL \
+            GROUP BY g.location_id \
+        ), \
+        top_locs AS ( \
+            SELECT \
+                id, \
+                photo_count, \
+                ROW_NUMBER() OVER (ORDER BY photo_count DESC, id DESC) AS rn \
+            FROM loc_stats \
+            ORDER BY photo_count DESC, id DESC \
+            LIMIT 30 \
+        ), \
+        legendary_locs AS ( \
+            SELECT id, photo_count \
+            FROM loc_stats \
+            WHERE photo_count >= 5 AND photo_count <= 20 \
+            ORDER BY photo_count DESC, id DESC \
+            LIMIT 50 \
+        ), \
+        recent_locs AS ( \
+            SELECT id, photo_count \
+            FROM loc_stats \
+            WHERE photo_count >= 3 \
+            ORDER BY first_sort_timestamp DESC, id DESC \
+            LIMIT 3 \
+        ), \
+        buckets AS ( \
+            SELECT 'common'::text AS bucket, id, photo_count FROM top_locs WHERE rn <= 10 \
+            UNION ALL \
+            SELECT 'rare'::text, id, photo_count FROM top_locs WHERE rn > 10 \
+            UNION ALL \
+            SELECT 'legendary'::text, id, photo_count FROM legendary_locs \
+            UNION ALL \
+            SELECT 'recent'::text, id, photo_count FROM recent_locs \
+        ) \
+        SELECT \
+            b.bucket, \
+            l.id, \
+            l.name, \
+            l.admin1, \
+            l.admin2, \
+            l.country_code, \
+            l.country_name, \
+            b.photo_count \
+        FROM buckets b \
+        JOIN location l ON l.id = b.id",
     )
+    .bind(user_id)
     .fetch_all(&mut *tx)
     .await?;
 
@@ -318,11 +384,47 @@ pub async fn get_location(
     let scope = LocationScope::parse(location_key)?;
     let mut tx = pool.begin().await?;
 
+    // Fetch location metadata directly from `location` instead of repeating 5 text columns on
+    // every media item row (uses PK / `idx_location_unique`; `rows.is_empty()` below still 404s
+    // when this user has no matching media items).
+    let mut meta_builder = QueryBuilder::<Postgres>::new(
+        "SELECT l.name, l.admin1, l.admin2, l.country_code, l.country_name ",
+    );
+    match &scope {
+        LocationScope::Place(id) => {
+            meta_builder.push("FROM location l WHERE l.id = ");
+            meta_builder.push_bind(*id);
+        }
+        LocationScope::Country(code) => {
+            meta_builder.push("FROM location l WHERE l.country_code = ");
+            meta_builder.push_bind(code.as_str());
+            meta_builder.push(" LIMIT 1");
+        }
+        LocationScope::Admin1 {
+            country_code,
+            admin1,
+        } => {
+            meta_builder.push("FROM location l WHERE l.country_code = ");
+            meta_builder.push_bind(country_code.as_str());
+            meta_builder.push(" AND l.admin1 = ");
+            meta_builder.push_bind(admin1.as_str());
+            meta_builder.push(" LIMIT 1");
+        }
+    }
+
+    let Some(meta) = meta_builder
+        .build_query_as::<LocationMetadataRow>()
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Err(location_not_found_error(&scope));
+    };
+
     // Build an explicit predicate per scope so Postgres picks the right index instead of
     // planning around optional `($n IS NULL OR ...)` filters.
     let mut builder = QueryBuilder::<Postgres>::new(
         "SELECT \
-            l.id AS location_id, \
+            g.location_id, \
             m.id AS media_item_id, \
             m.is_video, \
             m.has_thumbnails, \
@@ -330,42 +432,43 @@ pub async fn get_location(
             (m.width::real / m.height::real) AS ratio, \
             g.latitude, \
             g.longitude, \
-            l.name AS location_name, \
-            l.admin1, \
-            l.admin2, \
-            l.country_code, \
-            l.country_name, \
             (EXTRACT(EPOCH FROM m.sort_timestamp) * 1000)::BIGINT AS sort_timestamp, \
             ROUND(\
                 EXTRACT(EPOCH FROM (m.taken_at_local - (m.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0\
             )::INT AS timezone_offset_minutes \
          FROM media_item m \
-         JOIN gps g ON m.id = g.media_item_id \
-         JOIN location l ON g.location_id = l.id \
-         WHERE m.user_id = ",
+         JOIN gps g ON m.id = g.media_item_id",
     );
-    builder.push_bind(user_id);
-    builder.push(" AND m.deleted = false");
     match &scope {
         LocationScope::Place(id) => {
-            builder.push(" AND l.id = ");
+            builder.push(" WHERE m.user_id = ");
+            builder.push_bind(user_id);
+            builder.push(" AND m.deleted = false AND g.location_id = ");
             builder.push_bind(*id);
+            builder.push(" ORDER BY m.sort_timestamp DESC, m.id DESC");
         }
         LocationScope::Country(code) => {
-            builder.push(" AND l.country_code = ");
+            builder.push(" JOIN location l ON g.location_id = l.id WHERE m.user_id = ");
+            builder.push_bind(user_id);
+            builder.push(" AND m.deleted = false AND l.country_code = ");
             builder.push_bind(code.as_str());
+            // Keep idx_media_item_geo_lookup order (id is INCLUDE, not a key column).
+            builder.push(" ORDER BY m.sort_timestamp DESC");
         }
         LocationScope::Admin1 {
             country_code,
             admin1,
         } => {
-            builder.push(" AND l.country_code = ");
+            builder.push(" JOIN location l ON g.location_id = l.id WHERE m.user_id = ");
+            builder.push_bind(user_id);
+            builder.push(" AND m.deleted = false AND l.country_code = ");
             builder.push_bind(country_code.as_str());
             builder.push(" AND l.admin1 = ");
             builder.push_bind(admin1.as_str());
+            // Keep idx_media_item_geo_lookup order (id is INCLUDE, not a key column).
+            builder.push(" ORDER BY m.sort_timestamp DESC");
         }
     }
-    builder.push(" ORDER BY m.sort_timestamp DESC, m.id DESC");
 
     let rows = builder
         .build_query_as::<LocationMediaRow>()
@@ -373,20 +476,8 @@ pub async fn get_location(
         .await?;
 
     if rows.is_empty() {
-        let err_msg = match &scope {
-            LocationScope::Place(id) => format!("Location {id} not found"),
-            LocationScope::Country(code) => format!("Country {code} not found"),
-            LocationScope::Admin1 {
-                admin1,
-                country_code,
-            } => {
-                format!("Region {admin1} in {country_code} not found")
-            }
-        };
-        return Err(AppError::NotFound(err_msg));
+        return Err(location_not_found_error(&scope));
     }
-
-    let first = &rows[0];
 
     let items: Vec<LocationMediaItem> = rows
         .iter()
@@ -407,7 +498,7 @@ pub async fn get_location(
     // Evenly sample up to MAX_THUMBNAIL_CANDIDATES_USIZE items across broad scopes so
     // representative thumbnail scoring stays bounded.
     let media_item_ids: Vec<String> = if rows.len() <= MAX_THUMBNAIL_CANDIDATES_USIZE {
-        rows.iter().map(|r| r.media_item_id.clone()).collect()
+        rows.into_iter().map(|r| r.media_item_id).collect()
     } else {
         (0..MAX_THUMBNAIL_CANDIDATES_USIZE)
             .map(|i| {
@@ -421,12 +512,8 @@ pub async fn get_location(
     tx.commit().await?;
 
     let (name, final_admin1, final_admin2) = match &scope {
-        LocationScope::Place(_) => (
-            first.location_name.clone(),
-            Some(first.admin1.clone()),
-            Some(first.admin2.clone()),
-        ),
-        LocationScope::Country(_) => (first.country_name.clone(), None, None),
+        LocationScope::Place(_) => (meta.name, Some(meta.admin1), Some(meta.admin2)),
+        LocationScope::Country(_) => (meta.country_name.clone(), None, None),
         LocationScope::Admin1 { admin1, .. } => (admin1.clone(), Some(admin1.clone()), None),
     };
 
@@ -436,8 +523,8 @@ pub async fn get_location(
             name,
             admin1: final_admin1,
             admin2: final_admin2,
-            country_code: first.country_code.clone(),
-            country_name: first.country_name.clone(),
+            country_code: meta.country_code,
+            country_name: meta.country_name,
             photo_count: items.len() as i64,
             thumbnail_id,
         }),

@@ -16,6 +16,7 @@ import dev.ruurd.photos.domain.model.MediaAccessState
 object MediaPermissions {
 
     private const val PREFS_NAME = "media_permissions_prefs"
+    private const val KEY_MEDIA_ACCESS_PROMPTED = "media_access_prompted"
     private const val KEY_LOCATION_PROMPTED = "location_access_prompted"
 
     val requestedPermissions = arrayOf(
@@ -31,6 +32,18 @@ object MediaPermissions {
      * EXIF for BLAKE3 hashing and local EXIF info.
      */
     fun hasLocationAccess(context: Context): Boolean = isGranted(context, Manifest.permission.ACCESS_MEDIA_LOCATION)
+
+    fun hasPromptedMediaAccess(context: Context): Boolean = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(KEY_MEDIA_ACCESS_PROMPTED, false)
+
+    fun markMediaAccessPrompted(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit {
+                putBoolean(KEY_MEDIA_ACCESS_PROMPTED, true)
+            }
+    }
 
     fun hasPromptedLocationAccess(context: Context): Boolean = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

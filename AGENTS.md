@@ -1,139 +1,57 @@
 # AGENTS.md
 
-Self-hosted Google Photos alternative ("Ruurd Photos"): a Rust backend (axum, sqlx/Postgres + pgvector, ONNX models)
-and a Vue 3 + Vuetify web client. This file tells coding agents how the repo is laid out and how to build, test, and
-change it.
+Self-hosted Google Photos alternative ("Ruurd Photos"): a Rust backend (axum, sqlx/Postgres + pgvector, ONNX models),
+a Vue 3 + Vuetify web client, and a native Android app (Kotlin, Jetpack Compose). This file covers the repo layout
+and the rules that span multiple stacks; stack-specific guidance lives in the per-directory AGENTS.md files below.
 
-There is effectively one developer (Ruurd), so a few tracked files deliberately contain this machine's paths: the
-`ORT_DYLIB_PATH` and `DATABASE_URL` exports in `server/justfile` and `server/scripts/all.ps1`, and the media/app-data
-folders in `server/config/settings.yaml`. Don't portabilize or "clean up" those — if your setup differs, override with
-env vars (`ORT_DYLIB_PATH`, `DATABASE_URL`, `RP__INGEST__MEDIA_FOLDER`, `RP__INGEST__APP_DATA_FOLDER`).
+## Per-directory agent guides
+
+Nested AGENTS.md files load automatically when working in that directory; read the relevant one before changing code
+there:
+
+- [server/AGENTS.md](server/AGENTS.md) — Rust workspace: crates, job queue and ingest pipeline, SQLx workflow,
+  testing, backend gotchas. Install/native-library steps live in `server/README.md`.
+- [web/AGENTS.md](web/AGENTS.md) — Vue SPA: setup, lint, perf gate, browser testing, store conventions.
+- [android/AGENTS.md](android/AGENTS.md) — Android app: Gradle quality checks, startup profiling, baseline profile,
+  adb workflows.
 
 ## Repository layout
 
 | Path                        | Contents                                                             |
 |-----------------------------|----------------------------------------------------------------------|
-| `server/`                   | Rust workspace (13 crates), migrations, settings, SQLx offline cache |
+| `server/`                   | Rust workspace (12 crates), migrations, settings, SQLx offline cache |
 | `web/`                      | Vue 3 + TypeScript SPA (Vite, Pinia, Vuetify)                        |
+| `android/`                  | Native Android app (Kotlin, Jetpack Compose)                         |
 | `compose.yml`               | Podman/Docker stack for testing container-specific changes           |
 | `cloud-compose/compose.yml` | Compose file attached to GitHub releases, used in production         |
 | `cloud-compose/monitoring/` | Optional observability stack: Loki, Alloy config, Grafana dashboards |
 | `.github/workflows/`        | Rust CI, Web CI, frontend perf gate, release images, GitHub Pages    |
 | `scripts/`                  | Windows helpers (start Postgres, copy app data into a Podman volume) |
 
-### Server crates
+## Cross-cutting rules
 
-- `apps/photos_app` — the binary used by Docker and the integration tests: runs API + worker scaler in one
-  process (toggle with `--no-api`, `--no-scaler`, `--no-scheduler`).
-- `apps/api` — axum HTTP API. Routers/handlers in `src/routes/<domain>/`, wiring in `src/routes/mod.rs`.
-- `apps/worker` — job executor. Dispatch table: `src/handlers/mod.rs` (`JobType` → handler module).
-- `apps/worker_scaler` — spawns/retires worker processes from queued job demand and system memory
-  (`config/settings.yaml` → `scaler.profiles`).
-- `libs/common_services` — business logic (`src/api/<domain>/service.rs` + `interfaces.rs`), DB tables/stores, job
-  queue, `AppError`.
-- `libs/app_state` — settings/constants loading (`config/settings.yaml`, `RP__*` env overrides).
-- `libs/common_types` — shared types and protobuf codegen (`proto/timeline.proto` compiled by `build.rs` via prost).
-- `libs/model_provider`, `libs/ml_analysis` — lazy ONNX model loading and visual analysis (CLIP embeddings, faces,
-  objects, colors).
-- `libs/generate_thumbnails` — AVIF thumbnails, video transcodes, panoramas.
-- `libs/tasks` — scheduled task runner.
-- `test_integration` — end-to-end API/ingest suite.
+### Protobuf schemas are copied between stacks — keep them in sync
 
-## Supporting crates
+Three schemas, copied into every stack that uses them. Keep the copies content-identical; line endings may differ
+(`web/.gitattributes` forces LF under `web/`, the server/android copies are CRLF — don't churn the EOL diff):
 
-The heavy media and ML work lives in separate crates, checked out beside this repo (`../media_analyzer_rs`,
-`../open-clip-rs`, `../face_id-rs`, …) and consumed here as published crates.io versions — there are no `path` or `git`
-dependencies. Fix or extend the behavior there, bump the version here, and keep the `crates/libs` wrappers thin.
+- `common.proto` — shared types; copies in `server/crates/libs/common_types/proto/`, `web/src/proto/`, and
+  `android/app/src/main/proto/`.
+- `web.proto` — web API messages; copies in `server/crates/libs/common_types/proto/` and `web/src/proto/`.
+- `mobile.proto` — mobile API messages; copies in `server/crates/libs/common_types/proto/` and
+  `android/app/src/main/proto/`.
 
-- `media_analyzer` — metadata/EXIF extraction, resolved timestamps and timezones, offline geolocation, historical
-  weather and sun times; shells out to the `exiftool` binary. Used by `common_services` (ingest, `media_item` tables),
-  `worker` (ingest/takeout handlers), `worker_scaler`, `test_integration`.
-- `exiftool` — ExifTool wrapper for writing tags; orientation and datetime are written through it in
-  `common_services/src/utils.rs` and `generate_thumbnails/src/motion_photo.rs`.
-- `meteostat` — historic weather from weather stations. Not a direct dependency: `media_analyzer` uses it and the
-  result lands in the `weather` table.
-- `open_clip_inference` — CLIP image/text embeddings on ONNX Runtime; drives search and photo clustering. Used by
-  `model_provider` (lazy model loading), `ml_analysis`, `common_services` (search), `api`, `worker`.
-- `face_id` — face detection (boxes, landmarks) plus face embeddings. Used by `ml_analysis`, `common_types` (shared
-  types), `common_services` (faces table), `worker` (`cluster_faces`).
-- `object_detector` — YOLOE-26-seg detection: a tag, pixel mask and box per object, 4000+ object vocabulary. Used by
-  `ml_analysis`, `common_types`, `common_services` (objects table).
-- `material-color-utils` — Material You color: prominent colors from an image and theme palettes generated from a seed
-  color. Used by `ml_analysis` (`color_data.rs`), `app_state` (theme `variant` setting), `common_services`/`api`
-  (theme routes).
-- `panorama-tiler` — turns equirectangular/cylindrical panoramas into multi-resolution cubemap tiles
-  (`generate_thumbnails/src/pano.rs`).
+The server compiles all of them via `common_types`' `build.rs` (protox + prost → `common_types::pb`). The web client
+runs `npm run proto:gen` (ts-proto) and commits `web/src/scripts/types/generated/{common,web}.ts`. Android's protobuf
+Gradle plugin generates at build time — nothing to commit there. When a schema changes, update every copy so they stay
+identical, and never hand-edit generated code.
 
-## Worker job duration reference
+### Adding an API endpoint (spans server + web)
 
-These timings are a reference sample from one stall reproduction on 2026-11-02, on a local Windows setup.
-Two new photo files were copied into the media folder to trigger ingest while the existing collection was present.
-The durations below are elapsed wall-clock time recorded from the job start and completion timestamps; jobs could
-overlap, so these are not measurements of isolated CPU time.
-
-| Job                | Scope                 | Observed duration |
-|--------------------|-----------------------|------------------:|
-| `IngestMetadata`   | One media item        |          42–44 ms |
-| `IngestThumbnails` | One media item        |               5 s |
-| `IngestAnalysis`   | One media item        |         94–143 ms |
-| `ClusterFaces`     | One user's face data  |       34.6–35.5 s |
-| `ClusterPhotos`    | One user's photo data |       24.5–25.7 s |
-
-The ingest jobs process an individual item, while clustering jobs can process a user's broader collection. Their
-durations therefore are not directly comparable. Treat these values as observations from that specific dataset,
-hardware, cache state, and concurrent workload, not as normal limits or service-level expectations. When diagnosing a
-current run, use its own job timestamps and dataset size.
-
-## Job queue and ingest stages
-
-The queue's source of truth is `common_services/src/database/tables/jobs.rs` for `JobType`,
-`JobScope`, phase, and priority; `worker/src/jobs/management.rs` for claiming and lifecycle
-handling; and `job_queue.rs` for enqueue helpers. Dispatch from job type to
-handler is in `worker/src/handlers/mod.rs`.
-
-### Reading queue order and status
-
-- A **path-scoped** job has a `relative_path`. Metadata, thumbnail, analysis, and removal jobs are path-scoped.
-  Their phases are ordered for the same path, so metadata is eligible before thumbnails, and thumbnails before
-  analysis.
-- A **global** job has no `relative_path`. It is phase-gated against all active jobs. A global job at phase 45 waits
-  while a lower-phase active job exists, even if that job belongs to another user.
-- A path job is also gated by the minimum active global phase. A global job can therefore temporarily hold later
-  per-file stages while it runs.
-- `phase` is an eligibility barrier; lower numbers run first. `priority` breaks ties among eligible jobs; lower
-  priority numbers are selected first. Jobs in the same phase can run concurrently.
-- For phase limits, the worker considers running jobs and queued jobs whose `scheduled_at` is due. A queued job
-  scheduled for a future retry does not hold the phase barrier.
-- Queue eligibility is implemented in two places: `worker/src/jobs/management.rs::claim_next_job`
-  claims a job, while `worker_scaler/src/demand.rs::get_demand` counts jobs the scaler considers
-  available. Both queries duplicate the active-job set and the global/path phase checks. Keep those predicates in sync
-  when changing queue eligibility.
-- `DependencyReschedule` puts a job back in `queued` with exponential backoff (capped at two hours). It is cancelled
-  after 20 dependency attempts. Use it for prerequisites that can eventually finish, not as a permanent wait state.
-
-Job type values are PostgreSQL enum values: add them to `JobType` and add a new migration under `server/migrations`.
-
-### Per-item ingest meaning
-
-`enqueue_full_ingest` and `bulk_enqueue_full_ingest` enqueue metadata, thumbnail, and analysis jobs for each file.
-These jobs may all be present in the queue at once; phase and path rules enforce their order. They form the stages
-of one file's ingest pipeline.
-
-- **`IngestMetadata` (phase 20)** stores the media row and extracted metadata, and links album IDs from the job
-  payload. Once metadata jobs finish across the library, users can browse the timeline and albums, Explore, Map, and
-  view, download, and share items. This supports roughly 90% of normal browsing use.
-- **`IngestThumbnails` (phase 30)** creates pre-generated thumbnails and related assets, then updates thumbnail
-  status. The UI can render a requested thumbnail on demand while its pre-generated version is being prepared.
-- **`IngestAnalysis` (phase 40)** stores embeddings and model-derived results. As analysis completes, embeddings
-  support semantic search, clustering, and Find Similar; face detections feed `ClusterFaces`; object tags support search
-  suggestions and cluster naming.
-
-`IngestMetadata` completion registers the item and makes it available in the UI. Once metadata has completed for a
-batch, its items are ready for browsing while thumbnail generation and visual analysis continue in the background.
-
-A terminal `IngestMetadata` failure (a corrupt file) records the path in `failed_ingest` and cancels that file's
-thumbnail and analysis jobs; scans skip those paths, and `IngestAnalysis` returns `Cancelled` when no metadata job is
-queued or running. A later successful ingest or removal deletes the row.
+Router + handler in `server/crates/apps/api/src/routes/<domain>/`, logic in
+`common_services/src/api/<domain>/`, a service function in `web/src/scripts/services/`, and a type in
+`web/src/scripts/types/api/`. If the endpoint is hot (timeline, search, albums, people, camera, explore, storage),
+consider the protobuf path (`Protobuf<T>` responses decoded with ts-proto in `web/src/scripts/services`).
 
 ### Mobile uploads are invisible until `IngestMetadata` commits
 
@@ -146,186 +64,32 @@ batch. Any "has the server got it yet" check therefore has to retry with backoff
 post-upload poll); a single sync right after the upload always misses. The same hash is the cross-device dedupe key, so
 it also gates `PassTwoReconciler` merging a `LOCAL_ONLY` row into the server item.
 
-Production deployment is not built here: the `compose-services` repo (`stacks/photos/compose.yml`) runs the published
-`ghcr.io/ruurdbijlsma/photos-server` and `photos-web` images and joins the external `proxy-net`. The root `compose.yml`
-builds from source and is used to test Podman/Docker-specific behavior; typical development runs the backend and web
-directly on the host.
+## Docker, compose & monitoring
 
-## Prerequisites
-
-- Rust stable (edition 2024; Docker builds with Rust 1.98)
-- Node 20.19+ or 22.12+ with npm (lockfile: `web/package-lock.json`)
-- PostgreSQL 18 with pgvector (Podman/Docker is fine)
-- `exiftool`, `ffmpeg`, `protoc`, `sqlx-cli`, `nasm`, plus libheif and ONNX Runtime native libs — see `server/README.md`
-  for Windows (vcpkg libheif) and Linux installs.
-
-## Setup
-
-Backend (from `server/`):
-
-```powershell
-cd server
-cp example.env .env          # DATABASE_URL + RP__SECRETS__JWT
-./scripts/start_postgres.ps1 # Podman: pgvector on localhost:5432, photos_user/dev-password, db "photos"
-cargo sqlx migrate run       # optional; the binaries also run migrations on startup
-./scripts/recreate_db.ps1    # or: drop/recreate/migrate the dev db and seed the dev user
-```
-
-`config/settings.yaml` is resolved relative to the current directory, so run binaries from `server/`, not the repo
-root. Override any setting with `RP__SECTION__KEY` env vars (`__` = nesting), e.g.
-`RP__SCALER__PROFILES__LIGHT__MAX_WORKERS=5`; Docker uses this to point media/app data at `/media` and `/app_data`.
-ML models are downloaded from Hugging Face on first use into `<app_data>/cache/huggingface`.
-
-Frontend (from `web/`):
-
-```powershell
-cd web
-npm ci
-npm run dev   # http://localhost:5173; proxies /api, /thumbnails, /hosted to 127.0.0.1:5272
-```
-
-## Build and run
-
-GENERALLY when running, use release profile, otherwise crates like `image` slow down and tests/running takes minutes
-instead of seconds. Also using release profile will take advantage of incremental compilation, since I do all
-runs/builds with release.
-
-Always stop a server as soon as it is no longer needed. One started from OpenCode cannot be stopped from the UI, and a
-running `photos_app` locks `target/release/photos_app.exe`, so cargo cannot relink it.
-
-```powershell
-# Backend (all from server/)
-cargo run -p photos_app                       # full stack in one process
-cargo run -p api -- --no-scheduler            # API only
-cargo run -p worker -- --exclude <job_type>   # worker only
-cargo build --release -p photos_app           # release binary
-just setup | just run api | just check        # justfile shortcuts (see server/justfile)
-
-# Frontend (from web/)
-npm run dev          # Vite dev server
-npm run build        # type-check + build (run-p lint:type-check build-only)
-npm run build-only   # build without type-check
-npm run preview      # serve dist/ on :4173, proxies to :5272
-```
-
-Docker: `docker compose up -d` needs `MEDIA_LOCATION` and `JWT_SECRET` in the root `.env`; the UI is on port 9475.
-Development can also use `podman` instead of docker.
-To run the optional observability stack alongside it: `docker compose --profile monitoring up -d` (Grafana is on port
-9476; dev login `admin` / `kibbeling`). The monitoring config is baked into dedicated images (`photos-loki`,
-`photos-alloy`, `photos-grafana`), so no extra files are needed beside `compose.yml`.
-
-## Testing
-
-Only tests that really matter are the integration tests.
-
-```powershell
-# Fast loop, no database or models needed (from server/):
-cargo fmt --all -- --check
-cargo clippy --all-features
-
-# End-to-end suite (from server/): creates and drops database "test_db", starts photos_app in-process,
-# copies crates/test_integration/assets/media_dir, needs local Postgres, exiftool and model downloads.
-cargo test -p test_integration -- --nocapture
-
-# Local full run (release profile + dynamically loaded ONNX Runtime; CI runs no tests at all)
-# Takes about 1 minute to complete (runtime). ML models are cached so no re-download required.
-just test    # = cargo test --profile release --features load-dynamic -- --nocapture
-
-# Benchmarks (need a populated local DB; from server/)
-cargo bench --bench system_bench --features load-dynamic
-cargo bench --bench timeline_benchmark --features load-dynamic
-```
-
-Don't pipe `just test` through `Select-Object -Last N` to inspect a failure: the failing assertion is truncated
-away and the pipeline's exit code can mask the test's. Capture the whole run (`just test *> test-output.log`) and
-search the file.
-
-Without `DATABASE_URL`, `cargo build`/`clippy` resolve SQL through the committed `.sqlx` cache, so SQL that has no
-cache entry fails to compile until you point `DATABASE_URL` at a migrated dev DB.
-
-The web app has no unit-test suite. Frontend performance is guarded by `web/tests/perf` (Playwright):
-
-```powershell
-cd web
-npm run build-only
-npm run preview   # terminal A, proxies /api to a running backend on :5272
-npm run perf      # terminal B: 5 measured runs, writes tests/perf/results/<date>_<branch>_<sha>.json
-```
-
-Commit that JSON file - CI's perf gate rejects PRs touching `web/**` without a new result file and compares it to the
-newest result on `main`. Details: `web/tests/perf/README.md`.
-
-Only run `npm run perf` on Ruurd's main PC: the baseline numbers are hardware-specific. On any other machine or agent
-sandbox, skip the perf run and tell Ruurd the perf-gate result file still needs to be recorded on his main PC.
-
-### Browser testing
-
-If you want to to check a UI change in the actual browser: make sure the backend & vite dev server are running,
-then open `http://localhost:5173`.
-
-- Log in through the form. A `fetch('/api/auth/login')` from the page sets cookies but not the SPA's session, and every
-  navigation bounces back to `/login`. The endpoint also rate-limits (429 after a few tries), so log in once and keep
-  the tab.
-- Vuetify inputs ignore `input.value = ...`: write through the native setter and dispatch
-  `new Event('input', { bubbles: true })`, otherwise the model never updates. The email field is `type="text"` with
-  `autocomplete="email"`, so `input[type=email]` finds nothing.
-- `click` takes a `ref` from a snapshot, so for elements you found by class or aria-label, click them from `evaluate`:
-  `[...document.querySelectorAll('.edit-button')].forEach((b) => b.click())`.
-- Screenshots fail unless the tab is focused and its window is visible; call `tabs.focus` first.
-- Deep-link the viewer with `/view/<mediaItemId>`.
-- A freshly started Vite server can re-optimises dependencies and reload once or twice, which drops in-memory auth and
-  logs you out. Load a page, let it settle, then start clicking.
-- There are no `data-testid` attributes: selectors are CSS classes and visible text (`Extra info`, `Remove location`),
-  so re-read the DOM before asserting on it.
-
-## Linting and formatting
-
-Run linting whenever you want. Never revert auto formatting changes.
-
-```powershell
-# Backend (from server/)
-just fmt     # cargo fmt --all
-just clippy  # --all-features --tests --benches, clippy::pedantic + nursery denied
-
-# Frontend (from web/)
-npm run lint
-```
-
-`./scripts/all.ps1` is not a plain lint: it ends with `cargo sqlx prepare` (see the SQLx rule below) and also runs
-`cargo doc`. Only run it when you want those side effects.
-
-## Code style
-
-- **Rust**: `rustfmt` with `max_width = 100` (`server/.rustfmt.toml`). Clippy `pedantic` + `nursery` are errors. Every
-  production crate has `#![deny(clippy::unwrap_used)]` — return `Result`/`Option` and use `?`; each crate's `lib.rs`
-  lists deliberate allow-lists (e.g. `large_futures`, lossy casts), but only for lints that are reasonable to ignore
-  crate-wide. Avoid panics, but in tests, or some exception cases, we can use `expect("..")`. Never `unwrap()`.
-- **API layering**: keep `apps/api/src/routes/**` handlers thin; put logic and request/response DTOs in
-  `common_services/src/api/<domain>/`, and SQL in `common_services/src/database/{tables,stores}`. HTTP failures go
-  through `AppError`.
-- **SQLx**: queries are compile-time checked. Before creating a merge request, regenerate the offline cache against a
-  live DB (`./scripts/update_sqlx.ps1`, i.e. `cargo sqlx prepare --workspace`) and commit `server/.sqlx/`; CI builds
-  with `SQLX_OFFLINE=true`. Otherwise the CI can't pass. It's not needed to `update_sqlx` more often than that, it'll
-  just waste time to run it for every change/commit. As an AI, generally, you never run this, unless explicitely asked,
-  or when asked to prepare for a MR.
-- **Web**: Prettier — no semicolons, single quotes, 100 columns, 2-space indent. Use the `@/` alias for `src/`. API
-  access lives in `src/scripts/services/*` (shared axios client with refresh queue), state in Pinia stores
-  (`src/scripts/stores`), hand-written DTOs in `src/scripts/types/api`, components/views in `src/vues`.
-- **Protobuf**: `server/crates/libs/common_types/proto/timeline.proto` is compiled into Rust (`common_types::pb`);
-  `web/src/proto/timeline.proto` is the same schema for ts-proto. Change both, run `npm run proto:gen`, and commit
-  `web/src/scripts/types/generated/timeline.ts`. Never hand-edit generated code.
-
-## Adding features
-
-- **API endpoint**: router + handler in `apps/api/src/routes/<domain>/`, logic in `common_services/src/api/<domain>/`,
-  a service function in `web/src/scripts/services/`, and a type in `web/src/scripts/types/api/`. If the endpoint is
-  hot (timeline, search, albums, people, camera, explore, storage), consider the protobuf path (`Protobuf<T>` responses
-  decoded with ts-proto in `web/src/scripts/services`).
-- **Job type**: add the variant to `common_services/src/database/tables/jobs.rs`, assign its scope, phase, and
-  priority, add a handler module under `apps/worker/src/handlers/`, and wire it in `handlers/mod.rs`. `JobType` is a
-  PostgreSQL enum, so add a new migration under `server/migrations` with `ALTER TYPE job_type ADD VALUE ...`.
-- **Setting**: add the field to `app_state` (`raw_settings.rs` + `settings.rs`) and to `config/settings.yaml`; expose it
-  through the frontend settings/admin API if users should change it at runtime.
+- Production deployment is not built here: the `compose-services` repo (`stacks/photos/compose.yml`) runs the published
+  `ghcr.io/ruurdbijlsma/photos-server` and `photos-web` images and joins the external `proxy-net`. The root `compose.yml`
+  builds from source and is used to test Podman/Docker-specific behavior; typical development runs the backend and web
+  directly on the host.
+- `docker compose up -d` needs `MEDIA_LOCATION` and `JWT_SECRET` in the root `.env`; the UI is on port 9475.
+  Development can also use `podman` instead of docker.
+- To run the optional observability stack alongside it: `docker compose --profile monitoring up -d` (Grafana is on port
+  9476; default login `admin` / `admin` — set your own `GRAFANA_ADMIN_PASSWORD` before exposing it). The monitoring
+  config is baked into dedicated images (`photos-loki`,
+  `photos-alloy`, `photos-grafana`), so no extra files are needed beside `compose.yml`.
+- Compose files are duplicated: the root `compose.yml` bind-mounts `./cloud-compose/monitoring/...` for local testing,
+  while `cloud-compose/compose.yml` uses the published `photos-loki`/`photos-alloy`/`photos-grafana` images with config
+  baked in. Keep services and env variables in sync across both and list defaults in `example.env`.
+- In the optional monitoring stack (`--profile monitoring`), Grafana connects to the compose database service
+  (`database:5432`), not the standalone host dev Postgres. Grafana's datasource provisioning expands `$__env{...}`
+  without escape syntax, so avoid `$` in `POSTGRES_PASSWORD`.
+- Backend logs are written as daily rolling JSON files to `<app_data>/logs/photos.YYYY-MM-DD.log` (settings:
+  `logging.file.*`). Alloy tails them read-only and pushes to Loki, where Grafana queries them with
+  `{job="photos-backend"} | json`.
+- `tower_http::trace::DefaultOnResponse` logs request latency formatted as `"X ms"` with a space. Loki's Go duration
+  parser (`duration_seconds()`) fails on spaces with `SampleExtractionErr`. In LogQL, unwrap it using regex:
+  `| regexp `"latency":\s*"(?P<latency_ms>\d+)\s*ms"` | unwrap latency_ms | __error__=""`.
+- When aggregating access logs by `span.uri` with `sum by (uri)`, filter with `| uri != ""` first so log entries without
+  an active span do not group into an untitled series named `"Value"`.
 - **Dashboard / Grafana panel / Alerting**: the dashboard model is in
   `cloud-compose/monitoring/grafana/dashboards/photos-logs.json`
   and is provisioned read-only (`allowUiUpdates: false`, polling every 30s) — edit the JSON file directly. Adding new
@@ -346,7 +110,9 @@ npm run lint
   machine requires it, so breakage that only appears under `--features load-dynamic` passes CI too. `just test` + `just
   clippy` locally are the real gate.
 - `Web CI` (`web-quality.yml`): `npm ci`, `lint:oxlint`, `lint:eslint`, `build`, `prettier:check`.
-- `Frontend Performance Regression` (`perf-gate.yml`): every PR touching `web/**` must add a perf result file.
+- `Frontend Performance Regression` (`perf-gate.yml`): PRs touching `web/**` should add a perf result file — but the
+  gate is hardware-specific (only meaningful on Ruurd's PC, see `web/AGENTS.md`) and optional in CI, so skip it on
+  other hardware.
 - Releases publish multi-arch Docker images (server, web, and three monitoring images: loki, alloy, grafana) and attach
   `cloud-compose/compose.yml` + `example.env`; `pages.yml` deploys the web client as a demo (built with
   `GITHUB_PAGES=true`).
@@ -354,78 +120,7 @@ npm run lint
   `refactor:`, `docs:`, `perf:`) - follow that. Keep committed artifacts in sync (`.sqlx/`, generated proto, perf
   result) in the same PR as the change that caused them.
 
-## Frontend
-
-When adding an alert, confirm, prompt style UI feature, use the `dialogStore`. For snackbars, use the `snackbarStore`.
-If something requires a refresh of whatever data is visible on screen, use the `refreshStore`, for example, trashing a
-media item. This requires whatever UI the user is viewing to update incase the media item is there. So you do
-refreshStore.counter++. When implementing a browseable UI element that would benefit from the refresh function, make
-sure to use the `useRefreshFunction.ts`.
-
-## Gotchas
-
-- **Tokio runtime responsiveness**: `photos_app` runs the API, worker scaler, and worker tasks together.
-  Synchronous CPU or blocking work called from an `async fn` still occupies a Tokio worker and can delay unrelated
-  API requests; this includes synchronous methods in dependency crates. Move substantial work such as HDBSCAN,
-  ONNX inference, and image decoding/processing to `tokio::task::spawn_blocking` or a dedicated bounded pool. Keep
-  async database and network operations outside the blocking closure, audit every call site (including scheduled
-  jobs), and bound concurrent CPU work when needed to avoid oversubscribing the machine.
-- Run backend commands from `server/` — `config/settings.yaml` and `migrations/` are resolved from the CWD.
-- SQL is compile-time checked: `just` exports `DATABASE_URL`, so queries are validated against the dev DB — after a
-  migration or a new query, a stale schema means the crate won't compile. Recreate the dev DB freely:
-  `./scripts/recreate_db.ps1` drops it, migrates and re-seeds the dev user, and there is never data worth keeping.
-  `./scripts/disconnect_postgres.ps1` clears blocking connections.
-- The integration suite is destructive to the `test_db` database and slow on first run (model downloads).
-- `--features load-dynamic` requires `ORT_DYLIB_PATH` pointing at `onnxruntime`; the default build links it statically.
-- In Docker the backend runs only `photos_app`; do not start `api`/`worker` as separate containers.
-- There is no file watcher: files added or deleted on disk outside the app are picked up by the daily `Scan` job or a
-  manual scan, not immediately.
-- Thumbnails and the Hugging Face cache live under `app_data/` (gitignored). The API serves them at `/thumbnails` and
-  `/hosted` when `api.serve_static_assets` is true; nginx does it in compose.
-- Manual API poking: Bruno collection in `server/bruno/ruurd_photos`. The first `POST /api/auth/register` on an empty
-  DB needs no invite and creates the admin user; every later registration needs an invite token. After
-  `recreate_db.ps1` a dev user already exists (`common_types::dev_constants` — `ruurd@example.com` / `kibbeling`), so
-  `POST /api/auth/login` is the quick path; it sets the auth cookies. `/api/health` is public.
-- On Windows, `load-dynamic` is required. Default bundled onnxruntime is not recent enough.
-- ML models download into `<app_data>/cache/huggingface` on first use. When running the backend manually, point
-  `RP__INGEST__APP_DATA_FOLDER` at the existing app-data folder (or copy its Hugging Face cache) rather than a fresh
-  temp folder, otherwise startup blocks for minutes downloading multi-GB models.
-- Supporting crates are pulled from crates.io by version. To try an unpublished change, publish and bump the version
-  here (each version is repeated across several `apps/*` and `libs/*` manifests, so update all of them), or add a
-  temporary `[patch.crates-io]` entry in `server/Cargo.toml` — remove it (and the `Cargo.lock` churn) before the MR.
-- A dependency that links ONNX Runtime must have `load-dynamic` forwarded through its wrapper crate and every app that
-  pulls it in (`ml_analysis`, `model_provider`, `common_types`, `common_services`, `tasks`, `api`, `worker`,
-  `photos_app`); `just check` runs clippy with `--all-features`, so a missing forward fails linting, not only tests.
-- In the optional monitoring stack (`--profile monitoring`), Grafana connects to the compose database service
-  (`database:5432`), not the standalone host dev Postgres. Grafana's datasource provisioning expands `$__env{...}`
-  without escape syntax, so avoid `$` in `POSTGRES_PASSWORD`.
-- Backend logs are written as daily rolling JSON files to `<app_data>/logs/photos.YYYY-MM-DD.log` (settings:
-  `logging.file.*`). Alloy tails them read-only and pushes to Loki, where Grafana queries them with
-  `{job="photos-backend"} | json`.
-- `tower_http::trace::DefaultOnResponse` logs request latency formatted as `"X ms"` with a space. Loki's Go duration
-  parser (`duration_seconds()`) fails on spaces with `SampleExtractionErr`. In LogQL, unwrap it using regex:
-  `| regexp `"latency":\s*"(?P<latency_ms>\d+)\s*ms"` | unwrap latency_ms | __error__=""`.
-- When aggregating access logs by `span.uri` with `sum by (uri)`, filter with `| uri != ""` first so log entries without
-  an active span do not group into an untitled series named `"Value"`.
-- Compose files are duplicated: the root `compose.yml` bind-mounts `./cloud-compose/monitoring/...` for local testing,
-  while `cloud-compose/compose.yml` uses the published `photos-loki`/`photos-alloy`/`photos-grafana` images with config
-  baked in. Keep services and env variables in sync across both and list defaults in `example.env`.
-- Location/orientation edits are file writes, not DB writes: they go through `common_services/src/utils.rs`
-  (`write_media_gps`, `remove_media_gps`, `write_exif_orientation`) and exiftool, then `reprocess_media_item`.
-- The API binds `0.0.0.0` (IPv4) while Vite binds `localhost` (IPv6): the backend answers on `http://127.0.0.1:5272` and
-  the web client on `http://localhost:5173`. The other pairing hangs or is refused, which looks like a dead server.
-- If there's a backend process running that you didn't start, feel free to end it if you need to try changes. The
-  host has no `psql`; query the dev database with `podman exec photos-db-dev psql -U photos_user -d photos -c "…"`.
-- `just test` rewrites the tracked model cache `crates/test_integration/assets/static-cache/tag-vocab/*.bin`, so it
-  shows
-  up as a modified binary after every suite run. Drop it from the diff (`git checkout -- <file>`) unless the model
-  actually changed.
-
-# AGENT.md todo:
-
-* where caching is used, for example in ingest jobs
-* worker scaler logic and different profiles (profiles aren't that useful any more now that i have the model manager)
-
 # Keeping AGENTS.md in sync
 
-If you change anything described in the AGENTS.md file, then also update this file to keep it in sync. 
+If you change anything described in an AGENTS.md file (this root file or a per-directory one), update the relevant
+file(s) to keep them in sync.
