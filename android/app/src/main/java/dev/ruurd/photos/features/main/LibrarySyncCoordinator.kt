@@ -1,6 +1,5 @@
 package dev.ruurd.photos.features.main
 
-import android.util.Log
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.state.BootstrapState
 import dev.ruurd.photos.domain.model.MediaAccessState
@@ -25,6 +24,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import java.io.IOException
 
 /**
@@ -215,12 +215,12 @@ class LibrarySyncCoordinator(
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (error: Exception) {
-                                Log.w(TAG, "Failed to schedule background backup/scan", error)
+                                Timber.w(error, "Failed to schedule background backup/scan")
                             }
                         }
                     }
                     .onFailure { error ->
-                        Log.w(TAG, "Local media scan failed", error)
+                        Timber.w(error, "Local media scan failed")
                     }
                 bootstrapState.onScanSettled()
             } finally {
@@ -242,7 +242,6 @@ class LibrarySyncCoordinator(
     }
 
     private companion object {
-        const val TAG = "LibrarySyncCoordinator"
         const val STARTUP_SYNC_DELAY_MS = 150L
         const val STARTUP_SCAN_DELAY_MS = 500L
     }

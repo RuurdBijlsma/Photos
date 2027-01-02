@@ -38,7 +38,7 @@ val SimilarSeedStripHeight = 75.dp
 
 /**
  * Compact horizontal strip of similarity seed thumbnails (up to 8 tiles, then a `+N` badge) with a
- * clear button, shown below [SearchBarHeader] in similar-search mode. Mirrors the web SearchView's
+ * clear button, shown below [SearchTopBar] in similar-search mode. Mirrors the web SearchView's
  * similar-previews section; [onClear] pops the `SimilarSearchRoute` that owns the seeds.
  */
 @Composable

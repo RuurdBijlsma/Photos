@@ -168,16 +168,17 @@ fun concentricRadius(outer: Dp, padding: Dp, min: Dp = 8.dp): Dp =
     * **Route Rule:** When navigating into `/search`, the detached Search icon-button **disappears** (animated
       scale/fade out).
 
-### 6.3 Daily Cards Carousel *(Future / Defined Look)*
+### 6.3 Daily Cards Carousel
 
 * **Placement:** Full-bleed horizontal `LazyRow` at the top of the timeline above the first month header, with `16.dp`
   horizontal start/end padding and `10.dp`–`12.dp` item spacing so the next card peeks in from the right.
-* **Card Geometry:** Portrait aspect ratio (~`2:3` or `3:4`, width `~150.dp`–`170.dp`), `24.dp` corner radius.
+* **Card Geometry:** Portrait aspect ratio (~`2:3` or `3:4`, `156.dp × 220.dp`), `24.dp` corner radius.
 * **Overlays:**
     * Bottom vertical dark gradient scrim (`Transparent` → `Color.Black.copy(alpha = 0.72f)`) for legible white text.
     * Title in **Montserrat SemiBold** (`"On This Day"`, `"Location Estimatr"`), 1-line subtitle in **Roboto** (
       `"11 years ago"`, `"Where was this taken?"`).
-    * Subtle `×` dismiss icon in the top-right (`White.copy(alpha = 0.7f)`).
+    * Optional subtle game badge (`Icons.Outlined.Explore`) on `estimatr` cards.
+    * No `×` dismiss button.
 
 ### 6.4 Timeline Grid, Month Grouping & Tile Overlays
 

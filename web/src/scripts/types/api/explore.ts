@@ -26,6 +26,11 @@ export interface ExploreMediaItem {
 
   // Media features
   sizeBytes: number | null
+
+  // Timeline parity
+  ratio: number
+  sortTimestamp: number
+  timezoneOffsetMinutes: number
 }
 
 export interface PaginatedExploreTableResponse {

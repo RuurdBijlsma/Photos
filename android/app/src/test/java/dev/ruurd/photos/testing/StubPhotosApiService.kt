@@ -10,8 +10,11 @@ import dev.ruurd.photos.core.network.dto.AlbumSortField
 import dev.ruurd.photos.core.network.dto.CheckHashesRequestDto
 import dev.ruurd.photos.core.network.dto.CheckHashesResponseDto
 import dev.ruurd.photos.core.network.dto.CreateAlbumRequestDto
+import dev.ruurd.photos.core.network.dto.DailyCardResponseDto
+import dev.ruurd.photos.core.network.dto.HistogramResponseDto
 import dev.ruurd.photos.core.network.dto.MediaItemWithAlbumsDto
 import dev.ruurd.photos.core.network.dto.MergePersonRequestDto
+import dev.ruurd.photos.core.network.dto.PaginatedExploreTableResponseDto
 import dev.ruurd.photos.core.network.dto.ReorderMediaRequestDto
 import dev.ruurd.photos.core.network.dto.SearchFilterRangesDto
 import dev.ruurd.photos.core.network.dto.SmallUserDto
@@ -23,11 +26,15 @@ import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemResponseDto
 import dev.ruurd.photos.core.network.dto.UpdatePersonRequestDto
 import dev.ruurd.photos.core.network.dto.UserAlbumDto
+import dev.ruurd.photos.core.network.dto.ValidateMediaRequestDto
+import dev.ruurd.photos.core.network.dto.VisitedLocationDto
 import dev.ruurd.photos.core.network.proto.FullAlbumMediaResponse
 import dev.ruurd.photos.core.network.proto.FullCameraPhotosResponse
 import dev.ruurd.photos.core.network.proto.FullPersonMediaResponse
 import dev.ruurd.photos.core.network.proto.ListCameraResponse
 import dev.ruurd.photos.core.network.proto.ListPeopleResponse
+import dev.ruurd.photos.core.network.proto.LocationDetailsResponse
+import dev.ruurd.photos.core.network.proto.MapPhotosResponse
 import dev.ruurd.photos.core.network.proto.OrderedMediaResponse
 import dev.ruurd.photos.core.network.proto.SearchResponse
 import dev.ruurd.photos.core.network.proto.SearchSuggestionsResponse
@@ -44,6 +51,12 @@ open class StubPhotosApiService : PhotosApiService {
     override suspend fun getMe(): Response<ResponseBody> = Response.success(null)
 
     override suspend fun getTimelineSync(since: Long?): Response<TimelineSyncResponse> = Response.success(TimelineSyncResponse.getDefaultInstance())
+
+    override suspend fun getGeoPhotos(
+        startDate: String?,
+        endDate: String?,
+        includeTimestamps: Boolean,
+    ): Response<MapPhotosResponse> = Response.success(MapPhotosResponse.getDefaultInstance())
 
     override suspend fun getMediaItem(cloudId: String): Response<MediaItemWithAlbumsDto> = Response.success(MediaItemWithAlbumsDto())
 
@@ -176,4 +189,23 @@ open class StubPhotosApiService : PhotosApiService {
     ): Response<SearchSuggestionsResponse> = Response.success(SearchSuggestionsResponse.getDefaultInstance())
 
     override suspend fun getRandomSearchSuggestion(): Response<String> = Response.success("")
+
+    override suspend fun getVisitedPlaces(): Response<List<VisitedLocationDto>> = Response.success(emptyList())
+
+    override suspend fun getLocationDetails(locationKey: String): Response<LocationDetailsResponse> = Response.success(LocationDetailsResponse.getDefaultInstance())
+
+    override suspend fun getExploreHistograms(): Response<HistogramResponseDto> = Response.success(HistogramResponseDto())
+
+    override suspend fun getExploreTable(
+        limit: Int?,
+        offset: Int?,
+        sort: List<String>?,
+        includeTotal: Boolean?,
+    ): Response<PaginatedExploreTableResponseDto> = Response.success(PaginatedExploreTableResponseDto())
+
+    override suspend fun getDailyCards(date: String?): Response<List<DailyCardResponseDto>> = Response.success(emptyList())
+
+    override suspend fun validateDailyCardMedia(
+        request: ValidateMediaRequestDto,
+    ): Response<List<String>> = Response.success(emptyList())
 }

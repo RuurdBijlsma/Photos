@@ -55,6 +55,13 @@ internal class ViewerMetadataLoader(
         }
     }
 
+    /** Re-reads the active item's info; used after `ACCESS_MEDIA_LOCATION` is granted. */
+    fun reloadActiveItemInfo() {
+        val state = uiState.value
+        val item = state.items.firstOrNull { it.id == state.activeMediaId } ?: return
+        loadActiveItemInfo(item)
+    }
+
     fun onPageSwitched(newActiveItem: TimelineMediaProjection?) {
         cancelFullResExcept(newActiveItem?.cloudId)
         // Start/join active item fetch before cancelling settleJob so an already-in-flight

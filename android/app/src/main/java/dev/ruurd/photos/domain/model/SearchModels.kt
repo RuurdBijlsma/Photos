@@ -14,10 +14,25 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.Locale
 
 enum class DateFilterGranularity {
     MONTH,
     DAY,
+}
+
+enum class SearchDatePreset(val label: String) {
+    THIS_YEAR("This year"),
+    LAST_YEAR("Last year"),
+    ;
+
+    fun range(today: LocalDate): Pair<LocalDate, LocalDate> {
+        val year = when (this) {
+            THIS_YEAR -> today.year
+            LAST_YEAR -> today.year - 1
+        }
+        return LocalDate.of(year, 1, 1) to LocalDate.of(year, 12, 31)
+    }
 }
 
 @Immutable
@@ -159,6 +174,30 @@ data class SearchFilterRanges(
     val people: ImmutableList<SearchPersonFilter> = persistentListOf(),
     val countries: ImmutableList<SearchCountryFilter> = persistentListOf(),
 )
+
+const val MAX_LANDING_PEOPLE = 20
+
+fun landingPeopleFrom(
+    people: ImmutableList<Person>,
+    max: Int = MAX_LANDING_PEOPLE,
+): ImmutableList<Person> = people
+    .asSequence()
+    .filter { !it.isUnnamed }
+    .take(max)
+    .toList()
+    .toImmutableList()
+
+private val LANDING_MONTH_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)
+
+fun searchMonthLabel(month: YearMonth): String = month.atDay(1).format(LANDING_MONTH_FORMATTER)
+
+fun searchMonthFilter(month: YearMonth): SearchFilters = SearchFilters(
+    startDate = month.atDay(1),
+    endDate = month.atEndOfMonth(),
+)
+
+fun mediaTypeFilters(mediaType: SearchMediaType): SearchFilters = SearchFilters(mediaType = mediaType)
 
 @Immutable
 data class SearchPage(

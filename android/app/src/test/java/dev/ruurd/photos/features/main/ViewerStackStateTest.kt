@@ -2,7 +2,10 @@ package dev.ruurd.photos.features.main
 
 import androidx.compose.runtime.saveable.SaverScope
 import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.core.navigation.MapRoute
 import dev.ruurd.photos.core.navigation.ViewerSource
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,6 +29,17 @@ class ViewerStackStateTest {
         for (source in sources) {
             assertEquals(source, decodeViewerSource(source.encode()))
         }
+    }
+
+    @Test
+    fun `location source round-trips keys containing colons and rejects blank payloads`() {
+        val keys = listOf("place:123", "admin1:NL:Noord-Holland", "country:NL")
+        for (key in keys) {
+            val source = ViewerSource.Location(locationKey = key)
+            assertEquals(source, decodeViewerSource(source.encode()))
+        }
+        assertNull(decodeViewerSource("location:"))
+        assertNull(decodeViewerSource("location:   "))
     }
 
     @Test
@@ -70,6 +84,13 @@ class ViewerStackStateTest {
             sourceCorners = TileCornerRadii.Zero,
             source = ViewerSource.Person(personId = "person-4"),
         )
+        state.open(
+            entryId = "e5",
+            mediaId = "m5",
+            sourceRect = null,
+            sourceCorners = TileCornerRadii.Zero,
+            source = ViewerSource.Map,
+        )
         state.updateActiveMediaId("e4", "m4-latest")
 
         val saved = with(ViewerStackState.Saver) { SaverScope { true }.save(state) }
@@ -79,11 +100,20 @@ class ViewerStackStateTest {
         assertFalse("e2" in restored)
         assertTrue("e3" in restored)
         assertTrue("e4" in restored)
+        assertFalse("e5" in restored)
         assertEquals(ViewerSource.Camera(make = "Make", model = "Model"), restored["e1"]?.source)
         assertFalse(restored["e1"]?.animateOnAppear ?: true)
         assertEquals(ViewerSource.Bin, restored["e3"]?.source)
         assertEquals(ViewerSource.Person(personId = "person-4"), restored["e4"]?.source)
         assertEquals("m4-latest", restored["e4"]?.mediaId)
         assertFalse(restored["e4"]?.animateOnAppear ?: true)
+    }
+
+    @Test
+    fun `map route remains serializable for process-death restore`() {
+        val route = MapRoute(focusLat = 52.1, focusLon = 4.9)
+        assertEquals(route, Json.decodeFromString<MapRoute>(Json.encodeToString(route)))
+        val boundsRoute = MapRoute(focusWest = 19.9, focusSouth = 36.4, focusEast = 26.6, focusNorth = 40.6)
+        assertEquals(boundsRoute, Json.decodeFromString<MapRoute>(Json.encodeToString(boundsRoute)))
     }
 }

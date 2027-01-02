@@ -67,8 +67,11 @@ Set-Location C:\src\vcpkg
 .\bootstrap-vcpkg.bat
 [Environment]::SetEnvironmentVariable('VCPKG_ROOT', 'C:\src\vcpkg', 'User')
 $env:VCPKG_ROOT = 'C:\src\vcpkg'
-& "$env:VCPKG_ROOT\vcpkg.exe" install libheif:x64-windows-static-md
+& "$env:VCPKG_ROOT\vcpkg.exe" install libheif:x64-windows-static
 ```
+
+Use the `x64-windows-static` triplet, not `x64-windows-static-md`: the checked-in `.cargo/config.toml` enables
+`+crt-static`, so the `vcpkg` crate looks for libraries built with the static CRT.
 
 Download the Windows x64 ONNX Runtime package from the [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases),
 extract it, and set its DLL path (adjust the folder if you installed it elsewhere):

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { GeoJSONSource, Map as LibreMap, MapSourceDataEvent } from 'maplibre-gl'
-import type { MapPhotosResponse } from '@/scripts/types/generated/web.ts'
+import type { MapPhotosResponse } from '@/scripts/types/generated/common.ts'
 import type { SimpleTimelineItem } from '@/scripts/types/generated/common.ts'
 import { HEATMAP_CONFIG } from '@/scripts/mapUtils/heatmapConfig.ts'
 import { createPhotosGeoJson, getItemFromProperties } from '@/scripts/mapUtils/mapUtils.ts'

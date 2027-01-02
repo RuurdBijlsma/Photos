@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE daily_card SET shown = true, updated_at = now() WHERE id = ANY($1) AND shown = false",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b3db5e2d927335b6ae475bcc67b675a99b713d2893ab2ff6bbfbc665aef85fa0"
+}

@@ -417,3 +417,50 @@ pub async fn test_update_video_datetime_edits_exif(context: &TestContext) -> Res
 
     Ok(())
 }
+
+pub async fn test_update_gps_rejects_before_orientation(context: &TestContext) -> Result<()> {
+    login(context).await?;
+    let client = &context.http_client;
+
+    let media_item = sqlx::query!(
+        "SELECT id, relative_path FROM media_item WHERE relative_path = $1",
+        "PXL_20250916_155329360.jpg"
+    )
+    .fetch_optional(&context.pool)
+    .await?;
+
+    let Some(item) = media_item else {
+        println!(
+            "Skipping test_update_gps_rejects_before_orientation (fixture photo not ingested)"
+        );
+        return Ok(());
+    };
+
+    let file_path = context.settings.ingest.media_root.join(&item.relative_path);
+    let before = fs::read(&file_path).await?;
+    let update_url = format!(
+        "{}/api/photos/{}/item",
+        context.settings.api.public_url, item.id
+    );
+    let payload = serde_json::json!({
+        "orientation": 6,
+        "gps": { "latitude": 91.0, "longitude": 0.0 }
+    });
+
+    let response = client.put(&update_url).json(&payload).send().await?;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    let item_url = format!(
+        "{}/api/photos/{}/item",
+        context.settings.api.public_url, item.id
+    );
+    let response = client.get(&item_url).send().await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        fs::read(&file_path).await?,
+        before,
+        "invalid GPS must not rewrite the file"
+    );
+
+    Ok(())
+}

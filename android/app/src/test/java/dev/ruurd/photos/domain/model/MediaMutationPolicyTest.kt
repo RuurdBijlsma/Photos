@@ -3,6 +3,7 @@ package dev.ruurd.photos.domain.model
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import dev.ruurd.photos.core.database.entity.UploadStatus
+import dev.ruurd.photos.core.network.dto.GpsEditDto
 import dev.ruurd.photos.core.network.dto.PatchField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -463,5 +464,202 @@ class MediaMutationPolicyTest {
             ),
         )
         assertTrue("details not loaded yet", MediaMutationPolicy.isFindSimilarEnabled(isOnline = true, details = null))
+    }
+
+    @Test
+    fun `location editing requires owned online details on cloud items and permission-gated writable local photos`() {
+        assertTrue(
+            MediaMutationPolicy.canEditLocation(
+                item(),
+                photo,
+                localInfo = null,
+                isOnline = true,
+                hasLocationPermission = false,
+            ),
+        )
+        assertTrue(
+            MediaMutationPolicy.canEditLocation(
+                item(isVideo = true),
+                photo.copy(isVideo = true),
+                localInfo = null,
+                isOnline = true,
+                hasLocationPermission = false,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                item(),
+                photo,
+                null,
+                isOnline = false,
+                hasLocationPermission = true,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                item(),
+                photo.copy(missingSince = "2026-01-01"),
+                null,
+                isOnline = true,
+                hasLocationPermission = true,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                item(),
+                details = null,
+                localInfo = null,
+                isOnline = true,
+                hasLocationPermission = true,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                item(),
+                photo,
+                null,
+                isOnline = true,
+                isOwned = false,
+                hasLocationPermission = true,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                item(),
+                photo,
+                null,
+                isOnline = true,
+                isTransferring = true,
+                hasLocationPermission = true,
+            ),
+        )
+
+        val local = item(
+            id = "local_1",
+            cloudId = null,
+            localContentUri = "content://media/external/images/media/1",
+            syncStatus = SyncStatus.LOCAL_ONLY,
+        )
+        for (mime in listOf("image/jpeg", "image/jpg", "image/png", "image/webp")) {
+            val info = LocalMediaInfo(mimeType = mime)
+            assertTrue(
+                mime,
+                MediaMutationPolicy.canEditLocation(
+                    local,
+                    null,
+                    info,
+                    isOnline = false,
+                    hasLocationPermission = true,
+                ),
+            )
+            assertTrue(mime, MediaMutationPolicy.isLocalLocationWritable(local, info))
+            assertFalse(
+                mime,
+                MediaMutationPolicy.canEditLocation(
+                    local,
+                    null,
+                    info,
+                    isOnline = false,
+                    hasLocationPermission = false,
+                ),
+            )
+        }
+        for (mime in listOf("image/heic", "image/avif", "image/gif")) {
+            assertFalse(
+                mime,
+                MediaMutationPolicy.canEditLocation(
+                    local,
+                    null,
+                    LocalMediaInfo(mimeType = mime),
+                    true,
+                    hasLocationPermission = true,
+                ),
+            )
+            assertFalse(mime, MediaMutationPolicy.isLocalLocationWritable(local, LocalMediaInfo(mimeType = mime)))
+        }
+        val localVideo = local.copy(isVideo = true)
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                localVideo,
+                null,
+                LocalMediaInfo(mimeType = "video/mp4"),
+                true,
+                hasLocationPermission = true,
+            ),
+        )
+        assertFalse(
+            MediaMutationPolicy.canEditLocation(
+                local.copy(localContentUri = null),
+                null,
+                LocalMediaInfo(mimeType = "image/jpeg"),
+                true,
+                hasLocationPermission = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `permission prompt appears only for local-only items without ACCESS_MEDIA_LOCATION`() {
+        val local = item(
+            id = "local_1",
+            cloudId = null,
+            localContentUri = "content://media/external/images/media/1",
+            syncStatus = SyncStatus.LOCAL_ONLY,
+        )
+        assertTrue(MediaMutationPolicy.needsLocationPermission(local, hasLocationPermission = false))
+        assertFalse(MediaMutationPolicy.needsLocationPermission(local, hasLocationPermission = true))
+        assertFalse(MediaMutationPolicy.needsLocationPermission(item(), hasLocationPermission = false))
+        assertFalse(
+            MediaMutationPolicy.needsLocationPermission(
+                item(localContentUri = "content://media/1", syncStatus = SyncStatus.SYNCED),
+                hasLocationPermission = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `gps update request ignores no-ops, sets values, and clears on removal`() {
+        assertNull(MediaMutationPolicy.buildGpsUpdateRequest(null, null, null, null))
+        assertNull(MediaMutationPolicy.buildGpsUpdateRequest(52.0, 4.0, 52.0, 4.0))
+
+        val add = MediaMutationPolicy.buildGpsUpdateRequest(null, null, 52.3676, 4.9041)!!
+        assertEquals(PatchField.Value(GpsEditDto(52.3676, 4.9041)), add.gps)
+        assertEquals(PatchField.Ignore, add.userCaption)
+        assertEquals(PatchField.Ignore, add.timezoneOffsetSeconds)
+        assertNull(add.takenAtLocal)
+
+        val edit = MediaMutationPolicy.buildGpsUpdateRequest(52.0, 4.0, 53.0, 5.0)!!
+        assertEquals(PatchField.Value(GpsEditDto(53.0, 5.0)), edit.gps)
+
+        val remove = MediaMutationPolicy.buildGpsUpdateRequest(52.0, 4.0, null, null)!!
+        assertEquals(PatchField.SetNull, remove.gps)
+
+        assertTrue(
+            runCatching {
+                MediaMutationPolicy.buildGpsUpdateRequest(null, null, 91.0, 4.0)
+            }.isFailure,
+        )
+        assertTrue(
+            runCatching {
+                MediaMutationPolicy.buildGpsUpdateRequest(null, null, 52.0, null)
+            }.isFailure,
+        )
+    }
+
+    @Test
+    fun `coordinate validation and cardinal formatting match the picker contract`() {
+        assertTrue(MediaMutationPolicy.isValidCoordinates(90.0, 180.0))
+        assertTrue(MediaMutationPolicy.isValidCoordinates(-90.0, -180.0))
+        assertTrue(MediaMutationPolicy.isValidCoordinates(0.0, 0.0))
+        assertFalse(MediaMutationPolicy.isValidCoordinates(90.0001, 0.0))
+        assertFalse(MediaMutationPolicy.isValidCoordinates(0.0, -180.0001))
+        assertFalse(MediaMutationPolicy.isValidCoordinates(Double.NaN, 0.0))
+        assertFalse(MediaMutationPolicy.isValidCoordinates(0.0, Double.POSITIVE_INFINITY))
+
+        assertEquals("52.3676° N, 4.9041° E", MediaMutationPolicy.formatCardinalCoordinates(52.3676, 4.9041))
+        assertEquals("33.8688° S, 151.2093° E", MediaMutationPolicy.formatCardinalCoordinates(-33.8688, 151.2093))
+        assertEquals("40.7128° N, 74.0060° W", MediaMutationPolicy.formatCardinalCoordinates(40.7128, -74.006))
+        assertEquals("0.0000° N, 0.0000° E", MediaMutationPolicy.formatCardinalCoordinates(0.0, 0.0))
+        assertNull(MediaMutationPolicy.formatCardinalCoordinates(Double.NaN, 0.0))
     }
 }

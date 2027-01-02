@@ -23,6 +23,7 @@ data class DateRangeSelection(
 data class MonthTimelineBucket(
     val month: YearMonth,
     val hasMedia: Boolean,
+    val count: Int = if (hasMedia) 1 else 0,
 )
 
 object DateRangeFilterHelpers {
@@ -37,26 +38,45 @@ object DateRangeFilterHelpers {
     private fun dayMonthYearFormatter(): DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
 
     /**
-     * Builds a contiguous list of months from the earliest to latest entry in [availableMonths],
-     * marking months present in [availableMonths] with `hasMedia = true` and gap months with `false`.
+     * Builds a contiguous list of months from the earliest to latest month in [availableMonths]
+     * (falling back to non-zero entries in [monthCounts] when [availableMonths] is empty).
      *
-     * Note: `/api/search/params` only returns distinct month dates (no per-month photo counts),
-     * so these buckets represent month presence/gaps rather than counts.
+     * When [monthCounts] contains positive values, each bucket carries its real photo count;
+     * otherwise buckets fall back to presence (`count = 1`) vs gap (`count = 0`).
      */
-    fun buildMonthTimeline(availableMonths: List<YearMonth>): List<MonthTimelineBucket> {
-        if (availableMonths.isEmpty()) return emptyList()
+    fun buildMonthTimeline(
+        availableMonths: List<YearMonth>,
+        monthCounts: Map<YearMonth, Int> = emptyMap(),
+    ): List<MonthTimelineBucket> {
+        val hasCounts = monthCounts.values.any { it > 0 }
         val distinct = availableMonths.toSet()
-        val minMonth = availableMonths.minOrNull() ?: return emptyList()
-        val maxMonth = availableMonths.maxOrNull() ?: return emptyList()
+        val boundsSource = when {
+            distinct.isNotEmpty() -> distinct
+            hasCounts -> monthCounts.filterValues { it > 0 }.keys
+            else -> return emptyList()
+        }
+        val minMonth = boundsSource.minOrNull() ?: return emptyList()
+        val maxMonth = boundsSource.maxOrNull() ?: return emptyList()
 
         val result = ArrayList<MonthTimelineBucket>()
         var cursor = minMonth
         while (!cursor.isAfter(maxMonth)) {
-            result.add(MonthTimelineBucket(month = cursor, hasMedia = cursor in distinct))
+            val count = if (hasCounts) {
+                (monthCounts[cursor] ?: 0).coerceAtLeast(0)
+            } else if (cursor in distinct) {
+                1
+            } else {
+                0
+            }
+            val hasMedia = if (hasCounts) count > 0 else cursor in distinct
+            result.add(MonthTimelineBucket(month = cursor, hasMedia = hasMedia, count = count))
             cursor = cursor.plusMonths(1)
         }
         return result
     }
+
+    /** Formats a timeline boundary month like `"Dec 2000"`. */
+    fun formatBoundMonthLabel(month: YearMonth): String = month.atDay(1).format(monthYearFormatter())
 
     /** Clamps and converts a month index into a [YearMonth], or `null` if [timeline] is empty. */
     fun indexToYearMonth(timeline: List<MonthTimelineBucket>, index: Int): YearMonth? {

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE media_item SET thumbnails_status = $2::text::ingest_stage_status, analysis_status = $3::text::ingest_stage_status WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "90e64d16214ec77981d6f857e257bae0841fdf634f7e4eb51011de93a0d6f62e"
+}

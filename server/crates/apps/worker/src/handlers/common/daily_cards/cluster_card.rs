@@ -44,9 +44,9 @@ impl DailyCardGenerator for ClusterCardGenerator {
             return Ok(());
         }
 
-        // Delete all cluster daily_cards for this user
+        // Delete only unclaimed cluster daily_cards so today's claimed cards stay consistent
         sqlx::query!(
-            "DELETE FROM daily_card WHERE user_id = $1 AND card_type = 'cluster'",
+            "DELETE FROM daily_card WHERE user_id = $1 AND card_type = 'cluster' AND card_date IS NULL AND shown = false",
             user_id
         )
         .execute(&mut **tx)

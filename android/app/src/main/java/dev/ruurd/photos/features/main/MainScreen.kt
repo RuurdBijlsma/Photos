@@ -12,10 +12,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,18 +24,13 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,10 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -73,10 +63,14 @@ import dev.ruurd.photos.domain.model.CreateAlbumOutcome
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.SyncState
+import dev.ruurd.photos.domain.model.VisitedPlace
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.features.albums.AlbumPickerActions
 import dev.ruurd.photos.features.albums.AlbumPickerUiState
+import dev.ruurd.photos.features.explore.EXPLORE_BROWSER_LEADING_ITEM_COUNT
+import dev.ruurd.photos.features.explore.ExploreScreen
+import dev.ruurd.photos.features.explore.ExploreViewModel
 import dev.ruurd.photos.features.folders.CollectionsTabContent
 import dev.ruurd.photos.features.main.components.AvatarMenuSheet
 import dev.ruurd.photos.features.main.components.FloatingBottomNav
@@ -87,6 +81,7 @@ import dev.ruurd.photos.features.main.components.PhotosTopBarHeight
 import dev.ruurd.photos.features.main.components.TopBarVisibilityState
 import dev.ruurd.photos.features.main.components.rememberPullToRefreshState
 import dev.ruurd.photos.features.main.components.rememberTopBarVisibilityState
+import dev.ruurd.photos.features.search.SearchBottomBarHeight
 import dev.ruurd.photos.features.search.SearchScreen
 import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineScreen
@@ -109,6 +104,8 @@ fun MainScreen(
     timelineListState: LazyListState,
     searchViewModel: SearchViewModel,
     searchListState: LazyListState,
+    exploreViewModel: ExploreViewModel,
+    exploreListState: LazyListState,
     deviceFolders: ImmutableList<DeviceFolderSummary>,
     albums: ImmutableList<AlbumSummary>,
     albumPickerState: AlbumPickerUiState,
@@ -117,8 +114,10 @@ fun MainScreen(
     isAutoBackupEnabled: Boolean = true,
     hiddenTimelineMediaId: String? = null,
     hiddenSearchMediaId: String? = null,
+    hiddenExploreMediaId: String? = null,
     pendingScrollSignal: PendingScrollSignal? = null,
     searchPendingScrollSignal: PendingScrollSignal? = null,
+    explorePendingScrollSignal: PendingScrollSignal? = null,
     pendingTimelineScrollMediaId: String? = null,
     mainProjectionStateFlow: StateFlow<TimelineProjectionState>? = null,
     onPendingTimelineScrollHandled: () -> Unit = {},
@@ -132,6 +131,11 @@ fun MainScreen(
         sourceRect: Rect?,
         sourceCorners: TileCornerRadii,
     ) -> Unit = { _, _, _ -> },
+    onExploreMediaClick: (
+        mediaId: String,
+        sourceRect: Rect?,
+        sourceCorners: TileCornerRadii,
+    ) -> Unit = { _, _, _ -> },
     onOpenFolder: (bucketId: String) -> Unit = {},
     onViewAllFoldersClick: () -> Unit = {},
     onAlbumClick: (albumId: String) -> Unit = {},
@@ -141,6 +145,7 @@ fun MainScreen(
         { _, _, _ -> Result.failure(IllegalStateException("Album creation is unavailable.")) },
     onOpenBackupSettings: () -> Unit = {},
     onOpenFreeUpSpace: () -> Unit = {},
+    onOpenMap: () -> Unit = {},
     onOpenCameras: () -> Unit = {},
     onOpenBin: () -> Unit = {},
     onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
@@ -152,6 +157,12 @@ fun MainScreen(
     onViewAllPeopleClick: () -> Unit = {},
     onRefreshPeople: () -> Unit = {},
     onEnsurePeopleLoaded: () -> Unit = onRefreshPeople,
+    visitedPlaces: ImmutableList<VisitedPlace>? = null,
+    visitedPlacesLoading: Boolean = false,
+    visitedPlacesError: Boolean = false,
+    onOpenLocation: (locationKey: String) -> Unit = {},
+    onRefreshVisitedPlaces: () -> Unit = {},
+    onEnsureVisitedPlacesLoaded: () -> Unit = onRefreshVisitedPlaces,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -194,7 +205,10 @@ fun MainScreen(
     val pullToRefreshState = rememberPullToRefreshState(
         isOnline = uiState.isOnline,
         isRefreshing = uiState.syncState == SyncState.SYNCING,
-        onRefresh = { viewModel.refreshTimeline(MediaPermissions.read(context)) },
+        onRefresh = {
+            viewModel.refreshTimeline(MediaPermissions.read(context))
+            timelineViewModel.refreshDailyCards()
+        },
         onOfflineRefresh = { viewModel.refreshTimeline(MediaPermissions.read(context)) },
     )
 
@@ -224,12 +238,41 @@ fun MainScreen(
         )
     }
 
+    if (explorePendingScrollSignal != null) {
+        ExplorePendingScrollEffect(
+            exploreViewModel = exploreViewModel,
+            exploreListState = exploreListState,
+            isExploreDestination = uiState.destination == MainDestination.EXPLORE,
+            pendingScrollSignal = explorePendingScrollSignal,
+        )
+    }
+
     LaunchedEffect(uiState.destination) {
         // Clear pending scroll signals on tab switch so a replayed request never fires on the new tab.
         pendingScrollSignal?.clear()
         searchPendingScrollSignal?.clear()
+        explorePendingScrollSignal?.clear()
         if (uiState.destination == MainDestination.COLLECTIONS) {
             onEnsurePeopleLoaded()
+            onEnsureVisitedPlacesLoaded()
+        } else if (uiState.destination == MainDestination.EXPLORE) {
+            exploreViewModel.ensureLoaded()
+        }
+    }
+
+    var wasOnline by remember { mutableStateOf(uiState.isOnline) }
+    LaunchedEffect(uiState.isOnline, uiState.destination) {
+        val reconnected = uiState.isOnline && !wasOnline
+        wasOnline = uiState.isOnline
+        if (reconnected &&
+            uiState.destination == MainDestination.COLLECTIONS &&
+            (visitedPlaces == null || visitedPlacesError)
+        ) {
+            onEnsureVisitedPlacesLoaded()
+        }
+        // An offline cold start never fetched daily cards; retry once connectivity returns.
+        if (reconnected && uiState.destination == MainDestination.PHOTOS) {
+            timelineViewModel.ensureDailyCardsLoaded()
         }
     }
 
@@ -298,8 +341,14 @@ fun MainScreen(
         .calculateTopPadding()
     val topInset = statusBarHeight + PhotosTopBarHeight
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomInset = navBarBottom +
-        if (isAnySelectionMode) SelectionBottomSheetPeekHeight else FloatingBottomNavHeight
+    val bottomInset = navBarBottom + when {
+        uiState.destination == MainDestination.SEARCH ->
+            if (isSearchSelectionMode) SelectionBottomSheetPeekHeight else SearchBottomBarHeight
+
+        isAnySelectionMode -> SelectionBottomSheetPeekHeight
+
+        else -> FloatingBottomNavHeight
+    }
 
     // Hide on scroll-down, reveal on scroll-up or near the top; ignore non-scroll layout shifts.
     val topBarVisibility = rememberTopBarVisibilityState(timelineListState)
@@ -361,6 +410,7 @@ fun MainScreen(
                     onCreateAlbumError = { msg ->
                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                     },
+                    onMapClick = onOpenMap,
                     onCamerasClick = onOpenCameras,
                     onBinClick = onOpenBin,
                     people = people,
@@ -369,15 +419,23 @@ fun MainScreen(
                     onPersonClick = onPersonClick,
                     onViewAllPeopleClick = onViewAllPeopleClick,
                     onRefreshPeople = onRefreshPeople,
+                    visitedPlaces = visitedPlaces,
+                    visitedPlacesLoading = visitedPlacesLoading,
+                    visitedPlacesError = visitedPlacesError,
+                    onPlaceClick = onOpenLocation,
+                    onRefreshVisitedPlaces = onRefreshVisitedPlaces,
                 )
             }
 
             MainDestination.EXPLORE -> {
-                PlaceholderTabContent(
-                    title = "Explore",
-                    subtitle = "Explore your stats, locations, and memories.",
-                    icon = Icons.Default.Explore,
-                    modifier = Modifier.padding(top = topInset, bottom = bottomInset),
+                ExploreScreen(
+                    viewModel = exploreViewModel,
+                    listState = exploreListState,
+                    onOpenMap = onOpenMap,
+                    onMediaClick = onExploreMediaClick,
+                    contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
+                    hiddenMediaId = hiddenExploreMediaId,
+                    snackbarHostState = snackbarHostState,
                 )
             }
 
@@ -397,6 +455,7 @@ fun MainScreen(
                     onMediaClick = onSearchMediaClick,
                     onOpenAlbum = onAlbumClick,
                     onOpenPerson = onPersonClick,
+                    onOpenLocation = onOpenLocation,
                     onAlbumCreated = onAlbumCreated,
                     onUndoAvailable = onUndoAvailable,
                     onFindSimilar = onFindSimilar,
@@ -447,22 +506,20 @@ fun MainScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(
-                    bottom = if (isAnySelectionMode) {
-                        SelectionBottomSheetPeekHeight + 4.dp
-                    } else if (isImeVisible) {
-                        8.dp
-                    } else {
-                        FloatingBottomNavHeight + 4.dp
+                    bottom = when {
+                        isAnySelectionMode -> SelectionBottomSheetPeekHeight + 4.dp
+                        isImeVisible -> 8.dp
+                        uiState.destination == MainDestination.SEARCH -> SearchBottomBarHeight + 4.dp
+                        else -> FloatingBottomNavHeight + 4.dp
                     },
                     start = 16.dp,
                     end = 16.dp,
                 ),
         )
 
-        if (!isAnySelectionMode && !isImeVisible) {
+        if (!isAnySelectionMode && !isImeVisible && uiState.destination != MainDestination.SEARCH) {
             FloatingBottomNav(
                 selectedTab = uiState.destination.asNavTabOrNull(),
-                showSearchButton = uiState.destination != MainDestination.SEARCH,
                 onTabSelected = { tab ->
                     if (tab == MainNavTab.PHOTOS && uiState.destination == MainDestination.PHOTOS) {
                         topBarVisibility.reveal()
@@ -535,12 +592,17 @@ private fun TimelinePendingScrollEffect(
 ) {
     val timelineUiState by timelineViewModel.uiState.collectAsState()
     val latestLayout by rememberUpdatedState(timelineUiState.layout)
+    // Read via rememberUpdatedState (not a LaunchedEffect key) so card arrival doesn't restart the
+    // effect and drop a queued scroll signal.
+    val dailyCards by timelineViewModel.dailyCards.collectAsState()
+    val leadingItemCount by rememberUpdatedState(if (dailyCards.isNotEmpty()) 1 else 0)
     LaunchedEffect(pendingScrollSignal, isPhotosDestination, timelineUiState.isLoading) {
         if (!isPhotosDestination || timelineUiState.isLoading) return@LaunchedEffect
         pendingScrollSignal.requests.collect { mediaId ->
             timelineListState.scrollToMediaIfNeeded(
                 mediaId = mediaId,
                 layout = latestLayout,
+                leadingItemCount = leadingItemCount,
             )
             pendingScrollSignal.clear()
         }
@@ -569,6 +631,32 @@ private fun SearchPendingScrollEffect(
 }
 
 @Composable
+private fun ExplorePendingScrollEffect(
+    exploreViewModel: ExploreViewModel,
+    exploreListState: LazyListState,
+    isExploreDestination: Boolean,
+    pendingScrollSignal: PendingScrollSignal,
+) {
+    val exploreUiState by exploreViewModel.uiState.collectAsState()
+    val latestItems by rememberUpdatedState(exploreUiState.tableItems)
+    LaunchedEffect(pendingScrollSignal, isExploreDestination, exploreUiState.isTableLoading) {
+        if (!isExploreDestination || exploreUiState.isTableLoading) return@LaunchedEffect
+        pendingScrollSignal.requests.collect { mediaId ->
+            val cloudId = exploreViewModel.resolveCloudId(mediaId) ?: mediaId
+            val rowIndex = latestItems.indexOfFirst { it.id == cloudId }
+            if (rowIndex >= 0) {
+                val targetIndex = EXPLORE_BROWSER_LEADING_ITEM_COUNT + rowIndex
+                val isVisible = exploreListState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
+                if (!isVisible) {
+                    exploreListState.scrollToItem(targetIndex)
+                }
+            }
+            pendingScrollSignal.clear()
+        }
+    }
+}
+
+@Composable
 private fun TimelineJumpScrollEffect(
     timelineViewModel: TimelineViewModel,
     timelineListState: LazyListState,
@@ -581,6 +669,9 @@ private fun TimelineJumpScrollEffect(
     val timelineUiState by timelineViewModel.uiState.collectAsState()
     val fallbackLoadingFlow = remember { MutableStateFlow(TimelineProjectionState.Loading) }
     val mainProjectionState by (mainProjectionStateFlow ?: fallbackLoadingFlow).collectAsState()
+    // The daily cards carousel occupies list index 0 when present; see TimelinePendingScrollEffect.
+    val dailyCards by timelineViewModel.dailyCards.collectAsState()
+    val leadingItemCount by rememberUpdatedState(if (dailyCards.isNotEmpty()) 1 else 0)
     LaunchedEffect(
         pendingMediaId,
         destination,
@@ -593,6 +684,7 @@ private fun TimelineJumpScrollEffect(
         val scrolled = timelineListState.scrollToMediaIfNeeded(
             mediaId = pendingMediaId,
             layout = timelineUiState.layout,
+            leadingItemCount = leadingItemCount,
         )
         if (scrolled || isPendingTimelineScrollMissing(pendingMediaId, mainProjectionState)) {
             onHandled()
@@ -619,44 +711,6 @@ private fun StatusBarScrim(
                 ),
             ),
     )
-}
-
-@Composable
-private fun PlaceholderTabContent(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                modifier = Modifier.size(56.dp),
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium.copy(textAlign = TextAlign.Center),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }
 
 private val STATUS_BAR_SCRIM_TAIL = 24.dp

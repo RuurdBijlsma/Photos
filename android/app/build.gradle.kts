@@ -49,6 +49,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
+        buildConfig = true
         compose = true
     }
     lint {
@@ -141,6 +142,11 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.ui.compose)
+
+    implementation(libs.timber)
+
+    // Map
+    implementation(libs.maplibre.android.sdk)
 
     // Lint
     lintChecks(libs.compose.lint.checks)

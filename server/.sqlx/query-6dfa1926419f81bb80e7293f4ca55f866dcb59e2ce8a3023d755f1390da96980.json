@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO failed_ingest (relative_path, user_id, error) VALUES ($1, $2, 'boom')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6dfa1926419f81bb80e7293f4ca55f866dcb59e2ce8a3023d755f1390da96980"
+}

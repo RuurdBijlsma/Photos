@@ -255,6 +255,9 @@ npm run perf      # terminal B: 5 measured runs, writes tests/perf/results/<date
 Commit that JSON file - CI's perf gate rejects PRs touching `web/**` without a new result file and compares it to the
 newest result on `main`. Details: `web/tests/perf/README.md`.
 
+Only run `npm run perf` on Ruurd's main PC: the baseline numbers are hardware-specific. On any other machine or agent
+sandbox, skip the perf run and tell Ruurd the perf-gate result file still needs to be recorded on his main PC.
+
 ### Browser testing
 
 If you want to to check a UI change in the actual browser: make sure the backend & vite dev server are running,
@@ -384,6 +387,9 @@ sure to use the `useRefreshFunction.ts`.
   `recreate_db.ps1` a dev user already exists (`common_types::dev_constants` — `ruurd@example.com` / `kibbeling`), so
   `POST /api/auth/login` is the quick path; it sets the auth cookies. `/api/health` is public.
 - On Windows, `load-dynamic` is required. Default bundled onnxruntime is not recent enough.
+- ML models download into `<app_data>/cache/huggingface` on first use. When running the backend manually, point
+  `RP__INGEST__APP_DATA_FOLDER` at the existing app-data folder (or copy its Hugging Face cache) rather than a fresh
+  temp folder, otherwise startup blocks for minutes downloading multi-GB models.
 - Supporting crates are pulled from crates.io by version. To try an unpublished change, publish and bump the version
   here (each version is repeated across several `apps/*` and `libs/*` manifests, so update all of them), or add a
   temporary `[patch.crates-io]` entry in `server/Cargo.toml` — remove it (and the `Cargo.lock` churn) before the MR.

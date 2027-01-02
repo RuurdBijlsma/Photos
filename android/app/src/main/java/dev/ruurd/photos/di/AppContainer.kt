@@ -18,6 +18,7 @@ import dev.ruurd.photos.core.common.MediaFileSharer
 import dev.ruurd.photos.core.common.MediaRefreshCoordinator
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.AlbumDao
+import dev.ruurd.photos.core.database.dao.DailyCardDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
 import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
@@ -31,6 +32,7 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.core.network.BackupPreferencesSource
 import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
+import dev.ruurd.photos.core.network.MapPreferencesSource
 import dev.ruurd.photos.core.network.NetworkMonitor
 import dev.ruurd.photos.core.network.SearchPreferencesSource
 import dev.ruurd.photos.core.network.SessionManager
@@ -52,8 +54,11 @@ import dev.ruurd.photos.data.repository.AlbumRepositoryImpl
 import dev.ruurd.photos.data.repository.AuthRepositoryImpl
 import dev.ruurd.photos.data.repository.BinRepositoryImpl
 import dev.ruurd.photos.data.repository.CameraRepositoryImpl
+import dev.ruurd.photos.data.repository.DailyCardRepositoryImpl
 import dev.ruurd.photos.data.repository.DeviceFolderProjectionSource
 import dev.ruurd.photos.data.repository.DeviceFolderRepositoryImpl
+import dev.ruurd.photos.data.repository.ExploreRepositoryImpl
+import dev.ruurd.photos.data.repository.MapRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaDetailsRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaMutationRepositoryImpl
 import dev.ruurd.photos.data.repository.MediaRepositoryImpl
@@ -66,13 +71,17 @@ import dev.ruurd.photos.data.repository.TimelineProjectionStore
 import dev.ruurd.photos.data.repository.UploadHistoryRepositoryImpl
 import dev.ruurd.photos.data.repository.UploadQueueRepositoryImpl
 import dev.ruurd.photos.domain.model.AuthState
+import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.repository.AlbumRepository
 import dev.ruurd.photos.domain.repository.AuthRepository
 import dev.ruurd.photos.domain.repository.BackupWorkScheduler
 import dev.ruurd.photos.domain.repository.BinRepository
 import dev.ruurd.photos.domain.repository.CameraRepository
+import dev.ruurd.photos.domain.repository.DailyCardRepository
 import dev.ruurd.photos.domain.repository.DeviceFolderRepository
+import dev.ruurd.photos.domain.repository.ExploreRepository
 import dev.ruurd.photos.domain.repository.LocalMediaStore
+import dev.ruurd.photos.domain.repository.MapRepository
 import dev.ruurd.photos.domain.repository.MediaDetailsRepository
 import dev.ruurd.photos.domain.repository.MediaMutationRepository
 import dev.ruurd.photos.domain.repository.MediaRepository
@@ -86,6 +95,7 @@ import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EditMediaLocationUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.FreeUpSpaceUseCase
 import dev.ruurd.photos.domain.usecase.MediaSelectionUseCase
@@ -106,15 +116,19 @@ import dev.ruurd.photos.features.backup.UploadActivityViewModel
 import dev.ruurd.photos.features.bin.BinViewModel
 import dev.ruurd.photos.features.cameras.CameraDetailViewModel
 import dev.ruurd.photos.features.cameras.CamerasViewModel
+import dev.ruurd.photos.features.explore.ExploreViewModel
 import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
+import dev.ruurd.photos.features.map.MapViewModel
 import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.people.PersonDetailViewModel
+import dev.ruurd.photos.features.places.LocationDetailViewModel
 import dev.ruurd.photos.features.search.SearchViewModel
 import dev.ruurd.photos.features.timeline.TimelineViewModel
 import dev.ruurd.photos.features.viewer.MediaViewerViewModel
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
+import dev.ruurd.photos.features.viewer.components.MiniMapSnapshotRenderer
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.work.AndroidBackupConstraintChecker
 import dev.ruurd.photos.work.PhotosWorkerFactory
@@ -143,6 +157,7 @@ interface AppContainer {
     val uploadHistoryDao: UploadHistoryDao
     val albumDao: AlbumDao
     val pendingAlbumAdditionDao: PendingAlbumAdditionDao
+    val dailyCardDao: DailyCardDao
     val sessionManager: SessionManager
     val cookieJar: PersistentCookieJar
     val okHttpClient: OkHttpClient
@@ -180,9 +195,13 @@ interface AppContainer {
     val cameraRepository: CameraRepository
     val binRepository: BinRepository
     val searchRepository: SearchRepository
+    val mapRepository: MapRepository
+    val exploreRepository: ExploreRepository
+    val dailyCardRepository: DailyCardRepository
     val videoPreferencesStore: VideoPreferencesSource
     val gridScalePreferencesSource: GridScalePreferencesSource
     val searchPreferencesSource: SearchPreferencesSource
+    val mapPreferencesSource: MapPreferencesSource
     val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
     val backupPreferencesStore: BackupPreferencesSource
     val uploadQueueStore: UploadQueueStore
@@ -213,7 +232,14 @@ interface AppContainer {
     fun binViewModelFactory(): ViewModelProvider.Factory
     fun peopleViewModelFactory(): ViewModelProvider.Factory
     fun personDetailViewModelFactory(personId: String): ViewModelProvider.Factory
+    fun exploreViewModelFactory(): ViewModelProvider.Factory
+    fun locationDetailViewModelFactory(locationKey: String): ViewModelProvider.Factory
     fun searchViewModelFactory(initialSimilarIds: List<String> = emptyList()): ViewModelProvider.Factory
+    fun mapViewModelFactory(
+        focusLat: Double? = null,
+        focusLon: Double? = null,
+        focusBounds: MapBounds? = null,
+    ): ViewModelProvider.Factory
     fun backupSettingsViewModelFactory(): ViewModelProvider.Factory
     fun backupDeviceFoldersViewModelFactory(): ViewModelProvider.Factory
     fun uploadActivityViewModelFactory(): ViewModelProvider.Factory
@@ -268,6 +294,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     override val albumDao: AlbumDao get() = storage.albumDao
     override val pendingAlbumAdditionDao: PendingAlbumAdditionDao
         get() = storage.pendingAlbumAdditionDao
+    override val dailyCardDao: DailyCardDao get() = storage.dailyCardDao
     override val sessionManager: SessionManager get() = network.sessionManager
     override val cookieJar: PersistentCookieJar get() = network.cookieJar
     override val okHttpClient: OkHttpClient get() = network.okHttpClient
@@ -290,6 +317,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         get() = storage.gridScalePreferencesSource
     override val searchPreferencesSource: SearchPreferencesSource
         get() = storage.searchPreferencesSource
+    override val mapPreferencesSource: MapPreferencesSource
+        get() = storage.mapPreferencesSource
     override val collectionViewModePreferencesSource: CollectionViewModePreferencesSource
         get() = storage.collectionViewModePreferencesSource
     override val backupPreferencesStore: BackupPreferencesSource get() = storage.backupPreferencesStore
@@ -544,6 +573,18 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         )
     }
 
+    private val editMediaLocationUseCase: EditMediaLocationUseCase by lazy {
+        EditMediaLocationUseCase(
+            mediaRepository = mediaRepository,
+            mediaMutationRepository = mediaMutationRepository,
+            localFileOverwriteHelper = storage.localFileOverwriteHelper,
+            fullResFileCache = fullResFileCache,
+            shareCache = shareCache,
+            mediaDetailsRepository = mediaDetailsRepository,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+        )
+    }
+
     override val mediaRefreshCoordinator: MediaRefreshCoordinator by lazy {
         DefaultMediaRefreshCoordinator(
             mediaDetailsRepository = mediaDetailsRepository,
@@ -652,6 +693,39 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
     }
     override val searchRepository: SearchRepository by searchRepositoryLazy
 
+    private val mapRepositoryLazy = lazy {
+        MapRepositoryImpl(
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val mapRepository: MapRepository by mapRepositoryLazy
+
+    private val exploreRepositoryLazy = lazy {
+        ExploreRepositoryImpl(
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val exploreRepository: ExploreRepository by exploreRepositoryLazy
+
+    private val dailyCardRepositoryLazy = lazy {
+        DailyCardRepositoryImpl(
+            dailyCardDao = dailyCardDao,
+            mediaRepository = mediaRepository,
+            apiService = photosApiService,
+            mediaRefreshCoordinator = mediaRefreshCoordinator,
+            isOnline = { networkMonitor.isOnline.value },
+            scope = applicationScope,
+            dispatchers = dispatchers,
+        )
+    }
+    override val dailyCardRepository: DailyCardRepository by dailyCardRepositoryLazy
+
     override val bootstrapState: BootstrapState by lazy {
         // Reached only after `SessionManager` loaded its persisted state, since that gates auth.
         BootstrapState(
@@ -675,6 +749,15 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         if (searchRepositoryLazy.isInitialized()) {
             searchRepository.clearInMemoryState()
         }
+        if (mapRepositoryLazy.isInitialized()) {
+            mapRepository.clearInMemoryState()
+        }
+        if (exploreRepositoryLazy.isInitialized()) {
+            exploreRepository.clearInMemoryState()
+        }
+        if (dailyCardRepositoryLazy.isInitialized()) {
+            dailyCardRepository.clearInMemoryState()
+        }
         if (uploadTicketProviderLazy.isInitialized()) {
             uploadTicketProvider.invalidate()
         }
@@ -690,6 +773,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
             }
             albumRepository.clearAll()
             mediaRepository.clearAll()
+            dailyCardDao.clearAll()
             uploadQueueStore.clearAll()
             uploadHistoryStore.clearAll()
             imageLoader.memoryCache?.clear()
@@ -700,9 +784,11 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 peopleRepository.clearAll()
             }
             searchPreferencesSource.clearAll()
+            mapPreferencesSource.clearAll()
             fullResFileCache.clear()
             shareCache.clear()
             motionPhotoCache.clear()
+            MiniMapSnapshotRenderer.clear()
         }
         timelineProjectionStore.reset()
     }
@@ -761,6 +847,7 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialDensity = metrics.density,
                 selectionUseCase = mediaSelectionUseCase,
                 gridScalePreferencesSource = gridScalePreferencesSource,
+                dailyCardRepository = dailyCardRepository,
             )
         }
     }
@@ -936,6 +1023,44 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
         }
     }
 
+    override fun exploreViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            ExploreViewModel(
+                exploreRepository = exploreRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                dispatchers = dispatchers,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+            )
+        }
+    }
+
+    override fun locationDetailViewModelFactory(locationKey: String): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            LocationDetailViewModel(
+                locationKey = locationKey,
+                exploreRepository = exploreRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
+                gridScalePreferencesSource = gridScalePreferencesSource,
+                mapPreferencesSource = mapPreferencesSource,
+            )
+        }
+    }
+
     override fun searchViewModelFactory(initialSimilarIds: List<String>): ViewModelProvider.Factory = viewModelFactory {
         initializer {
             val metrics = context.resources.displayMetrics
@@ -957,6 +1082,36 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 initialWidthPx = metrics.widthPixels,
                 initialDensity = metrics.density,
                 gridScalePreferencesSource = gridScalePreferencesSource,
+            )
+        }
+    }
+
+    override fun mapViewModelFactory(
+        focusLat: Double?,
+        focusLon: Double?,
+        focusBounds: MapBounds?,
+    ): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            val metrics = context.resources.displayMetrics
+            MapViewModel(
+                focusLat = focusLat,
+                focusLon = focusLon,
+                focusBounds = focusBounds,
+                mapRepository = mapRepository,
+                mediaRepository = mediaRepository,
+                mediaRefreshCoordinator = mediaRefreshCoordinator,
+                remoteMediaHydrator = remoteMediaHydrator,
+                calculateTimelineLayoutUseCase = calculateTimelineLayoutUseCase,
+                uploadQueueStore = uploadQueueStore,
+                dispatchers = dispatchers,
+                mapPreferencesSource = mapPreferencesSource,
+                gridScalePreferencesSource = gridScalePreferencesSource,
+                selectionUseCase = mediaSelectionUseCase,
+                imageRevisions = mediaImageRevisions.revisions,
+                isOnlineFlow = networkMonitor.isOnline,
+                serverUrlFlow = authRepository.serverUrl,
+                initialWidthPx = metrics.widthPixels,
+                initialDensity = metrics.density,
             )
         }
     }
@@ -1033,6 +1188,8 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
                 mediaMutationRepository = mediaMutationRepository,
                 rotateMediaUseCase = rotateMediaUseCase,
                 editMediaDateTimeUseCase = editMediaDateTimeUseCase,
+                editMediaLocationUseCase = editMediaLocationUseCase,
+                hasLocationPermissionProvider = { MediaPermissions.hasLocationAccess(context) },
                 mediaWriteConsent = mediaWriteConsent,
                 imageCacheEvictor = storage.imageCacheEvictor,
                 mediaImageRevisions = mediaImageRevisions,

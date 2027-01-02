@@ -53,10 +53,17 @@ fun MediaInfoPanel(
     onEditDateTime: (focusTimezone: Boolean) -> Unit = {},
     canEditCaption: Boolean = false,
     onEditCaption: () -> Unit = {},
+    canEditLocation: Boolean = false,
+    needsLocationPermission: Boolean = false,
+    isLocalLocationWritable: Boolean = false,
+    onEditLocation: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
     baseUrl: String = "",
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
+    isMiniMapActive: Boolean = false,
     isBinMode: Boolean = false,
     sourceAlbumId: String? = null,
     sourcePersonId: String? = null,
@@ -234,12 +241,26 @@ fun MediaInfoPanel(
             }
 
             // Location Section
-            if ((model.latitude != null && model.longitude != null) || model.placeLabel != null) {
+            val showLocationSection = !isBinMode && (
+                (model.latitude != null && model.longitude != null) ||
+                    model.placeLabel != null ||
+                    canEditLocation ||
+                    needsLocationPermission
+                )
+            if (showLocationSection) {
                 MediaLocationSection(
                     latitude = model.latitude,
                     longitude = model.longitude,
                     placeLabel = model.placeLabel,
                     coordinates = model.coordinates,
+                    canEditLocation = canEditLocation,
+                    needsLocationPermission = needsLocationPermission,
+                    isLocalLocationWritable = isLocalLocationWritable,
+                    isOnline = isOnline,
+                    isMiniMapActive = isMiniMapActive,
+                    onEditLocation = onEditLocation,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    onOpenMap = onOpenMap,
                 )
             }
 

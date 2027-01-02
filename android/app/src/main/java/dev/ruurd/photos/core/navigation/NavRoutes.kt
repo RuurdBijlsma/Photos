@@ -54,7 +54,20 @@ data object PeopleRoute
 data class PersonDetailRoute(val personId: String)
 
 @Serializable
+data class LocationDetailRoute(val locationKey: String)
+
+@Serializable
 data class SimilarSearchRoute(val mediaItemIds: String)
+
+@Serializable
+data class MapRoute(
+    val focusLat: Double? = null,
+    val focusLon: Double? = null,
+    val focusWest: Double? = null,
+    val focusSouth: Double? = null,
+    val focusEast: Double? = null,
+    val focusNorth: Double? = null,
+)
 
 /**
  * Generic source contract for the media viewer across local, album, and remote collection screens.

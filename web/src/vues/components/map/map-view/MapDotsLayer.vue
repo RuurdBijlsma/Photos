@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { GeoJSONSource, Map as LibreMap, MapMouseEvent, MapSourceDataEvent } from 'maplibre-gl'
 import type * as GeoJSON from 'geojson'
-import type { MapPhotosResponse } from '@/scripts/types/generated/web.ts'
+import type { MapPhotosResponse } from '@/scripts/types/generated/common.ts'
 import type { SimpleTimelineItem } from '@/scripts/types/generated/common.ts'
 import { createPhotosGeoJson, getItemFromProperties } from '@/scripts/mapUtils/mapUtils.ts'
 import { MapMediaPopupController } from '@/scripts/mapUtils/mapPopup.ts'

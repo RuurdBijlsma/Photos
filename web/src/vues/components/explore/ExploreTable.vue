@@ -49,7 +49,7 @@ watch(
         hasThumbnails: item.hasThumbnails,
         durationMs: item.durationMs,
         takenAtLocal: item.takenAtLocal,
-        ratio: 1,
+        ratio: item.ratio,
       })
     })
     viewPhotoStore.idsMetadata = metadataMap

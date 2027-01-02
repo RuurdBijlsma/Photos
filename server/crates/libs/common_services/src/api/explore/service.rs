@@ -69,6 +69,7 @@ pub fn parse_explore_sort(sort_str: &str) -> Result<ExploreSort, AppError> {
     Ok(ExploreSort { column, direction })
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn get_explore_table(
     pool: &PgPool,
     user_id: i32,
@@ -91,6 +92,8 @@ pub async fn get_explore_table(
             column: "m.taken_at_local",
             direction: "DESC",
         });
+    }
+    if !sorts.iter().any(|s| s.column == "m.id") {
         sorts.push(ExploreSort {
             column: "m.id",
             direction: "DESC",
@@ -107,18 +110,69 @@ pub async fn get_explore_table(
         0
     };
 
-    // 3. Count matching active media items (highly selective, no joins needed for count)
-    let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM media_item m");
-    count_builder.push(" WHERE m.user_id = ");
-    count_builder.push_bind(user_id);
-    count_builder.push(" AND m.deleted = false");
+    // 3. Count matching active media items (skip when client already has total from page 0)
+    let total = if query.include_total.unwrap_or(true) {
+        let mut count_builder = QueryBuilder::<Postgres>::new("SELECT COUNT(*) FROM media_item m");
+        count_builder.push(" WHERE m.user_id = ");
+        count_builder.push_bind(user_id);
+        count_builder.push(" AND m.deleted = false");
 
-    let count_query = count_builder.build_query_scalar::<i64>();
-    let total = count_query.fetch_one(pool).await?;
+        let count_query = count_builder.build_query_scalar::<i64>();
+        count_query.fetch_one(pool).await?
+    } else {
+        0
+    };
 
-    // 4. Build paginated select query with joins
+    // 4. Paginate IDs first using only the satellite tables referenced by ORDER BY,
+    // then join all satellite tables only for the winning page rows.
+    let needs_gps = sorts.iter().any(|s| s.column.starts_with("g."));
+    let needs_weather = sorts.iter().any(|s| s.column.starts_with("w."));
+    let needs_camera = sorts.iter().any(|s| s.column.starts_with("c."));
+    let needs_features = sorts.iter().any(|s| s.column.starts_with("f."));
+
+    let push_order_by = |builder: &mut QueryBuilder<Postgres>| {
+        builder.push(" ORDER BY ");
+        for (i, sort) in sorts.iter().enumerate() {
+            if i > 0 {
+                builder.push(", ");
+            }
+            builder.push(sort.column);
+            if matches!(sort.column, "m.taken_at_local" | "m.id") {
+                builder.push(" ");
+                builder.push(sort.direction);
+            } else if sort.direction == "DESC" {
+                builder.push(" DESC NULLS LAST");
+            } else {
+                builder.push(" ASC NULLS LAST");
+            }
+        }
+    };
+
     let mut select_builder = QueryBuilder::<Postgres>::new(
-        "SELECT \
+        "WITH page_ids AS MATERIALIZED (SELECT m.id FROM media_item m",
+    );
+    if needs_gps {
+        select_builder.push(" LEFT JOIN gps g ON m.id = g.media_item_id");
+    }
+    if needs_weather {
+        select_builder.push(" LEFT JOIN weather w ON m.id = w.media_item_id");
+    }
+    if needs_camera {
+        select_builder.push(" LEFT JOIN camera_settings c ON m.id = c.media_item_id");
+    }
+    if needs_features {
+        select_builder.push(" LEFT JOIN media_features f ON m.id = f.media_item_id");
+    }
+    select_builder.push(" WHERE m.user_id = ");
+    select_builder.push_bind(user_id);
+    select_builder.push(" AND m.deleted = false");
+    push_order_by(&mut select_builder);
+    select_builder.push(" LIMIT ");
+    select_builder.push_bind(limit);
+    select_builder.push(" OFFSET ");
+    select_builder.push_bind(offset);
+    select_builder.push(
+        ") SELECT \
             m.id, \
             m.filename, \
             m.is_video, \
@@ -137,36 +191,18 @@ pub async fn get_explore_table(
             c.exposure_time, \
             c.aperture, \
             c.focal_length, \
-            f.size_bytes \
-         FROM media_item m \
+            f.size_bytes, \
+            (m.width::REAL / m.height::REAL) AS ratio, \
+            (EXTRACT(EPOCH FROM m.sort_timestamp) * 1000)::BIGINT AS sort_timestamp, \
+            ROUND(EXTRACT(EPOCH FROM (m.taken_at_local - (m.sort_timestamp AT TIME ZONE 'UTC'))) / 60.0)::INT AS timezone_offset_minutes \
+         FROM page_ids p \
+         JOIN media_item m ON m.id = p.id \
          LEFT JOIN gps g ON m.id = g.media_item_id \
          LEFT JOIN weather w ON m.id = w.media_item_id \
          LEFT JOIN camera_settings c ON m.id = c.media_item_id \
-         LEFT JOIN media_features f ON m.id = f.media_item_id \
-         WHERE m.user_id = ",
+         LEFT JOIN media_features f ON m.id = f.media_item_id",
     );
-    select_builder.push_bind(user_id);
-    select_builder.push(" AND m.deleted = false");
-
-    // Dynamic sorting
-    select_builder.push(" ORDER BY ");
-    for (i, sort) in sorts.iter().enumerate() {
-        if i > 0 {
-            select_builder.push(", ");
-        }
-        select_builder.push(sort.column);
-        if sort.direction == "DESC" {
-            select_builder.push(" DESC NULLS LAST");
-        } else {
-            select_builder.push(" ASC NULLS LAST");
-        }
-    }
-
-    // Dynamic pagination
-    select_builder.push(" LIMIT ");
-    select_builder.push_bind(limit);
-    select_builder.push(" OFFSET ");
-    select_builder.push_bind(offset);
+    push_order_by(&mut select_builder);
 
     let select_query = select_builder.build_query_as::<ExploreMediaItem>();
     let data = select_query.fetch_all(pool).await?;

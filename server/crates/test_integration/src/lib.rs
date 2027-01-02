@@ -24,6 +24,10 @@ mod test_runner {
     use crate::tests::test_auth::{
         test_login, test_logout, test_refresh, test_register, test_second_register_attempt,
     };
+    use crate::tests::test_daily_cards::{
+        test_daily_cards_chance_miss_and_validate_media,
+        test_daily_cards_concurrent_claim_and_order,
+    };
     use crate::tests::test_jobs::{
         test_bulk_enqueue_sorts_paths, test_cancel_pending_ingest_jobs,
         test_cancelled_job_not_overwritten, test_clean_thumbnail_orphans,
@@ -45,7 +49,7 @@ mod test_runner {
     use crate::tests::test_photos::{
         test_get_color_theme, test_get_full_item, test_get_full_item_albums, test_get_random_photo,
         test_photo_download, test_update_datetime_edits_exif,
-        test_update_video_datetime_edits_exif,
+        test_update_gps_rejects_before_orientation, test_update_video_datetime_edits_exif,
     };
     use crate::tests::test_root::test_health_endpoint;
     use crate::tests::test_search::test_search_filters;
@@ -95,6 +99,7 @@ mod test_runner {
                 test_photo_download,
                 test_get_full_item,
                 test_update_datetime_edits_exif,
+                test_update_gps_rejects_before_orientation,
                 test_update_video_datetime_edits_exif,
                 test_get_full_item_albums,
                 test_get_color_theme,
@@ -134,6 +139,9 @@ mod test_runner {
                 test_get_full_item_people,
                 test_person_store_soft_delete_counts,
                 test_people_api_semantics,
+                // -- Daily Cards --
+                test_daily_cards_concurrent_claim_and_order,
+                test_daily_cards_chance_miss_and_validate_media,
             ]
         );
 

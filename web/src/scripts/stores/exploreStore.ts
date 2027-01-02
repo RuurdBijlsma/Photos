@@ -1,7 +1,7 @@
 import { ref, type Ref, shallowRef, triggerRef } from 'vue'
 import { defineStore } from 'pinia'
 import type { ExploreMediaItem, HistogramResponse } from '@/scripts/types/api/explore.ts'
-import type { LocationDetailsResponse, VisitedLocation } from '@/scripts/types/generated/web.ts'
+import type { LocationDetailsResponse, VisitedLocation } from '@/scripts/types/generated/common.ts'
 import exploreService from '@/scripts/services/exploreService.ts'
 import { useSnackbarsStore } from '@/scripts/stores/snackbarStore.ts'
 
@@ -88,7 +88,6 @@ export const useExploreStore = defineStore('explore', () => {
     isLocationLoading.value = true
     try {
       const response = await exploreService.getLocation(locationKey)
-      console.log('location', locationKey, response)
       locations.value.set(locationKey, response)
       triggerRef(locations)
     } catch (error) {

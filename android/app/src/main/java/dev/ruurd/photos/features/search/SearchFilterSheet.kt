@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,7 +60,9 @@ import coil3.compose.AsyncImage
 import dev.ruurd.photos.core.image.PersonAvatarSize
 import dev.ruurd.photos.core.image.PersonImageRequests
 import dev.ruurd.photos.core.network.dto.SearchMediaType
+import dev.ruurd.photos.domain.model.DateFilterGranularity
 import dev.ruurd.photos.domain.model.SearchCountryFilter
+import dev.ruurd.photos.domain.model.SearchDatePreset
 import dev.ruurd.photos.domain.model.SearchFilterRanges
 import dev.ruurd.photos.domain.model.SearchFilters
 import dev.ruurd.photos.domain.model.SearchPersonFilter
@@ -68,7 +72,10 @@ import dev.ruurd.photos.ui.components.DateRangeSelection
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import java.time.LocalDate
+import java.time.YearMonth
 
 /**
  * Filter bottom sheet for Search.
@@ -90,12 +97,14 @@ fun SearchFilterSheet(
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draft by remember(initialFilters) { mutableStateOf(initialFilters) }
     var peopleQuery by remember { mutableStateOf("") }
     var countriesQuery by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
+    val today = remember { LocalDate.now() }
 
     val availablePeople = filterRanges?.people ?: persistentListOf()
     val filteredPeople = remember(availablePeople, peopleQuery) {
@@ -178,6 +187,34 @@ fun SearchFilterSheet(
                 item(key = "section_date") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionTitle("Date range")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            FilterChip(
+                                selected = draft.startDate == null && draft.endDate == null,
+                                onClick = {
+                                    draft = draft.copy(startDate = null, endDate = null)
+                                },
+                                label = { Text("Any time") },
+                            )
+                            SearchDatePreset.entries.forEach { preset ->
+                                val range = preset.range(today)
+                                FilterChip(
+                                    selected = draft.startDate == range.first &&
+                                        draft.endDate == range.second,
+                                    onClick = {
+                                        draft = draft.copy(
+                                            startDate = range.first,
+                                            endDate = range.second,
+                                            startGranularity = DateFilterGranularity.MONTH,
+                                            endGranularity = DateFilterGranularity.MONTH,
+                                        )
+                                    },
+                                    label = { Text(preset.label) },
+                                )
+                            }
+                        }
                         OutlinedCard(
                             onClick = { showDatePicker = true },
                             modifier = Modifier.fillMaxWidth(),
@@ -248,6 +285,10 @@ fun SearchFilterSheet(
                                     selected = draft.mediaType == type,
                                     onClick = { draft = draft.copy(mediaType = type) },
                                     label = { Text(label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
                                 )
                             }
                         }
@@ -455,29 +496,35 @@ fun SearchFilterSheet(
 
             HorizontalDivider()
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                TextButton(
-                    onClick = {
-                        draft = SearchFilters()
-                    },
-                    enabled = draft.hasActiveFilters,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Reset")
-                }
+                    TextButton(
+                        onClick = {
+                            draft = SearchFilters()
+                        },
+                        enabled = draft.hasActiveFilters,
+                    ) {
+                        Text("Reset")
+                    }
 
-                Button(
-                    onClick = {
-                        onApply(draft)
-                        onDismiss()
-                    },
-                ) {
-                    Text("Show results")
+                    Button(
+                        onClick = {
+                            onApply(draft)
+                            onDismiss()
+                        },
+                    ) {
+                        Text("Show results")
+                    }
                 }
             }
         }
@@ -492,6 +539,7 @@ fun SearchFilterSheet(
                 endGranularity = draft.endGranularity,
             ),
             availableMonths = filterRanges?.availableMonths ?: persistentListOf(),
+            monthCounts = monthCounts,
             isRangesLoading = isRangesLoading,
             onRetryLoadRanges = onRetryLoadRanges,
             onApply = { selection ->

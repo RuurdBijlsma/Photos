@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT visual_analysis_id FROM color",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "visual_analysis_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "color",
+            "name": "visual_analysis_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bb596fdfddb74e6aacc16cabe05d6261ca24efd68ff4cf1c2e2ddd446ce16afe"
+}

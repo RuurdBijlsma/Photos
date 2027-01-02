@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH unique_items AS (\n            SELECT DISTINCT ON (media_item.id)\n                media_item.relative_path,\n                va.embedding\n            FROM visual_analysis va\n            JOIN media_item ON media_item.id = va.media_item_id\n            WHERE media_item.user_id = $1 AND media_item.deleted = false AND media_item.is_video = false\n            ORDER BY media_item.id, va.created_at\n        )\n        SELECT relative_path, embedding as \"embedding: pgvector::Vector\"\n        FROM unique_items\n        ORDER BY RANDOM()\n        LIMIT $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "relative_path"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "embedding: pgvector::Vector",
+        "type_info": {
+          "Custom": {
+            "name": "vector",
+            "kind": "Simple"
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "visual_analysis",
+            "name": "embedding"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e3aeeccae4e36ece1cdfe3dbaec9c5f659260a95e8540671d981c755aa7e972a"
+}

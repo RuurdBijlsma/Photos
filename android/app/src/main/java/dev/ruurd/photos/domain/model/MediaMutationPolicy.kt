@@ -2,6 +2,7 @@ package dev.ruurd.photos.domain.model
 
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
+import dev.ruurd.photos.core.network.dto.GpsEditDto
 import dev.ruurd.photos.core.network.dto.PatchField
 import dev.ruurd.photos.core.network.dto.UpdateMediaItemRequestDto
 import java.time.LocalDateTime
@@ -180,6 +181,89 @@ object MediaMutationPolicy {
     ): Boolean = isOwned &&
         item.cloudId != null &&
         canEditDateTime(item, details, localInfo, isOnline, isTransferring, isOwned)
+
+    /**
+     * Server-backed photos and videos need connectivity and loaded `/item` details; `LOCAL_ONLY`
+     * photos need `ACCESS_MEDIA_LOCATION` and a locally rewritable still (JPEG/PNG/WebP).
+     */
+    fun canEditLocation(
+        item: TimelineMediaProjection,
+        details: MediaDetails?,
+        localInfo: LocalMediaInfo?,
+        isOnline: Boolean,
+        hasLocationPermission: Boolean,
+        isTransferring: Boolean = false,
+        isOwned: Boolean = true,
+    ): Boolean {
+        if (!isOwned) return false
+        if (isTransferring) return false
+        if (item.cloudId != null) {
+            return isOnline && details != null && !details.isMissing
+        }
+        return hasLocationPermission && isLocalLocationWritable(item, localInfo)
+    }
+
+    fun isLocalLocationWritable(
+        item: TimelineMediaProjection,
+        localInfo: LocalMediaInfo?,
+    ): Boolean {
+        if (item.isVideo || item.localContentUri == null) return false
+        val mimeType = localInfo?.mimeType?.lowercase(Locale.US)
+        return mimeType in LOCAL_EXIF_WRITABLE_MIME_TYPES
+    }
+
+    /** Local-only rows read GPS through `setRequireOriginal`, which is stripped without this grant. */
+    fun needsLocationPermission(
+        item: TimelineMediaProjection,
+        hasLocationPermission: Boolean,
+    ): Boolean = item.cloudId == null && item.localContentUri != null && !hasLocationPermission
+
+    /**
+     * Builds the partial `PUT` payload for server-backed items; `null` on no-op, `SetNull` to remove,
+     * `Value` to add/edit. Coordinates must be a valid pair when non-null.
+     */
+    fun buildGpsUpdateRequest(
+        initialLatitude: Double?,
+        initialLongitude: Double?,
+        editedLatitude: Double?,
+        editedLongitude: Double?,
+    ): UpdateMediaItemRequestDto? {
+        val hasEdited = editedLatitude != null || editedLongitude != null
+        if (hasEdited) {
+            require(
+                editedLatitude != null &&
+                    editedLongitude != null &&
+                    isValidCoordinates(editedLatitude, editedLongitude),
+            ) { "Invalid coordinates" }
+        }
+        val gps = when {
+            !hasEdited && initialLatitude == null && initialLongitude == null -> return null
+            !hasEdited -> PatchField.SetNull
+            editedLatitude == initialLatitude && editedLongitude == initialLongitude -> return null
+            else -> PatchField.Value(GpsEditDto(editedLatitude!!, editedLongitude!!))
+        }
+        return UpdateMediaItemRequestDto(gps = gps)
+    }
+
+    fun isValidCoordinates(latitude: Double, longitude: Double): Boolean = latitude.isFinite() &&
+        longitude.isFinite() &&
+        latitude in -90.0..90.0 &&
+        longitude in -180.0..180.0
+
+    /** Matches `EditLocationCard.vue`: `52.3676° N, 4.9041° E`. */
+    fun formatCardinalCoordinates(latitude: Double, longitude: Double): String? {
+        if (!isValidCoordinates(latitude, longitude)) return null
+        val latDir = if (latitude >= 0) "N" else "S"
+        val lonDir = if (longitude >= 0) "E" else "W"
+        return String.format(
+            Locale.US,
+            "%.4f° %s, %.4f° %s",
+            abs(latitude),
+            latDir,
+            abs(longitude),
+            lonDir,
+        )
+    }
 
     fun formatTakenAtLocal(dateTime: LocalDateTime): String = dateTime.format(TAKEN_AT_LOCAL_FORMATTER)
 

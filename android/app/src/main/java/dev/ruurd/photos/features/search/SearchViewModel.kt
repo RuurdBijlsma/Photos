@@ -29,6 +29,7 @@ import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.model.TimelineLayoutIndex
 import dev.ruurd.photos.domain.model.UploadTileState
+import dev.ruurd.photos.domain.model.landingPeopleFrom
 import dev.ruurd.photos.domain.model.uploadTileStates
 import dev.ruurd.photos.domain.repository.MediaRepository
 import dev.ruurd.photos.domain.repository.PeopleRepository
@@ -45,6 +46,7 @@ import kotlinx.collections.immutable.ImmutableMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -73,6 +75,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.YearMonth
 
 @Immutable
 data class SearchSuggestionUiItem(
@@ -97,6 +100,7 @@ data class SearchUiState(
     val isSuggestionsFocused: Boolean = false,
     val suggestions: ImmutableList<SearchSuggestionUiItem> = persistentListOf(),
     val recentHistory: ImmutableList<String> = persistentListOf(),
+    val landingPeople: ImmutableList<Person> = persistentListOf(),
     val filters: SearchFilters = SearchFilters(),
     val sortBy: SearchSortBy = SearchSortBy.Relevancy,
     val similarIds: ImmutableList<String> = persistentListOf(),
@@ -113,6 +117,7 @@ data class SearchUiState(
     val itemCount: Int = 0,
     val groupingMode: TimelineGroupingMode = TimelineGroupingMode.FLAT,
     val filterRanges: SearchFilterRanges? = null,
+    val monthCounts: ImmutableMap<YearMonth, Int> = persistentMapOf(),
     val isFilterRangesLoading: Boolean = false,
     val filterRangesError: Boolean = false,
     val personClusterIds: ImmutableMap<String, String> = persistentMapOf(),
@@ -127,6 +132,7 @@ data class SearchUiState(
 sealed interface SearchEvent {
     data class OpenAlbum(val albumId: String) : SearchEvent
     data class OpenPerson(val personId: String) : SearchEvent
+    data class OpenLocation(val locationKey: String) : SearchEvent
     data class ShowMessage(val message: String) : SearchEvent
 }
 
@@ -270,14 +276,22 @@ class SearchViewModel(
         }
         .flowOn(dispatchers.default)
 
+    private val monthCountsFlow: Flow<ImmutableMap<YearMonth, Int>> =
+        mediaRepository.getTimelineMonthCounts()
+            .map { it.toImmutableMap() }
+            .distinctUntilChanged()
+            .flowOn(dispatchers.default)
+
     private val filterRangesMetaFlow = combine(
         searchRepository.filterRanges,
+        monthCountsFlow,
         isFilterRangesLoadingState,
         filterRangesErrorState,
         personClusterIdsState,
-    ) { ranges, loading, hasError, clusterIds ->
+    ) { ranges, monthCounts, loading, hasError, clusterIds ->
         FilterRangesMeta(
             filterRanges = ranges,
+            monthCounts = monthCounts,
             isLoading = loading,
             hasError = hasError,
             personClusterIds = clusterIds,
@@ -300,17 +314,22 @@ class SearchViewModel(
         )
     }
 
+    private val peopleFlow: Flow<ImmutableList<Person>> =
+        peopleRepository?.people ?: MutableStateFlow<ImmutableList<Person>>(persistentListOf())
+
     private val filterAndSortFlow = combine(
         filtersState,
         sortByState,
         similarIdsState,
         searchPreferencesSource.history.map { it.take(MAX_RECENT_HISTORY_DISPLAY).toImmutableList() },
-    ) { filters, sortBy, similarIds, recentHistory ->
+        peopleFlow,
+    ) { filters, sortBy, similarIds, recentHistory, people ->
         FilterAndSort(
             filters = filters,
             sortBy = sortBy,
             similarIds = similarIds,
             recentHistory = recentHistory,
+            people = people,
         )
     }
 
@@ -363,6 +382,7 @@ class SearchViewModel(
             isSuggestionsFocused = queryMeta.isSuggestionsFocused,
             suggestions = queryMeta.suggestions,
             recentHistory = filterAndSort.recentHistory,
+            landingPeople = landingPeopleFrom(filterAndSort.people),
             filters = filterAndSort.filters,
             sortBy = filterAndSort.sortBy,
             similarIds = filterAndSort.similarIds,
@@ -379,6 +399,7 @@ class SearchViewModel(
             itemCount = layoutResult.itemCount,
             groupingMode = layoutResult.groupingMode,
             filterRanges = rangesMeta.filterRanges,
+            monthCounts = rangesMeta.monthCounts,
             isFilterRangesLoading = rangesMeta.isLoading,
             filterRangesError = rangesMeta.hasError,
             personClusterIds = rangesMeta.personClusterIds,
@@ -445,9 +466,9 @@ class SearchViewModel(
     }
 
     /**
-     * Called when `MainDestination.SEARCH` becomes visible. Lazily refreshes the random
-     * placeholder suggestion at most once per session (skipped for `SimilarSearchRoute`)
-     * and loads filter ranges lazily if not yet cached.
+     * Called when `MainDestination.SEARCH` becomes visible. Resets a previous non-similar search
+     * to the fresh landing page, lazily refreshes the random placeholder suggestion at most once
+     * per session, loads people for the landing strip, and loads filter ranges if not yet cached.
      */
     fun onSearchTabOpened() {
         ensureFilterRangesLoaded(force = false)
@@ -461,6 +482,12 @@ class SearchViewModel(
                 )
             }
             return
+        }
+        resetForFreshOpen()
+        if (peopleRepository != null && !peopleRepository.hasLoadedPeople) {
+            viewModelScope.launch {
+                peopleRepository.ensurePeopleLoaded()
+            }
         }
         if (placeholderRefreshAttempted) return
         placeholderRefreshAttempted = true
@@ -539,7 +566,8 @@ class SearchViewModel(
 
     fun submitSearch(rawQuery: String = queryTextState.value) {
         val trimmed = rawQuery.trim()
-        queryTextState.value = trimmed
+        // Google Photos style: the active query lives in the top bar, the input field clears.
+        queryTextState.value = ""
         isSuggestionsFocusedState.value = false
         suggestionsJob?.cancel()
 
@@ -582,8 +610,17 @@ class SearchViewModel(
                 }
             }
 
-            // Phase 11 fallback: LocationDetailRoute does not exist yet, so run a text search.
-            SearchSuggestionKind.LOCATION,
+            SearchSuggestionKind.LOCATION -> {
+                val id = suggestion.id?.takeIf { it.isNotBlank() }
+                isSuggestionsFocusedState.value = false
+                suggestionsJob?.cancel()
+                if (id != null) {
+                    _events.trySend(SearchEvent.OpenLocation(id))
+                } else {
+                    submitSearch(suggestion.text)
+                }
+            }
+
             SearchSuggestionKind.SEARCH,
             SearchSuggestionKind.HISTORY,
             -> {
@@ -715,6 +752,10 @@ class SearchViewModel(
         val normalized = filters.copy(
             allFacesRequired = if (filters.personIds.size >= 2) filters.allFacesRequired else false,
         )
+        // Landing shortcuts can apply filters while the auto-focused empty input is still focused;
+        // dismiss suggestions so the active-filter chips row is not hidden underneath them.
+        isSuggestionsFocusedState.value = false
+        suggestionsJob?.cancel()
         filtersState.value = normalized
         val textToUse = activeQueryState.value.ifBlank { queryTextState.value.trim() }
         val request = buildRequest(text = textToUse)
@@ -816,6 +857,18 @@ class SearchViewModel(
         val result = selectionUseCase?.delete(ids, mode)
         selection.clear()
         return result
+    }
+
+    private fun resetForFreshOpen() {
+        queryTextState.value = ""
+        activeQueryState.value = ""
+        suggestionsState.value = persistentListOf()
+        suggestionsJob?.cancel()
+        isSuggestionsFocusedState.value = false
+        filtersState.value = SearchFilters()
+        sortByState.value = initialSortBy
+        selection.clear()
+        clearResultsToIdle()
     }
 
     private fun buildRequest(text: String): SearchQueryRequest = SearchQueryRequest(
@@ -1037,6 +1090,7 @@ class SearchViewModel(
         val sortBy: SearchSortBy,
         val similarIds: ImmutableList<String>,
         val recentHistory: ImmutableList<String>,
+        val people: ImmutableList<Person>,
     )
 
     private data class LoadingStatus(
@@ -1056,6 +1110,7 @@ class SearchViewModel(
 
     private data class FilterRangesMeta(
         val filterRanges: SearchFilterRanges?,
+        val monthCounts: ImmutableMap<YearMonth, Int>,
         val isLoading: Boolean,
         val hasError: Boolean,
         val personClusterIds: ImmutableMap<String, String>,

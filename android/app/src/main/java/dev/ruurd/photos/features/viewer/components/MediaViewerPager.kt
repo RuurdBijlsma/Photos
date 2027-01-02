@@ -47,6 +47,10 @@ internal fun MediaViewerPager(
     onOpenAlbum: (albumId: String) -> Unit = {},
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
+    hasLocationPermission: Boolean = true,
+    onEditLocation: (mediaId: String) -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
 ) {
     val items = uiState.items
     val isPagerScrollEnabled = !isZoomed && !transition.isDragging &&
@@ -111,6 +115,10 @@ internal fun MediaViewerPager(
                         onOpenAlbum = onOpenAlbum,
                         onOpenPerson = onOpenPerson,
                         onOpenCamera = onOpenCamera,
+                        onOpenMap = onOpenMap,
+                        hasLocationPermission = hasLocationPermission,
+                        onEditLocation = onEditLocation,
+                        onRequestLocationPermission = onRequestLocationPermission,
                     )
                 }
             }
@@ -145,6 +153,10 @@ private fun MediaViewerPageContent(
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)?,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)?,
+    hasLocationPermission: Boolean,
+    onEditLocation: (mediaId: String) -> Unit,
+    onRequestLocationPermission: () -> Unit,
 ) {
     val itemDetails = uiState.detailsById[item.id]?.takeIf { it.cloudId == item.cloudId }
     val itemLocalInfo = uiState.localInfoById[item.id]
@@ -179,6 +191,19 @@ private fun MediaViewerPageContent(
             isOnline = isOnline,
             isOwned = isOwned,
         )
+    val canEditLocation = !uiState.isBinMode && !isMutating &&
+        MediaMutationPolicy.canEditLocation(
+            item = item,
+            details = itemDetails,
+            localInfo = itemLocalInfo,
+            isOnline = isOnline,
+            hasLocationPermission = hasLocationPermission,
+            isTransferring = isTransferring,
+            isOwned = isOwned,
+        )
+    val needsLocationPermission = !uiState.isBinMode &&
+        MediaMutationPolicy.needsLocationPermission(item, hasLocationPermission)
+    val isLocalLocationWritable = MediaMutationPolicy.isLocalLocationWritable(item, itemLocalInfo)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -272,10 +297,17 @@ private fun MediaViewerPageContent(
                 onEditDateTime = { focusTimezone -> onEditDateTime(item.id, focusTimezone) },
                 canEditCaption = canEditCaption,
                 onEditCaption = { onEditCaption(item.id) },
+                canEditLocation = canEditLocation,
+                needsLocationPermission = needsLocationPermission,
+                isLocalLocationWritable = isLocalLocationWritable,
+                onEditLocation = { onEditLocation(item.id) },
+                onRequestLocationPermission = onRequestLocationPermission,
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
                 onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera.takeIf { isOwned && !uiState.isBinMode },
+                onOpenMap = onOpenMap.takeIf { !uiState.isBinMode },
+                isMiniMapActive = isSettledPage && transition.isInfoPanelActive && isTopEntry,
                 infoPanelAlpha = infoPanelAlpha,
                 transition = transition,
                 isBinMode = uiState.isBinMode,
@@ -369,10 +401,17 @@ private fun InlineMediaInfoPanelLayout(
     onEditDateTime: (focusTimezone: Boolean) -> Unit,
     canEditCaption: Boolean,
     onEditCaption: () -> Unit,
+    canEditLocation: Boolean,
+    needsLocationPermission: Boolean,
+    isLocalLocationWritable: Boolean,
+    onEditLocation: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
     baseUrl: String,
     onOpenAlbum: (albumId: String) -> Unit,
     onOpenPerson: (personId: String) -> Unit,
     onOpenCamera: ((make: String, model: String) -> Unit)?,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)?,
+    isMiniMapActive: Boolean,
     infoPanelAlpha: Float,
     transition: MediaViewerTransitionState,
     isBinMode: Boolean,
@@ -393,10 +432,17 @@ private fun InlineMediaInfoPanelLayout(
                 onEditDateTime = onEditDateTime,
                 canEditCaption = canEditCaption,
                 onEditCaption = onEditCaption,
+                canEditLocation = canEditLocation,
+                needsLocationPermission = needsLocationPermission,
+                isLocalLocationWritable = isLocalLocationWritable,
+                onEditLocation = onEditLocation,
+                onRequestLocationPermission = onRequestLocationPermission,
                 baseUrl = baseUrl,
                 onOpenAlbum = onOpenAlbum,
                 onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera,
+                onOpenMap = onOpenMap,
+                isMiniMapActive = isMiniMapActive,
                 modifier = Modifier
                     .onSizeChanged { transition.onInfoContentHeightChanged(item.id, it.height) }
                     .graphicsLayer { alpha = infoPanelAlpha },

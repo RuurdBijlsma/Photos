@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET owner = 'test', started_at = now(), last_heartbeat = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2b5f10b9c1152d104a1eb31f7040a35c1dd7558b99269c59303783a51b921af4"
+}

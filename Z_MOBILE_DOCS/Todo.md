@@ -42,7 +42,6 @@ Support for Android 15 and up (API level 35).
 ### DONE
 
 * User-friendly upload status UI
-* edit media GPS location (`PUT /api/photos/{id}/item`)
 
 ### TODO
 
@@ -50,6 +49,7 @@ Support for Android 15 and up (API level 35).
 * ~~generic duplicate photo removal tool across all images in a user's library~~ *(excluded per `TODO/phases.md`)*
 * semantic search (backend is already there), wouldn't need offline items to be searchable
 * map view (and embedded mini-map in media info sheet)
+* edit media GPS location (`PUT /api/photos/{id}/item`) *(web done; Android planned in Phase 10F)*
 * daily cards on front page (similar to cards in Google Photos), with notifications. Things like "On this day (1 year
   ago)", or "Cuddles and purrs" (cat pics).
 * people page, where clustered faces are shown and can be labeled, and face clusters can be joined together.

@@ -15,10 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.ruurd.photos.core.network.dto.SearchMediaType
-import dev.ruurd.photos.core.network.dto.SearchSortBy
 import dev.ruurd.photos.domain.model.SearchFilterRanges
 import dev.ruurd.photos.domain.model.SearchFilters
 import dev.ruurd.photos.ui.components.DateRangeFilterHelpers
@@ -38,18 +33,13 @@ import dev.ruurd.photos.ui.components.DateRangeFilterHelpers
 val SearchFilterChipsRowHeight = 48.dp
 
 /**
- * Scrollable horizontal row below [SearchBarHeader] showing the sort toggle (`Relevancy` / `Date`,
- * locked to `Date` when [isFilterOnlyBrowse] is true) and individually removable chips for each
- * active filter, plus `"Clear all"` when more than one filter is active.
+ * Scrollable horizontal row below the search top bar showing individually removable chips for
+ * each active filter, plus `"Clear all"` when more than one filter is active.
  */
 @Composable
 fun SearchFilterChipsRow(
     filters: SearchFilters,
     filterRanges: SearchFilterRanges?,
-    effectiveSortBy: SearchSortBy,
-    isFilterOnlyBrowse: Boolean,
-    showSortToggle: Boolean,
-    onSortByChange: (SearchSortBy) -> Unit,
     onClearDateFilter: () -> Unit,
     onClearMediaTypeFilter: () -> Unit,
     onClearPeopleFilter: () -> Unit,
@@ -105,14 +95,6 @@ fun SearchFilterChipsRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (showSortToggle) {
-            SortTogglePill(
-                effectiveSortBy = effectiveSortBy,
-                lockedToDate = isFilterOnlyBrowse,
-                onSortByChange = onSortByChange,
-            )
-        }
-
         if (dateLabel != null) {
             RemovableFilterChip(
                 label = dateLabel,
@@ -163,52 +145,6 @@ fun SearchFilterChipsRow(
                 Text(text = "Clear all")
             }
         }
-    }
-}
-
-@Composable
-private fun SortTogglePill(
-    effectiveSortBy: SearchSortBy,
-    lockedToDate: Boolean,
-    onSortByChange: (SearchSortBy) -> Unit,
-) {
-    if (lockedToDate) {
-        AssistChip(
-            onClick = {},
-            enabled = false,
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-            },
-            label = { Text(text = "Date") },
-        )
-    } else {
-        FilterChip(
-            selected = effectiveSortBy == SearchSortBy.Date,
-            onClick = {
-                val next = if (effectiveSortBy == SearchSortBy.Relevancy) {
-                    SearchSortBy.Date
-                } else {
-                    SearchSortBy.Relevancy
-                }
-                onSortByChange(next)
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.SwapVert,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-            },
-            label = {
-                Text(
-                    text = if (effectiveSortBy == SearchSortBy.Date) "Date" else "Relevancy",
-                )
-            },
-        )
     }
 }
 

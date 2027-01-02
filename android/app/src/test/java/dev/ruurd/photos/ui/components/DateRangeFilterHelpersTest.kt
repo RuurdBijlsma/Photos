@@ -1,14 +1,30 @@
 package dev.ruurd.photos.ui.components
 
 import dev.ruurd.photos.domain.model.DateFilterGranularity
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 
 class DateRangeFilterHelpersTest {
+
+    private lateinit var previousLocale: Locale
+
+    @Before
+    fun setUp() {
+        previousLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+    }
+
+    @After
+    fun tearDown() {
+        Locale.setDefault(previousLocale)
+    }
 
     @Test
     fun `buildMonthTimeline returns empty list when input is empty`() {
@@ -24,6 +40,44 @@ class DateRangeFilterHelpersTest {
         assertEquals(MonthTimelineBucket(YearMonth.of(2024, 1), hasMedia = true), timeline[0])
         assertEquals(MonthTimelineBucket(YearMonth.of(2024, 2), hasMedia = false), timeline[1])
         assertEquals(MonthTimelineBucket(YearMonth.of(2024, 3), hasMedia = true), timeline[2])
+    }
+
+    @Test
+    fun `buildMonthTimeline populates per-month counts and falls back to count keys`() {
+        val timeline = DateRangeFilterHelpers.buildMonthTimeline(
+            availableMonths = listOf(YearMonth.of(2024, 1), YearMonth.of(2024, 3)),
+            monthCounts = mapOf(
+                YearMonth.of(2024, 1) to 5,
+                YearMonth.of(2024, 3) to 20,
+            ),
+        )
+        assertEquals(
+            listOf(
+                MonthTimelineBucket(YearMonth.of(2024, 1), hasMedia = true, count = 5),
+                MonthTimelineBucket(YearMonth.of(2024, 2), hasMedia = false, count = 0),
+                MonthTimelineBucket(YearMonth.of(2024, 3), hasMedia = true, count = 20),
+            ),
+            timeline,
+        )
+
+        val fallback = DateRangeFilterHelpers.buildMonthTimeline(
+            availableMonths = emptyList(),
+            monthCounts = mapOf(
+                YearMonth.of(2024, 1) to 3,
+                YearMonth.of(2024, 2) to 0,
+                YearMonth.of(2024, 4) to 7,
+            ),
+        )
+        assertEquals(4, fallback.size)
+        assertEquals(3, fallback[0].count)
+        assertEquals(0, fallback[1].count)
+        assertEquals(0, fallback[2].count)
+        assertEquals(7, fallback[3].count)
+    }
+
+    @Test
+    fun `formatBoundMonthLabel formats month and year`() {
+        assertEquals("Dec 2000", DateRangeFilterHelpers.formatBoundMonthLabel(YearMonth.of(2000, 12)))
     }
 
     @Test

@@ -87,9 +87,28 @@ pub async fn get_representative_thumbnail(
         return Ok(None);
     }
 
-    // Try contrastive logic if more than 50% have embeddings
     let cached_global_centroid = KeyVectorStore::get_vector(&mut **tx, "global_centroid").await?;
+    get_representative_thumbnail_with_centroid(
+        tx,
+        media_item_ids,
+        cached_global_centroid.as_deref(),
+    )
+    .await
+}
 
+/// Same as [`get_representative_thumbnail`], reusing a pre-fetched `global_centroid` vector
+/// when scoring multiple groups within one request.
+#[instrument(skip(tx, cached_global_centroid))]
+pub async fn get_representative_thumbnail_with_centroid(
+    tx: &mut PgTransaction<'_>,
+    media_item_ids: &[String],
+    cached_global_centroid: Option<&[f32]>,
+) -> Result<Option<String>, AppError> {
+    if media_item_ids.is_empty() {
+        return Ok(None);
+    }
+
+    // Try contrastive logic if more than 50% have embeddings
     let result = sqlx::query!(
         r#"
         WITH target_embeddings AS (
@@ -133,7 +152,7 @@ pub async fn get_representative_thumbnail(
             (SELECT media_item_id FROM scored_items ORDER BY score DESC LIMIT 1)::text as "closest_id?"
         "#,
         media_item_ids,
-        cached_global_centroid.as_deref() as Option<&[f32]>
+        cached_global_centroid as Option<&[f32]>
     )
     .fetch_one(&mut **tx)
     .await?;

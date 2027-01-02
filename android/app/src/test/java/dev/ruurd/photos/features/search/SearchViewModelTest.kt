@@ -9,6 +9,8 @@ import dev.ruurd.photos.core.network.dto.SearchSortBy
 import dev.ruurd.photos.core.network.proto.SimpleTimelineItem
 import dev.ruurd.photos.data.repository.RemoteMediaHydrator
 import dev.ruurd.photos.domain.model.GridScaleViewer
+import dev.ruurd.photos.domain.model.PeopleLoadState
+import dev.ruurd.photos.domain.model.Person
 import dev.ruurd.photos.domain.model.SearchCountryFilter
 import dev.ruurd.photos.domain.model.SearchException
 import dev.ruurd.photos.domain.model.SearchFilterRanges
@@ -21,11 +23,13 @@ import dev.ruurd.photos.domain.model.SearchSuggestionKind
 import dev.ruurd.photos.domain.model.TimelineGridScale
 import dev.ruurd.photos.domain.model.TimelineGroupingMode
 import dev.ruurd.photos.domain.repository.MediaRepository
+import dev.ruurd.photos.domain.repository.PeopleRepository
 import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionState
 import dev.ruurd.photos.domain.usecase.CalculateTimelineLayoutUseCase
 import dev.ruurd.photos.testing.FakeMediaRefreshCoordinator
 import dev.ruurd.photos.testing.FakeMediaRepository
+import dev.ruurd.photos.testing.FakePeopleRepository
 import dev.ruurd.photos.testing.FakeUploadQueueStore
 import dev.ruurd.photos.testing.TestAppDispatchers
 import kotlinx.collections.immutable.ImmutableList
@@ -107,6 +111,107 @@ class SearchViewModelTest {
         similarVm.onSearchTabOpened()
         runCurrent()
         assertEquals(0, similarRepo.placeholderRefreshCount)
+    }
+
+    @Test
+    fun `onSearchTabOpened loads people once when not yet loaded`() = testScope.runTest {
+        val peopleRepo = FakePeopleRepository()
+        val vm = createViewModel(peopleRepository = peopleRepo)
+        vm.onSearchTabOpened()
+        runCurrent()
+        assertEquals(1, peopleRepo.ensurePeopleLoadedCalls)
+
+        peopleRepo.peopleLoadState.value = PeopleLoadState.Loaded
+        createViewModel(peopleRepository = peopleRepo).onSearchTabOpened()
+        runCurrent()
+        assertEquals(1, peopleRepo.ensurePeopleLoadedCalls)
+    }
+
+    @Test
+    fun `similar mode does not load people`() = testScope.runTest {
+        val peopleRepo = FakePeopleRepository()
+        val vm = createViewModel(
+            searchRepository = FakeSearchRepository(),
+            initialSimilarIds = listOf("seed1"),
+            peopleRepository = peopleRepo,
+        )
+        vm.onSearchTabOpened()
+        runCurrent()
+        assertEquals(0, peopleRepo.ensurePeopleLoadedCalls)
+    }
+
+    @Test
+    fun `landing people exposes named people from repository`() = testScope.runTest {
+        val peopleRepo = FakePeopleRepository()
+        val vm = createViewModel(peopleRepository = peopleRepo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        peopleRepo.people.value = persistentListOf(
+            Person("p1", "Alice", 10, "c1", persistentListOf()),
+            Person("p2", null, 5, "c2", persistentListOf()),
+        )
+        runCurrent()
+        assertEquals(listOf("p1"), vm.uiState.value.landingPeople.map { it.id })
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `submitSearch clears the input while the top bar keeps the active query`() = testScope.runTest {
+        val repo = FakeSearchRepository(
+            searchHandler = { _, _, _, _ ->
+                Result.success(SearchPage(persistentListOf(item("sunset1")), hasMore = false))
+            },
+        )
+        val vm = createViewModel(searchRepository = repo)
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.submitSearch("sunset")
+        runCurrent()
+
+        assertEquals("", vm.uiState.value.queryText)
+        assertEquals("sunset", vm.uiState.value.activeQuery)
+        assertEquals(1, (vm.projectionSource.state.value as? TimelineProjectionState.Loaded)?.items?.size)
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `applyFilters dismisses suggestion focus so active filter chips stay visible`() = testScope.runTest {
+        val vm = createViewModel()
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onSuggestionsFocusChanged(true)
+        vm.applyFilters(SearchFilters(personIds = persistentListOf("p1")))
+        runCurrent()
+
+        assertFalse(vm.uiState.value.isSuggestionsFocused)
+        assertTrue(vm.uiState.value.filters.hasActiveFilters)
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `returning to search resets query filters and results to the fresh idle page`() = testScope.runTest {
+        val vm = createViewModel()
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.submitSearch("sunset")
+        runCurrent()
+        vm.applyFilters(SearchFilters(startDate = LocalDate.of(2025, 1, 1)))
+        runCurrent()
+
+        vm.onSearchTabOpened()
+        runCurrent()
+
+        assertEquals("", vm.uiState.value.queryText)
+        assertEquals("", vm.uiState.value.activeQuery)
+        assertEquals(SearchFilters(), vm.uiState.value.filters)
+        assertFalse(vm.uiState.value.hasSearched)
+        assertEquals(SearchContentState.IDLE, vm.uiState.value.contentState)
+        assertEquals(0, (vm.projectionSource.state.value as? TimelineProjectionState.Loaded)?.items?.size ?: 0)
+        stateJob.cancel()
     }
 
     @Test
@@ -193,7 +298,15 @@ class SearchViewModelTest {
             SearchSuggestionUiItem(SearchSuggestionItem("Amsterdam", SearchSuggestionKind.LOCATION, id = "place:1")),
         )
         runCurrent()
-        assertEquals("Amsterdam", repo.searchCalls.last().request.text)
+        assertEquals(
+            listOf(
+                SearchEvent.OpenAlbum("a1"),
+                SearchEvent.OpenPerson("p1"),
+                SearchEvent.OpenLocation("place:1"),
+            ),
+            events,
+        )
+        assertEquals(0, repo.searchCalls.size)
 
         vm.onSuggestionClicked(
             SearchSuggestionUiItem(SearchSuggestionItem("sunset", SearchSuggestionKind.SEARCH)),
@@ -206,6 +319,32 @@ class SearchViewModelTest {
         )
         runCurrent()
         assertEquals("dog", repo.searchCalls.last().request.text)
+
+        eventJob.cancel()
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `location suggestion without id falls back to text search`() = testScope.runTest {
+        val repo = FakeSearchRepository()
+        val vm = createViewModel(searchRepository = repo)
+        val events = mutableListOf<SearchEvent>()
+        val eventJob = launch { vm.events.collect(events::add) }
+        val stateJob = launch { vm.uiState.collect {} }
+        runCurrent()
+
+        vm.onSuggestionClicked(
+            SearchSuggestionUiItem(SearchSuggestionItem("Amsterdam", SearchSuggestionKind.LOCATION)),
+        )
+        runCurrent()
+        assertEquals("Amsterdam", repo.searchCalls.last().request.text)
+
+        vm.onSuggestionClicked(
+            SearchSuggestionUiItem(SearchSuggestionItem("Utrecht", SearchSuggestionKind.LOCATION, id = "   ")),
+        )
+        runCurrent()
+        assertEquals("Utrecht", repo.searchCalls.last().request.text)
+        assertTrue(events.isEmpty())
 
         eventJob.cancel()
         stateJob.cancel()
@@ -514,6 +653,7 @@ class SearchViewModelTest {
         gridScalePreferencesSource: InMemoryGridScalePreferencesSource = InMemoryGridScalePreferencesSource(),
         initialSimilarIds: List<String> = emptyList(),
         pageSize: Int = SearchRepository.DEFAULT_SEARCH_LIMIT,
+        peopleRepository: PeopleRepository? = null,
     ): SearchViewModel = SearchViewModel(
         searchRepository = searchRepository,
         searchPreferencesSource = prefs,
@@ -523,6 +663,7 @@ class SearchViewModelTest {
         calculateTimelineLayoutUseCase = CalculateTimelineLayoutUseCase(),
         uploadQueueStore = FakeUploadQueueStore(),
         dispatchers = dispatchers,
+        peopleRepository = peopleRepository,
         isOnlineFlow = MutableStateFlow(true),
         serverUrlFlow = MutableStateFlow("http://localhost:5272"),
         initialSimilarIds = initialSimilarIds,

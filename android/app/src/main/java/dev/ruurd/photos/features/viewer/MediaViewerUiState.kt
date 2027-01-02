@@ -46,6 +46,15 @@ data class CaptionEditState(
 )
 
 @Immutable
+data class LocationEditState(
+    val mediaId: String,
+    val initialLatitude: Double?,
+    val initialLongitude: Double?,
+    val isSaving: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+@Immutable
 data class MediaViewerUiState(
     val items: ImmutableList<TimelineMediaProjection> = persistentListOf(),
     val activeMediaId: String,
@@ -90,6 +99,8 @@ data class MediaViewerUiState(
     val dateTimeEditState: DateTimeEditState? = null,
     /** Active caption edit dialog state, if open. */
     val captionEditState: CaptionEditState? = null,
+    /** Active GPS location picker state, if open. */
+    val locationEditState: LocationEditState? = null,
     /** True while "Set as wallpaper" stages the image so taps cannot re-enter. */
     val isSettingWallpaper: Boolean = false,
     /** True when the active item is reachable in the main Photos timeline. */

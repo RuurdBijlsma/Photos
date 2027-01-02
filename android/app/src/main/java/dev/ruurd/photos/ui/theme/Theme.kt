@@ -1,6 +1,7 @@
 package dev.ruurd.photos.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -24,21 +25,27 @@ private val LightColorScheme = lightColorScheme(
 )
 
 @Composable
+fun photosColorScheme(
+    darkTheme: Boolean,
+    dynamicColor: Boolean = true,
+): ColorScheme = when {
+    dynamicColor -> {
+        val context = LocalContext.current
+        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+
+    darkTheme -> DarkColorScheme
+
+    else -> LightColorScheme
+}
+
+@Composable
 fun RuurdPhotosTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-
-        else -> LightColorScheme
-    }
+    val colorScheme = photosColorScheme(darkTheme = darkTheme, dynamicColor = dynamicColor)
 
     val semanticColors = if (darkTheme) {
         SemanticColors(

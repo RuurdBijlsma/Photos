@@ -92,7 +92,7 @@ object MediaInfoFormat {
             value /= 1024.0
             unit++
         }
-        return if (unit == 0) "$bytes B" else "%.1f %s".format(value, units[unit])
+        return if (unit == 0) "$bytes B" else "%.1f %s".format(Locale.US, value, units[unit])
     }
 
     fun formatResolution(width: Int?, height: Int?): String? {

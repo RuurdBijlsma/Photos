@@ -1,11 +1,17 @@
 package dev.ruurd.photos.features.viewer
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -30,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +48,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ruurd.photos.core.common.SelectionSummary
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.image.TileCornerRadii
+import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.MediaMutationPolicy
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
@@ -60,6 +72,7 @@ import dev.ruurd.photos.features.deletion.restoreFailureMessage
 import dev.ruurd.photos.features.viewer.components.CaptionEditDialog
 import dev.ruurd.photos.features.viewer.components.DateTimeEditDialog
 import dev.ruurd.photos.features.viewer.components.HeroImageOverlay
+import dev.ruurd.photos.features.viewer.components.LocationPickerDialog
 import dev.ruurd.photos.features.viewer.components.MediaViewerPager
 import dev.ruurd.photos.features.viewer.components.MotionPhotoCacheStore
 import dev.ruurd.photos.features.viewer.components.MotionPhotoSourceResolver
@@ -114,6 +127,7 @@ fun MediaViewerScreen(
     onOpenPerson: (personId: String) -> Unit = {},
     onOpenNewAlbum: (albumId: String) -> Unit = onOpenAlbum,
     onOpenCamera: ((make: String, model: String) -> Unit)? = null,
+    onOpenMap: ((latitude: Double, longitude: Double) -> Unit)? = null,
     onFindSimilar: ((cloudIds: List<String>) -> Unit)? = null,
     onAlbumAdded: ((albumId: String, message: String) -> Unit)? = null,
     onRegisterOpaqueCheck: ((() -> Boolean)?) -> Unit = {},
@@ -125,6 +139,51 @@ fun MediaViewerScreen(
     val appContext = context.applicationContext
     val actionScope = rememberCoroutineScope()
     val effectiveDeleteScope = deleteScope ?: actionScope
+    val activity = LocalActivity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasLocationPermission by remember { mutableStateOf(MediaPermissions.hasLocationAccess(context)) }
+    var locationPermissionRequested by rememberSaveable { mutableStateOf(false) }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        locationPermissionRequested = true
+        MediaPermissions.markLocationAccessPrompted(context)
+        val grantedNow = MediaPermissions.hasLocationAccess(context)
+        hasLocationPermission = grantedNow
+        if (granted || grantedNow) {
+            viewModel.onLocationPermissionGranted()
+        }
+    }
+    val requestLocationPermission: () -> Unit = {
+        val permanentlyDenied = locationPermissionRequested &&
+            activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.ACCESS_MEDIA_LOCATION,
+            )
+        if (permanentlyDenied) {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } else {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = MediaPermissions.hasLocationAccess(context)
+                if (granted != hasLocationPermission) {
+                    hasLocationPermission = granted
+                    if (granted) viewModel.onLocationPermissionGranted()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val localSnackbarHostState = remember { SnackbarHostState() }
     val systemBars = rememberViewerSystemBars()
     val hdrCoordinator = remember(systemBars) { ViewerHdrCoordinator(systemBars) }
@@ -410,6 +469,7 @@ fun MediaViewerScreen(
     BackHandler(
         enabled = isTopEntry && transition.isInfoPanelActive &&
             uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            uiState.locationEditState == null &&
             !transition.isClosing,
     ) {
         transition.requestCloseInfoPanel()
@@ -417,6 +477,7 @@ fun MediaViewerScreen(
     PredictiveBackHandler(
         enabled = isTopEntry && !transition.isOpeningHero && !transition.isInfoPanelActive &&
             uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            uiState.locationEditState == null &&
             !transition.isClosing,
     ) { progress ->
         try {
@@ -438,6 +499,7 @@ fun MediaViewerScreen(
     BackHandler(
         enabled = isTopEntry && transition.isOpeningHero &&
             uiState.dateTimeEditState == null && uiState.captionEditState == null &&
+            uiState.locationEditState == null &&
             !transition.isInfoPanelActive,
     ) {
         transition.startClosing(Offset.Zero, 1f, transition.backdropAlpha)
@@ -506,9 +568,13 @@ fun MediaViewerScreen(
                 isTopEntry = isTopEntry,
                 onEditDateTime = viewModel::openDateTimeEditor,
                 onEditCaption = { mediaId -> viewModel.openCaptionEditor(mediaId) },
+                hasLocationPermission = hasLocationPermission,
+                onEditLocation = { mediaId -> viewModel.openLocationEditor(mediaId) },
+                onRequestLocationPermission = requestLocationPermission,
                 onOpenAlbum = onOpenAlbum,
                 onOpenPerson = onOpenPerson,
                 onOpenCamera = onOpenCamera,
+                onOpenMap = onOpenMap,
             )
         }
 
@@ -776,6 +842,14 @@ fun MediaViewerScreen(
                 state = editState,
                 onDismiss = viewModel::dismissCaptionEditor,
                 onSave = viewModel::saveCaptionEdit,
+            )
+        }
+
+        uiState.locationEditState?.let { editState ->
+            LocationPickerDialog(
+                state = editState,
+                onDismiss = viewModel::dismissLocationEditor,
+                onSave = viewModel::saveLocationEdit,
             )
         }
 

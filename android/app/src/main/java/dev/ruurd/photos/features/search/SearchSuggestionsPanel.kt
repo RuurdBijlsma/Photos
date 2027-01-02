@@ -8,17 +8,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
@@ -58,6 +65,7 @@ fun SearchSuggestionsPanel(
     baseUrl: String,
     topPadding: Dp,
     bottomPadding: Dp,
+    onSearchSubmit: (String) -> Unit,
     onSuggestionClick: (SearchSuggestionUiItem) -> Unit,
     onHistoryClick: (String) -> Unit,
     onRemoveHistoryItem: (String) -> Unit,
@@ -70,7 +78,9 @@ fun SearchSuggestionsPanel(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .imePadding(),
+            .windowInsetsPadding(
+                WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
+            ),
         contentPadding = PaddingValues(
             top = topPadding + 4.dp,
             bottom = bottomPadding + 16.dp,
@@ -108,6 +118,38 @@ fun SearchSuggestionsPanel(
                 }
             }
         } else {
+            item(key = "search_row") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSearchSubmit(query.trim()) }
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = "Search “${query.trim()}”",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             items(
                 items = suggestions,
                 key = { item ->
@@ -223,6 +265,24 @@ private fun SuggestionRow(
                 )
             }
         }
+        val showChevron = when (suggestion.type) {
+            SearchSuggestionKind.ALBUM,
+            SearchSuggestionKind.PERSON,
+            SearchSuggestionKind.LOCATION,
+            -> !suggestion.id.isNullOrBlank()
+
+            SearchSuggestionKind.SEARCH,
+            SearchSuggestionKind.HISTORY,
+            -> false
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         if (onRemoveHistory != null) {
             IconButton(onClick = onRemoveHistory) {
                 Icon(
@@ -272,18 +332,40 @@ private fun SuggestionLeadingIcon(
         SearchSuggestionKind.PERSON -> Icons.Default.Search
         SearchSuggestionKind.LOCATION -> Icons.Default.LocationOn
     }
+    val containerColor = when (suggestion.type) {
+        SearchSuggestionKind.ALBUM -> MaterialTheme.colorScheme.secondaryContainer
+
+        SearchSuggestionKind.LOCATION -> MaterialTheme.colorScheme.tertiaryContainer
+
+        SearchSuggestionKind.SEARCH -> MaterialTheme.colorScheme.primaryContainer
+
+        SearchSuggestionKind.HISTORY,
+        SearchSuggestionKind.PERSON,
+        -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = when (suggestion.type) {
+        SearchSuggestionKind.ALBUM -> MaterialTheme.colorScheme.onSecondaryContainer
+
+        SearchSuggestionKind.LOCATION -> MaterialTheme.colorScheme.onTertiaryContainer
+
+        SearchSuggestionKind.SEARCH -> MaterialTheme.colorScheme.onPrimaryContainer
+
+        SearchSuggestionKind.HISTORY,
+        SearchSuggestionKind.PERSON,
+        -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Box(
         modifier = Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(containerColor),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = contentColor,
             modifier = Modifier.size(20.dp),
         )
     }

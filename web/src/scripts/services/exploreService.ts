@@ -5,7 +5,7 @@ import type {
   ExploreTableParams,
   HistogramResponse,
 } from '@/scripts/types/api/explore.ts'
-import { LocationDetailsResponse, type VisitedLocation } from '@/scripts/types/generated/web.ts'
+import { LocationDetailsResponse, type VisitedLocation } from '@/scripts/types/generated/common.ts'
 
 const exploreService = {
   /**

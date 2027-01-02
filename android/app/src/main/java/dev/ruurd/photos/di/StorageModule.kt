@@ -7,6 +7,7 @@ import dev.ruurd.photos.core.common.Blake3Hasher
 import dev.ruurd.photos.core.common.ContentResolverBlake3Hasher
 import dev.ruurd.photos.core.database.AppDatabase
 import dev.ruurd.photos.core.database.dao.AlbumDao
+import dev.ruurd.photos.core.database.dao.DailyCardDao
 import dev.ruurd.photos.core.database.dao.DeviceFolderDao
 import dev.ruurd.photos.core.database.dao.MediaDao
 import dev.ruurd.photos.core.database.dao.PendingAlbumAdditionDao
@@ -24,6 +25,8 @@ import dev.ruurd.photos.core.network.CollectionViewModePreferencesSource
 import dev.ruurd.photos.core.network.CollectionViewModePreferencesStore
 import dev.ruurd.photos.core.network.GridScalePreferencesSource
 import dev.ruurd.photos.core.network.GridScalePreferencesStore
+import dev.ruurd.photos.core.network.MapPreferencesSource
+import dev.ruurd.photos.core.network.MapPreferencesStore
 import dev.ruurd.photos.core.network.SearchPreferencesSource
 import dev.ruurd.photos.core.network.SearchPreferencesStore
 import dev.ruurd.photos.core.network.VideoPreferencesSource
@@ -74,6 +77,10 @@ internal class StorageModule(
 
     val pendingAlbumAdditionDao: PendingAlbumAdditionDao by lazy {
         database.pendingAlbumAdditionDao()
+    }
+
+    val dailyCardDao: DailyCardDao by lazy {
+        database.dailyCardDao()
     }
 
     val localMediaStore: LocalMediaStore by lazy {
@@ -128,6 +135,10 @@ internal class StorageModule(
 
     val collectionViewModePreferencesSource: CollectionViewModePreferencesSource by lazy {
         CollectionViewModePreferencesStore(context = appContext, scope = applicationScope)
+    }
+
+    val mapPreferencesSource: MapPreferencesSource by lazy {
+        MapPreferencesStore(context = appContext, scope = applicationScope)
     }
 
     val blake3Hasher: Blake3Hasher by lazy {

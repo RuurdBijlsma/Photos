@@ -6,10 +6,13 @@ import dev.ruurd.photos.core.database.entity.MediaEntity
 import dev.ruurd.photos.core.database.entity.SyncStatus
 import dev.ruurd.photos.core.database.entity.TimelineMediaProjection
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import java.time.YearMonth
 
 interface MediaRepository {
     fun getTimelineStage1(limitMonths: Int = 2): Flow<List<TimelineMediaProjection>>
     fun getTimelineStage2(): Flow<List<TimelineMediaProjection>>
+    fun getTimelineMonthCounts(): Flow<Map<YearMonth, Int>> = emptyFlow()
 
     suspend fun getById(id: String): MediaEntity?
     suspend fun getByIds(ids: List<String>): List<MediaEntity>

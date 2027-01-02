@@ -27,6 +27,7 @@ import dev.ruurd.photos.domain.repository.UploadQueueStore
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
 import dev.ruurd.photos.domain.usecase.DeleteMode
 import dev.ruurd.photos.domain.usecase.EditMediaDateTimeUseCase
+import dev.ruurd.photos.domain.usecase.EditMediaLocationUseCase
 import dev.ruurd.photos.domain.usecase.EnqueueBackupUseCase
 import dev.ruurd.photos.domain.usecase.RotateMediaUseCase
 import dev.ruurd.photos.features.viewer.components.LocalMotionPhotoReaderSource
@@ -68,6 +69,8 @@ class MediaViewerViewModel(
     mediaMutationRepository: MediaMutationRepository? = null,
     rotateMediaUseCase: RotateMediaUseCase? = null,
     editMediaDateTimeUseCase: EditMediaDateTimeUseCase? = null,
+    editMediaLocationUseCase: EditMediaLocationUseCase? = null,
+    hasLocationPermissionProvider: () -> Boolean = { true },
     mediaWriteConsent: MediaWriteConsent? = null,
     imageCacheEvictor: MediaImageCacheEvictor? = null,
     mediaImageRevisions: MediaImageRevisions? = null,
@@ -157,6 +160,27 @@ class MediaViewerViewModel(
         uploadQueueStore = uploadQueueStore,
         isOnlineProvider = isOnlineProvider,
         isTransferringProvider = { mediaId -> mediaId in _uiState.value.activeTransferIds },
+        onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
+        onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
+        onLocalImageRevisionBump = rotationCoordinator::bumpLocalImageRevision,
+        onLocalFileBytesModified = { mediaId -> onImageRevisionsChanged(setOf(mediaId)) },
+        onFullResRefreshNeeded = metadataLoader::requestFullRes,
+    )
+
+    private val locationCoordinator = ViewerLocationCoordinator(
+        viewModelScope = viewModelScope,
+        commitScope = appScope ?: viewModelScope,
+        uiState = _uiState,
+        messages = _messages,
+        mediaDetailsRepository = mediaDetailsRepository,
+        mediaRefreshCoordinator = mediaRefreshCoordinator,
+        editMediaLocationUseCase = editMediaLocationUseCase,
+        mediaWriteConsent = mediaWriteConsent,
+        imageCacheEvictor = imageCacheEvictor,
+        uploadQueueStore = uploadQueueStore,
+        isOnlineProvider = isOnlineProvider,
+        isTransferringProvider = { mediaId -> mediaId in _uiState.value.activeTransferIds },
+        hasLocationPermissionProvider = hasLocationPermissionProvider,
         onLocalMutationChanged = rotationCoordinator::updateLocalMutatingId,
         onLocalStaleOverwriteChanged = rotationCoordinator::updateLocalStaleOverwriteId,
         onLocalImageRevisionBump = rotationCoordinator::bumpLocalImageRevision,
@@ -572,6 +596,7 @@ class MediaViewerViewModel(
     fun onPageChanged(mediaId: String) {
         rotationCoordinator.flushPendingRotation()
         dateTimeCoordinator.dismissEditorIfNotSaving()
+        locationCoordinator.dismissEditorIfNotSaving()
         captionCoordinator.dismissEditorIfNotSaving()
         var newActiveItem: TimelineMediaProjection? = null
         var changed = false
@@ -783,6 +808,14 @@ class MediaViewerViewModel(
         editedDateTime = editedDateTime,
         editedOffsetSeconds = editedOffsetSeconds,
     )
+
+    fun openLocationEditor(mediaId: String? = null) = locationCoordinator.openEditor(mediaId)
+
+    fun dismissLocationEditor() = locationCoordinator.dismissEditor()
+
+    fun saveLocationEdit(latitude: Double?, longitude: Double?) = locationCoordinator.saveEdit(latitude, longitude)
+
+    fun onLocationPermissionGranted() = metadataLoader.reloadActiveItemInfo()
 
     fun openCaptionEditor(mediaId: String? = null) = captionCoordinator.openEditor(mediaId)
 

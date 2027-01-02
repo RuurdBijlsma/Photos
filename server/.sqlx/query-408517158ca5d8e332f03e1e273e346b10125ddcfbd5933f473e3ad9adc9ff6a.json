@@ -1,0 +1,70 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            pc.id,\n            pc.friendly_label,\n            mi.relative_path,\n            pc.centroid as \"centroid!: pgvector::Vector\"\n        FROM photo_cluster pc\n        JOIN media_item mi ON mi.id = pc.thumbnail_media_item_id\n        WHERE pc.user_id = $1\n          AND pc.centroid IS NOT NULL\n          AND mi.deleted = false\n        LIMIT $2\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "photo_cluster",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "friendly_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "photo_cluster",
+            "name": "friendly_label"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "relative_path",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "media_item",
+            "name": "relative_path"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "centroid!: pgvector::Vector",
+        "type_info": {
+          "Custom": {
+            "name": "vector",
+            "kind": "Simple"
+          }
+        },
+        "origin": {
+          "Table": {
+            "table": "photo_cluster",
+            "name": "centroid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "408517158ca5d8e332f03e1e273e346b10125ddcfbd5933f473e3ad9adc9ff6a"
+}
