@@ -384,7 +384,9 @@ pub async fn get_location(
     let scope = LocationScope::parse(location_key)?;
     let mut tx = pool.begin().await?;
 
-    // Fetch location metadata once instead of repeating 5 text columns on every media item row.
+    // Fetch location metadata directly from `location` instead of repeating 5 text columns on
+    // every media item row (uses PK / `idx_location_unique`; `rows.is_empty()` below still 404s
+    // when this user has no matching media items).
     let mut meta_builder = QueryBuilder::<Postgres>::new(
         "SELECT l.name, l.admin1, l.admin2, l.country_code, l.country_name ",
     );
@@ -394,33 +396,19 @@ pub async fn get_location(
             meta_builder.push_bind(*id);
         }
         LocationScope::Country(code) => {
-            meta_builder.push(
-                "FROM media_item m \
-                 JOIN gps g ON m.id = g.media_item_id \
-                 JOIN location l ON g.location_id = l.id \
-                 WHERE m.user_id = ",
-            );
-            meta_builder.push_bind(user_id);
-            meta_builder.push(" AND m.deleted = false AND l.country_code = ");
+            meta_builder.push("FROM location l WHERE l.country_code = ");
             meta_builder.push_bind(code.as_str());
-            meta_builder.push(" ORDER BY m.sort_timestamp DESC LIMIT 1");
+            meta_builder.push(" LIMIT 1");
         }
         LocationScope::Admin1 {
             country_code,
             admin1,
         } => {
-            meta_builder.push(
-                "FROM media_item m \
-                 JOIN gps g ON m.id = g.media_item_id \
-                 JOIN location l ON g.location_id = l.id \
-                 WHERE m.user_id = ",
-            );
-            meta_builder.push_bind(user_id);
-            meta_builder.push(" AND m.deleted = false AND l.country_code = ");
+            meta_builder.push("FROM location l WHERE l.country_code = ");
             meta_builder.push_bind(country_code.as_str());
             meta_builder.push(" AND l.admin1 = ");
             meta_builder.push_bind(admin1.as_str());
-            meta_builder.push(" ORDER BY m.sort_timestamp DESC LIMIT 1");
+            meta_builder.push(" LIMIT 1");
         }
     }
 
