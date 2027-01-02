@@ -110,7 +110,9 @@ it also gates `PassTwoReconciler` merging a `LOCAL_ONLY` row into the server ite
   machine requires it, so breakage that only appears under `--features load-dynamic` passes CI too. `just test` + `just
   clippy` locally are the real gate.
 - `Web CI` (`web-quality.yml`): `npm ci`, `lint:oxlint`, `lint:eslint`, `build`, `prettier:check`.
-- `Frontend Performance Regression` (`perf-gate.yml`): every PR touching `web/**` must add a perf result file.
+- `Frontend Performance Regression` (`perf-gate.yml`): PRs touching `web/**` should add a perf result file — but the
+  gate is hardware-specific (only meaningful on Ruurd's PC, see `web/AGENTS.md`) and optional in CI, so skip it on
+  other hardware.
 - Releases publish multi-arch Docker images (server, web, and three monitoring images: loki, alloy, grafana) and attach
   `cloud-compose/compose.yml` + `example.env`; `pages.yml` deploys the web client as a demo (built with
   `GITHUB_PAGES=true`).

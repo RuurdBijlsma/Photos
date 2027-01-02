@@ -25,12 +25,14 @@ path-filtered the same way.
 | `web/**` | `web/` | `npm run lint:oxlint`, `npm run lint:eslint`, `npm run build`, `npm run prettier:check` |
 | `android/**` | `android/` | `just check` (= `./gradlew qualityCheck`) |
 
-Two gates CI enforces that local runs can forget:
+Two extra gates beyond the table:
 
 - **SQLx cache** (server): if any `.sql` query or migration changed, run `./scripts/update_sqlx.ps1` and commit
   `.sqlx/` — CI builds with `SQLX_OFFLINE=true` and fails without a cache entry.
-- **Web perf gate**: any PR touching `web/**` must include a new `web/tests/perf/results/<date>_<branch>_<sha>.json`.
-  Run `npm run perf` in `web/` and commit the result file.
+- **Web perf gate**: hardware-specific — only run `npm run perf` in `web/` on Ruurd's PC (hostname `RUURDPC`, Ryzen 7
+  5800X3D; check `$env:COMPUTERNAME` and `(Get-CimInstance Win32_Processor).Name`) and commit the new
+  `web/tests/perf/results/<date>_<branch>_<sha>.json`. On any other machine or sandbox, skip the perf run — CI perf
+  is optional.
 
 Fix anything that fails (use systematic-debugging for real failures), commit, and re-run until all gates pass.
 
@@ -81,7 +83,7 @@ Publishing the release is the deploy trigger: `docker-publish.yml` builds/pushes
 ## Common mistakes
 
 - Merging before CI finishes, or "fixing" a flaky-looking check by re-running instead of reading the log.
-- Forgetting the perf result file or `.sqlx/` refresh — both fail CI only on the PR, long after local checks passed.
+- Forgetting the `.sqlx/` refresh — it fails CI only on the PR, long after local checks passed.
 - Tagging with a `v` prefix, or tagging the feature branch instead of `main`.
 - Running `just test` piping through `Select-Object -Last N` — capture the full log (`just test *> out.log`).
 - `just test` dirties `crates/test_integration/assets/static-cache/tag-vocab/*.bin`; drop it from the diff
