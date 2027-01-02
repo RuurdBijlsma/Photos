@@ -64,12 +64,17 @@ Support for Android 15 and up (API level 35).
 * motion photo viewer
 * explore page (backend endpoints are there already, just about showing the data. Some tables, histograms in nice UI,
   top visited places), includes location page where all photos/videos taken in that location are shown.
+
+  
+## Not in phases yet - TODO:
+
 * share app with a prefilled server URL: HTTPS App Link (e.g. `https://photos.ruurd.dev/connect?server=…`, needs a
   hosted landing page + `assetlinks.json`, including Play App Signing's SHA-256 once on Play Store) with
   custom-scheme fallback, and a "Share app" entry using the current server URL. Play's install referrer could carry
   the server URL through a store install.
 * mobile-friendly invite registration page: invite links like `https://photos.ruurd.dev/register?token=…` open in the
   browser; make that registration page and flow nicer on phones.
+* In wizard: separate notification toggles. Backup status and daily cards notifications.
 
 ## BONUS, NOT REQUIRED
 
