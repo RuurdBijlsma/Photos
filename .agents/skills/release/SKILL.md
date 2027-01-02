@@ -80,11 +80,37 @@ Publishing the release is the deploy trigger: `docker-publish.yml` builds/pushes
 `<version>`, `<major>.<minor>`, `latest`) and attaches the compose files; `pages.yml` redeploys the demo. Watch them:
 `gh run list --workflow docker-publish.yml --limit 1` and `gh run view --log-failed` on failure.
 
+## 6. Update the laptop server (if reachable)
+
+Once `docker-publish.yml` is green, the new images are live on GHCR. The laptop server runs them from
+`~/compose-services` via `just`. SSH access is gated by the `sshaccess` skill — probe first:
+
+```powershell
+ssh -o BatchMode=yes -o ConnectTimeout=5 laptop true
+```
+
+If reachable, update and verify (commands verified on the server; ghcr pulls need no login):
+
+```bash
+ssh laptop 'cd ~/compose-services && git pull --ff-only && just pull photos'
+ssh laptop 'docker exec photos_backend curl -sf http://localhost:5272/api/health'  # expect: OK
+ssh laptop 'docker ps --filter name=photos'  # backend + database must show (healthy)
+```
+
+`just pull photos` = pull → `up -d` → prune; containers are only recreated when the image actually changed, so a
+no-op release costs no downtime. The "Found orphan containers" warning from `up -d` is expected — other stacks share
+the `main` project; never add `--remove-orphans` here, it would delete them.
+
+If the probe fails, ask the user to run `sshaccess on` (per the sshaccess skill); if they can't, stop and state
+plainly that the server was **not** updated.
+
 ## Common mistakes
 
 - Merging before CI finishes, or "fixing" a flaky-looking check by re-running instead of reading the log.
 - Forgetting the `.sqlx/` refresh — it fails CI only on the PR, long after local checks passed.
 - Tagging with a `v` prefix, or tagging the feature branch instead of `main`.
+- Calling the release done while the laptop server still runs the old images — if step 6 was skipped or the probe
+  failed, say so explicitly instead of implying production is updated.
 - Running `just test` piping through `Select-Object -Last N` — capture the full log (`just test *> out.log`).
 - `just test` dirties `crates/test_integration/assets/static-cache/tag-vocab/*.bin`; drop it from the diff
   (`git checkout -- <file>`) unless the model actually changed.
