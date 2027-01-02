@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,13 +39,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -66,8 +64,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -75,6 +75,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ruurd.photos.R
 import dev.ruurd.photos.core.network.BackupPreferences
 import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.MediaAccessState
@@ -82,11 +83,9 @@ import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.coroutines.launch
 
 private const val PAGE_WELCOME = 0
-private const val PAGE_GALLERY = 1
-private const val PAGE_BACKUP = 2
-private const val PAGE_NOTIFICATIONS = 3
-private const val PAGE_DONE = 4
-private const val PAGE_COUNT = 5
+private const val PAGE_BACKUP = 1
+private const val PAGE_NOTIFICATIONS = 2
+private const val PAGE_COUNT = 3
 
 @Composable
 fun OnboardingScreen(
@@ -118,13 +117,20 @@ fun OnboardingScreen(
         MediaPermissions.markMediaAccessPrompted(context)
         MediaPermissions.markLocationAccessPrompted(context)
         mediaAccess = MediaPermissions.read(context)
+        // Advancing here saves the user a second tap on the same step's button.
+        if (mediaAccess.hasAnyAccess) goToPage(PAGE_BACKUP)
     }
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {
         notificationsGranted = hasNotificationPermission(context)
-        goToPage(PAGE_DONE)
+        // The notification step is the last one; granting it finishes onboarding.
+        if (notificationsGranted) finish()
     }
+    // Skip still asks for gallery access — the app is unusable without it — then finishes.
+    val skipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { finish() }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -140,10 +146,7 @@ fun OnboardingScreen(
     val showNotifications = preferences.isAutoBackupEnabled
     val stepCount = if (showNotifications) PAGE_COUNT else PAGE_COUNT - 1
     val currentPage = pagerState.currentPage
-    // Without a notification step, page 3 hosts Done so forward/back navigation never crosses a
-    // hidden page.
-    val isDonePage = currentPage == PAGE_DONE ||
-        (currentPage == PAGE_NOTIFICATIONS && !showNotifications)
+    val lastPage = if (showNotifications) PAGE_NOTIFICATIONS else PAGE_BACKUP
 
     BackHandler(enabled = currentPage > PAGE_WELCOME) {
         goToPage((currentPage - 1).coerceAtLeast(PAGE_WELCOME))
@@ -194,9 +197,15 @@ fun OnboardingScreen(
                         )
                     }
                 }
-                if (!isDonePage) {
+                if (currentPage < lastPage) {
                     TextButton(
-                        onClick = { finish() },
+                        onClick = {
+                            if (mediaAccess.hasAnyAccess) {
+                                finish()
+                            } else {
+                                skipLauncher.launch(MediaPermissions.requestedPermissions)
+                            }
+                        },
                         modifier = Modifier.align(Alignment.CenterEnd),
                     ) {
                         Text("Skip")
@@ -210,9 +219,7 @@ fun OnboardingScreen(
                 modifier = Modifier.weight(1f),
             ) { page ->
                 when (page) {
-                    PAGE_WELCOME -> WelcomePage()
-
-                    PAGE_GALLERY -> GalleryPage(mediaAccess = mediaAccess)
+                    PAGE_WELCOME -> WelcomeGalleryPage(mediaAccess = mediaAccess)
 
                     PAGE_BACKUP -> BackupPage(
                         preferences = preferences,
@@ -221,21 +228,7 @@ fun OnboardingScreen(
                         onWhileChargingChanged = viewModel::setWhileChargingOnly,
                     )
 
-                    PAGE_NOTIFICATIONS -> if (showNotifications) {
-                        NotificationsPage(notificationsGranted = notificationsGranted)
-                    } else {
-                        DonePage(
-                            mediaAccess = mediaAccess,
-                            preferences = preferences,
-                            notificationsGranted = notificationsGranted,
-                        )
-                    }
-
-                    else -> DonePage(
-                        mediaAccess = mediaAccess,
-                        preferences = preferences,
-                        notificationsGranted = notificationsGranted,
-                    )
+                    else -> NotificationsPage(notificationsGranted = notificationsGranted)
                 }
             }
 
@@ -246,67 +239,57 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (isDonePage) {
-                    PrimaryOnboardingButton(
-                        label = "Open Photos",
-                        onClick = { finish() },
-                    )
-                } else {
-                    when (currentPage) {
-                        PAGE_WELCOME -> PrimaryOnboardingButton(
-                            label = "Get started",
-                            onClick = { goToPage(PAGE_GALLERY) },
+                when (currentPage) {
+                    PAGE_WELCOME -> if (mediaAccess.hasAnyAccess) {
+                        PrimaryOnboardingButton(
+                            label = "Continue",
+                            onClick = { goToPage(PAGE_BACKUP) },
                         )
-
-                        PAGE_GALLERY -> if (mediaAccess.hasAnyAccess) {
-                            PrimaryOnboardingButton(
-                                label = "Continue",
-                                onClick = { goToPage(PAGE_BACKUP) },
-                            )
-                        } else {
-                            PrimaryOnboardingButton(
-                                label = "Allow gallery access",
-                                onClick = {
-                                    mediaLauncher.launch(MediaPermissions.requestedPermissions)
-                                },
-                            )
-                            TextButton(
-                                onClick = {
-                                    MediaPermissions.markMediaAccessPrompted(context)
-                                    MediaPermissions.markLocationAccessPrompted(context)
-                                    goToPage(PAGE_BACKUP)
-                                },
-                            ) {
-                                Text("Not now")
-                            }
+                    } else {
+                        PrimaryOnboardingButton(
+                            label = "Allow gallery access",
+                            onClick = {
+                                mediaLauncher.launch(MediaPermissions.requestedPermissions)
+                            },
+                        )
+                        TextButton(
+                            onClick = {
+                                MediaPermissions.markMediaAccessPrompted(context)
+                                MediaPermissions.markLocationAccessPrompted(context)
+                                goToPage(PAGE_BACKUP)
+                            },
+                        ) {
+                            Text("Not now")
                         }
+                    }
 
-                        PAGE_BACKUP -> PrimaryOnboardingButton(
+                    PAGE_BACKUP -> if (showNotifications) {
+                        PrimaryOnboardingButton(
                             label = "Continue",
                             onClick = { goToPage(PAGE_NOTIFICATIONS) },
                         )
-
-                        PAGE_NOTIFICATIONS -> if (notificationsGranted) {
-                            PrimaryOnboardingButton(
-                                label = "Continue",
-                                onClick = { goToPage(PAGE_DONE) },
-                            )
-                        } else {
-                            PrimaryOnboardingButton(
-                                label = "Allow notifications",
-                                onClick = {
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
-                            )
-                            TextButton(onClick = { goToPage(PAGE_DONE) }) {
-                                Text("Not now")
-                            }
-                        }
-
-                        else -> PrimaryOnboardingButton(
+                    } else {
+                        PrimaryOnboardingButton(
                             label = "Open Photos",
                             onClick = { finish() },
                         )
+                    }
+
+                    else -> if (notificationsGranted) {
+                        PrimaryOnboardingButton(
+                            label = "Open Photos",
+                            onClick = { finish() },
+                        )
+                    } else {
+                        PrimaryOnboardingButton(
+                            label = "Allow notifications",
+                            onClick = {
+                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            },
+                        )
+                        TextButton(onClick = { finish() }) {
+                            Text("Not now")
+                        }
                     }
                 }
             }
@@ -315,37 +298,24 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun WelcomePage() {
-    OnboardingPage(
-        illustrationIcon = Icons.Outlined.PhotoLibrary,
-        illustrationBadge = Icons.Default.Cloud,
-        title = "Your photos, everywhere",
-        body = "Browse your library and keep your phone's memories backed up to your own server.",
-    ) {
-        Spacer(modifier = Modifier.height(24.dp))
-        PrivatenessCard(text = "Your photos stay yours. Only you and your server can see them.")
-    }
-}
-
-@Composable
-private fun GalleryPage(mediaAccess: MediaAccessState) {
+private fun WelcomeGalleryPage(mediaAccess: MediaAccessState) {
     val granted = mediaAccess.hasAnyAccess
     OnboardingPage(
-        illustrationIcon = Icons.Outlined.PhotoLibrary,
+        illustrationPainter = painterResource(R.drawable.icon_transparent),
         illustrationBadge = if (granted) Icons.Default.CheckCircle else null,
-        title = if (granted) "Gallery access is on" else "Find your photos",
+        title = "Welcome to Ruurd Photos",
         body = if (granted) {
-            "Ruurd Photos can now browse this device's photos and videos."
+            "Gallery access is on. See the photos on this phone and back them up to your own server."
         } else {
-            "Allow gallery access so the app can show your local photos and back up your camera roll."
+            "See the photos on this phone and back them up to your own server."
         },
     ) {
         Spacer(modifier = Modifier.height(24.dp))
         PrivatenessCard(
             text = if (granted) {
-                "You can change this permission anytime in Android settings."
+                "Photos are stored on your server, where only you can see them."
             } else {
-                "Nothing leaves your phone unless you turn on backup. You can skip this and allow it later."
+                "Allow access so the app can read your photos and videos. Photos are stored on your server, where only you can see them."
             },
         )
     }
@@ -361,8 +331,8 @@ private fun BackupPage(
     OnboardingPage(
         illustrationIcon = Icons.Outlined.CloudUpload,
         illustrationBadge = if (preferences.isAutoBackupEnabled) Icons.Default.CheckCircle else null,
-        title = "Back up automatically?",
-        body = "Keep a copy of your camera roll on your server.",
+        title = "Automatic backup",
+        body = "Upload new photos to your server as they're added.",
     ) {
         Spacer(modifier = Modifier.height(24.dp))
         Surface(
@@ -388,9 +358,9 @@ private fun BackupPage(
                         )
                         Text(
                             text = if (preferences.isAutoBackupEnabled) {
-                                "New photos will upload to your server"
+                                "New photos upload to your server"
                             } else {
-                                "Your photos stay on this phone for now"
+                                "Photos stay on this phone"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -439,87 +409,28 @@ private fun NotificationsPage(notificationsGranted: Boolean) {
     OnboardingPage(
         illustrationIcon = Icons.Outlined.Notifications,
         illustrationBadge = if (notificationsGranted) Icons.Default.CheckCircle else null,
-        title = if (notificationsGranted) "Notifications are on" else "Know when backup is running",
+        title = if (notificationsGranted) "Notifications are on" else "Backup notifications",
         body = if (notificationsGranted) {
             "Ruurd Photos can show upload progress and background backup status."
         } else {
-            "Android shows an ongoing notification while photos upload in the background, so you can see progress and pause if needed."
+            "Android shows an ongoing notification while photos upload, so you can follow progress and pause if needed."
         },
     ) {
         Spacer(modifier = Modifier.height(24.dp))
         PrivatenessCard(
             text = if (notificationsGranted) {
-                "You can change this anytime in Android settings."
+                "You can turn notifications off later in Android settings."
             } else {
-                "Backup status and occasional stories. You can skip this and allow it later in Android settings."
+                "Only shown while backups run. You can turn notifications off later in Android settings."
             },
         )
     }
 }
 
 @Composable
-private fun DonePage(
-    mediaAccess: MediaAccessState,
-    preferences: BackupPreferences,
-    notificationsGranted: Boolean,
-) {
-    OnboardingPage(
-        illustrationIcon = Icons.Outlined.CloudDone,
-        illustrationBadge = Icons.Default.CheckCircle,
-        title = "You're all set",
-        body = "Everything can be changed later from the avatar menu and Backup settings.",
-    ) {
-        Spacer(modifier = Modifier.height(24.dp))
-        Surface(
-            shape = RoundedCornerShape(PhotosRadii.Card),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                SummaryRow(
-                    icon = Icons.Outlined.PhotoLibrary,
-                    title = if (mediaAccess.hasAnyAccess) "Gallery access on" else "Gallery access off",
-                    subtitle = if (mediaAccess.hasAnyAccess) {
-                        "Your local photos are ready to browse"
-                    } else {
-                        "You can allow it later in Android settings"
-                    },
-                )
-                SummaryRow(
-                    icon = Icons.Outlined.CloudUpload,
-                    title = if (preferences.isAutoBackupEnabled) "Auto backup on" else "Auto backup off",
-                    subtitle = autoBackupSummary(preferences),
-                )
-                if (preferences.isAutoBackupEnabled) {
-                    SummaryRow(
-                        icon = Icons.Outlined.Notifications,
-                        title = if (notificationsGranted) "Notifications on" else "Notifications off",
-                        subtitle = if (notificationsGranted) {
-                            "You'll see background backup progress"
-                        } else {
-                            "You can allow notifications later in Android settings"
-                        },
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun autoBackupSummary(preferences: BackupPreferences): String {
-    if (!preferences.isAutoBackupEnabled) {
-        return "Your photos stay on this phone for now"
-    }
-    val network = if (preferences.wifiOnly) "Wi-Fi only" else "Wi-Fi & mobile data"
-    return if (preferences.whileChargingOnly) "$network · while charging" else network
-}
-
-@Composable
 private fun OnboardingPage(
-    illustrationIcon: ImageVector,
+    illustrationIcon: ImageVector? = null,
+    illustrationPainter: Painter? = null,
     illustrationBadge: ImageVector?,
     title: String,
     body: String,
@@ -533,7 +444,7 @@ private fun OnboardingPage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        HeroIllustration(icon = illustrationIcon, badgeIcon = illustrationBadge)
+        HeroIllustration(icon = illustrationIcon, painter = illustrationPainter, badgeIcon = illustrationBadge)
         Spacer(modifier = Modifier.height(20.dp))
         Text(
             text = title,
@@ -555,7 +466,8 @@ private fun OnboardingPage(
 
 @Composable
 private fun HeroIllustration(
-    icon: ImageVector,
+    icon: ImageVector?,
+    painter: Painter?,
     badgeIcon: ImageVector?,
     modifier: Modifier = Modifier,
 ) {
@@ -581,21 +493,30 @@ private fun HeroIllustration(
                     scaleY = pulse
                 }
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                // Light so the colorful logo keeps its contrast on both themes.
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
         )
-        Box(
-            modifier = Modifier
-                .size(112.dp)
-                .clip(RoundedCornerShape(PhotosRadii.Card))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
+        when {
+            painter != null -> Image(
+                painter = painter,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.size(96.dp),
             )
+
+            icon != null -> Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .clip(RoundedCornerShape(PhotosRadii.Card))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(56.dp),
+                )
+            }
         }
         if (badgeIcon != null) {
             Box(
@@ -701,42 +622,6 @@ private fun PreferenceToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
         )
-    }
-}
-
-@Composable
-private fun SummaryRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(22.dp),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 
