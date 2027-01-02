@@ -31,8 +31,10 @@ Two extra gates beyond the table:
   `.sqlx/` — CI builds with `SQLX_OFFLINE=true` and fails without a cache entry.
 - **Web perf gate**: hardware-specific — only run `npm run perf` in `web/` on Ruurd's PC (hostname `RUURDPC`, Ryzen 7
   5800X3D; check `$env:COMPUTERNAME` and `(Get-CimInstance Win32_Processor).Name`) and commit the new
-  `web/tests/perf/results/<date>_<branch>_<sha>.json`. On any other machine or sandbox, skip the perf run — CI perf
-  is optional.
+  `web/tests/perf/results/<date>_<branch>_<sha>.json`. The run needs a local backend on `:5272` (Postgres up, e.g.
+  `just run api`) plus `npm run build` and `npm run preview` — see `web/tests/perf/README.md`. On any other machine
+  or sandbox, or when the user says to skip it, skip the perf run — CI perf is optional and its check doesn't block
+  the merge.
 
 Fix anything that fails (use systematic-debugging for real failures), commit, and re-run until all gates pass.
 
@@ -51,9 +53,13 @@ Title follows the repo convention (`feat:`, `fix:`, `chore:`, `refactor:`, `docs
 gh pr checks <number> --watch --interval 30
 ```
 
+Right after `gh pr create` the workflows need a few seconds to register checks; the first `--watch` can exit
+immediately with "no checks reported" — confirm with `gh run list --limit 5` and re-run the watch.
+
 On failure: `gh run view <run-id> --log-failed`, fix the root cause, commit, push, watch again. Never merge with a
-red or pending check. Note CI runs no server tests and builds Linux-only — anything `just check` catches locally is
-a real finding, not a CI false alarm.
+red or pending check — the one exception is `perf-check` failing with "No new perf result file found" when the perf
+run was intentionally skipped: it is not a required check and does not block `gh pr merge`. Note CI runs no server
+tests and builds Linux-only — anything `just check` catches locally is a real finding, not a CI false alarm.
 
 ## 4. Merge
 
@@ -64,8 +70,9 @@ git checkout main && git pull
 
 ## 5. Semver + release
 
-Last tag: `git tag --sort=-v:refname | head -1` (tags are bare `X.Y.Z`, **no `v` prefix**). Bump from commits since
-that tag (`git log <last-tag>..main --oneline`):
+Last tag: `git fetch --tags --force` first, then `git tag --sort=-v:refname | head -1` — local tags go stale when a
+release was cut from another clone (tags are bare `X.Y.Z`, **no `v` prefix**). Bump from commits since that tag
+(`git log <last-tag>..HEAD --oneline`):
 
 - breaking change (`!:` / `BREAKING CHANGE`) → major — but the repo is `0.x`: default to a **minor** bump and ask
   the user before jumping to `1.0.0`
