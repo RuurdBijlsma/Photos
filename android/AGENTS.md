@@ -94,6 +94,10 @@ changing anything on the startup path. Practical rules:
   work like relative ones.
 - Full-res and share staging live in `full_res_cache/` / `share_cache/` under the files dir and are cleared on sign-out
   (`AppContainer.onClearSessionData`). `MediaFilePolicy` decides CLOUD_ONLY vs LOCAL_ONLY per item.
+- The mobile proto schemas (`app/src/main/proto/common.proto`, `mobile.proto`) are verbatim copies of
+  `server/crates/libs/common_types/proto/` — when a schema changes, keep the copies byte-identical (root `../AGENTS.md`
+  has the full protobuf rule). The protobuf Gradle plugin generates the code at build time; nothing generated is
+  committed.
 
 ## Compose lazy list/grid gotchas
 
