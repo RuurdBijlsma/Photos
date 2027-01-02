@@ -3,6 +3,7 @@ package dev.ruurd.photos.core.network
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -37,6 +38,7 @@ class SessionManager(
         const val DEFAULT_SERVER_URL = "https://photos.ruurd.dev"
 
         private val KEY_SERVER_URL = stringPreferencesKey("server_url")
+        private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         private val KEY_USER_ID = intPreferencesKey("user_id")
         private val KEY_USER_EMAIL = stringPreferencesKey("user_email")
         private val KEY_USER_NAME = stringPreferencesKey("user_name")
@@ -62,6 +64,9 @@ class SessionManager(
     private val _isSessionActive = MutableStateFlow(false)
     val isSessionActiveFlow: StateFlow<Boolean> = _isSessionActive.asStateFlow()
 
+    private val _onboardingCompleted = MutableStateFlow(false)
+    val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
+
     private val _latestSyncTimestamp = MutableStateFlow(0L)
     override val latestSyncTimestamp: StateFlow<Long> = _latestSyncTimestamp.asStateFlow()
 
@@ -81,6 +86,14 @@ class SessionManager(
             val prefs = context.sessionDataStore.data.first()
             val url = prefs[KEY_SERVER_URL] ?: DEFAULT_SERVER_URL
             _serverUrl.value = normalizeServerUrl(url).ifEmpty { DEFAULT_SERVER_URL }
+            val existingInstall = prefs[KEY_SERVER_URL] != null || prefs[KEY_USER_ID] != null
+            val onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: existingInstall
+            _onboardingCompleted.value = onboardingCompleted
+            if (prefs[KEY_ONBOARDING_COMPLETED] == null) {
+                // Persist the fresh-install decision now so signing in before finishing the wizard
+                // cannot later look like an upgrade from an older install.
+                context.sessionDataStore.edit { edited -> edited[KEY_ONBOARDING_COMPLETED] = onboardingCompleted }
+            }
             // A Room schema upgrade adds fields that delta sync only sends for items changed since
             // its cursor, so drop the cursor once to force a full snapshot that backfills them.
             if (prefs[KEY_SYNCED_SCHEMA_VERSION] != AppDatabase.VERSION) {
@@ -130,6 +143,12 @@ class SessionManager(
     suspend fun awaitAuthState(): AuthState {
         initJob.join()
         return _authState.value
+    }
+
+    suspend fun completeOnboarding() {
+        initJob.join()
+        context.sessionDataStore.edit { prefs -> prefs[KEY_ONBOARDING_COMPLETED] = true }
+        _onboardingCompleted.value = true
     }
 
     suspend fun setServerUrl(url: String) {

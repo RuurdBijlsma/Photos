@@ -111,7 +111,7 @@ fun MainScreen(
     albumPickerState: AlbumPickerUiState,
     albumPickerActions: AlbumPickerActions,
     modifier: Modifier = Modifier,
-    isAutoBackupEnabled: Boolean = true,
+    isAutoBackupEnabled: Boolean = false,
     hiddenTimelineMediaId: String? = null,
     hiddenSearchMediaId: String? = null,
     hiddenExploreMediaId: String? = null,
@@ -192,6 +192,7 @@ fun MainScreen(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         isPermissionDialogPending = false
+        MediaPermissions.markMediaAccessPrompted(context)
         MediaPermissions.markLocationAccessPrompted(context)
         val currentAccess = MediaPermissions.read(context)
         mediaAccess = currentAccess
@@ -278,9 +279,13 @@ fun MainScreen(
 
     LaunchedEffect(Unit) {
         if (!mediaAccess.hasAnyAccess && !hasRequestedPermissions) {
-            hasRequestedPermissions = true
-            isPermissionDialogPending = true
-            permissionLauncher.launch(MediaPermissions.requestedPermissions)
+            if (MediaPermissions.hasPromptedMediaAccess(context)) {
+                viewModel.onMediaAccessDenied()
+            } else {
+                hasRequestedPermissions = true
+                isPermissionDialogPending = true
+                permissionLauncher.launch(MediaPermissions.requestedPermissions)
+            }
         } else if (mediaAccess.hasAnyAccess &&
             !MediaPermissions.hasLocationAccess(context) &&
             !MediaPermissions.hasPromptedLocationAccess(context) &&

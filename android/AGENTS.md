@@ -117,6 +117,32 @@ first-start onboarding wizard, asked in context with a short explanation. Contex
 (e.g. location for the map's "my location" button) are entirely skippable and must only be asked
 when the user uses that feature — never at first startup.
 
+- Onboarding runs after the first successful login, once per install (`onboarding_completed` in
+  `session_prefs`). Existing installs with saved session keys migrate to completed; fresh installs
+  persist `false` before login so the wizard appears after `AuthState.Authenticated`.
+- The notification step only appears when auto backup is on in the wizard; it explains the
+  background-upload notification and offers Allow / Not now.
+- Persist completion in `SessionManager.completeOnboarding()` before flipping the in-memory
+  `onboardingCompleted` flag. Flipping first swaps `PhotosAppRoot` to `AuthenticatedSession` and
+  cancels the onboarding composable's coroutine scope before DataStore finishes writing, so the
+  wizard reappears on every cold start.
+
+## UI automation over adb
+
+- `uiautomator dump` waits for the accessibility event stream to go idle. Compose infinite
+  animations (such as the onboarding hero pulse) never settle, so dump fails with
+  `ERROR: could not get idle state` and `/sdcard/window.xml` still holds the previous stale dump.
+  Disable animations for the session, dump, then restore them:
+  `adb shell settings put global animator_duration_scale 0` (also `transition_animation_scale`,
+  `window_animation_scale`) → dump → put `1` back. Clear or ignore a pre-existing window.xml so a
+  failed dump is not mistaken for the current UI.
+- Parse dumps with PowerShell XML (`$x = [xml](adb shell cat /sdcard/window.xml)`), then read
+  `text` and `bounds` to tap via `adb shell input tap x y`.
+- Never toggle airplane mode on a wireless-adb device — it drops the adb transport.
+- Don't capture binary `adb exec-out` output with PowerShell `>` (it rewrites the stream as UTF-16
+  text). Use `cmd /c "adb exec-out ... > file"` if a binary pull is really needed; `pm clear`
+  deletes the signed-in session and cannot be undone without signing in again.
+
 ## Logging
 
 Use `Timber` (`Timber.w(error, "message")`), never `android.util.Log`. `DebugTree` is planted in

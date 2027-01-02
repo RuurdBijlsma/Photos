@@ -79,7 +79,7 @@ data class DeviceFoldersUiState(
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val isListView: Boolean = false,
-    val isAutoBackupEnabled: Boolean = true,
+    val isAutoBackupEnabled: Boolean = false,
 )
 
 /** Folder summaries for the Collections tab's "On this device" strip and overview screen. */

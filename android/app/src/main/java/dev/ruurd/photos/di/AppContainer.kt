@@ -121,6 +121,7 @@ import dev.ruurd.photos.features.folders.DeviceFolderDetailViewModel
 import dev.ruurd.photos.features.folders.DeviceFoldersViewModel
 import dev.ruurd.photos.features.main.MainViewModel
 import dev.ruurd.photos.features.map.MapViewModel
+import dev.ruurd.photos.features.onboarding.OnboardingViewModel
 import dev.ruurd.photos.features.people.PeopleViewModel
 import dev.ruurd.photos.features.people.PersonDetailViewModel
 import dev.ruurd.photos.features.places.LocationDetailViewModel
@@ -217,6 +218,7 @@ interface AppContainer {
     val workerFactory: WorkerFactory
 
     fun authViewModelFactory(): ViewModelProvider.Factory
+    fun onboardingViewModelFactory(): ViewModelProvider.Factory
     fun mainViewModelFactory(): ViewModelProvider.Factory
     fun timelineViewModelFactory(): ViewModelProvider.Factory
     fun deviceFoldersViewModelFactory(): ViewModelProvider.Factory
@@ -814,6 +816,15 @@ class DefaultAppContainer(private val context: Context) : AppContainer {
 
     override fun authViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
         initializer { AuthViewModel(authRepository = authRepository) }
+    }
+
+    override fun onboardingViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            OnboardingViewModel(
+                backupPreferencesSource = backupPreferencesStore,
+                enqueueBackupUseCase = enqueueBackupUseCase,
+            )
+        }
     }
 
     override fun mainViewModelFactory(): ViewModelProvider.Factory = viewModelFactory {

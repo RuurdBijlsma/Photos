@@ -25,7 +25,7 @@ import org.junit.Test
 class EnqueueBackupUseCaseTest {
 
     private class FakeBackupPreferencesSource(
-        initial: BackupPreferences = BackupPreferences(),
+        initial: BackupPreferences = BackupPreferences(isAutoBackupEnabled = true),
     ) : BackupPreferencesSource {
         private val state = MutableStateFlow(initial)
         override val preferences: StateFlow<BackupPreferences> = state
@@ -172,7 +172,13 @@ class EnqueueBackupUseCaseTest {
                 ),
             )
         }
-        val prefs = FakeBackupPreferencesSource(BackupPreferences(wifiOnly = false, allowRoaming = false))
+        val prefs = FakeBackupPreferencesSource(
+            BackupPreferences(
+                isAutoBackupEnabled = true,
+                wifiOnly = false,
+                allowRoaming = false,
+            ),
+        )
         val scheduler = FakeBackupWorkScheduler()
 
         EnqueueBackupUseCase(mediaRepo, queue, prefs, scheduler, nowMs = { 1234L }).enqueueAutoBackup()
