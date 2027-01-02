@@ -9,8 +9,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -83,6 +87,11 @@ fun SearchLandingContent(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // The floating search pill rides above the keyboard, so the scroll area must clear the
+    // keyboard plus the pill. bottomPadding already covers the nav bar + pill, so only add the
+    // part of the ime inset the nav bar doesn't already account for.
+    val imeAboveNavBar = (WindowInsets.ime.asPaddingValues().calculateBottomPadding() -
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()).coerceAtLeast(0.dp)
     val tipPhrases = remember(placeholderSuggestion) {
         val suggestion = placeholderSuggestion?.trim()?.takeIf { it.isNotEmpty() }
         val pool = SEARCH_TIP_PHRASES.shuffled()
@@ -107,7 +116,7 @@ fun SearchLandingContent(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = topPadding, bottom = bottomPadding, start = 16.dp, end = 16.dp),
+            .padding(top = topPadding, bottom = bottomPadding + imeAboveNavBar, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Surface(
