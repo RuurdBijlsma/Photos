@@ -17,6 +17,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,12 +54,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +87,9 @@ import dev.ruurd.photos.core.permissions.MediaPermissions
 import dev.ruurd.photos.domain.model.MediaAccessState
 import dev.ruurd.photos.ui.theme.PhotosRadii
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.round
 
 private const val PAGE_WELCOME = 0
 private const val PAGE_BACKUP = 1
@@ -497,9 +506,8 @@ private fun HeroIllustration(
                 .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
         )
         when {
-            painter != null -> Image(
+            painter != null -> SpinningLogo(
                 painter = painter,
-                contentDescription = null,
                 modifier = Modifier.size(96.dp),
             )
 
@@ -550,6 +558,64 @@ private fun HeroIllustration(
                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
         )
     }
+}
+
+private const val INTRO_SPIN_NANOS = 1_200_000_000L
+
+/**
+ * Logo that does one intro revolution when the wizard appears, then spins on tap with the same
+ * physics as the web app bar logo: impulse per tap, friction decay, snap to the nearest full
+ * rotation.
+ */
+@Composable
+private fun SpinningLogo(
+    painter: Painter,
+    modifier: Modifier = Modifier,
+) {
+    var angle by remember { mutableFloatStateOf(0f) }
+    var velocity by remember { mutableFloatStateOf(0f) }
+    var runId by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(runId) {
+        var last = withFrameNanos { it }
+        var introNanos = if (runId == 0) 0L else INTRO_SPIN_NANOS
+        while (true) {
+            val now = withFrameNanos { it }
+            val deltaNanos = (now - last).coerceAtMost(64_000_000L)
+            last = now
+            if (introNanos < INTRO_SPIN_NANOS) {
+                introNanos += deltaNanos
+                angle = 360f * FastOutSlowInEasing.transform((introNanos.toFloat() / INTRO_SPIN_NANOS).coerceIn(0f, 1f))
+            } else {
+                val deltaMs = deltaNanos / 1_000_000f
+                angle += velocity * deltaMs
+                velocity *= 0.96f.pow(deltaMs / 16.67f)
+                if (velocity < 0.05f) {
+                    val target = round(angle / 360f) * 360f
+                    val diff = target - angle
+                    if (abs(diff) < 0.5f) {
+                        angle = 0f
+                        velocity = 0f
+                        return@LaunchedEffect
+                    }
+                    angle += diff * minOf(1f, (deltaMs / 16.67f) * 0.15f)
+                }
+            }
+        }
+    }
+
+    Image(
+        painter = painter,
+        contentDescription = null,
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    velocity += 0.72f
+                    runId++
+                }
+            }
+            .graphicsLayer { rotationZ = angle },
+    )
 }
 
 @Composable
