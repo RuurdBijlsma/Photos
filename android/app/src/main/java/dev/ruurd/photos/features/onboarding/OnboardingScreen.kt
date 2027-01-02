@@ -362,7 +362,7 @@ private fun BackupPage(
         illustrationIcon = Icons.Outlined.CloudUpload,
         illustrationBadge = if (preferences.isAutoBackupEnabled) Icons.Default.CheckCircle else null,
         title = "Back up automatically?",
-        body = "Keep a copy of your camera roll on your server. It's off by default — turn it on whenever you're ready.",
+        body = "Keep a copy of your camera roll on your server.",
     ) {
         Spacer(modifier = Modifier.height(24.dp))
         Surface(
@@ -422,7 +422,7 @@ private fun BackupPage(
                             onCheckedChange = onWhileChargingChanged,
                         )
                         Text(
-                            text = "Camera roll (DCIM) is included. You can pick more folders later in Backup settings.",
+                            text = "Camera roll (DCIM) is included. You can pick more folders later in backup settings.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
@@ -451,7 +451,7 @@ private fun NotificationsPage(notificationsGranted: Boolean) {
             text = if (notificationsGranted) {
                 "You can change this anytime in Android settings."
             } else {
-                "No marketing or spam — just backup status. You can skip this and allow it later in Android settings."
+                "Backup status and occasional stories. You can skip this and allow it later in Android settings."
             },
         )
     }
