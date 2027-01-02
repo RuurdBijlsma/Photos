@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -706,14 +707,16 @@ private fun VisitedPlaceCollectionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val shape = RoundedCornerShape(PhotosRadii.NestedCard)
     // VisitedLocation does not carry hasThumbnails; try the static AVIF first and fall back to
     // the on-demand endpoint on error (matching web's ThumbnailImg.vue).
     var useOnDemandThumb by remember(place.thumbnailId, baseUrl) { mutableStateOf(false) }
     var hasLoadError by remember(place.thumbnailId, baseUrl) { mutableStateOf(false) }
-    val model = remember(place.thumbnailId, baseUrl, useOnDemandThumb) {
+    val request = remember(context, place.thumbnailId, baseUrl, useOnDemandThumb) {
         place.thumbnailId?.let { thumbnailId ->
-            MediaImageRequests.previewModel(
+            MediaImageRequests.previewRequest(
+                context = context,
                 localContentUri = null,
                 cloudId = thumbnailId,
                 isVideo = false,
@@ -750,9 +753,9 @@ private fun VisitedPlaceCollectionCard(
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
-                if (model != null && !hasLoadError) {
+                if (request != null && !hasLoadError) {
                     AsyncImage(
-                        model = model,
+                        model = request,
                         contentDescription = place.name,
                         contentScale = ContentScale.Crop,
                         onError = {

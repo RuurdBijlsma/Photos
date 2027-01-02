@@ -85,6 +85,7 @@ import dev.ruurd.photos.core.navigation.ViewerSource
 import dev.ruurd.photos.di.AppContainer
 import dev.ruurd.photos.domain.model.MapBounds
 import dev.ruurd.photos.domain.model.User
+import dev.ruurd.photos.domain.repository.ExploreRepository
 import dev.ruurd.photos.domain.repository.SearchRepository
 import dev.ruurd.photos.domain.repository.TimelineProjectionSource
 import dev.ruurd.photos.domain.usecase.DeleteMediaUseCase
@@ -244,25 +245,11 @@ internal fun AuthenticatedSession(
         val undoSnackbarHostState = remember { SnackbarHostState() }
 
         val exploreRepository = container.exploreRepository
-        val visitedPlaces by exploreRepository.visitedPlaces.collectAsState()
-        var visitedPlacesActiveLoads by remember { mutableIntStateOf(0) }
-        val visitedPlacesLoading = visitedPlacesActiveLoads > 0
-        var visitedPlacesError by remember { mutableStateOf(false) }
-
-        fun loadVisitedPlaces(force: Boolean) {
-            if (visitedPlacesLoading && !force) return
-            visitedPlacesActiveLoads++
-            visitedPlacesError = false
-            coroutineScope.launch {
-                try {
-                    exploreRepository.ensureVisitedPlacesLoaded(force = force).onFailure { error ->
-                        if (error is CancellationException) throw error
-                        visitedPlacesError = true
-                    }
-                } finally {
-                    visitedPlacesActiveLoads = (visitedPlacesActiveLoads - 1).coerceAtLeast(0)
-                }
-            }
+        val visitedPlacesState = remember(exploreRepository, coroutineScope) {
+            VisitedPlacesLoadState(
+                exploreRepository = exploreRepository,
+                scope = coroutineScope,
+            )
         }
 
         fun showSessionMessage(message: String) {
@@ -706,16 +693,16 @@ internal fun AuthenticatedSession(
                             onViewAllPeopleClick = { navController.navigate(PeopleRoute) },
                             onRefreshPeople = peopleViewModel::refreshPeople,
                             onEnsurePeopleLoaded = peopleViewModel::ensureLoaded,
-                            visitedPlaces = visitedPlaces,
-                            visitedPlacesLoading = visitedPlacesLoading,
-                            visitedPlacesError = visitedPlacesError,
+                            visitedPlaces = exploreRepository.visitedPlaces.collectAsState().value,
+                            visitedPlacesLoading = visitedPlacesState.isLoading,
+                            visitedPlacesError = visitedPlacesState.hasError,
                             onOpenLocation = { locationKey ->
                                 navController.navigate(LocationDetailRoute(locationKey)) {
                                     launchSingleTop = true
                                 }
                             },
-                            onRefreshVisitedPlaces = { loadVisitedPlaces(force = true) },
-                            onEnsureVisitedPlacesLoaded = { loadVisitedPlaces(force = false) },
+                            onRefreshVisitedPlaces = { visitedPlacesState.load(force = true) },
+                            onEnsureVisitedPlacesLoaded = { visitedPlacesState.load(force = false) },
                         )
                     }
                 }
@@ -2024,4 +2011,32 @@ private fun SessionMediaViewer(
         onRegisterOpaqueCheck = onRegisterOpaqueCheck,
         onJumpToTimeline = onJumpToTimeline,
     )
+}
+
+/** Isolates visited-places load/error state from the root [AuthenticatedSession] recomposition scope. */
+@Stable
+private class VisitedPlacesLoadState(
+    private val exploreRepository: ExploreRepository,
+    private val scope: CoroutineScope,
+) {
+    private var activeLoads by mutableIntStateOf(0)
+    val isLoading: Boolean get() = activeLoads > 0
+    var hasError by mutableStateOf(false)
+        private set
+
+    fun load(force: Boolean) {
+        if (isLoading && !force) return
+        activeLoads++
+        hasError = false
+        scope.launch {
+            try {
+                exploreRepository.ensureVisitedPlacesLoaded(force = force).onFailure { error ->
+                    if (error is CancellationException) throw error
+                    hasError = true
+                }
+            } finally {
+                activeLoads = (activeLoads - 1).coerceAtLeast(0)
+            }
+        }
+    }
 }

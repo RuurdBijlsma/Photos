@@ -241,12 +241,13 @@ fun formatExploreMetric(field: ExploreSortField, item: ExploreMediaItem): String
     ExploreSortField.FILE_SIZE -> formatFileSize(item.sizeBytes)
 }
 
+private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
+
 private fun prettyBytes(bytes: Long): String {
     if (bytes == 0L) return "0 B"
-    val sizes = arrayOf("B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
     var value = bytes.toDouble()
     var index = 0
-    while (value >= 1024.0 && index < sizes.lastIndex) {
+    while (value >= 1024.0 && index < BYTE_UNITS.lastIndex) {
         value /= 1024.0
         index++
     }
@@ -254,7 +255,7 @@ private fun prettyBytes(bytes: Long): String {
     val decimals = if (integerDigits >= 3) 0 else 1
     val formatted = String.format(Locale.US, "%.${decimals}f", value)
         .let { if (decimals > 0) it.trimEnd('0').trimEnd('.') else it }
-    return "$formatted ${sizes[index]}"
+    return "$formatted ${BYTE_UNITS[index]}"
 }
 
 @Immutable
