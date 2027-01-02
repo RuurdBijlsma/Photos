@@ -34,7 +34,7 @@ class SessionManager(
 ) : SyncTimestampStore,
     ScanStateStore {
     companion object {
-        const val DEFAULT_SERVER_URL = "http://192.168.2.2:5272"
+        const val DEFAULT_SERVER_URL = "https://photos.ruurd.dev"
 
         private val KEY_SERVER_URL = stringPreferencesKey("server_url")
         private val KEY_USER_ID = intPreferencesKey("user_id")

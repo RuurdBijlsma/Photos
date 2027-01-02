@@ -110,6 +110,13 @@ changing anything on the startup path. Practical rules:
   then `motionevent MOVE`/`UP`. `input swipe` starts moving immediately, so the long press never
   fires and the drag never starts.
 
+## Permissions & first-start wizard
+
+Global permissions that affect app-wide behavior (gallery/media access, notifications) belong in the
+first-start onboarding wizard, asked in context with a short explanation. Contextual permissions
+(e.g. location for the map's "my location" button) are entirely skippable and must only be asked
+when the user uses that feature — never at first startup.
+
 ## Logging
 
 Use `Timber` (`Timber.w(error, "message")`), never `android.util.Log`. `DebugTree` is planted in
