@@ -208,7 +208,7 @@ fun MainScreen(
         isRefreshing = uiState.syncState == SyncState.SYNCING,
         onRefresh = {
             viewModel.refreshTimeline(MediaPermissions.read(context))
-            timelineViewModel.refreshDailyCards()
+            timelineViewModel.ensureDailyCardsLoaded()
         },
         onOfflineRefresh = { viewModel.refreshTimeline(MediaPermissions.read(context)) },
     )

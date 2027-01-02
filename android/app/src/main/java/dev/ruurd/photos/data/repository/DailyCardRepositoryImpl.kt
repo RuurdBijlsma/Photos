@@ -86,10 +86,7 @@ class DailyCardRepositoryImpl(
         }
     }
 
-    override suspend fun ensureLoadedForDate(
-        date: LocalDate,
-        forceRefresh: Boolean,
-    ) {
+    override suspend fun ensureLoadedForDate(date: LocalDate) {
         if (todayDate.value != date) {
             todayDate.value = date
         }
@@ -107,16 +104,14 @@ class DailyCardRepositoryImpl(
             }
         }
 
-        if (!forceRefresh) {
-            if (lastFetchedDate == date) {
-                return
-            }
-            val cachedCount = withContext(dispatchers.io) {
-                dailyCardDao.countForDate(date.toString())
-            }
-            if (cachedCount > 0) {
-                return
-            }
+        if (lastFetchedDate == date) {
+            return
+        }
+        val cachedCount = withContext(dispatchers.io) {
+            dailyCardDao.countForDate(date.toString())
+        }
+        if (cachedCount > 0) {
+            return
         }
 
         if (!isOnline()) {

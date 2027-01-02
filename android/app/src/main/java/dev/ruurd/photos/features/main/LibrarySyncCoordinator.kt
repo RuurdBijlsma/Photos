@@ -133,7 +133,8 @@ class LibrarySyncCoordinator(
             scanLocalMedia(access, immediate = true)
         }
         if (networkMonitor.isOnline.value) {
-            syncNow(forceFullSnapshot = true)
+            // Manual refresh is a delta sync; full snapshots are reserved for explicit recovery.
+            syncNow()
         }
     }
 

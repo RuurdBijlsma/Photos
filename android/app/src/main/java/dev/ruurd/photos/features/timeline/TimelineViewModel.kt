@@ -149,14 +149,6 @@ class TimelineViewModel(
         }
     }
 
-    fun refreshDailyCards() {
-        val repo = dailyCardRepository ?: return
-        viewModelScope.launch {
-            repo.ensureLoadedForDate(forceRefresh = true)
-            repo.validateTodayCardsIfOnline()
-        }
-    }
-
     suspend fun shareSelection(): Intent? = selectionUseCase?.share(selection.state.value.selectedIds.toList())
 
     /** Grid callbacks; the layout lives here so the composables never handle it for selection. */

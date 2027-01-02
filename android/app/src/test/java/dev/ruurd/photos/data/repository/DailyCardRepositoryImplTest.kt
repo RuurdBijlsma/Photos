@@ -163,7 +163,7 @@ class DailyCardRepositoryImplTest {
     }
 
     @Test
-    fun `empty response suppresses repeat fetches until forceRefresh`() = runTest {
+    fun `empty response suppresses repeat fetches for the same day`() = runTest {
         val calls = AtomicInteger(0)
         val dao = FakeDailyCardDao()
         val api = object : StubPhotosApiService() {
@@ -180,9 +180,32 @@ class DailyCardRepositoryImplTest {
         assertEquals(1, calls.get())
         assertEquals(1, dao.deleteBeforeCalls.size)
 
-        repo.ensureLoadedForDate(date, forceRefresh = true)
+        repo.ensureLoadedForDate(date.plusDays(1))
         assertEquals(2, calls.get())
-        assertEquals(1, dao.deleteBeforeCalls.size)
+        assertEquals(2, dao.deleteBeforeCalls.size)
+    }
+
+    @Test
+    fun `same-day refresh keeps cached cards without refetching`() = runTest {
+        var calls = 0
+        val dao = FakeDailyCardDao()
+        val api = object : StubPhotosApiService() {
+            override suspend fun getDailyCards(date: String?): Response<List<DailyCardResponseDto>> {
+                calls++
+                return Response.success(listOf(cardDto(calls)))
+            }
+        }
+        val repo = createRepo(this, dao, api)
+        val date = LocalDate.of(2026, 12, 30)
+
+        repo.ensureLoadedForDate(date)
+        runCurrent()
+        assertEquals(listOf(1), repo.todayCards.value.map { it.id })
+
+        repo.ensureLoadedForDate(date)
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(listOf(1), repo.todayCards.value.map { it.id })
     }
 
     @Test
@@ -280,7 +303,7 @@ class DailyCardRepositoryImplTest {
     }
 
     @Test
-    fun `fetch failure retains cached cards and does not mark the date fetched`() = runTest {
+    fun `fetch failure does not mark the date fetched so the next call retries`() = runTest {
         var shouldFail = true
         var calls = 0
         val dao = FakeDailyCardDao()
@@ -296,7 +319,7 @@ class DailyCardRepositoryImplTest {
         val repo = createRepo(this, dao, api)
         val date = LocalDate.of(2026, 12, 30)
 
-        // Failing fetch with an empty cache must not set lastFetchedDate: the next plain call retries.
+        // A failing fetch must not set lastFetchedDate: the next call retries.
         repo.ensureLoadedForDate(date)
         assertEquals(1, calls)
         assertTrue(repo.todayCards.value.isEmpty())
@@ -306,17 +329,11 @@ class DailyCardRepositoryImplTest {
         runCurrent()
         assertEquals(2, calls)
         assertEquals(1, repo.todayCards.value.size)
-
-        // A later failing forced fetch keeps the cached rows.
-        shouldFail = true
-        repo.ensureLoadedForDate(date, forceRefresh = true)
-        assertEquals(3, calls)
-        assertEquals(1, repo.todayCards.value.size)
     }
 
     @Test
-    fun `offline fetch is skipped and cached cards are retained`() = runTest {
-        var online = true
+    fun `offline fetch is skipped until online and cached cards are retained`() = runTest {
+        var online = false
         var calls = 0
         val dao = FakeDailyCardDao()
         val api = object : StubPhotosApiService() {
@@ -329,17 +346,19 @@ class DailyCardRepositoryImplTest {
         val date = LocalDate.of(2026, 12, 30)
 
         repo.ensureLoadedForDate(date)
-        runCurrent()
-        assertEquals(1, calls)
+        assertEquals(0, calls)
+        assertTrue(repo.todayCards.value.isEmpty())
 
-        online = false
-        repo.ensureLoadedForDate(date, forceRefresh = true)
+        online = true
+        repo.ensureLoadedForDate(date)
+        runCurrent()
         assertEquals(1, calls)
         assertEquals(1, repo.todayCards.value.size)
 
-        online = true
-        repo.ensureLoadedForDate(date, forceRefresh = true)
-        assertEquals(2, calls)
+        online = false
+        repo.ensureLoadedForDate(date)
+        assertEquals(1, calls)
+        assertEquals(1, repo.todayCards.value.size)
     }
 
     @Test

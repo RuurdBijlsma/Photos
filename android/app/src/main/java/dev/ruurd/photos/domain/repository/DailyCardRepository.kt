@@ -9,10 +9,7 @@ import java.time.LocalDate
 interface DailyCardRepository {
     val todayCards: StateFlow<ImmutableList<DailyCardSummary>>
 
-    suspend fun ensureLoadedForDate(
-        date: LocalDate = LocalDate.now(),
-        forceRefresh: Boolean = false,
-    )
+    suspend fun ensureLoadedForDate(date: LocalDate = LocalDate.now())
 
     suspend fun validateTodayCardsIfOnline()
 
